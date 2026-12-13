@@ -271,7 +271,7 @@ public final class AcademyPassiveFamily072
 		return !contrast.without().equals(contrast.with());
 	}
 
-	private static Map<String, String> enchantInputs(Path inputs) throws IOException
+	static Map<String, String> enchantInputs(Path inputs) throws IOException
 	{
 		final var laws = new HashMap<String, String>();
 		try (var in = reader(inputs))
@@ -290,7 +290,7 @@ public final class AcademyPassiveFamily072
 		return laws;
 	}
 
-	private static Map<String, PassiveEntry> enchantLaws(Path source) throws IOException
+	static Map<String, PassiveEntry> enchantLaws(Path source) throws IOException
 	{
 		final var laws = new HashMap<String, PassiveEntry>();
 		try (var in = reader(source))

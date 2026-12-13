@@ -142,6 +142,12 @@ public final class AcademyScenario066
 		AcademyEnchantWork072.PassiveEntry entry)
 		throws Exception
 	{
+		return observePreparedPassive(recipe, objective, entry, false);
+	}
+
+	static AcademyCampaign.Result observePreparedPassive(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		AcademyEnchantWork072.PassiveEntry entry, boolean program) throws Exception
+	{
 		final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
 		if (!AcademyFactorizedPlan.passiveFixture(objective, recipe) || !AcademyPassiveStats.calculatorDefinition(rank) || rank.getLevel() < 100
 			|| !entry.law().matches("[a-f0-9]{64}") || recipe.setup().left().getFirst().gear() != null)
@@ -153,7 +159,7 @@ public final class AcademyScenario066
 			if (!entry.law().equals(AcademyEnchantWork072.availableLawPin(forecast)))
 			{ throw new AcademyActors.Unsupported("CONDITIONED_PASSIVE_ENCHANT_LAW_CHANGED"); }
 			PlayerNativeWork.run(owner, "ACADEMY_PREPARED_PASSIVE_RESTORE", owner::fullRestore);
-		}, entry);
+		}, entry, program);
 	}
 
 	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
@@ -252,7 +258,7 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		final var passiveForecast = stockPassive && skill != null && skill.isPassive() && petControl == 0
-			? programPassive ? AcademyPassiveExact072.predictProgram(recipe, objective, skill, null)
+			? programPassive ? AcademyPassiveExact072.predictProgram(recipe, objective, skill, null, entry)
 				: AcademyPassiveExact072.predict(recipe, objective, skill, null, entry) : null;
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
 			flight == null && !seedExercise && !pailakaExercise && !beastExercise && !chestExercise && !doorExercise && paganGate == null

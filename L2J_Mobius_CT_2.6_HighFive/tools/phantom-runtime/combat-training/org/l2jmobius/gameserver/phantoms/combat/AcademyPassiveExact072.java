@@ -47,7 +47,12 @@ final class AcademyPassiveExact072
 
 	static Prediction predictProgram(Recipe recipe, Objective objective, Skill rank, AugmentRoutes routes) throws Exception
 	{
-		return predict(recipe, objective, rank, routes, null, true);
+		return predictProgram(recipe, objective, rank, routes, null);
+	}
+
+	static Prediction predictProgram(Recipe recipe, Objective objective, Skill rank, AugmentRoutes routes, PassiveEntry entry) throws Exception
+	{
+		return predict(recipe, objective, rank, routes, entry, true);
 	}
 
 	private static Prediction predict(Recipe recipe, Objective objective, Skill rank, AugmentRoutes routes, PassiveEntry entry,
@@ -90,7 +95,8 @@ final class AcademyPassiveExact072
 				if (!program.isEmpty())
 				{
 					return AcademyPassiveStats.calculatorContrast(actor, rank, () -> AcademyPassiveStats.programSnapshot(actor, rank))
-						.map(values -> new Projection(observer.route(), observer.equipment(), values, program, observer.providers(), 1))
+						.map(values -> new Projection(observer.route(), observer.equipment(), values, program, observer.providers(),
+							entry == null ? 1 : entry.success()))
 						.orElse(null);
 				}
 				final boolean traits = AcademyPassiveStats.traitDefinition(rank);
@@ -104,7 +110,8 @@ final class AcademyPassiveExact072
 			if (entry != null)
 			{
 				final var initial = AcademyMechanisticModel.rank(rank.getId(), entry.initialRank());
-				if (AcademyPassiveStats.bookObservation(initial).isEmpty()) { return null; }
+				if (program.isEmpty() ? AcademyPassiveStats.bookObservation(initial).isEmpty() : AcademyPassiveStats.program(initial).isEmpty())
+				{ return null; }
 				return AcademyActors.readDetachedPreparedPassive(recipe, objective.distance(), objective.weaponFamily(), initial, rank, read);
 			}
 			return recipe.setup().left().getFirst().gear() == null

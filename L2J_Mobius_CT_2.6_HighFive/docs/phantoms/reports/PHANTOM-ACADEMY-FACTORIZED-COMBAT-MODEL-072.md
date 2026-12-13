@@ -3109,3 +3109,45 @@ Task 072 разрешает адресную публикацию `AcademyCondit
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
+
+### Штатный калькулятор при достижимом заточенном ранге
+
+`AcademyPassivePaperdoll072 --stock-prepared-program` связывает обычную подготовку актёра, закреплённый закон заточки и точный законный ранг. Тот же штатный калькулятор вычисляет значения с функциями ранга и без них. Штатные параметры и условия применения сохраняются, включая зависимость от фактически экипированного оружия или брони. На подготовленном актёре отдельно сверяются день и ночь. Нативный контраст заново проверяет SHA закона на книге актёра, сопоставляет абсолютные значения и проверяет принадлежность эффекта и статус подготовки.
+
+| Раздел | Результат |
+| --- | --- |
+| D1 | На принятом индексе `93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f` из свежей точной очереди выбраны 2 717 действий с достижимым заточенным рангом. |
+| D2 | Обработано 1 607 различных входов подготовки и получен 991 пригодный численный контраст из восьми семейств. Вклад проверенных функций вычисляет `CreatureStat.calcStat`. SHA закона каждого ранга сохраняется в модели и в записях нативных контрастов. |
+| D3 | На шести семействах сошлись все 12 независимых нативных контрастов. 933 первых старта заменены модельным вычислением. Эти сцены относятся к 31 навыку и 15 профессиям в PvE. Из них 548 имеют расчётное ожидание приобретения исходного ранга больше 55 372 попыток. Свежие точные старты сократились с 24 854 до 23 921, или на 3,75%. С учётом 12 проверок исключён 921 отдельный запрос первого запуска. Число модельных открытий выросло с 6 289 до 7 222. |
+| D4 | 1 110 кандидатов остались у исходных маршрутов по определению эффекта или доступным полям. Для ещё 616 подготовленных случаев отсутствовал наблюдаемый численный вклад. У 58 пригодных расчётов из двух семейств нет независимой пары. Сверка всех 319 108 строк показала ровно 933 изменения маршрута открытия и его доказательства. Все 26 исходных BLIND, 40 принятых закрытий, 18 продолжений и обе таблицы нативных резервов сохранены. |
+| D5 | Выбрана 071, состояние `COURSE_NATIVE_QUARANTINE_LIMIT`. Сохранены 3 069 durable jobs, 2 702 `MEASURED`, 424 строки baseline, 14 конфликтов и ноль in flight. |
+| D6 | JDK25/Ant055 и `jar --validate` прошли. Расчёт и проверки заняли 78,763 с wall и 68,359 с sampled CPU, в том числе 19,455 с подготовки и модельных вычислений. Нативные сцены суммарно заняли 10,466 с wall. Сборка полной очереди заняла 18,790 с wall и 17,766 с sampled CPU. Пересчёт сметы тактики занял 1,986 с wall. Один логический CPU BelowNormal. |
+
+| Gate | Результат |
+| --- | --- |
+| K0 | Сверены принятый индекс, каталог, исходная карта, engine, stock, Geo и SHA закона заточки. |
+| K1–K2 | Конкретные значения для 933 открытий подтверждены через штатный калькулятор и нативные контрасты семейств. Результат ограничен численными пассивами на соответствующих подготовленных входах. |
+| K3 | Закреплённая очередь содержит 23 921 точный старт, 18 продолжений и 7 222 модельных открытия. Из текущих свежих стартов 3 074 по-прежнему имеют маршрут боевой пробы на достижимом ранге. |
+| K4 | В FIT, QUAL и BLIND стохастики и решений зачтено 0 новых работ. Открыты 43 HIT/CRIT семейства с лимитом 8 256 попыток. Все исходные фазы сохранены. |
+| K5 | Новые результаты и карта находятся в изолированном каталоге. Действующий исполнитель и частичная история сохранены. |
+| K6 | Прежний раздельный сценарий снижен до 91 097–93 161 боевого задания. При условном переносе тактики получается 73 241–75 305 заданий при вместимости 55 372 за 14 суток. Разрыв по этому условному сценарию составляет 17 869–19 933 задания. Пять файлов прежнего тактического назначения совпали побайтно. Полный последующий discovery и подтверждение переноса остаются открытыми. ETA полного курса неизвестен. |
+| K7 | Переключение закрыто. NO_DEPLOY, Academy OFF. GS, LS и SQL не запускались. 073 не начата. |
+
+| Файл в `prepared-passive-program-proof` | SHA-256 |
+| --- | --- |
+| `PhantomCombatTrainer.jar` | `770d0047fbc8930142005949e537851124abf3de11adde655c15d5b3532c3e81` |
+| `prepared-program/summary.tsv` | `e819e356f222c916734605ff0b4daf16d4dc26730fa705c3e6c75bc850f57bcf` |
+| `prepared-program/native.tsv` | `91fb4751f24442637ee886736504d066e0c4e3cc889146598d4c48ce1a87e08f` |
+| `prepared-program/members.tsv` | `f19894e7091b59fbd1e85e1b17bb5f6098fb206f783c7bf2085aae9f84612f36` |
+| `queue-after-prepared-program/summary.tsv` | `5026be4626ce3d50bc0263e4ecfe60281cd510b49f3a1165793c8daf93286609` |
+| `queue-after-prepared-program/driver-agenda.tsv.gz` | `375d381cd2a9b059a15ab2b6f68bc25e6e7be2224232368ce81bff18091ed889` |
+| `panel-repriced/summary.tsv` | `b790b9357e8cf97504df9cef307a7621373cba394d984e87b003c5bb24b526ce` |
+
+В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/prepared-passive-program-proof` было 260 014 956 байт. После выхода процессов и проверки владельца, путей, reparse points и файловых блокировок удалено 3 054 промежуточных файла на 237 392 751 байт. Сохранено 18 файлов на 22 622 205 байт с точным trainer, маркером, картами, нативными контрастами и журналами. Активных тестовых процессов, backup и блокеров уборки нет.
+
+Выполнены `ant -f <run>/Academy070Build.xml -Dacademy.run=<run> -Dacademy.oldTrainer=<run>/previous.jar compile`, `jar --validate --file <run>/PhantomCombatTrainer.jar`, `AcademyPassivePaperdoll072 --stock-prepared-program <enchant work> <SHA>`, `AcademyFactorizedQueue072 --passive-prepared-program <work> <SHA>` с прежними закреплёнными входами и `AcademyTacticalCurriculum072 <run> <catalogue> <catalogue SHA> <index SHA> <new queue summary> <new queue SHA> panel-repriced`.
+
+Публикация Task 072 ограничена `AcademyPassiveFamily072.java`, `AcademyPassiveExact072.java`, `AcademyPassivePaperdoll072.java`, `AcademyScenario066.java`, `AcademyFactorizedQueue072.java`, `PHANTOM_CURRENT_STATUS.md` и этим отчётом. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD FETCH_HEAD`, `git fetch origin feature/phantom-world`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>` и `git diff --no-renames --cached --name-only`. Адресная запись использует `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Reuse stock passive programs at prepared enchanted ranks" -- <paths>`, `git push origin HEAD:feature/phantom-world` и независимую сверку `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
