@@ -42,6 +42,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicAttackModel.Forecast;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicAttackModel.FixedPools;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicAttackModel.OpeningComponent;
@@ -74,14 +75,15 @@ public final class AcademyPreparedOpeningFamily072
 		STOCK(AcademyBasicFixtureFamily072.STOCK_CONTACT_LAW, "components"),
 		SETTLEMENT(AcademyBasicFixtureFamily072.STOCK_SETTLEMENT_LAW, "components"),
 		STATUS(AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW, "components"),
-		PARTY_STATUS(AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW, "components");
+		PARTY_STATUS(AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW, "components"),
+		DIRECTIONAL(AcademyBasicFixtureFamily072.DIRECTIONAL_REACTION_LAW, "components");
 
 		final String law, name;
 		Mode(String law, String name) { this.law = law; this.name = name; }
 		boolean components() { return this == COMPONENTS || inspectReactions(); }
 		boolean inspectReactions() { return this == IMPACT || stockContact(); }
 		boolean stockContact() { return this == STOCK || settlement(); }
-		boolean settlement() { return this == SETTLEMENT || projectsStatus(); }
+		boolean settlement() { return this == SETTLEMENT || this == DIRECTIONAL || projectsStatus(); }
 		boolean projectsStatus() { return this == STATUS || this == PARTY_STATUS; }
 	}
 
@@ -203,7 +205,8 @@ public final class AcademyPreparedOpeningFamily072
 			if (mode.components())
 			{
 				final var positive = AcademyBasicAttackModel.positiveHitBranches(laws);
-				if (mode.inspectReactions() && !noReachableReaction(owner, target, positive, laws))
+				if (mode == Mode.DIRECTIONAL && noReachableReaction(owner, target, positive, laws, false)
+					|| mode.inspectReactions() && !noReachableReaction(owner, target, positive, laws, mode == Mode.DIRECTIONAL))
 				{
 					refused.put(member.id(), "REACHABLE_OUTGOING_OR_INCOMING_REACTION");
 					return;
@@ -224,6 +227,7 @@ public final class AcademyPreparedOpeningFamily072
 						+ (member.status().source() == 0 ? "LEAD_SOURCE:" : "ALLY_SOURCE:")
 						+ (status.leadAffected() ? "ON_LEAD:" : "ON_ALLIES:");
 					case SETTLEMENT -> "SETTLEMENT:";
+					case DIRECTIONAL -> "DIRECTIONAL:";
 					default -> "";
 				};
 				final String band = (mode.stockContact() ? "COMPONENTS:STOCK_CONTACT:" + stockPath
@@ -288,11 +292,13 @@ public final class AcademyPreparedOpeningFamily072
 			: args.length == 10 && args[9].equals("--stock-contact") ? Mode.STOCK
 			: args.length == 10 && args[9].equals("--melee-settlement") ? Mode.SETTLEMENT
 			: args.length == 12 && args[9].equals("--prepared-status") ? Mode.STATUS
-			: args.length == 12 && args[9].equals("--party-status") ? Mode.PARTY_STATUS : null;
+			: args.length == 12 && args[9].equals("--party-status") ? Mode.PARTY_STATUS
+			: args.length == 10 && args[9].equals("--directional-reactions") ? Mode.DIRECTIONAL : null;
 		require(mode != null && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone")
 			&& Boolean.getBoolean("phantom.academy.basicAudit"),
 			"<owned run> <output> <frontier> <SHA> <programme> <owned Geo> <prior families> <SHA> <prior trainer SHA>"
-				+ " [--augment|--components|--impact-conditions|--stock-contact|--melee-settlement|--prepared-status <ranks> <SHA>|--party-status <ranks> <SHA>]");
+				+ " [--augment|--components|--impact-conditions|--stock-contact|--melee-settlement|--prepared-status <ranks> <SHA>"
+				+ "|--party-status <ranks> <SHA>|--directional-reactions]");
 		final boolean support = mode.components();
 		final boolean cumulative = mode.inspectReactions();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), stock = AcademyCampaign.plain(Path.of("."));
@@ -313,6 +319,8 @@ public final class AcademyPreparedOpeningFamily072
 		{ require(field(priorSummary, "componentsRule").equals(AcademyBasicFixtureFamily072.IMPACT_COMPONENT_LAW), "prior reaction guard law"); }
 		if (mode == Mode.SETTLEMENT)
 		{ require(field(priorSummary, "componentsRule").equals(AcademyBasicFixtureFamily072.STOCK_CONTACT_LAW), "prior melee component laws"); }
+		if (mode == Mode.DIRECTIONAL)
+		{ require(field(priorSummary, "componentsRule").equals(AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW), "same historical party status work"); }
 		final Map<String, RankOrder> orders;
 		if (mode.projectsStatus())
 		{
@@ -411,7 +419,7 @@ public final class AcademyPreparedOpeningFamily072
 		}
 		final Path out = Files.createDirectory(root.resolve(args[1]));
 		final var qualified = new HashSet<String>();
-		final var selected = mode.projectsStatus() ? witnesses.entrySet().stream()
+		final var selected = mode.projectsStatus() || mode == Mode.DIRECTIONAL ? witnesses.entrySet().stream()
 			.sorted(Comparator.<Map.Entry<String, Map.Entry<String, Group>>>comparingInt(entry -> entry.getValue().getValue().members.size())
 				.reversed().thenComparing(Map.Entry::getKey)).limit(12).toList() : List.copyOf(witnesses.entrySet());
 		try (var log = writer(out.resolve(AcademyBasicFixtureFamily072.WITNESSES));
@@ -516,6 +524,7 @@ public final class AcademyPreparedOpeningFamily072
 			if (extendStock) { row(log, "rootAttackFamilyWork", field(priorSummary, "priorFamilyWork")); }
 			if (mode.settlement()) { row(log, "rootAttackFamilyWork", field(priorSummary, "rootAttackFamilyWork")); }
 			if (mode.projectsStatus()) { row(log, "conditioned", args[11]); }
+			if (mode == Mode.DIRECTIONAL) { row(log, "conditioned", field(priorSummary, "conditioned")); }
 			row(log, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
 			row(log, "independentBlind", AcademyProgram070.HOLDOUT_COUNT);
 			row(log, "retainedPendingStates", field(front, "retainedPendingStates"));
@@ -893,18 +902,40 @@ public final class AcademyPreparedOpeningFamily072
 			: target instanceof Monster monster && !reactivePassiveSkills(monster.getTemplate().getSkills().values());
 	}
 
-	private static boolean noReachableReaction(Player actor, Creature target, PositiveHitBranches damage, List<Forecast> laws)
+	private static boolean noReachableReaction(Player actor, Creature target, PositiveHitBranches damage, List<Forecast> laws,
+		boolean directional) throws Exception
 	{
 		final var dispatcher = EventDispatcher.getInstance();
-		if (dispatcher.hasListener(EventType.ON_CREATURE_DAMAGE_RECEIVED, actor)
-			|| laws.stream().anyMatch(law -> law.hitChance() < 1) && dispatcher.hasListener(EventType.ON_CREATURE_ATTACK_AVOID, target)
+		if (laws.stream().anyMatch(law -> law.hitChance() < 1) && dispatcher.hasListener(EventType.ON_CREATURE_ATTACK_AVOID, target)
 			|| damage.any() && (dispatcher.hasListener(EventType.ON_CREATURE_DAMAGE_DEALT, actor)
 				|| dispatcher.hasListener(EventType.ON_CREATURE_DAMAGE_RECEIVED, target))) { return false; }
+		final boolean noReturn = directional && target instanceof Player defender
+			&& !defender.isAttackingOrCastingNow() && defender.getTransferingDamageTo() == null && !defender.isInDuel()
+			&& ConditionGameTime.withStockCaptureNight(false, () -> zeroReflection(defender))
+			&& ConditionGameTime.withStockCaptureNight(true, () -> zeroReflection(defender));
+		if (!noReturn && dispatcher.hasListener(EventType.ON_CREATURE_DAMAGE_RECEIVED, actor)) { return false; }
 		final var weapon = actor.getActiveWeaponItem();
 		if (damage.critical() && weapon != null && weapon.getOnCriticalSkillReference() != null) { return false; }
 		if (actor.getTriggerSkills().values().stream().anyMatch(holder -> optionCanTrigger(holder.getSkillType(), damage))) { return false; }
+		// Stock processes absorption before notifying the defender's AI.
+		final boolean noAbsorbWrite = directional && (noReturn || target instanceof Monster && laws.getFirst().route() == Route.SINGLE
+			&& ConditionGameTime.withStockCaptureNight(false, () -> zeroReflection(target))
+			&& ConditionGameTime.withStockCaptureNight(true, () -> zeroReflection(target)))
+			&& ConditionGameTime.withStockCaptureNight(false, () -> recoverablePoolsFull(actor))
+			&& ConditionGameTime.withStockCaptureNight(true, () -> recoverablePoolsFull(actor));
 		return actor.getSkills().values().stream().filter(Skill::isPassive).flatMap(skill -> AcademyMechanics.bindings(skill).stream())
-			.noneMatch(binding -> ownerBindingCanReact(binding, damage));
+			.noneMatch(binding -> ownerBindingCanReact(binding, damage, noReturn, noAbsorbWrite));
+	}
+
+	private static boolean zeroReflection(Creature target)
+	{
+		return target.getStat().calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, null, null) == 0;
+	}
+
+	private static boolean recoverablePoolsFull(Player actor)
+	{
+		return actor.getCurrentHp() >= actor.getStat().getMaxRecoverableHp()
+			&& actor.getCurrentMp() >= actor.getStat().getMaxRecoverableMp();
 	}
 
 	private static boolean optionCanTrigger(OptionSkillType type, PositiveHitBranches damage)
@@ -918,18 +949,19 @@ public final class AcademyPreparedOpeningFamily072
 		};
 	}
 
-	private static boolean ownerBindingCanReact(AcademyMechanics.Binding binding, PositiveHitBranches damage)
+	private static boolean ownerBindingCanReact(AcademyMechanics.Binding binding, PositiveHitBranches damage, boolean noReturn, boolean noAbsorbWrite)
 	{
-		if (binding.absorbsFromAttack()) { return damage.any(); }
+		if (binding.absorbsFromAttack()) { return damage.any() && !noAbsorbWrite; }
 		return switch (binding.mechanism())
 		{
 			case PROC -> switch (binding.handler())
 			{
 				case "TriggerSkillBySkill" -> false;
 				case "TriggerSkillByDamageDealt" -> damage.any();
+				case "TriggerSkillByDamageReceived", "TriggerSkillByAvoid" -> !noReturn;
 				default -> true;
 			};
-			case REFLECT, TRANSFER_DAMAGE -> true;
+			case REFLECT, TRANSFER_DAMAGE -> !noReturn;
 			default -> false;
 		};
 	}
@@ -1019,7 +1051,7 @@ public final class AcademyPreparedOpeningFamily072
 			}
 			if (!openingOwner(mode, actor, objective.weaponFamily()) || target.isPlayer() && !quietTarget(target))
 			{ return new Probe("NATIVE_SCOPE_CHANGED", false); }
-			if (mode.inspectReactions() && !noReachableReaction(actor, target, AcademyBasicAttackModel.positiveHitBranches(expected), expected))
+			if (mode.inspectReactions() && !noReachableReaction(actor, target, AcademyBasicAttackModel.positiveHitBranches(expected), expected, mode == Mode.DIRECTIONAL))
 			{ return new Probe("NATIVE_REACHABLE_REACTION", false); }
 			if (candidate.type() == Preparation.AUGMENT)
 			{

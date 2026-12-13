@@ -59,6 +59,7 @@ public final class AcademyBasicFixtureFamily072
 	static final String STOCK_SETTLEMENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/5";
 	static final String STOCK_STATUS_OPENING_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/6";
 	static final String STOCK_PARTY_STATUS_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/7";
+	static final String DIRECTIONAL_REACTION_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/8";
 	static final String COMPONENT_MEMBERS = "components-opening-members.tsv.gz";
 	static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
 	private static final Set<Class<?>> FUNCTIONS = Set.of(FuncAdd.class, FuncSub.class, FuncMul.class, FuncDiv.class, FuncSet.class);
@@ -607,7 +608,12 @@ public final class AcademyBasicFixtureFamily072
 	{
 		if (!band.startsWith("COMPONENTS:STOCK_CONTACT:")) { return AcademyOpeningHitPlan.candidate(driver); }
 		final String rule = field(proof, "componentsRule");
-		final boolean partyStatus = rule.equals(STOCK_PARTY_STATUS_LAW);
+		final boolean directional = rule.equals(DIRECTIONAL_REACTION_LAW);
+		final boolean partyStatus = rule.equals(STOCK_PARTY_STATUS_LAW) || directional;
+		if (band.startsWith("COMPONENTS:STOCK_CONTACT:DIRECTIONAL:"))
+		{
+			return directional && stockContactCandidate(driver);
+		}
 		if (band.startsWith("COMPONENTS:STOCK_CONTACT:PARTY_STATUS:"))
 		{
 			return partyStatus && stockContactCandidate(driver) && driver.leftSize() > 1
@@ -645,7 +651,7 @@ public final class AcademyBasicFixtureFamily072
 	private static Map<String, ComponentMember> componentMembers(Path path, List<String> proof) throws IOException
 	{
 		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW,
-			STOCK_STATUS_OPENING_LAW, STOCK_PARTY_STATUS_LAW)
+			STOCK_STATUS_OPENING_LAW, STOCK_PARTY_STATUS_LAW, DIRECTIONAL_REACTION_LAW)
 			.contains(field(proof, "componentsRule")),
 			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();
