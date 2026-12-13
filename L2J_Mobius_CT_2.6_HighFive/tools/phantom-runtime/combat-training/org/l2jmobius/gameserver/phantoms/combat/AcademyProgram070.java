@@ -363,6 +363,20 @@ final class AcademyProgram070
 		long closed() { return direct + transfer + neutral + exact; }
 	}
 
+	/** Original drivers with accepted native state, including unfinished descendants. */
+	static Set<String> observedDriversAt(Path directory, String indexPin) throws IOException
+	{
+		final Path program = AcademyCampaign.plain(directory);
+		final String raw = read(AcademyCampaign.plain(program.resolve("index.tsv")), INDEX_BYTES);
+		if (!digest(raw).equals(indexPin)) { throw new IOException("ACADEMY_DISCOVERY_BASELINE_CHANGED"); }
+		final var observed = new HashSet<String>();
+		for (var slot : decodeIndex(CombatTrainingCourseLedger.checked(raw)).slots())
+		{
+			for (String id : head(program, slot).keySet()) { observed.add(driver(id)); }
+		}
+		return Set.copyOf(observed);
+	}
+
 	/** Read only the requested primary fixtures. Independent holdouts never become diagnostic inputs. */
 	static PlanBaseline visitDriverRecipes(Path directory, Predicate<AcademyObjectivePlan.Objective> needsRecipe, DriverRecipeVisitor visitor) throws IOException
 	{

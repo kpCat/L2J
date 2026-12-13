@@ -1,6 +1,7 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -26,6 +27,7 @@ import org.l2jmobius.gameserver.model.conditions.ConditionUsingSlotType;
 import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.stats.functions.FuncTemplate;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -102,6 +104,37 @@ final class AcademyPassiveStats
 		return numericDefinition(skill, false) && AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.absorbsFromAttack()
 			|| b.mechanism() == AcademyMechanics.Mechanism.PROC || b.mechanism() == AcademyMechanics.Mechanism.REFLECT
 			|| b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE);
+	}
+
+	/** Identify what the ordinary native passive observer can completely account for. */
+	static String bookObservation(Skill skill)
+	{
+		if (!calculatorDefinition(skill) || skill.getTargetType() != TargetType.SELF
+			|| AcademyMechanics.bindings(skill).stream().anyMatch(binding -> !binding.researchable())) { return ""; }
+		final var functions = new ArrayList<FuncTemplate>();
+		if (skill.getStatFunctionTemplates() != null) { functions.addAll(skill.getStatFunctionTemplates()); }
+		if (skill.hasEffects(EffectScope.PASSIVE))
+		{
+			skill.getEffects(EffectScope.PASSIVE).forEach(effect -> functions.addAll(effect.getFuncTemplates()));
+		}
+		if (functions.isEmpty() || functions.stream().anyMatch(f -> !switch (f.getStat())
+		{
+			case POWER_ATTACK, MAGIC_ATTACK, POWER_DEFENCE, MAGIC_DEFENCE, MAX_HP, MAX_MP, MAX_CP, POWER_ATTACK_SPEED, MOVE_SPEED -> true;
+			default -> false;
+		})) { return ""; }
+		// The operands and actual conditions still come from the stock calculator. Group only by dependencies.
+		return functions.stream().map(f -> dependency(f.getAttachCondition()) + "/" + dependency(f.getApplyCondition()))
+			.distinct().sorted().collect(Collectors.joining("+"));
+	}
+
+	private static String dependency(Condition condition)
+	{
+		if (condition == null) { return "CONSTANT"; }
+		if (condition instanceof ConditionLogicAnd and)
+		{ return Arrays.stream(and.conditions).map(AcademyPassiveStats::dependency).collect(Collectors.joining(",", "AND(", ")")); }
+		if (condition instanceof ConditionLogicOr or)
+		{ return Arrays.stream(or.conditions).map(AcademyPassiveStats::dependency).collect(Collectors.joining(",", "OR(", ")")); }
+		return condition.getClass().getSimpleName();
 	}
 
 	private static boolean numericDefinition(Skill skill, boolean legacyStats)

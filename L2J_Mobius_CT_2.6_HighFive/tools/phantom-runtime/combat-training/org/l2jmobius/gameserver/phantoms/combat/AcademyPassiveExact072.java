@@ -23,7 +23,7 @@ final class AcademyPassiveExact072
 	private static final Pattern STAT = Pattern.compile("(?:-1:INTRINSIC:(?:AcquiredPassive|SkillStatFunctions)|[0-9]+:PASSIVE:Buff)"
 		+ ":PAIRED:[A-Z][A-Z0-9_]{0,43}:OWNER");
 	record Prediction(String fixture, Projection day, Projection night) { }
-	private record Projection(String observer, String equipment, AcademyPassiveStats.Contrast contrast) { }
+	record Projection(String observer, String equipment, AcademyPassiveStats.Contrast contrast) { }
 
 	static Prediction predict(Recipe recipe, Objective objective, Skill rank) throws Exception
 	{

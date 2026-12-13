@@ -251,7 +251,7 @@ public final class AcademyPassiveWork072
 		return probes;
 	}
 
-	private static Set<String> readGeometry(Path file, String engine, String stock, String geo, String index) throws IOException
+	static Set<String> readGeometry(Path file, String engine, String stock, String geo, String index) throws IOException
 	{
 		final var rows = Files.readAllLines(file);
 		require(rows.size() >= 2 && rows.getFirst().equals(String.join("\t", AcademyOrdinaryGeometry.SCHEMA, engine, stock, geo, index))
