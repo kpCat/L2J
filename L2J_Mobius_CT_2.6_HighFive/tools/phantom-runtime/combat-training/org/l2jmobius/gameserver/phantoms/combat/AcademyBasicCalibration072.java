@@ -890,6 +890,11 @@ public final class AcademyBasicCalibration072
 		return new Measurement(attempts, rolls.size(), landed, predicted, lower, upper, gate);
 	}
 
+	static Gate independentRollGate(List<? extends Roll> rolls)
+	{
+		return measure(rolls, rolls.size(), MINIMUM_SAMPLE, Gate.MATCHED_RESERVED_SAMPLE).gate();
+	}
+
 	private static Hit readHit(String[] f) throws IOException
 	{
 		final int threshold = Integer.parseInt(f[6]), roll = Integer.parseInt(f[7]), accuracy = Integer.parseInt(f[8]), evasion = Integer.parseInt(f[9]);

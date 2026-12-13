@@ -10,8 +10,10 @@ import org.l2jmobius.gameserver.data.xml.EnchantSkillGroupsData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.holders.EnchantSkillLearn;
+import org.l2jmobius.gameserver.network.clientpackets.RequestExEnchantSkill;
 
 /** Normal enchant law and an explicitly conditioned, private combat-entry state. */
 public final class AcademyPreparedEnchant072
@@ -22,6 +24,8 @@ public final class AcademyPreparedEnchant072
 	{
 		public double chance() { return winningRolls / 100d; }
 	}
+
+	public record NativeStep(int resultingRank, long paidSp, long paidAdena, long paidBooks) { }
 
 	public record Forecast(String rejection, int initialRank, int failureRank, List<Step> steps)
 	{
@@ -78,10 +82,7 @@ public final class AcademyPreparedEnchant072
 	/** Materialize a lawful pre-existing rank for a counterfactual combat check. No acquisition payment or roll occurred. */
 	public static Forecast condition(Player owner, Skill requested)
 	{
-		if (!DatabaseFactory.isDisabledForProcess() || !Boolean.getBoolean("phantom.academy.standalone")
-			|| !AcademyActors.current(owner) || owner.getNativeWorkOwner() == null || !owner.getNativeWorkOwner().isCurrent()
-			|| !owner.hasHeadlessOutboundSession())
-		{ throw new IllegalStateException("CONDITIONED_ENCHANT_PRIVATE_OWNER_REQUIRED"); }
+		requirePrivateOwner(owner);
 		final var result = new Forecast[1];
 		PlayerNativeWork.run(owner, "ACADEMY_CONDITIONED_ENCHANT_ENTRY", () ->
 		{
@@ -93,6 +94,40 @@ public final class AcademyPreparedEnchant072
 		});
 		if (result[0] == null) { throw new IllegalStateException("CONDITIONED_ENCHANT_ENTRY_NOT_EXECUTED"); }
 		return result[0];
+	}
+
+	/** Observe one real normal packet transition, with the exact reachable input rank already present. */
+	public static NativeStep observeOne(Player owner, Skill requested, Step expected)
+	{
+		requirePrivateOwner(owner);
+		final NativeStep[] result = new NativeStep[1];
+		PlayerNativeWork.run(owner, "ACADEMY_ENCHANT_KERNEL", () ->
+		{
+			if (!forecast(owner, requested).steps().equals(List.of(expected)))
+			{ throw new IllegalStateException("ACADEMY_ENCHANT_STEP_INPUT"); }
+			owner.setSp(Math.max(owner.getSp(), expected.sp()));
+			if (expected.adena() > 0) { AcademyActors.add(owner, Inventory.ADENA_ID, expected.adena()); }
+			if (expected.book() > 0) { AcademyActors.add(owner, expected.book(), 1); }
+			final long sp = owner.getSp(), adena = owner.getAdena(), books = books(owner, expected.book());
+			RequestExEnchantSkill.attemptOwnedAcademy(owner, requested);
+			result[0] = new NativeStep(owner.getSkillLevel(requested.getId()), sp - owner.getSp(), adena - owner.getAdena(),
+				books - books(owner, expected.book()));
+		});
+		if (result[0] == null) { throw new IllegalStateException("ACADEMY_ENCHANT_STEP_NOT_EXECUTED"); }
+		return result[0];
+	}
+
+	private static long books(Player owner, int item)
+	{
+		return item == 0 ? 0 : owner.getInventory().getInventoryItemCount(item, -1);
+	}
+
+	private static void requirePrivateOwner(Player owner)
+	{
+		if (!DatabaseFactory.isDisabledForProcess() || !Boolean.getBoolean("phantom.academy.standalone")
+			|| !AcademyActors.current(owner) || owner.getNativeWorkOwner() == null || !owner.getNativeWorkOwner().isCurrent()
+			|| !owner.hasHeadlessOutboundSession())
+		{ throw new IllegalStateException("CONDITIONED_ENCHANT_PRIVATE_OWNER_REQUIRED"); }
 	}
 
 	private static Forecast refused(String reason) { return new Forecast(reason, 0, 0, List.of()); }

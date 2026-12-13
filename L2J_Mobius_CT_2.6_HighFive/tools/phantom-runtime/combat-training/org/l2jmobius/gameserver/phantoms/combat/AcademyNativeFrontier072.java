@@ -32,17 +32,26 @@ public final class AcademyNativeFrontier072
 	private static final String COMPLETE = "STOCK_COMPLETE_PASSIVE_DISCOVERY", CONDITIONAL = "STOCK_COMPLETE_PASSIVE_AT_ACQUIRED_RANK";
 	private static final String FRONTIER = "candidate-frontier.tsv.gz", MODEL = "model-exclusions.tsv", REMAINING = "native-work.tsv";
 	private static final int WINDOW = 32;
-	private record StockFact(String fixture, String proof, boolean conditioned) { }
-	private record Coverage(Map<String, StockFact> unconditional, Set<String> conditioned) { }
+	private record StockFact(String fixture, String proof, String acquisitionLaw)
+	{
+		boolean conditioned() { return !acquisitionLaw.equals("-"); }
+	}
+	private record Coverage(Map<String, StockFact> unconditional, Map<String, StockFact> qualifiedRank, Set<String> conditioned,
+		AcademyEnchantKernel072.Qualified kernel)
+	{
+		int excluded() { return unconditional.size() + qualifiedRank.size(); }
+	}
 	private record Selection(AcademyCurriculumObjectives.Plan control, AcademyCurriculumObjectives.Plan candidate,
 		Map<String, AcademyContinuation.State> pending, Map<String, StockFact> stock, int preservedRanks, int blind) { }
 
 	public static void main(String[] args) throws Exception
 	{
-		final boolean whole = args.length == 10 && args[5].equals("--all");
+		final boolean whole = (args.length == 10 || args.length == 15) && args[5].equals("--all");
+		final boolean ranked = whole && args.length == 15;
 		require(Boolean.getBoolean("phantom.academy.standalone") && args.length >= 6
-			&& args[1].matches("[a-z][a-z0-9-]{0,39}"), "<owned run> <output> <composed work> <SHA> <programme> <shard> [<shard>...]"
-				+ " or --all <catalogue> <SHA> <cast law> <SHA>");
+			&& args[1].matches("[a-z][a-z0-9-]{0,39}") && (!ranked || args[10].equals("--qualified-acquisition")),
+			"<owned run> <output> <composed work> <SHA> <programme> <shard> [<shard>...]"
+				+ " or --all <catalogue> <SHA> <cast law> <SHA> [--qualified-acquisition <kernel> <SHA> <receipt> <SHA>]");
 		DatabaseFactory.disableForProcess();
 		final long start = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
@@ -54,9 +63,13 @@ public final class AcademyNativeFrontier072
 		require(stock.startsWith(root) && !stock.equals(root) && digest(indexFile).equals(index)
 			&& environment.startsWith(AcademyKnowledge.enginePin() + "\t" + AcademyKnowledge.stockPin(stock, true) + "\t")
 			&& field(summary, "verifiedRows").equals("0") && field(summary, "fitQualBlindGateCredit").equals("0"), "active index and exact model inputs");
-		final var coverage = coverage(model, summary);
+		final var kernel = ranked ? AcademyEnchantKernel072.read(Path.of(args[11]), args[12], Path.of(args[13]), args[14], index, environment)
+			: AcademyEnchantKernel072.Qualified.NONE;
+		require(!ranked || kernel.enchant().equals(field(summary, "rankAcquisitionWork")), "same composed acquisition law source");
+		final var coverage = coverage(model, summary, kernel);
 		final var observed = AcademyProgram070.observedDriversAt(program, index);
 		require(java.util.Collections.disjoint(observed, coverage.unconditional().keySet())
+			&& java.util.Collections.disjoint(observed, coverage.qualifiedRank().keySet())
 			&& java.util.Collections.disjoint(observed, coverage.conditioned()), "previously observed drivers stay in the accepted native lane");
 		try
 		{
@@ -88,7 +101,9 @@ public final class AcademyNativeFrontier072
 			var castRows = compressed(output.resolve(castFile)); var shards = writer(output.resolve(shardsFile)))
 		{
 			row(nativeRows, "shard", "objective", "phase", "openingWork");
-			row(modelRows, "shard", "driver", "fixture", "proof");
+			final boolean qualifiedRanks = coverage.kernel() != AcademyEnchantKernel072.Qualified.NONE;
+			if (qualifiedRanks) { row(modelRows, "shard", "driver", "fixture", "proof", "acquisitionLaw", "acquisitionProof"); }
+			else { row(modelRows, "shard", "driver", "fixture", "proof"); }
 			cast.writeHeader(castRows);
 			row(shards, "shard", "catalogue", "originalDrivers", "controlOpen", "candidateOpen", "pending", "conditioned", "blind", "acceptedClosed");
 			for (int shard = 0; shard < catalogue.size(); shard++)
@@ -106,7 +121,15 @@ public final class AcademyNativeFrontier072
 					row(nativeRows, shard, id, state == null ? "NATIVE" : state.phase(), cast.openingWork(id));
 				}
 				for (var entry : selection.stock().entrySet())
-				{ row(modelRows, shard, entry.getKey(), entry.getValue().fixture(), entry.getValue().proof()); }
+				{
+					final var fact = entry.getValue();
+					if (qualifiedRanks)
+					{
+						row(modelRows, shard, entry.getKey(), fact.fixture(), fact.proof(), fact.acquisitionLaw(),
+							fact.conditioned() ? coverage.kernel().proof() : "-");
+					}
+					else { row(modelRows, shard, entry.getKey(), fact.fixture(), fact.proof()); }
+				}
 				final int closed = (int) slice.target().drivers().stream()
 					.filter(id -> slice.trials().containsKey(id) && !slice.trials().get(id).open()).count();
 				row(shards, shard, slice.catalogue(), slice.target().drivers().size(), selection.control().eligible().size(),
@@ -122,13 +145,14 @@ public final class AcademyNativeFrontier072
 		cast.verifyConsumed();
 		require(original.equals(cast.originalDrivers()) && original.size() == AcademyProgram070.DRIVER_COUNT
 			&& blind == AcademyProgram070.HOLDOUT_COUNT && conditioned == coverage.conditioned().size()
-			&& controlOpen - candidateOpen == coverage.unconditional().size()
+			&& controlOpen - candidateOpen == coverage.excluded()
 			&& digest(AcademyCampaign.plain(program.resolve("index.tsv"))).equals(index), "full catalogue and unchanged accepted boundary");
 		StockCombatTrainingCapture.requireDatabaseFree();
 		final Path report = output.resolve("summary.pending.tsv");
 		try (var out = writer(report))
 		{
-			row(out, "ACADEMY_CANDIDATE_NATIVE_FRONTIER_FULL/1");
+			row(out, coverage.kernel() == AcademyEnchantKernel072.Qualified.NONE
+				? "ACADEMY_CANDIDATE_NATIVE_FRONTIER_FULL/1" : "ACADEMY_CANDIDATE_NATIVE_FRONTIER_FULL/2");
 			row(out, "candidateAuthority", authority);
 			row(out, "index", index);
 			row(out, "environment", environment);
@@ -140,7 +164,13 @@ public final class AcademyNativeFrontier072
 			row(out, "retainedPendingStates", pending);
 			row(out, "controlEligibleNativeObjectives", controlOpen);
 			row(out, "candidateEligibleNativeObjectives", candidateOpen);
-			row(out, "nativeStartsRemovedByUnconditionalStockModel", controlOpen - candidateOpen);
+			row(out, "nativeStartsRemovedByUnconditionalStockModel", coverage.unconditional().size());
+			if (coverage.kernel() != AcademyEnchantKernel072.Qualified.NONE)
+			{
+				row(out, "nativeStartsRemovedByQualifiedAcquisition", coverage.qualifiedRank().size());
+				row(out, "acquisitionNativePacketAttempts", coverage.kernel().attempts());
+				row(out, "acquisitionNativeProof", coverage.kernel().proof());
+			}
 			row(out, "conditionedRetainingNativeRankAcquisition", conditioned);
 			cast.summarize(out);
 			row(out, "acceptedNativeRowsWritten", 0);
@@ -198,7 +228,7 @@ public final class AcademyNativeFrontier072
 			coverage.conditioned().size(), shards.length, removed, System.nanoTime() - start);
 	}
 
-	private static Coverage coverage(Path root, List<String> summary) throws IOException
+	private static Coverage coverage(Path root, List<String> summary, AcademyEnchantKernel072.Qualified kernel) throws IOException
 	{
 		final var facts = new HashMap<String, StockFact>();
 		final var sourcePins = new HashSet<String>();
@@ -218,11 +248,12 @@ public final class AcademyNativeFrontier072
 					&& f[1].equals(objective.fixturePin()) && f[3].equals(objective.first() + ":" + objective.firstRank())
 					&& conditioned == (objective.firstRank() >= 100) && (!conditioned || hash(f[9]))
 					&& Integer.parseInt(f[7]) > 0 && hash(f[4]) && !f[5].isEmpty()
-					&& facts.putIfAbsent(f[0], new StockFact(f[1], f[8], conditioned)) == null, "exact owner passive fact with its acquisition stage");
+					&& facts.putIfAbsent(f[0], new StockFact(f[1], f[8], f[9])) == null, "exact owner passive fact with its acquisition stage");
 			}
 		}
 		require(facts.size() == Integer.parseInt(field(summary, "deterministicDiscoverySatisfiedSeparately")), "complete stock facts");
 		final var unconditional = new HashMap<String, StockFact>();
+		final var qualifiedRank = new HashMap<String, StockFact>();
 		final var conditioned = new HashSet<String>();
 		final var original = new HashSet<String>();
 		int blind = 0, measured = 0;
@@ -248,8 +279,9 @@ public final class AcademyNativeFrontier072
 				if (fact.conditioned())
 				{
 					require(f[4].equals(CONDITIONAL) && f[10].equals("STOCK_DISTRIBUTION") && f[11].equals(AcademyEnchantWork072.CONDITIONED),
-						"the incomplete acquisition lane stays native");
-					conditioned.add(f[0]);
+						"the original rank acquisition lane remains traceable");
+					if (kernel.laws().contains(fact.acquisitionLaw())) { qualifiedRank.put(f[0], fact); }
+					else { conditioned.add(f[0]); }
 				}
 				else
 				{
@@ -261,8 +293,9 @@ public final class AcademyNativeFrontier072
 		require(facts.isEmpty() && original.size() == AcademyProgram070.DRIVER_COUNT && blind == AcademyProgram070.HOLDOUT_COUNT
 			&& measured == Integer.parseInt(field(summary, "acceptedDriverClosures"))
 			&& unconditional.size() == Integer.parseInt(field(summary, "unconditionalOnRankAcquisition"))
-			&& conditioned.size() == Integer.parseInt(field(summary, "completeOnlyAtAlreadyAcquiredRank")), "complete original scope and proof partition");
-		return new Coverage(Map.copyOf(unconditional), Set.copyOf(conditioned));
+			&& conditioned.size() + qualifiedRank.size() == Integer.parseInt(field(summary, "completeOnlyAtAlreadyAcquiredRank")),
+			"complete original scope and proof partition");
+		return new Coverage(Map.copyOf(unconditional), Map.copyOf(qualifiedRank), Set.copyOf(conditioned), kernel);
 	}
 
 	private static Selection select(AcademyProgram070.CandidateSlice slice, Coverage coverage) throws IOException
@@ -273,7 +306,7 @@ public final class AcademyNativeFrontier072
 		int preservedRanks = 0, blind = 0;
 		for (String id : slice.target().drivers())
 		{
-			final var fact = coverage.unconditional().get(id);
+			final var fact = coverage.unconditional().getOrDefault(id, coverage.qualifiedRank().get(id));
 			final var objective = AcademyObjectivePlan.decode(id);
 			if (!objective.blindFixturePin().isEmpty()) { blind++; }
 			if (coverage.conditioned().contains(id)) { preservedRanks++; }
