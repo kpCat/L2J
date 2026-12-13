@@ -1666,15 +1666,26 @@ final class AcademyProgram070
 
 	static String cataloguePin(Path directory) throws IOException
 	{
-		final var hashes = new StringBuilder("ACADEMY_070_SEGMENT_CATALOGUE/1\n");
+		return catalogueInputs(directory).pin();
+	}
+
+	record CatalogueInputs(String pin, String rollFit) { }
+
+	static CatalogueInputs catalogueInputs(Path directory) throws IOException
+	{
+		final String rollFit = AcademyRollFitBinding072.snapshot(directory);
+		final var hashes = new StringBuilder(rollFit == null ? "ACADEMY_070_SEGMENT_CATALOGUE/1\n" : "ACADEMY_070_SEGMENT_CATALOGUE/2\n");
 		for (String name : List.of(AcademyCourseStorage.PLAN, AcademyFitHistory.FILE, TIMING, SELECTION))
 		{
 			final Path input = AcademyCampaign.plain(directory.resolve(name));
 			if (Files.size(input) > HEAD_BYTES) { throw new IOException("ACADEMY_070_SEGMENT_CATALOGUE_SIZE"); }
 			hashes.append(pin(input)).append('\n');
 		}
-		return digest(hashes.toString());
+		if (rollFit != null) { hashes.append(digest(rollFit)).append('\n'); }
+		return new CatalogueInputs(digest(hashes.toString()), rollFit);
 	}
+
+	static Path rollFitAdmissions(Path worker) throws IOException { return programme(worker).resolve("admissions"); }
 
 	static Map<String, Recipe> fixtures(Path dir, Map<String, Recipe> normalized) throws IOException
 	{
@@ -1692,7 +1703,7 @@ final class AcademyProgram070
 		return recipes;
 	}
 
-	static Prepared prepareSegment(Path root, Path course, Limits limits) throws Exception
+	static Prepared prepareSegment(Path root, Path course, Limits limits, ReleaseExecution release) throws Exception
 	{
 		final Path program = programme(root);
 		requireReadyRelease(program);
@@ -1743,6 +1754,11 @@ final class AcademyProgram070
 			final String history = new AcademyContinuation.Archive(new AcademyFitHistory(), pending).encode();
 			AcademyCourseStorage.seal(staging.resolve(AcademyFitHistory.FILE), history, AcademyFitHistory.LIMIT);
 			seal(staging.resolve(SELECTION), shard + "\t" + digest(index.encode()) + "\t" + slot.catalogue() + "\n", 1024);
+			if (release != null)
+			{
+				final var selectedRelease = release.history().release();
+				AcademyRollFitBinding072.freeze(program.resolve("admissions"), staging, selectedRelease.plan(), selectedRelease.boundary().index());
+			}
 			final String sha = cataloguePin(staging);
 			final Path destination = course.resolve(sha);
 			if (Files.notExists(destination, NOFOLLOW_LINKS))
@@ -1757,7 +1773,7 @@ final class AcademyProgram070
 			if (Files.exists(staging, NOFOLLOW_LINKS))
 			{
 				AcademyCampaign.plain(staging);
-				for (String name : List.of(AcademyCourseStorage.PLAN, AcademyFitHistory.FILE, TIMING, SELECTION))
+				for (String name : List.of(AcademyCourseStorage.PLAN, AcademyFitHistory.FILE, TIMING, SELECTION, AcademyRollFitBinding072.FILE))
 				{ Files.deleteIfExists(staging.resolve(name)); }
 				Files.delete(staging);
 			}

@@ -143,6 +143,17 @@ final class AcademyCampaignWorker
 		final boolean windows = System.getProperty("os.name").startsWith("Windows");
 		command.add(Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString());
 		if (AcademyProfile071.enabled()) { command.add("-D" + AcademyProfile071.PROPERTY + "=true"); }
+		if (manifest.course() != null && manifest.limits().coverage() && AcademyProgram070.authorizedRoot(dir.getParent()))
+		{
+			final Path catalogue = manifest.course().resolve(manifest.catalogue());
+			if (AcademyRollFitBinding072.present(catalogue))
+			{
+				final var inputs = AcademyProgram070.catalogueInputs(catalogue);
+				if (!inputs.pin().equals(manifest.catalogue()) || inputs.rollFit() == null)
+				{ throw new IOException("ACADEMY_ROLL_FIT_WORKER_CATALOGUE"); }
+				command.add("-Dphantom.academy.basicAudit=true");
+			}
+		}
 		command.addAll(List.of("-Xmx" + manifest.limits().heapMiB() + "m", "-Djava.io.tmpdir=" + tmp,
 			"-Dphantom.academy.standalone=true", "-Dphantom.academy.root=" + dir.getParent(), "-Dphantom.academy.geo=" + manifest.geo(),
 			"-Dphantom.academy.campaign=" + System.getProperty("phantom.academy.campaign", ""),

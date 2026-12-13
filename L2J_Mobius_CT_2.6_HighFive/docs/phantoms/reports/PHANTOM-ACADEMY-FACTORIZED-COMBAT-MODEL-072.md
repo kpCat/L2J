@@ -2576,3 +2576,39 @@ Scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
+
+
+### Калиброванные семейства в очередном сегменте
+
+| Раздел | Результат |
+| --- | --- |
+| D1 | Одиночный нативный FIT поставлял точное значение аудируемого ролла. Сертификаты семейств читал отдельный проверочный runner. Обычная очередь могла снова запрашивать выборку для оценки той же вероятности. |
+| D2 | Новый sidecar `roll-fit.tsv` закрепляет индекс и пары хешей плана и независимого результата. Из существующего разрешения релиза каталог сегмента берёт только объявленный файл с точным SHA-256. Без sidecar сохраняется идентичный хеш старой схемы каталога. С ним replay использует уже закреплённые байты новой схемы. |
+| D3 | Локальная инвентаризация сверила 319 108 ID. Для 23 568 членов `DUAL/o/SOLO/ordinary/EXACT_UNARMED` подтверждены HIT и условный CRIT. Для 3 847 членов `SIMPLE/o/SOLO/ordinary/STOCK_PRESET` и 3 330 членов `SIMPLE/o/SOLO/ordinary/STOCK_PRESET/PREPARED_SELF` подтверждён HIT. Пересечения между тремя сертификатами и с 26 исходными BLIND равны нулю. |
+| D4 | Условия, выбранная ветвь и точная рецептура сверяются с реальной сценой. Только подходящий нативный аудит FIT позволяет взять вероятность из штатного закона. Открытые обязательства по урону, эффектам, расходам, тактике и сравнительным решениям остаются в очереди. Локальная привязка не дала ни одной verified row и ни одной новой фактически закрытой цели. |
+| D5 | Изолированный JDK25/Ant055 compile и `jar --validate` прошли. Адресная проверка использовала настоящую совместную и HIT-only сцену, проверила хеш исторического и нового каталогов, подмену sidecar, повторное чтение, работу FIT и fallback при отсутствии подходящего аудита. Сами две сцены заняли 3,506 и 1,619 с. Предыдущий прогон остановился до сцены из-за повторного bootstrap в тесте. Исправлен тестовый setup. |
+| D6 | При применимом аудите 30 745 обязательств HIT и 23 568 условных CRIT обходятся без повторной оценки численной вероятности по каждому рецепту. Эти 54 313 компонент нельзя складывать как сэкономленные нативные jobs. В той же сцене могут оставаться обязательства FIT/QUAL, а BLIND независим. Остаются 26 818 новых точных стартов, 24 продолжения без повторного первого запуска и минимум 94 570–96 826 эквивалентных работ по трём непересекающимся группам из предыдущего расчёта при пределе 55 372. Полный остаток и ETA по всему каталогу ещё не доказаны. |
+
+| Gate | Состояние |
+| --- | --- |
+| K0 | Каталог и 26 BLIND сверены с предыдущим планом. Выбранный релиз 071, 40 фактически закрытых и 424 принятые строки. |
+| K1–K2 | Использованы существующий штатный расчёт и три независимых сертификата с одинаковыми engine, stock и Geo. |
+| K3 | Привязка семейных численных обязательств подключена к обычному курсу. K3 открыт по полному остаточному объёму. |
+| K4 | Проверены кодек и читатель закреплённого каталога, отсутствие аудита и HIT-only fallback для CRIT. Read-only fixture не проводила допуск или переключение релиза. |
+| K5 | Граница 071 сохранена. `seg000003` остановлен на `COURSE_NATIVE_QUARANTINE_LIMIT`, 3 069 durable jobs, 2 702 MEASURED, 0 in flight, индекс `93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f`. |
+| K6 | Изолированная проверка прошла на одном логическом CPU с BelowNormal. Полный бюджет 7–14 суток открыт. |
+| K7 | 072 остаётся кандидатом. Academy OFF, NO_DEPLOY. GS, LS и SQL не запускались, 073 не начата. |
+
+| Артефакт в `rolling-fit-binding-proof` | SHA-256 |
+| --- | --- |
+| `admissions/3511c3c36df5aabde429ab06d32404c4e631f07fbe108ccbe591e838f545b874/roll-fit.tsv` | `c5b20aff78e2bebaf7315bad6341fec0a3afeaac0b645e784f58fcf83b0ee981` |
+| `PhantomCombatTrainer.jar` | `1089b2a8bb065d666c97319d112dbb1a92c1a28ae489ea781855805694bd8b5d` |
+| `package-evidence.log` | `7e1f5fed158ae3d2a07b52d63dd4a22c43935990b3be963d386c7c7a92d31261` |
+| `frozen-fit-reader-final.log` | `61de8f1613822a52f0d93df80f880f59a19c2715641772d3cfb6e6ce62816ee7` |
+
+Scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/rolling-fit-binding-proof` содержал 260 982 663 байта. После проверки владельца, путей, reparse points, процессов и файловых блокировок удалены 3 077 промежуточных файлов на 237 365 431 байт. Сохранены 20 файлов на 23 617 232 байта, включая архив закреплённых входов проверки, trainer, два лога и маркер владения. Идентичный engine сохранён в scratch `physical-damage-law-proof`. Новых backup, активных тестовых процессов и блокеров уборки нет.
+
+Для разрешённой адресной публикации шести Java-файлов и отчёта используются `git fetch origin feature/phantom-world`, `git symbolic-ref --short HEAD`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Bind calibrated Academy rolls to frozen segment catalogues" -- <paths>`, `git rev-parse HEAD`, `git push origin HEAD:feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.

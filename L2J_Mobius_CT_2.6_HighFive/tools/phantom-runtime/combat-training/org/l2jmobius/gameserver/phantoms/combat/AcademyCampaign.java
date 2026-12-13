@@ -328,7 +328,7 @@ public final class AcademyCampaign
 				String catalogue = "";
 				if (rolling)
 				{
-					final var prepared = AcademyProgram070.prepareSegment(root, course, limits);
+					final var prepared = AcademyProgram070.prepareSegment(root, course, limits, release);
 					limits = prepared.limits();
 					generation = prepared.baseline();
 					catalogue = prepared.catalogue();
@@ -670,7 +670,8 @@ public final class AcademyCampaign
 		if (manifest.course() != null && !read(store.resolve("manifest.tsv"), MANIFEST_LIMIT).equals(manifest.encode()))
 		{ throw new IOException("ACADEMY_DURABLE_MANIFEST_BINDING"); }
 		final Path catalogue = manifest.limits().adaptive() && manifest.course() != null ? plain(store.resolve(manifest.catalogue())) : store;
-		if (manifest.limits().curriculum() && !(rolling ? AcademyProgram070.cataloguePin(catalogue)
+		final var rollingInputs = rolling ? AcademyProgram070.catalogueInputs(catalogue) : null;
+		if (manifest.limits().curriculum() && !(rolling ? rollingInputs.pin()
 			: AcademyCourseStorage.cataloguePin(catalogue, manifest.limits().adaptive(), manifest.limits().coverage())).equals(manifest.catalogue()))
 		{ throw new IOException("ACADEMY_CATALOGUE_CHANGED"); }
 		durable = manifest.course() == null ? null : new AcademyCourseStorage(store, create);
@@ -684,7 +685,8 @@ public final class AcademyCampaign
 			: new AcademyCampaignPlan(manifest.limits());
 		if (manifest.limits().adaptive())
 		{
-			if (rolling && legacyPrefix == null)
+			final String rollFit = rolling ? rollingInputs.rollFit() : null;
+			if (rolling && (legacyPrefix == null || rollFit != null))
 			{
 				plan.objectives().bindExactDebit(AcademyStockDebit071.auditedRules072(manifest.stock(), store.getParent().resolve("069-course069a")));
 				plan.objectives().bindFamilyTransfer();
@@ -693,6 +695,11 @@ public final class AcademyCampaign
 				plan.objectives().enableFitDiscovery();
 				plan.objectives().enableQualifiedMpReuse();
 				plan.objectives().enableFirstArmScreen();
+				if (rollFit != null)
+				{
+					plan.objectives().bindHitFamilies(AcademyRollFitBinding072.load(AcademyProgram070.rollFitAdmissions(dir.getParent()),
+						rollFit, manifest.stock(), manifest.geo(), frontier.open()));
+				}
 			}
 			final var archive = AcademyContinuation.Archive.parse(read(catalogue.resolve(AcademyFitHistory.FILE), AcademyFitHistory.LIMIT));
 			plan.objectives().restoreContinuation(archive.states(), pin, manifest.generation() == null ? "-" : manifest.generation().getFileName().toString());

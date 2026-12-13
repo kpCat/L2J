@@ -1,6 +1,7 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,16 +41,19 @@ public final class AcademyHitFamilyFit072Checks
 	private static void run(String[] args) throws Exception
 	{
 		final boolean joint = args.length == 11 && args[10].equals("--joint");
-		require((args.length == 10 || joint) && Boolean.getBoolean("phantom.academy.standalone") && Boolean.getBoolean("phantom.academy.basicAudit"),
-			"<run> <geo> <programme> <index SHA> <plan> <plan SHA> <native result> <result SHA> <driver> <driver> [--joint]");
+		final boolean frozen = args.length == 13 && args[10].equals("--frozen");
+		require((args.length == 10 || joint || frozen) && Boolean.getBoolean("phantom.academy.standalone") && Boolean.getBoolean("phantom.academy.basicAudit"),
+			"<run> <geo> <programme> <index SHA> <plan> <plan SHA> <native result> <result SHA> <joint driver> <driver>"
+			+ " [--joint | --frozen <admissions> <admission plan SHA>]");
 		DatabaseFactory.disableForProcess();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[1]));
 		require(stock.startsWith(root) && !root.equals(stock) && geo.startsWith(root) && !root.equals(geo), "isolated exact inputs");
 		final Path programme = Path.of(args[2]);
-		final var evidence = AcademyHitFamilyFit072.read(Path.of(args[4]), args[5], args[3], stock, geo,
-			List.of(new AcademyHitFamilyFit072.Source(Path.of(args[6]), args[7])));
 		final var wanted = Set.of(args[8], args[9]);
+		final var evidence = frozen ? frozen(root, stock, geo, List.copyOf(wanted), Path.of(args[11]), args[12], args[3])
+			: AcademyHitFamilyFit072.read(Path.of(args[4]), args[5], args[3], stock, geo,
+				List.of(new AcademyHitFamilyFit072.Source(Path.of(args[6]), args[7])));
 		final var recipes = new TreeMap<String, Recipe>();
 		final var index = AcademyProgram070.visitDriverRecipes(programme, objective -> wanted.contains(objective.id()), (objective, recipe) ->
 		{
@@ -62,11 +66,37 @@ public final class AcademyHitFamilyFit072Checks
 		int qualifiedCritical = 0;
 		for (var entry : recipes.entrySet())
 		{
-			qualifiedCritical += probe(AcademyObjectivePlan.decode(entry.getKey()), entry.getValue(), evidence, joint) ? 1 : 0;
+			final boolean wantsCritical = joint || frozen && entry.getKey().equals(args[8]);
+			qualifiedCritical += probe(AcademyObjectivePlan.decode(entry.getKey()), entry.getValue(), evidence, wantsCritical) ? 1 : 0;
 			AcademyActors.requireIdle(world);
 		}
-		require(!joint || qualifiedCritical > 0, "at least one actual native critical-given-hit component consumed the joint law");
+		require(!joint && !frozen || qualifiedCritical > 0, "at least one actual native critical-given-hit component consumed the joint law");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static AcademyHitFamilyFit072 frozen(Path root, Path stock, Path geo, List<String> wanted,
+		Path admissions, String plan, String index) throws Exception
+	{
+		final Path candidate = Files.createTempDirectory(root, "roll-catalogue-check-");
+		final var legacy = new StringBuilder("ACADEMY_070_SEGMENT_CATALOGUE/1\n");
+		for (String file : List.of(AcademyCourseStorage.PLAN, AcademyFitHistory.FILE, "fixture-timing.tsv", "selection.tsv"))
+		{
+			final String raw = file + "\n";
+			Files.writeString(candidate.resolve(file), raw);
+			legacy.append(PhantomCombatScenarioGenerator.digest(raw)).append('\n');
+		}
+		require(AcademyProgram070.cataloguePin(candidate).equals(PhantomCombatScenarioGenerator.digest(legacy.toString())),
+			"legacy catalogue bytes keep their identity");
+		AcademyRollFitBinding072.freeze(admissions, candidate, plan, index);
+		final var captured = AcademyProgram070.catalogueInputs(candidate);
+		require(captured.rollFit() != null && !captured.pin().equals(PhantomCombatScenarioGenerator.digest(legacy.toString())),
+			"manifest digest includes the sidecar");
+		final Path attachment = candidate.resolve(AcademyRollFitBinding072.FILE);
+		Files.writeString(attachment, captured.rollFit() + "\n");
+		require(!AcademyProgram070.cataloguePin(candidate).equals(captured.pin()), "changed attachment changes catalogue identity");
+		final var rules = AcademyRollFitBinding072.load(admissions, captured.rollFit(), stock, geo, wanted);
+		require(rules.members() == wanted.size() && rules.membersWithCritical() == 1, "scoped historic and joint model proofs coexist");
+		return rules;
 	}
 
 	private static boolean probe(Objective driver, Recipe recipe, AcademyHitFamilyFit072 evidence, boolean joint) throws Exception

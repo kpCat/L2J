@@ -5,9 +5,11 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryProbe072.
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicCalibration072.Gate;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicHitWork072.Branch;
@@ -21,21 +23,26 @@ final class AcademyHitFamilyFit072
 	static final String STATE = "STOCK_HIT_FAMILY";
 	static final String COMPONENT = "-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET";
 	static final String CRITICAL = "-1:INTRINSIC:BasicAttack:TRIAL:CRIT_GIVEN_HIT:TARGET";
-	static final AcademyHitFamilyFit072 NONE = new AcademyHitFamilyFit072(null, Map.of());
+	static final AcademyHitFamilyFit072 NONE = new AcademyHitFamilyFit072(Map.of());
 	private static final String SCHEMA = "ACADEMY_072_STOCK_HIT_FAMILY/1";
-	private final AcademyBasicCalibration072.SealedPlan plan;
 	private final Map<String, Member> admitted;
 	record Source(Path result, String pin) { }
 	record Match(double probability, String proof) { }
-	private record Member(String fixture, String unit, Branch branch, String resultPin, boolean criticalCalibrated) { }
+	private record Member(AcademyBasicCalibration072.SealedPlan plan, String fixture, String unit, Branch branch, String resultPin,
+		boolean criticalCalibrated) { }
 
-	private AcademyHitFamilyFit072(AcademyBasicCalibration072.SealedPlan plan, Map<String, Member> admitted)
+	private AcademyHitFamilyFit072(Map<String, Member> admitted)
 	{
-		this.plan = plan;
 		this.admitted = Map.copyOf(admitted);
 	}
 
 	static AcademyHitFamilyFit072 read(Path plan, String pin, String acceptedIndex, Path stock, Path geo, List<Source> sources) throws IOException
+	{
+		return read(plan, pin, acceptedIndex, stock, geo, sources, null);
+	}
+
+	static AcademyHitFamilyFit072 read(Path plan, String pin, String acceptedIndex, Path stock, Path geo, List<Source> sources,
+		Set<String> drivers) throws IOException
 	{
 		final var sealed = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(plan), pin);
 		final Path actual = AcademyCampaign.plain(stock);
@@ -57,6 +64,7 @@ final class AcademyHitFamilyFit072
 			{
 				final String[] f = line.split("\t", -1);
 				require(f.length == 5 && f[4].equals("KEEP_ORIGINAL"), "preserved native obligations");
+				if (drivers != null && !drivers.contains(f[1])) { continue; }
 				final var proof = evidence.get(f[0]);
 				if (proof == null || proof.gate() != Gate.MATCHED_RESERVED_SAMPLE || !f[3].equals("PENDING_INDEPENDENT_PHASES")) { continue; }
 				final var objective = AcademyObjectivePlan.decode(f[1]);
@@ -64,12 +72,30 @@ final class AcademyHitFamilyFit072
 					&& objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(f[2]) && !f[2].isEmpty(),
 					"exact non-holdout launch member");
 				final var branch = Branch.valueOf(f[0].split("/", -1)[0]);
-				require(admitted.putIfAbsent(f[1], new Member(f[2], f[0], branch, proof.pin(), proof.criticalCalibrated())) == null,
+				require(admitted.putIfAbsent(f[1], new Member(sealed, f[2], f[0], branch, proof.pin(), proof.criticalCalibrated())) == null,
 					"unique calibrated launch member");
 			}
 		}
-		return new AcademyHitFamilyFit072(sealed, admitted);
+		return new AcademyHitFamilyFit072(admitted);
 	}
+
+	static AcademyHitFamilyFit072 combine(Collection<AcademyHitFamilyFit072> sources) throws IOException
+	{
+		final var admitted = new HashMap<String, Member>();
+		for (var source : sources)
+		{
+			for (var entry : source.admitted.entrySet())
+			{
+				final var prior = admitted.putIfAbsent(entry.getKey(), entry.getValue());
+				require(prior == null || prior.equals(entry.getValue()), "conflicting calibrated proofs for the same fixture");
+			}
+		}
+		return admitted.isEmpty() ? NONE : new AcademyHitFamilyFit072(admitted);
+	}
+
+	int members() { return admitted.size(); }
+
+	long membersWithCritical() { return admitted.values().stream().filter(Member::criticalCalibrated).count(); }
 
 	boolean eligible(Job job, Objective objective)
 	{
@@ -77,7 +103,7 @@ final class AcademyHitFamilyFit072
 		final var member = admitted.get(AcademyProgram070.driver(objective.id()));
 		if (member == null || !member.fixture().equals(objective.fixturePin()) || !objective.matchesFixture(job.recipe())
 			|| !member.fixture().equals(Job.fixturePin(job.recipe()))) { return false; }
-		try { return member.unit().equals(AcademyBasicCalibration072.launchScope(objective, job.recipe(), plan)); }
+		try { return member.unit().equals(AcademyBasicCalibration072.launchScope(objective, job.recipe(), member.plan())); }
 		catch (IOException unavailable) { return false; }
 	}
 
@@ -96,9 +122,9 @@ final class AcademyHitFamilyFit072
 				: AcademyBasicCalibration072.hit(member.branch(), objective, result);
 			if (nativeRoll == null || observed != (nativeRoll.succeeded() ? 1d : 0d)) { return null; }
 			final double probability = nativeRoll.probability();
-			final String observation = PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + plan.pin() + "\n" + member.resultPin() + "\n"
+			final String observation = PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + member.plan().pin() + "\n" + member.resultPin() + "\n"
 				+ member.fixture() + "\n" + objective.id() + "\n" + component + "\n" + Double.toHexString(probability) + "\n" + nativeRoll + "\n");
-			final String proof = String.join("\t", plan.pin(), member.resultPin(), observation);
+			final String proof = String.join("\t", member.plan().pin(), member.resultPin(), observation);
 			return new Match(probability, critical ? "CRITICAL\t" + proof : proof);
 		}
 		catch (IOException unavailable) { return null; }
