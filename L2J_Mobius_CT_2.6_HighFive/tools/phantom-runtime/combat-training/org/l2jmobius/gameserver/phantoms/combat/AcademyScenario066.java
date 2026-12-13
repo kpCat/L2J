@@ -135,6 +135,19 @@ public final class AcademyScenario066
 		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
 		java.util.function.Consumer<AcademyActors> entryState, AcademyEnchantWork072.PassiveEntry entry) throws Exception
 	{
+		return runBootstrapped(recipe, objective, petControl, knowledge, cancelled, stockPassive, entryState, entry, false);
+	}
+
+	static AcademyCampaign.Result observePassiveProgram(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective)
+		throws Exception
+	{
+		return runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, true, null, null, true);
+	}
+
+	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
+		java.util.function.Consumer<AcademyActors> entryState, AcademyEnchantWork072.PassiveEntry entry, boolean programPassive) throws Exception
+	{
 		checkStop(cancelled);
 		final int skillId = objective.first(), rank = objective.firstRank(), itemId = objective.itemId();
 		if (!AcademyEquipment066.unavailableStockItemSource(itemId).isEmpty()) { return refused("EXACT_STOCK_ITEM_SOURCE_UNAVAILABLE"); }
@@ -214,7 +227,8 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		final var passiveForecast = stockPassive && skill != null && skill.isPassive() && petControl == 0
-			? AcademyPassiveExact072.predict(recipe, objective, skill, null, entry) : null;
+			? programPassive ? AcademyPassiveExact072.predictProgram(recipe, objective, skill, null)
+				: AcademyPassiveExact072.predict(recipe, objective, skill, null, entry) : null;
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
 			flight == null && !seedExercise && !pailakaExercise && !beastExercise && !chestExercise && !doorExercise && paganGate == null
 				&& !treykan && !gustav && !pailakaDragon && !pailakaKeg && chamber == null && silenosSpear == 0
@@ -1043,8 +1057,9 @@ public final class AcademyScenario066
 		final boolean beforeNight = prediction != null && AcademyPassiveExact072.night();
 		final String beforeEquipment = prediction == null ? "" : AcademyMechanics.equipmentFingerprint(actor);
 		final boolean traits = prediction != null && AcademyPassiveStats.traitDefinition(skill);
-		final var contrast = AcademyPassiveStats.compare(actor, skill, () -> passiveStats(actor, equippedOption,
-			setOpponent != null, setOpponent != null && setOpponent.isPlayer(), traits),
+		final boolean program = prediction != null && prediction.program();
+		final var contrast = AcademyPassiveStats.compare(actor, skill, () -> program ? AcademyPassiveStats.programSnapshot(actor, skill)
+			: passiveStats(actor, equippedOption, setOpponent != null, setOpponent != null && setOpponent.isPlayer(), traits),
 			rank ->
 			{
 				if (trace == null) { actor.addSkill(rank, false); }
@@ -1057,7 +1072,7 @@ public final class AcademyScenario066
 		{
 			final double absent = contrast.without().get(name);
 			if (value.doubleValue() == absent) { return; }
-			final String dependency = switch (name)
+			final String dependency = program ? name.substring(6) : switch (name)
 			{
 				case "P_ATK" -> "POWER_ATTACK";
 				case "M_ATK" -> "MAGIC_ATTACK";

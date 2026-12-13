@@ -31,14 +31,17 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyPassivePaperdoll072
 {
 	static final String WORK = "MODEL_ON_EXACT_PAPERDOLL_PASSIVE";
+	static final String PROGRAM_WORK = "MODEL_ON_STOCK_PASSIVE_CALCULATOR";
 	private static final String SCHEMA = "ACADEMY_PASSIVE_PAPERDOLL_WORK/1";
+	private static final String PROGRAM_SCHEMA = "ACADEMY_PASSIVE_CALCULATOR_PROGRAM_WORK/1";
 	private static final String MEMBERS = "members.tsv";
 	private static final String NATIVE = "native.tsv";
 	private static final int MAX_NATIVE_CHECKS = 8;
+	private static final int MAX_PROGRAM_NATIVE_CHECKS = 12;
 	private record Member(Objective objective, Recipe recipe, AcademyPassiveExact072.Projection projection) { }
 	private record EquipmentInput(int profession, AcademyScenarioSpec.Actor owner, WeaponType weapon,
-		boolean playerOpponent, int skill, int rank) { }
-	record Opening(String fixture, String family, String paperdoll) { }
+		boolean playerOpponent, int skill, int rank, long presetSeed) { }
+	record Opening(String fixture, String family, String paperdoll, String work) { }
 
 	public static void main(String[] args)
 	{
@@ -58,8 +61,10 @@ public final class AcademyPassivePaperdoll072
 
 	private static void compile(String[] args) throws Exception
 	{
-		require(Boolean.getBoolean("phantom.academy.standalone") && args.length == 8 && args[1].matches("[a-z][a-z0-9-]{0,39}"),
-			"<owned run> <output> <catalogue> <catalogue SHA> <queue> <queue SHA> <programme> <owned geo>");
+		final boolean program = args.length == 9 && args[8].equals("--stock-program");
+		require(Boolean.getBoolean("phantom.academy.standalone") && (args.length == 8 || program) && args[1].matches("[a-z][a-z0-9-]{0,39}"),
+			"<owned run> <output> <catalogue> <catalogue SHA> <queue> <queue SHA> <programme> <owned geo> [--stock-program]");
+		final String schema = program ? PROGRAM_SCHEMA : SCHEMA;
 		DatabaseFactory.disableForProcess();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path stock = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[7]));
@@ -99,23 +104,24 @@ public final class AcademyPassivePaperdoll072
 			final var owner = setup.left().getFirst();
 			final var gear = owner.gear();
 			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
-			if (gear == null) { residual.merge("PRESET", 1, Integer::sum); return; }
+			if (!program && gear == null) { residual.merge("PRESET", 1, Integer::sum); return; }
 			if (owner.beastShots() != null || objective.distance() < 1) { residual.merge("FIXTURE", 1, Integer::sum); return; }
-			if (rank == null || rank.getLevel() >= 100
-				|| !(AcademyPassiveStats.calculatorDefinition(rank) || AcademyPassiveStats.traitDefinition(rank)))
+			if (rank == null || rank.getLevel() >= 100 || (program ? AcademyPassiveStats.program(rank).isEmpty()
+				: !(AcademyPassiveStats.calculatorDefinition(rank) || AcademyPassiveStats.traitDefinition(rank))))
 			{ residual.merge("DEFINITION_OR_OBSERVED_FIELDS", 1, Integer::sum); return; }
-			if (AcademyEquipment066.optionGrant(gear, rank) == null && AcademyEquipment066.itemGrant(gear, rank) == null
+			if (!program && AcademyEquipment066.optionGrant(gear, rank) == null && AcademyEquipment066.itemGrant(gear, rank) == null
 				&& AcademyEquipment066.setGrant(gear, rank) == null)
 			{ residual.merge("EQUIPMENT_RANK_NOT_ATTESTED", 1, Integer::sum); return; }
 			try
 			{
 				// Exact equipment preparation uses the ordered paperdoll directly, without the generated loadout RNG.
 				final var input = new EquipmentInput(recipe.leftClasses()[0], owner, objective.weaponFamily(),
-					recipe.rightClasses().length > 0, rank.getId(), rank.getLevel());
+					recipe.rightClasses().length > 0, rank.getId(), rank.getLevel(), gear == null ? recipe.fixtureSeed() : 0L);
 				var evaluation = computed.get(input);
 				if (evaluation == null)
 				{
-					final var prediction = AcademyPassiveExact072.predict(recipe, objective, rank, augmentRoutes);
+					final var prediction = program ? AcademyPassiveExact072.predictProgram(recipe, objective, rank, augmentRoutes)
+						: AcademyPassiveExact072.predict(recipe, objective, rank, augmentRoutes);
 					evaluation = prediction != null && prediction.day() != null && prediction.day().equals(prediction.night())
 						? Optional.of(prediction.day()) : Optional.empty();
 					computed.put(input, evaluation);
@@ -123,14 +129,16 @@ public final class AcademyPassivePaperdoll072
 				if (evaluation.isEmpty())
 				{ residual.merge("DETACHED_ACTOR_OR_LIGHT_PHASE", 1, Integer::sum); return; }
 				final var projection = evaluation.get();
-				if (projection.providers().isEmpty())
+				if (!program && projection.providers().isEmpty())
 				{ residual.merge("EQUIPMENT_RANK_NOT_ATTESTED", 1, Integer::sum); return; }
 				if (projection.dependency().isEmpty() || projection.dependency().contains("OTHER")
 					|| projection.contrast().without().equals(projection.contrast().with()))
 				{ residual.merge("NO_OBSERVED_CHANGE", 1, Integer::sum); return; }
 				final String providers = projection.providers().stream().map(p -> p.kind() + "-" + p.operation()).sorted()
 					.collect(java.util.stream.Collectors.joining("+"));
-				final String family = objective.domain() + "/" + gear.shot() + "/" + providers + "/" + projection.dependency();
+				final String equipment = gear == null ? "PRESET" : gear.shot().name();
+				final String source = providers.isEmpty() ? "ACQUIRED_RANK" : providers;
+				final String family = objective.domain() + "/" + equipment + "/" + source + "/" + projection.dependency();
 				groups.computeIfAbsent(family, unused -> new ArrayList<>()).add(new Member(objective, recipe, projection));
 			}
 			catch (Exception failure) { throw new IOException("Exact passive paperdoll " + objective.id(), failure); }
@@ -138,12 +146,12 @@ public final class AcademyPassivePaperdoll072
 		require(candidates.isEmpty() && baseline.index().equals(index), "same accepted catalogue");
 		AcademyActors.requireIdle(idle);
 		final long modelNanos = System.nanoTime() - started;
-		final var reserved = reserve(groups);
+		final var reserved = reserve(groups, program ? MAX_PROGRAM_NATIVE_CHECKS : MAX_NATIVE_CHECKS);
 		Files.createDirectory(output);
 		final var matched = new HashSet<String>();
 		try (var out = writer(output.resolve(NATIVE)))
 		{
-			row(out, SCHEMA, index, args[5], AcademyCampaign.trainerPin());
+			row(out, schema, index, args[5], AcademyCampaign.trainerPin());
 			row(out, "family", "role", "driver", "fixture", "seed", "outcome", "matched", "sceneNanos");
 			for (var family : reserved.entrySet())
 			{
@@ -152,11 +160,11 @@ public final class AcademyPassivePaperdoll072
 				{
 					final var member = family.getValue().get(i);
 					final String role = i == 0 ? "REPRESENTATIVE" : "INDEPENDENT_BOUNDARY";
-					final long seed = sampleSeed(family.getKey(), role, member.objective().fixturePin());
+					final long seed = sampleSeed(schema, family.getKey(), role, member.objective().fixturePin());
 					final var recipe = Job.schedule(member.recipe(), seed, member.recipe().durationSeconds(), false, false);
 					final long begin = System.nanoTime();
-					final var observed = AcademyScenario066.runBootstrapped(recipe, member.objective(), 0,
-						AcademyKnowledge.empty(), () -> false, true);
+					final var observed = program ? AcademyScenario066.observePassiveProgram(recipe, member.objective())
+						: AcademyScenario066.runBootstrapped(recipe, member.objective(), 0, AcademyKnowledge.empty(), () -> false, true);
 					final var values = observed.opening() == null ? Map.<String, Double>of()
 						: AcademyAdaptivePlanner.componentValues(member.objective(), observed);
 					final boolean matches = AcademyPassiveFamily072.matches(member.objective(), member.projection(), observed, values)
@@ -187,7 +195,8 @@ public final class AcademyPassivePaperdoll072
 		}
 		try (var out = writer(output.resolve("summary.tsv")))
 		{
-			row(out, SCHEMA);
+			row(out, schema);
+			if (program) { row(out, "scope", "REGISTERED_PASSIVE_STOCK_CALCULATOR"); }
 			row(out, "index", index);
 			row(out, "catalogue", args[3]);
 			row(out, "inputQueue", args[5]);
@@ -228,14 +237,14 @@ public final class AcademyPassivePaperdoll072
 		return changed.isEmpty();
 	}
 
-	private static Map<String, List<Member>> reserve(Map<String, List<Member>> groups)
+	private static Map<String, List<Member>> reserve(Map<String, List<Member>> groups, int maxChecks)
 	{
 		final var reserved = new TreeMap<String, List<Member>>();
 		final var order = Comparator.comparingInt((Member m) -> m.recipe().level()).thenComparing(m -> m.objective().id());
 		for (var entry : groups.entrySet().stream().sorted(Comparator.<Map.Entry<String, List<Member>>>comparingInt(e -> e.getValue().size())
 			.reversed().thenComparing(Map.Entry::getKey)).toList())
 		{
-			if (reserved.size() * 2 == MAX_NATIVE_CHECKS) { break; }
+			if (reserved.size() * 2 == maxChecks) { break; }
 			final var ordered = entry.getValue().stream().sorted(order).toList();
 			final var first = ordered.getFirst();
 			final boolean levelsVary = ordered.getLast().recipe().level() != first.recipe().level();
@@ -256,9 +265,9 @@ public final class AcademyPassivePaperdoll072
 		return left.objective().first() != right.objective().first() || left.objective().firstRank() != right.objective().firstRank();
 	}
 
-	private static long sampleSeed(String family, String role, String fixture)
+	private static long sampleSeed(String schema, String family, String role, String fixture)
 	{
-		final String pin = PhantomCombatScenarioGenerator.digest(String.join("\n", SCHEMA, family, role, fixture));
+		final String pin = PhantomCombatScenarioGenerator.digest(String.join("\n", schema, family, role, fixture));
 		return Long.parseUnsignedLong(pin.substring(0, 16), 16);
 	}
 
@@ -303,27 +312,30 @@ public final class AcademyPassivePaperdoll072
 		return candidates;
 	}
 
-	static Map<String, Opening> read(Path root, String pin, String index, String catalogue, String environment) throws IOException
+	static Map<String, Opening> read(Path root, String pin, String index, String catalogue, String environment, boolean program) throws IOException
 	{
-		final var source = manifest(root, pin, SCHEMA);
+		final String schema = program ? PROGRAM_SCHEMA : SCHEMA;
+		final var source = manifest(root, pin, schema);
 		require(field(source, "index").equals(index) && field(source, "catalogue").equals(catalogue)
 			&& field(source, "environment").equals(environment) && field(source, "verifiedRows").equals("0")
-			&& field(source, "qualificationAndBlindCredit").equals("0"), "same exact passive scope");
+			&& field(source, "qualificationAndBlindCredit").equals("0")
+			&& (!program || field(source, "scope").equals("REGISTERED_PASSIVE_STOCK_CALCULATOR")), "same exact passive scope");
 		final var confirmed = new HashMap<String, Set<String>>();
 		final var fixtures = new HashSet<String>();
 		final var seeds = new HashSet<Long>();
 		int checks = 0;
 		try (var in = reader(table(root, source, NATIVE)))
 		{
-			require(String.join("\t", SCHEMA, index, field(source, "inputQueue"), field(source, "trainer")).equals(in.readLine()),
+			require(String.join("\t", schema, index, field(source, "inputQueue"), field(source, "trainer")).equals(in.readLine()),
 				"same native passive capture");
 			header(in, "family", "role", "driver", "fixture", "seed", "outcome", "matched", "sceneNanos");
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
-				require(f.length == 8 && ++checks <= MAX_NATIVE_CHECKS && fixtures.add(f[3]) && AcademySemantic071.obligation(f[2]).holdout().isEmpty()
+				require(f.length == 8 && ++checks <= (program ? MAX_PROGRAM_NATIVE_CHECKS : MAX_NATIVE_CHECKS)
+					&& fixtures.add(f[3]) && AcademySemantic071.obligation(f[2]).holdout().isEmpty()
 					&& AcademyObjectivePlan.decode(f[2]).fixturePin().equals(f[3]) && Set.of("REPRESENTATIVE", "INDEPENDENT_BOUNDARY").contains(f[1])
-					&& f[4].equals(Long.toString(sampleSeed(f[0], f[1], f[3]))) && seeds.add(Long.parseLong(f[4]))
+					&& f[4].equals(Long.toString(sampleSeed(schema, f[0], f[1], f[3]))) && seeds.add(Long.parseLong(f[4]))
 					&& Set.of("true", "false").contains(f[6]), "independent native witness");
 				if (f[6].equals("true"))
 				{
@@ -340,7 +352,8 @@ public final class AcademyPassivePaperdoll072
 			{
 				final var f = line.split("\t", -1);
 				require(f.length == 5 && confirmed.getOrDefault(f[2], Set.of()).size() == 2 && !f[4].equals("-")
-					&& result.putIfAbsent(f[0], new Opening(f[1], f[2], f[3])) == null, "only witnessed equipment-bound calculations");
+					&& result.putIfAbsent(f[0], new Opening(f[1], f[2], f[3], program ? PROGRAM_WORK : WORK)) == null,
+					"only witnessed passive calculations");
 			}
 		}
 		require(field(source, "nativeChecks").equals(Integer.toString(checks))

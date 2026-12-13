@@ -26,7 +26,7 @@ final class AcademyPassiveExact072
 	private static final String SCHEMA = "ACADEMY_072_NATIVE_PASSIVE_CALCULATOR/1";
 	private static final Pattern STAT = Pattern.compile("(?:-1:INTRINSIC:(?:AcquiredPassive|SkillStatFunctions)|[0-9]+:PASSIVE:(?:Buff|AttackTrait|DefenceTrait))"
 		+ ":PAIRED:[A-Z][A-Z0-9_]{0,43}:OWNER");
-	record Prediction(String fixture, Projection day, Projection night) { }
+	record Prediction(String fixture, Projection day, Projection night, boolean program) { }
 	record Projection(String observer, String equipment, AcademyPassiveStats.Contrast contrast, String dependency, List<Provider> providers,
 		double acquisitionChance) { }
 
@@ -42,15 +42,28 @@ final class AcademyPassiveExact072
 
 	static Prediction predict(Recipe recipe, Objective objective, Skill rank, AugmentRoutes routes, PassiveEntry entry) throws Exception
 	{
+		return predict(recipe, objective, rank, routes, entry, false);
+	}
+
+	static Prediction predictProgram(Recipe recipe, Objective objective, Skill rank, AugmentRoutes routes) throws Exception
+	{
+		return predict(recipe, objective, rank, routes, null, true);
+	}
+
+	private static Prediction predict(Recipe recipe, Objective objective, Skill rank, AugmentRoutes routes, PassiveEntry entry,
+		boolean program) throws Exception
+	{
 		if (!AcademyFactorizedPlan.passiveFixture(objective, recipe)
 			|| !(AcademyPassiveStats.calculatorDefinition(rank) || AcademyPassiveStats.traitDefinition(rank)
 				&& entry == null && recipe.setup().left().getFirst().gear() != null)) { return null; }
+		final String dependency = program ? AcademyPassiveStats.program(rank) : "";
+		if (program && dependency.isEmpty()) { return null; }
 		GameTimeTaskManager.getInstance();
 		try
 		{
-			final var day = project(recipe, objective, rank, false, routes, entry);
-			final var night = project(recipe, objective, rank, true, routes, entry);
-			return day == null && night == null ? null : new Prediction(objective.fixturePin(), day, night);
+			final var day = project(recipe, objective, rank, false, routes, entry, dependency);
+			final var night = project(recipe, objective, rank, true, routes, entry, dependency);
+			return day == null && night == null ? null : new Prediction(objective.fixturePin(), day, night, program);
 		}
 		catch (AcademyActors.Unsupported fallback)
 		{
@@ -64,7 +77,8 @@ final class AcademyPassiveExact072
 		}
 	}
 
-	private static Projection project(Recipe recipe, Objective objective, Skill rank, boolean night, AugmentRoutes routes, PassiveEntry entry)
+	private static Projection project(Recipe recipe, Objective objective, Skill rank, boolean night, AugmentRoutes routes, PassiveEntry entry,
+		String program)
 		throws Exception
 	{
 		return ConditionGameTime.withStockCaptureNight(night, () ->
@@ -73,6 +87,12 @@ final class AcademyPassiveExact072
 			{
 				final var observer = AcademyPassiveCalculatorWork072.observer(actor, recipe, rank);
 				if (observer == null) { return null; }
+				if (!program.isEmpty())
+				{
+					return AcademyPassiveStats.calculatorContrast(actor, rank, () -> AcademyPassiveStats.programSnapshot(actor, rank))
+						.map(values -> new Projection(observer.route(), observer.equipment(), values, program, observer.providers(), 1))
+						.orElse(null);
+				}
 				final boolean traits = AcademyPassiveStats.traitDefinition(rank);
 				final var contrast = traits ? AcademyPassiveStats.traitContrast(actor, rank, observer.snapshot())
 					: AcademyPassiveStats.calculatorContrast(actor, rank, observer.snapshot());
@@ -113,7 +133,8 @@ final class AcademyPassiveExact072
 		final var observer = AcademyPassiveCalculatorWork072.observer(actor, recipe, rank);
 		return observer != null && observer.route().equals(projection.observer()) && observer.equipment().equals(beforeEquipment)
 			&& observer.providers().equals(projection.providers())
-			&& observer.snapshot().get().equals(observed.with()) ? marker(prediction.fixture(), atoms) : "";
+			&& (prediction.program() ? AcademyPassiveStats.programSnapshot(actor, rank) : observer.snapshot().get()).equals(observed.with())
+			? marker(prediction.fixture(), atoms) : "";
 	}
 
 	static boolean state(Objective objective, String suffix, double change)

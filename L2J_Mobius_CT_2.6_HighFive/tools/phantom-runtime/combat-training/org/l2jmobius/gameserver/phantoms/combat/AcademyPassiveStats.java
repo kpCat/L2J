@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.conditions.Condition;
@@ -136,17 +137,51 @@ final class AcademyPassiveStats
 	{
 		if (!calculatorDefinition(skill) || skill.getTargetType() != TargetType.SELF
 			|| AcademyMechanics.bindings(skill).stream().anyMatch(binding -> !binding.researchable())) { return ""; }
+		final var functions = functions(skill);
+		if (functions.isEmpty() || functions.stream().anyMatch(f -> !observed(f.getStat(), option, equipment, playerOpponent)))
+		{ return ""; }
+		// The operands and actual conditions still come from the stock calculator. Group only by dependencies.
+		return functions.stream().map(f -> dependency(f.getAttachCondition()) + "/" + dependency(f.getApplyCondition()))
+			.distinct().sorted().collect(Collectors.joining("+"));
+	}
+
+	static String program(Skill skill)
+	{
+		if (!calculatorDefinition(skill) || skill.getTargetType() != TargetType.SELF
+			|| AcademyMechanics.bindings(skill).stream().anyMatch(binding -> !binding.researchable())) { return ""; }
+		final var functions = functions(skill);
+		if (functions.stream().anyMatch(func -> func.getStat().name().length() > 37)) { return ""; }
+		return functions.stream().map(func -> func.getFunctionName() + "/" + dependency(func.getAttachCondition())
+			+ "/" + dependency(func.getApplyCondition())).distinct().sorted().collect(Collectors.joining("+"));
+	}
+
+	private static ArrayList<FuncTemplate> functions(Skill skill)
+	{
 		final var functions = new ArrayList<FuncTemplate>();
 		if (skill.getStatFunctionTemplates() != null) { functions.addAll(skill.getStatFunctionTemplates()); }
 		if (skill.hasEffects(EffectScope.PASSIVE))
 		{
 			skill.getEffects(EffectScope.PASSIVE).forEach(effect -> functions.addAll(effect.getFuncTemplates()));
 		}
-		if (functions.isEmpty() || functions.stream().anyMatch(f -> !observed(f.getStat(), option, equipment, playerOpponent)))
-		{ return ""; }
-		// The operands and actual conditions still come from the stock calculator. Group only by dependencies.
-		return functions.stream().map(f -> dependency(f.getAttachCondition()) + "/" + dependency(f.getApplyCondition()))
-			.distinct().sorted().collect(Collectors.joining("+"));
+		return functions;
+	}
+
+	/** Query the native calculator at a caller's explicit base, target and action. */
+	static Map<Stat, Double> programValues(Player actor, Skill rank, double base, Creature target, Skill action)
+	{
+		final var result = new java.util.EnumMap<Stat, Double>(Stat.class);
+		functions(rank).stream().map(FuncTemplate::getStat).distinct()
+			.forEach(stat -> result.put(stat, actor.calcStat(stat, base, target, action)));
+		return result;
+	}
+
+	/** Two stock calculator inputs for parity. Evaluate actual combat calls with their own inputs. */
+	static Map<String, Double> programSnapshot(Player actor, Skill rank)
+	{
+		final var result = new TreeMap<String, Double>();
+		programValues(actor, rank, 0, null, null).forEach((stat, value) -> result.put("CALC0_" + stat.name(), value));
+		programValues(actor, rank, 1, null, null).forEach((stat, value) -> result.put("CALC1_" + stat.name(), value));
+		return result;
 	}
 
 	private static boolean observed(Stat stat, boolean option, boolean equipment, boolean playerOpponent)

@@ -84,7 +84,8 @@ public final class AcademyFactorizedQueue072
 		require(args.length >= 16 && args[1].matches("[a-z][a-z0-9-]{0,39}"),
 			"<run> <output> <programme> <catalogue> <SHA> <passive work> <SHA> <proc work> <SHA> "
 			+ "<comparison work> <SHA> <plain joint plan> <SHA> <prepared joint plan> <SHA> <geo> "
-			+ "[<plan SHA> <joint result> <SHA> | --law <law plan> <SHA> <joint law result> <SHA> | --passive-paperdoll <work> <SHA>]...");
+			+ "[<plan SHA> <joint result> <SHA> | --law <law plan> <SHA> <joint law result> <SHA> "
+			+ "| --passive-paperdoll <work> <SHA> | --passive-program <work> <SHA>]...");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path game = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[15]));
 		require(game.startsWith(root) && !root.equals(game) && geo.startsWith(root) && !root.equals(geo), "owned game and geodata");
@@ -122,15 +123,21 @@ public final class AcademyFactorizedQueue072
 		final var plans = Map.of(plain.pin(), plain, prepared.pin(), prepared);
 		final var evidence = new HashMap<RollUnit, Evidence>();
 		final var laws = new ArrayList<SealedPlan>();
-		Map<String, AcademyPassivePaperdoll072.Opening> paperdoll = new HashMap<>();
+		final Map<String, AcademyPassivePaperdoll072.Opening> passiveOpenings = new HashMap<>();
 		String paperdollPin = "-";
+		String programPin = "-";
 		for (int i = 16; i < args.length;)
 		{
-			if (args[i].equals("--passive-paperdoll"))
+			final boolean program = args[i].equals("--passive-program");
+			if (program || args[i].equals("--passive-paperdoll"))
 			{
-				require(i + 2 < args.length && paperdollPin.equals("-"), "one complete passive paperdoll attachment");
-				paperdollPin = args[i + 2];
-				paperdoll = AcademyPassivePaperdoll072.read(Path.of(args[i + 1]), paperdollPin, index, args[4], environment);
+				require(i + 2 < args.length && (program ? programPin : paperdollPin).equals("-"), "one attachment for each passive scope");
+				final String pin = args[i + 2];
+				if (program) { programPin = pin; }
+				else { paperdollPin = pin; }
+				final var openings = AcademyPassivePaperdoll072.read(Path.of(args[i + 1]), pin, index, args[4], environment, program);
+				for (var entry : openings.entrySet())
+				{ require(passiveOpenings.putIfAbsent(entry.getKey(), entry.getValue()) == null, "disjoint passive proofs"); }
 				i += 3;
 				continue;
 			}
@@ -172,8 +179,9 @@ public final class AcademyFactorizedQueue072
 		}
 		require(holdouts.size() == AcademyProgram070.HOLDOUT_COUNT && original.keySet().containsAll(measured), "complete accepted course scope");
 		final var procWork = procWork(table(proc, received, "received-proc-by-driver.tsv"), original);
-		final var previouslyObserved = paperdoll.isEmpty() ? Set.<String>of() : AcademyProgram070.observedDriversAt(Path.of(args[2]), index);
-		final int paperdollOpenings = paperdoll.size();
+		final var previouslyObserved = passiveOpenings.isEmpty() ? Set.<String>of() : AcademyProgram070.observedDriversAt(Path.of(args[2]), index);
+		final int attachedOpenings = passiveOpenings.size();
+		final long programOpenings = passiveOpenings.values().stream().filter(x -> x.work().equals(AcademyPassivePaperdoll072.PROGRAM_WORK)).count();
 		final var members = new HashMap<String, RollUnit>();
 		final var retainedLaws = new HashMap<RollUnit, RollUnit>();
 		loadRolls(plain, original, members);
@@ -234,7 +242,7 @@ public final class AcademyFactorizedQueue072
 					memberCounts.merge(unit, 1, Integer::sum);
 				}
 				final String procRule = procWork.remove(f[0]);
-				final var paperdollOpening = paperdoll.remove(f[0]);
+				final var passiveOpening = passiveOpenings.remove(f[0]);
 				final boolean observed = measured.contains(f[0]);
 				final String planned;
 				if (!f[2].equals(DISCOVERY))
@@ -248,12 +256,12 @@ public final class AcademyFactorizedQueue072
 					require(!blind && !observed && f[5].equals(EXACT) && f[18].equals(KEEP), "only unmeasured exact proc start replaced");
 					planned = "STOCK_EXACT_TYPE_EXCLUDED";
 				}
-				else if (paperdollOpening != null)
+				else if (passiveOpening != null)
 				{
 					require(!alreadyClosed && !blind && !observed && !previouslyObserved.contains(f[0])
 						&& procRule == null && unit == null && f[5].equals(EXACT) && f[18].equals(KEEP)
-						&& f[1].equals(paperdollOpening.fixture()), "replace only an untouched exact equipment passive opening");
-					planned = AcademyPassivePaperdoll072.WORK;
+						&& f[1].equals(passiveOpening.fixture()), "replace only an untouched exact passive opening");
+					planned = passiveOpening.work();
 				}
 				else if (!f[18].equals(KEEP))
 				{
@@ -273,20 +281,20 @@ public final class AcademyFactorizedQueue072
 				keeps.merge(opening, 1, Integer::sum);
 				row(out, f[0], f[1], f[2], f[3], opening, observed, f[4], f[6], f[8], f[7], f[13], f[14], f[10], f[16],
 					unit == null ? "-" : unit.scope(), unit == null ? "-" : unit.plan().pin(), route == null ? "-" : route,
-					proof == null ? "-" : proof.pin(), paperdollOpening == null ? f[18] : AcademyPassivePaperdoll072.WORK,
-					paperdollOpening == null ? f[19] : paperdollOpening.family(), paperdollOpening == null ? f[20] : paperdollOpening.paperdoll(), procRule == null ? "-" : procRule,
+					proof == null ? "-" : proof.pin(), passiveOpening == null ? f[18] : passiveOpening.work(),
+					passiveOpening == null ? f[19] : passiveOpening.family(), passiveOpening == null ? f[20] : passiveOpening.paperdoll(), procRule == null ? "-" : procRule,
 					hitOnly ? retained.plan().pin() : "-", hitOnly ? retainedProof.pin() : "-",
 					hitOnly ? "KEEP_ORIGINAL_CRITICAL_RESERVATION" : rejectedLaw ? "KEEP_ORIGINAL_JOINT_RESERVATION" : "-",
 					rejectedLaw ? retained.plan().pin() : "-", rejectedLaw ? retainedProof.pin() : "-",
 					rejectedLaw ? retainedProof.gate() : "-");
 			}
 		}
-		require(original.isEmpty() && holdouts.isEmpty() && members.isEmpty() && procWork.isEmpty() && closed.isEmpty() && paperdoll.isEmpty()
+		require(original.isEmpty() && holdouts.isEmpty() && members.isEmpty() && procWork.isEmpty() && closed.isEmpty() && passiveOpenings.isEmpty()
 			&& total == AcademyProgram070.DRIVER_COUNT && readHoldouts == AcademyProgram070.HOLDOUT_COUNT
 			&& routes.keySet().containsAll(retainedLaws.keySet())
 			&& evidence.keySet().stream().allMatch(u -> routes.containsKey(u) || !u.plan().conditions().isEmpty())
 			&& field(received, "exactNativeDiscoveryAfterConditionalOnPreparedInputs")
-				.equals(Integer.toString(exact + continued + exactAlreadyClosed + paperdollOpenings)),
+				.equals(Integer.toString(exact + continued + exactAlreadyClosed + attachedOpenings)),
 			"complete original work, independent holdouts and unresolved first requests");
 		final var currentComparisons = comparisonBudget(comparisons, workload, phases);
 		final var pending = openRollUnits.stream().filter(unit -> routes.get(unit) == RollRoute.PENDING_JOINT)
@@ -339,7 +347,8 @@ public final class AcademyFactorizedQueue072
 			row(out, "exactDiscoveryFirstNativeAttempts", exact);
 			row(out, "exactDiscoveryContinuingExistingMeasurement", continued);
 			row(out, "acceptedClosuresInInheritedExactDiscoveryBudget", exactAlreadyClosed);
-			if (!paperdollPin.equals("-")) { row(out, "exactPassivePaperdollWork", paperdollPin, paperdollOpenings); }
+			if (!paperdollPin.equals("-")) { row(out, "exactPassivePaperdollWork", paperdollPin, attachedOpenings - programOpenings); }
+			if (!programPin.equals("-")) { row(out, "stockPassiveCalculatorWork", programPin, programOpenings); }
 			row(out, "modelOpeningsOnProvenInputs", keeps.entrySet().stream().filter(e -> e.getKey().startsWith("MODEL_ON_"))
 				.mapToInt(Map.Entry::getValue).sum());
 			row(out, "pendingJointFamilies", pending.size());
