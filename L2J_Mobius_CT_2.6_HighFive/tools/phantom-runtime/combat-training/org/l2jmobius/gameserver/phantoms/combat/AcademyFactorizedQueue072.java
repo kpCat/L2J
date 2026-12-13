@@ -10,6 +10,7 @@ import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -51,6 +52,7 @@ public final class AcademyFactorizedQueue072
 	private record LawCandidate(SealedPlan source, String law, int members, int separate, int joint, String conditions)
 	{
 		int savings() { return separate - joint; }
+		double savingsPerAttempt() { return savings() / (double) joint; }
 		boolean kernel() { return law.equals(AcademyRollLawPlan072.KERNEL_QUALIFICATION); }
 	}
 	private record LawGroup(List<RollUnit> units, boolean kernel) { }
@@ -62,8 +64,9 @@ public final class AcademyFactorizedQueue072
 		int exit = 1;
 		final boolean reservation = args.length == 5 && args[0].equals("--reserve");
 		final boolean lawReservation = (args.length == 9 || args.length == 10) && args[0].equals("--reserve-law");
-		final boolean wide = args.length == 10 && (args[0].equals("--reserve-wide-law") || args[0].equals("--price-wide-laws"));
-		final boolean fresh = args.length == 10 && (wide || args[0].equals("--reserve-fresh-law") || args[0].equals("--price-fresh-laws"));
+		final boolean panel = args.length == 11 && args[0].equals("--reserve-wide-panel");
+		final boolean wide = panel || args.length == 10 && (args[0].equals("--reserve-wide-law") || args[0].equals("--price-wide-laws"));
+		final boolean fresh = wide || args.length == 10 && (args[0].equals("--reserve-fresh-law") || args[0].equals("--price-fresh-laws"));
 		final boolean lawPricing = args.length == 10 && (args[0].equals("--price-laws") || args[0].equals("--price-fresh-laws")
 			|| args[0].equals("--price-wide-laws"));
 		final boolean completePassive = args.length > 0 && args[0].equals("--complete-passive");
@@ -72,7 +75,7 @@ public final class AcademyFactorizedQueue072
 			require(Boolean.getBoolean("phantom.academy.standalone"), "standalone queue");
 			DatabaseFactory.disableForProcess();
 			if (reservation) { reserve(args); }
-			else if (lawReservation || lawPricing || fresh) { reserveLaw(args, lawPricing, fresh, wide); }
+			else if (lawReservation || lawPricing || fresh) { reserveLaw(args, lawPricing, fresh, wide, panel); }
 			else if (completePassive) { AcademyPassiveDiscovery072.compile(args); }
 			else { compile(args); }
 			exit = 0;
@@ -398,6 +401,7 @@ public final class AcademyFactorizedQueue072
 					case EQUIPMENT -> "exactPassivePaperdollWork";
 					case PROGRAM -> "stockPassiveCalculatorWork";
 					case PREPARED -> "preparedPassiveCalculatorWork";
+					case BOOK, INACTIVE -> throw new IOException("ACADEMY_FACTORIZED_QUEUE_UNSUPPORTED_PASSIVE_ATTACHMENT");
 				};
 				row(out, key, attachment.getValue(), openingsByWork.getOrDefault(attachment.getKey().work, 0L));
 			}
@@ -706,7 +710,7 @@ public final class AcademyFactorizedQueue072
 	}
 
 	/** Select one promising untested law from the same queue that prices the original reservations. */
-	private static void reserveLaw(String[] args, boolean priceOnly, boolean fresh, boolean wide) throws Exception
+	private static void reserveLaw(String[] args, boolean priceOnly, boolean fresh, boolean wide, boolean panel) throws Exception
 	{
 		final Path agenda = AcademyCampaign.plain(Path.of(args[3]));
 		final var rows = manifest(agenda, args[4], SCHEMA);
@@ -764,8 +768,11 @@ public final class AcademyFactorizedQueue072
 			}
 		}
 		final var candidates = wide ? lawCandidates(pendingOrder, pending) : inherited;
+		final int budget = panel ? Integer.parseInt(args[10]) : 0;
+		if (panel)
+		{ require(candidates.stream().anyMatch(item -> item.savings() > 0 && item.joint() <= budget), "pending family fits budget"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
-		final Path programme = args.length == 10 ? AcademyCampaign.plain(Path.of(args[9])) : null;
+		final Path programme = args.length >= 10 ? AcademyCampaign.plain(Path.of(args[9])) : null;
 		if (programme != null)
 		{
 			final Path stock = AcademyCampaign.plain(Path.of("."));
@@ -773,6 +780,11 @@ public final class AcademyFactorizedQueue072
 				&& field(rows, "environment").startsWith(AcademyKnowledge.enginePin() + "\t" + AcademyKnowledge.stockPin(stock, true) + "\t"),
 				"owned exact stock for preparing representative conditions");
 			AcademyCampaign.loadCatalogueStock(stock, true);
+		}
+		if (panel)
+		{
+			reservePanel(root, args[2], args[4], rows, candidates, programme, budget);
+			return;
 		}
 		if (priceOnly)
 		{
@@ -787,6 +799,69 @@ public final class AcademyFactorizedQueue072
 		AcademyRollLawPlan072.reserve(root, args[2], candidate.source(), Set.of(candidate.conditions().split(",", -1)), programme, fresh, candidate.kernel());
 		System.out.printf("ACADEMY_FACTORIZED_LAW_RESERVATION index=%s source=%s law=%s members=%d separateCap=%d sharedCap=%d conditions=%s%n",
 			field(rows, "index"), candidate.source().pin(), candidate.law(), candidate.members(), candidate.separate(), candidate.joint(), candidate.conditions());
+	}
+
+	private static void reservePanel(Path root, String name, String queue, List<String> fields, List<LawCandidate> candidates,
+		Path programme, int budget) throws IOException
+	{
+		require(name.matches("[a-z][a-z0-9-]{0,39}") && budget > 0,
+			"--reserve-wide-panel <run> <output> <queue> <SHA> <plain plan> <SHA> <prepared plan> <SHA> <programme> <native attempt cap>");
+		final var ordered = candidates.stream().sorted(Comparator.comparingDouble(LawCandidate::savingsPerAttempt).reversed()
+			.thenComparing(Comparator.comparingInt(LawCandidate::members).reversed()).thenComparing(LawCandidate::conditions)).toList();
+		final var selected = new ArrayList<LawCandidate>();
+		final var units = new HashSet<RollUnit>();
+		int remaining = budget;
+		for (var item : ordered)
+		{
+			if (item.savings() <= 0 || item.joint() > remaining) { continue; }
+			for (String condition : item.conditions().split(",", -1))
+			{ require(units.add(new RollUnit(item.source(), condition)), "disjoint family reservations in one work panel"); }
+			selected.add(item);
+			remaining -= item.joint();
+		}
+		require(!selected.isEmpty(), "pending family fits budget");
+		final var output = Files.createDirectory(root.resolve(name));
+		final var pending = output.resolve("summary.pending.tsv");
+		final var fixtures = new HashSet<String>();
+		try (var out = writer(pending))
+		{
+			row(out, "ACADEMY_WIDE_ROLL_PANEL/1");
+			row(out, "sourceQueue", queue);
+			row(out, "index", field(fields, "index"));
+			row(out, "environment", field(fields, "environment"));
+			row(out, "selection", "DISJOINT_FAMILIES_BY_CONDITIONAL_NATIVE_ATTEMPT_SAVINGS_PER_RESERVED_ATTEMPT");
+			row(out, "nativeAttemptBudget", budget);
+			row(out, "nativeAttemptCapSelected", budget - remaining);
+			row(out, "originalAttemptCapOfSelected", selected.stream().mapToInt(LawCandidate::separate).sum());
+			row(out, "potentialSavingsIfAllGatesPass", selected.stream().mapToInt(LawCandidate::savings).sum());
+			row(out, "qualifiedSavingsAtReservation", 0);
+			row(out, "verifiedRows", 0);
+			row(out, "independentCourseHoldouts", AcademyProgram070.HOLDOUT_COUNT);
+			row(out, "reservation", "manifestSha256", "law", "members", "conditionCount", "originalAttemptCap", "sharedAttemptCap");
+			for (int i = 0; i < selected.size(); i++)
+			{
+				final var item = selected.get(i);
+				final String child = "study-" + (i + 1);
+				final Set<String> conditions = Set.of(item.conditions().split(",", -1));
+				AcademyRollLawPlan072.reserve(output, child, item.source(), conditions, programme, true, item.kernel());
+				final Path study = output.resolve(child);
+				try (var in = reader(study.resolve(AcademyBasicCalibration072.REQUESTS)))
+				{
+					header(in, AcademyRollLawPlan072.REQUEST_COLUMNS);
+					for (String line; (line = in.readLine()) != null;)
+					{
+						final var request = line.split("\t", -1);
+						require(request.length == AcademyRollLawPlan072.REQUEST_COLUMNS.length
+							&& fixtures.add(request[4]), "distinct native fixtures across the entire panel");
+					}
+				}
+				row(out, child, digest(study.resolve("summary.tsv")), item.law(), item.members(),
+					conditions.size(), item.separate(), item.joint());
+			}
+		}
+		Files.move(pending, output.resolve("summary.tsv"), StandardCopyOption.ATOMIC_MOVE);
+		System.out.printf("ACADEMY_WIDE_ROLL_PANEL studies=%d conditions=%d nativeAttemptCap=%d%n",
+			selected.size(), units.size(), budget - remaining);
 	}
 
 	private static void writeLawBudget(Path report, String queue, String index, List<LawCandidate> candidates, Path programme, boolean fresh,
