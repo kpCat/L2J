@@ -27,8 +27,10 @@ import java.util.TreeMap;
 import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
@@ -308,10 +310,11 @@ public final class AcademyConditionedDiscovery072
 	private static void probe(String[] args, boolean qualified, boolean compare) throws Exception
 	{
 		final boolean wave = args[0].equals("--dispatch-wave");
-		final int firstDriver = wave ? 10 : 8;
+		final boolean roll = wave && args.length > 10 && args[10].equals("--roll-proof");
+		final int firstDriver = roll ? 15 : wave ? 10 : 8;
 		require(args.length > firstDriver && args.length < firstDriver + MAX_PROBES,
 			"--probe|--dispatch|--dispatch-wave|--compare <owned run> <plan> <plan SHA> <programme> <owned geo> <trainer SHA> <output name>"
-				+ " [<wave> <wave SHA> for --dispatch-wave] <driver> [<driver>...]");
+				+ " [<wave> <wave SHA> [--roll-proof <roll plan> <SHA> <result> <SHA>] for --dispatch-wave] <driver> [<driver>...]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1])), out = named(root, args[7] + "-result.tsv");
 		final Path plan = AcademyCampaign.plain(Path.of(args[2])), geo = AcademyCampaign.plain(Path.of(args[5])),
 			game = AcademyCampaign.plain(Path.of("."));
@@ -342,6 +345,16 @@ public final class AcademyConditionedDiscovery072
 		AcademyActors.bootstrap(game, geo);
 		final var reserved = wave ? AcademyNativeWorkWave072.preparedJobs(AcademyCampaign.plain(Path.of(args[8])), args[9], args[3],
 			field(report, "index"), environment, wanted) : Map.<String, AcademyNativeWorkWave072.PreparedJob>of();
+		final AcademyHitFamilyFit072 rollRules;
+		if (roll)
+		{
+			require(Boolean.getBoolean("phantom.academy.basicAudit"), "native launch audit is required for family reuse");
+			final Path rollPlan = AcademyCampaign.plain(Path.of(args[11]));
+			require(AcademyBasicCalibration072.readPlan(rollPlan, args[12]).prepared(), "use a law qualified on prepared fixtures");
+			rollRules = AcademyHitFamilyFit072.read(rollPlan, args[12], field(report, "index"), game, geo,
+				List.of(new AcademyHitFamilyFit072.Source(Path.of(args[13]), args[14])), wanted);
+		}
+		else { rollRules = AcademyHitFamilyFit072.NONE; }
 		final var recipes = new HashMap<String, Recipe>();
 		final var baseline = AcademyProgram070.visitDriverRecipes(Path.of(args[4]), objective -> wanted.contains(objective.id()), (objective, recipe) ->
 		{
@@ -349,10 +362,15 @@ public final class AcademyConditionedDiscovery072
 		});
 		require(recipes.keySet().equals(wanted) && baseline.index().equals(field(report, "index")), "original recipes and accepted index");
 		final var idle = AcademyActors.idleBaseline();
-		int measured = 0;
+		int measured = 0, modeled = 0, nativeResidual = 0;
 		try (var log = writer(out))
 		{
-			if (wave)
+			if (roll)
+			{
+				row(log, "ACADEMY_CONDITIONED_WAVE_OBSERVATION/2", args[9], args[3], args[6], baseline.index(),
+					field(report, "qualifiedAcquisitionReceipt"), args[12], args[14]);
+			}
+			else if (wave)
 			{
 				row(log, "ACADEMY_CONDITIONED_WAVE_OBSERVATION/1", args[9], args[3], args[6], baseline.index(),
 					field(report, "qualifiedAcquisitionReceipt"));
@@ -389,10 +407,20 @@ public final class AcademyConditionedDiscovery072
 					AcademyActors.requireIdle(idle);
 				}
 				final long start = System.nanoTime();
-				final var observation = AcademyScenario066.observeWithSealedRanks(recipe, objective, ranks, order.laws());
-				if (observation.initializedRanks() == ranks.size() && observation.opening() && observation.outcome().equals("MEASURED")) { measured++; }
+				final boolean audited = roll && rollRules.eligible(worker.job(), objective);
+				final AcademyScenario066.ConditionedObservation observation;
+				try (var audit = audited ? AcademyImpact.requestBasicAudit() : null)
+				{ observation = AcademyScenario066.observeWithSealedRanks(recipe, objective, ranks, order.laws()); }
+				final boolean settled = observation.initializedRanks() == ranks.size() && observation.opening() && observation.outcome().equals("MEASURED");
+				if (settled) { measured++; }
 				row(log, objective.id(), order.fixture(), recipe.seed(), observation.initializedRanks(), observation.opening(),
 					observation.outcome(), (System.nanoTime() - start) / 1_000_000d, "NONE");
+				if (roll && settled)
+				{
+					final var counts = recordRollWork(log, rollRules, worker.job(), objective, observation.nativeResult());
+					modeled += counts.modeled();
+					nativeResidual += counts.nativeResidual();
+				}
 				AcademyActors.requireIdle(idle);
 				if (compare)
 				{
@@ -404,9 +432,27 @@ public final class AcademyConditionedDiscovery072
 				}
 			}
 			row(log, "summary", "nativeProbes", probes.size(), "measuredAtConditionedRank", measured, "verifiedRows", 0);
+			if (roll) { row(log, "rollSummary", "stockComponents", modeled, "observedComponentsStillNative", nativeResidual, "courseCredit", "NONE"); }
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.printf("ACADEMY_CONDITIONED_DISCOVERY_PROBE requested=%d measured=%d verified=0%n", probes.size(), measured);
+	}
+
+	private record RollWork(int modeled, int nativeResidual) { }
+
+	private static RollWork recordRollWork(BufferedWriter log, AcademyHitFamilyFit072 rules, Job job, Objective objective,
+		AcademyCampaign.Result result) throws IOException
+	{
+		final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+		int modeled = 0;
+		for (var entry : values.entrySet())
+		{
+			final var match = rules.match(job, objective, result, entry.getKey(), entry.getValue());
+			if (match == null) { continue; }
+			row(log, "stockComponent", job.objectiveId(), entry.getKey(), match.probability(), AcademyContinuation.field(match.proof()));
+			modeled++;
+		}
+		return new RollWork(modeled, values.size() - modeled);
 	}
 
 	private static Map<String, Original> originals(Path table) throws IOException
