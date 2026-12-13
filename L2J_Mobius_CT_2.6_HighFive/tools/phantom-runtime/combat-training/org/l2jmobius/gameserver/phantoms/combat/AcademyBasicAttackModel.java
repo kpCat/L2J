@@ -54,6 +54,10 @@ final class AcademyBasicAttackModel
 		Range hpDepletionProbability, Range contactProbability, double missProbability) { }
 	/** Impact-time pools with direct damage admission, ordinary depletion and no intervening writes or effects. */
 	record FixedPools(double hp, double cp, boolean cpEligible) { }
+	record PositiveHitBranches(boolean normal, boolean critical)
+	{
+		boolean any() { return normal || critical; }
+	}
 	enum OpeningComponent
 	{
 		HIT("TRIAL:HIT"), CRITICAL("TRIAL:CRIT_GIVEN_HIT"), HP_LOSS("HIT:HP_LOSS"), CONTACT("HIT:CONTACT"), MISS("HIT:MISS");
@@ -288,6 +292,23 @@ final class AcademyBasicAttackModel
 			}
 		}
 		return Collections.unmodifiableSet(result);
+	}
+
+	/** Whether the stock hit callback can enter its damage > 0 block in any represented state. */
+	static PositiveHitBranches positiveHitBranches(List<Forecast> laws)
+	{
+		boolean normal = false, critical = false;
+		for (Forecast law : laws)
+		{
+			if (law.hitChance() == 0) { continue; }
+			for (Branch branch : law.hitBranches())
+			{
+				if (branch.probability() <= 0 || branch.maximum() <= 0) { continue; }
+				if (branch.critical()) { critical = true; }
+				else { normal = true; }
+			}
+		}
+		return new PositiveHitBranches(normal, critical);
 	}
 
 	/** The two parts of a dual attack independently draw from the same frozen launch state. */

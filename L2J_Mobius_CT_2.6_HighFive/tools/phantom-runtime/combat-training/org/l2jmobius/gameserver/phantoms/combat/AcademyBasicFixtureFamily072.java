@@ -53,6 +53,7 @@ public final class AcademyBasicFixtureFamily072
 	static final String SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/1", MIXED_SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/2";
 	static final String COMPONENT_SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/3";
 	static final String COMPONENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/1";
+	static final String IMPACT_COMPONENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/2";
 	static final String COMPONENT_MEMBERS = "components-opening-members.tsv.gz";
 	static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
 	private static final Set<Class<?>> FUNCTIONS = Set.of(FuncAdd.class, FuncSub.class, FuncMul.class, FuncDiv.class, FuncSet.class);
@@ -586,7 +587,8 @@ public final class AcademyBasicFixtureFamily072
 
 	private static Map<String, ComponentMember> componentMembers(Path path, List<String> proof) throws IOException
 	{
-		require(field(proof, "componentsRule").equals(COMPONENT_LAW), "versioned reachability of first-discovery products");
+		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW).contains(field(proof, "componentsRule")),
+			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();
 		try (var in = reader(table(path, proof, COMPONENT_MEMBERS)))
 		{

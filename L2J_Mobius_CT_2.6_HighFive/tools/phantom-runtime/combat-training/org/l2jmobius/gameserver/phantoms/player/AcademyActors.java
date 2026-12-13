@@ -885,14 +885,21 @@ public final class AcademyActors implements AutoCloseable
 
 	private static boolean detachedPlainSoloFixture(Recipe recipe)
 	{
+		return detachedEquipmentOpeningFixture(recipe) && recipe.setup().left().getFirst().gear().pieces().size() <= 1;
+	}
+
+	/** Exact ordinary paperdoll with no launch-time consumable or expiring item. */
+	public static boolean detachedEquipmentOpeningFixture(Recipe recipe)
+	{
 		if (recipe == null || recipe.holdout() || recipe.setup() == null || recipe.leftClasses().length != 1
 			|| recipe.rightClasses().length != 0 || recipe.npcCount() != 1 || !recipe.loadout().equals("ordinary")) { return false; }
 		final var setup = recipe.setup();
 		if (!setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))) { return false; }
 		final var actor = setup.left().getFirst();
 		final var gear = actor.gear();
-		if (!actor.loadout().equals("ordinary") || actor.beastShots() != null || gear == null || gear.pieces().size() > 1
-			|| gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty()) { return false; }
+		if (!actor.loadout().equals("ordinary") || actor.beastShots() != null || gear == null
+			|| gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty()
+			|| gear.pieces().stream().anyMatch(piece -> piece.mana() != -1)) { return false; }
 		final var npc = setup.npcs().getFirst();
 		final var template = NpcData.getInstance().getTemplate(npc.id());
 		return npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level())) && ordinaryTemplateSlot(template)
