@@ -55,6 +55,7 @@ public final class AcademyBasicHitWork072
 
 	private record Observation(Branch branch, String witness, String reservation, String disposition) { }
 	private record Bytecode(ClassModel model, String sha) { }
+	record Dispatch(String creature, String formulas) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -71,26 +72,7 @@ public final class AcademyBasicHitWork072
 		final Path programme = AcademyCampaign.plain(Path.of(args[5]));
 		require(digest(AcademyCampaign.plain(programme.resolve("index.tsv"))).equals(index), "hit work accepted index");
 		require(field(current, "laws").endsWith("\t" + args[7]), "stock threshold definition pin");
-		final Path engine = PhantomSimCompatibility052.strictLoadedJar(Formulas.class);
-		require(engine.equals(PhantomSimCompatibility052.strictLoadedJar(Creature.class)) && digest(engine).equals(args[6]),
-			"actual shared stock dispatch engine");
-		final Bytecode creature, formulas;
-		try (var jar = new JarFile(engine.toFile()))
-		{
-			creature = bytecode(jar, CREATURE);
-			formulas = bytecode(jar, FORMULAS);
-		}
-		final String paired = "(L" + CREATURE + ";L" + CREATURE + ";)";
-		for (var branch : Branch.values())
-		{
-			require(calls(creature, "doAttackNative", CREATURE, branch.method, null) >= 1
-				&& calls(creature, branch.method, FORMULAS, "calcHitMiss", paired + "Z") == branch.rolls,
-				"one common stock hit primitive for " + branch);
-		}
-		require(calls(formulas, "calcHitMiss", FORMULAS, "physicalHitChance", paired + "I") == 1
-			&& calls(formulas, "calcHitMiss", FORMULAS, "physicalHitChance", "(ID)I") == 1
-			&& calls(formulas, "physicalHitChance", FORMULAS, "applyPhysicalHitCondition", "(ID)I") == 3,
-			"stock and audited hit paths use the same threshold calculation");
+		final var dispatch = dispatch(args[6], false);
 		final var observations = new EnumMap<Branch, Observation>(Branch.class);
 		final var seen = new HashSet<String>();
 		for (int i = 9; i < args.length; i += 8)
@@ -114,8 +96,8 @@ public final class AcademyBasicHitWork072
 			row(summary, "engine", args[6]);
 			row(summary, "stock", args[7]);
 			row(summary, "geo", args[8]);
-			row(summary, "creatureClass", creature.sha());
-			row(summary, "formulasClass", formulas.sha());
+			row(summary, "creatureClass", dispatch.creature());
+			row(summary, "formulasClass", dispatch.formulas());
 			row(summary, "scope", SCOPE);
 			row(summary, "inputGuard", "ACTUAL_LAUNCH_ROUTE_ACCURACY_EVASION_LIGHT_HEIGHT_SIDE");
 			row(summary, "verifiedRows", 0);
@@ -124,6 +106,39 @@ public final class AcademyBasicHitWork072
 		}
 		System.out.printf("ACADEMY_BASIC_HIT_WORK paths=%d matched=%d elapsedNs=%d%n", observations.size(),
 			observations.values().stream().filter(row -> row.disposition().equals("NUMERIC_APPLICABILITY_CONFIRMED")).count(), System.nanoTime() - started);
+	}
+
+	static Dispatch dispatch(String enginePin, boolean joint) throws Exception
+	{
+		final Path engine = PhantomSimCompatibility052.strictLoadedJar(Formulas.class);
+		require(engine.equals(PhantomSimCompatibility052.strictLoadedJar(Creature.class)) && digest(engine).equals(enginePin),
+			"actual shared stock dispatch engine");
+		final Bytecode creature, formulas;
+		try (var jar = new JarFile(engine.toFile()))
+		{
+			creature = bytecode(jar, CREATURE);
+			formulas = bytecode(jar, FORMULAS);
+		}
+		final String paired = "(L" + CREATURE + ";L" + CREATURE + ";)";
+		for (var branch : Branch.values())
+		{
+			require(calls(creature, "doAttackNative", CREATURE, branch.method, null) >= 1
+				&& calls(creature, branch.method, FORMULAS, "calcHitMiss", paired + "Z") == branch.rolls
+				&& (!joint || calls(creature, branch.method, FORMULAS, "calcCrit", paired + "Z") == branch.rolls),
+				"one common stock roll primitive for " + branch);
+		}
+		require(calls(formulas, "calcHitMiss", FORMULAS, "physicalHitChance", paired + "I") == 1
+			&& calls(formulas, "calcHitMiss", FORMULAS, "physicalHitChance", "(ID)I") == 1
+			&& calls(formulas, "physicalHitChance", FORMULAS, "applyPhysicalHitCondition", "(ID)I") == 3,
+			"stock and audited hit paths use the same threshold calculation");
+		if (joint)
+		{
+			final String critical = paired.substring(0, paired.length() - 1) + "Lorg/l2jmobius/gameserver/model/skill/Skill;)";
+			require(calls(formulas, "calcCrit", FORMULAS, "calcCrit", critical + "Z") == 1
+				&& calls(formulas, "calcCrit", FORMULAS, "physicalCriticalRate", critical + "D") == 1,
+				"ordinary critical uses the native threshold");
+		}
+		return new Dispatch(creature.sha(), formulas.sha());
 	}
 
 	static Work read(Path path, String pin, String planPin, String index, String stockLaws) throws IOException

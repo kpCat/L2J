@@ -57,7 +57,8 @@ public final class AcademyFactorizedQueue072
 	}
 	private record LawGroup(List<RollUnit> units, boolean kernel) { }
 	private record ComparisonBudget(long exact, long representatives, long rate, long utilization, long capacity) { }
-	private enum RollRoute { PENDING_JOINT, CALIBRATED_JOINT, JOINT_HIT_ONLY, KEEP_HIT_PROOF, NATIVE_FALLBACK }
+	static final String KERNEL_ROLL_ROUTE = "CALIBRATED_STOCK_KERNEL";
+	private enum RollRoute { PENDING_JOINT, CALIBRATED_JOINT, CALIBRATED_STOCK_KERNEL, JOINT_HIT_ONLY, KEEP_HIT_PROOF, NATIVE_FALLBACK }
 
 	public static void main(String[] args)
 	{
@@ -94,6 +95,7 @@ public final class AcademyFactorizedQueue072
 			"<run> <output> <programme> <catalogue> <SHA> <passive work> <SHA> <proc work> <SHA> "
 			+ "<comparison work> <SHA> <plain joint plan> <SHA> <prepared joint plan> <SHA> <geo> "
 			+ "[<plan SHA> <joint result> <SHA> | --law <law plan> <SHA> <joint law result> <SHA> "
+			+ "| --first-roll-kernel <controls> <SHA> <proof> <SHA> <launch> <SHA> "
 			+ "| --passive-paperdoll <work> <SHA> | --passive-program <work> <SHA> | --passive-prepared-program <work> <SHA>"
 			+ " | --primary-frame <work> <SHA>]...");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
@@ -137,8 +139,17 @@ public final class AcademyFactorizedQueue072
 		final var passivePins = new EnumMap<AcademyPassivePaperdoll072.Mode, String>(AcademyPassivePaperdoll072.Mode.class);
 		final Map<String, String> primaryOpenings = new HashMap<>();
 		String primaryPin = "-";
+		AcademyFirstRollKernel072.Qualified kernel = null;
 		for (int i = 16; i < args.length;)
 		{
+			if (args[i].equals("--first-roll-kernel"))
+			{
+				require(i + 6 < args.length && kernel == null, "one pinned first-roll kernel");
+				kernel = AcademyFirstRollKernel072.read(Path.of(args[i + 1]), args[i + 2], Path.of(args[i + 3]), args[i + 4],
+					Path.of(args[i + 5]), args[i + 6], index, environment);
+				i += 7;
+				continue;
+			}
 			if (args[i].equals("--primary-frame"))
 			{
 				require(i + 2 < args.length && primaryPin.equals("-"), "one complete primary frame attachment");
@@ -264,6 +275,8 @@ public final class AcademyFactorizedQueue072
 					require(!blind && f[2].equals(DISCOVERY) && f[6].equals(AcademyBasicCalibration072.HIT), "unchanged joint roll member");
 					if (!alreadyClosed) { openRollUnits.add(unit); }
 					route = route(f, unit, proof);
+					if (route == RollRoute.PENDING_JOINT && retained == null && kernel != null && kernel.supports(unit.scope()))
+					{ route = RollRoute.CALIBRATED_STOCK_KERNEL; }
 					if (retained != null)
 					{
 						require(route == RollRoute.PENDING_JOINT, "unproved roll work stays in the original queue");
@@ -327,7 +340,8 @@ public final class AcademyFactorizedQueue072
 				keeps.merge(opening, 1, Integer::sum);
 				row(out, f[0], f[1], f[2], f[3], opening, observed, f[4], f[6], f[8], f[7], f[13], f[14], f[10], f[16],
 					unit == null ? "-" : unit.scope(), unit == null ? "-" : unit.plan().pin(), route == null ? "-" : route,
-					proof == null ? "-" : proof.pin(), passiveOpening == null ? f[18] : passiveOpening.work(),
+					route == RollRoute.CALIBRATED_STOCK_KERNEL ? kernel.result() : proof == null ? "-" : proof.pin(),
+					passiveOpening == null ? f[18] : passiveOpening.work(),
 					passiveOpening == null ? f[19] : passiveOpening.family(), passiveOpening == null ? f[20] : passiveOpening.paperdoll(), procRule == null ? "-" : procRule,
 					hitOnly ? retained.plan().pin() : "-", hitOnly ? retainedProof.pin() : "-",
 					hitOnly ? "KEEP_ORIGINAL_CRITICAL_RESERVATION" : rejectedLaw ? "KEEP_ORIGINAL_JOINT_RESERVATION" : "-",
@@ -373,6 +387,14 @@ public final class AcademyFactorizedQueue072
 			row(out, "comparisonWork", args[10]);
 			row(out, "plainRollPlan", plain.pin());
 			row(out, "preparedRollPlan", prepared.pin());
+			if (kernel != null)
+			{
+				row(out, "stockFirstRollKernel", kernel.plan(), kernel.result(), kernel.launch());
+				final var replaced = openRollUnits.stream().filter(u -> routes.get(u) == RollRoute.CALIBRATED_STOCK_KERNEL).toList();
+				row(out, "stockKernelSeparateNativeUnitsReplaced", replaced.size());
+				row(out, "stockKernelSeparateEligibleObservationsReplaced", replaced.stream().mapToInt(u -> u.plan().sample()).sum() * Stage.values().length);
+				row(out, "stockKernelSeparateNativeAttemptCapReplaced", replaced.stream().mapToInt(u -> u.plan().attempts()).sum() * Stage.values().length);
+			}
 			for (var law : laws)
 			{
 				final var result = evidence.get(new RollUnit(law, law.law()));
@@ -411,6 +433,7 @@ public final class AcademyFactorizedQueue072
 			row(out, "pendingJointFamilies", pending.size());
 			for (RollRoute route : RollRoute.values())
 			{
+				if (route == RollRoute.CALIBRATED_STOCK_KERNEL && kernel == null) { continue; }
 				final int count = routes.entrySet().stream().filter(e -> e.getValue() == route).mapToInt(e -> memberCounts.get(e.getKey())).sum();
 				row(out, "jointRouteMembers", route, count);
 			}

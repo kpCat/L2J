@@ -310,11 +310,13 @@ public final class AcademyConditionedDiscovery072
 	private static void probe(String[] args, boolean qualified, boolean compare) throws Exception
 	{
 		final boolean wave = args[0].equals("--dispatch-wave");
-		final boolean roll = wave && args.length > 10 && args[10].equals("--roll-proof");
-		final int firstDriver = roll ? 15 : wave ? 10 : 8;
+		final boolean kernel = wave && args.length > 10 && args[10].equals("--first-roll-kernel");
+		final boolean roll = kernel || wave && args.length > 10 && args[10].equals("--roll-proof");
+		final int firstDriver = kernel ? 21 : roll ? 15 : wave ? 10 : 8;
 		require(args.length > firstDriver && args.length < firstDriver + MAX_PROBES,
 			"--probe|--dispatch|--dispatch-wave|--compare <owned run> <plan> <plan SHA> <programme> <owned geo> <trainer SHA> <output name>"
-				+ " [<wave> <wave SHA> [--roll-proof <roll plan> <SHA> <result> <SHA>] for --dispatch-wave] <driver> [<driver>...]");
+				+ " [<wave> <wave SHA> [--roll-proof <roll plan> <SHA> <result> <SHA> | "
+				+ "--first-roll-kernel <queue> <SHA> <controls> <SHA> <proof> <SHA> <launch> <SHA> <prepared source> <SHA>]] <driver> [<driver>...]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1])), out = named(root, args[7] + "-result.tsv");
 		final Path plan = AcademyCampaign.plain(Path.of(args[2])), geo = AcademyCampaign.plain(Path.of(args[5])),
 			game = AcademyCampaign.plain(Path.of("."));
@@ -346,7 +348,18 @@ public final class AcademyConditionedDiscovery072
 		final var reserved = wave ? AcademyNativeWorkWave072.preparedJobs(AcademyCampaign.plain(Path.of(args[8])), args[9], args[3],
 			field(report, "index"), environment, wanted) : Map.<String, AcademyNativeWorkWave072.PreparedJob>of();
 		final AcademyHitFamilyFit072 rollRules;
-		if (roll)
+		if (kernel)
+		{
+			require(Boolean.getBoolean("phantom.academy.basicAudit"), "actual native launch audit is required for the stock kernel");
+			final String index = field(report, "index");
+			final var stockKernel = AcademyFirstRollKernel072.read(Path.of(args[13]), args[14], Path.of(args[15]), args[16],
+				Path.of(args[17]), args[18], index, environment);
+			final var source = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[19])), args[20]);
+			require(source.prepared(), "the original prepared membership source");
+			rollRules = AcademyHitFamilyFit072.readKernel(AcademyCampaign.plain(Path.of(args[11])), args[12], source, stockKernel,
+				index, environment, wanted);
+		}
+		else if (roll)
 		{
 			require(Boolean.getBoolean("phantom.academy.basicAudit"), "native launch audit is required for family reuse");
 			final Path rollPlan = AcademyCampaign.plain(Path.of(args[11]));
@@ -365,7 +378,12 @@ public final class AcademyConditionedDiscovery072
 		int measured = 0, modeled = 0, nativeResidual = 0;
 		try (var log = writer(out))
 		{
-			if (roll)
+			if (kernel)
+			{
+				row(log, "ACADEMY_CONDITIONED_WAVE_OBSERVATION/3", args[9], args[3], args[6], baseline.index(),
+					field(report, "qualifiedAcquisitionReceipt"), args[12], args[14], args[16]);
+			}
+			else if (roll)
 			{
 				row(log, "ACADEMY_CONDITIONED_WAVE_OBSERVATION/2", args[9], args[3], args[6], baseline.index(),
 					field(report, "qualifiedAcquisitionReceipt"), args[12], args[14]);

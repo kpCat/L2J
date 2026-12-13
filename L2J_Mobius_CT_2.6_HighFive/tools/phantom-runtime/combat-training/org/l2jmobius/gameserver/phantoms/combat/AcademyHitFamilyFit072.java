@@ -94,6 +94,36 @@ final class AcademyHitFamilyFit072
 		return admitted.isEmpty() ? NONE : new AcademyHitFamilyFit072(admitted);
 	}
 
+	static AcademyHitFamilyFit072 readKernel(Path queue, String queuePin, AcademyBasicCalibration072.SealedPlan source,
+		AcademyFirstRollKernel072.Qualified kernel, String index, String environment, Set<String> drivers) throws IOException
+	{
+		final var fields = AcademyPassiveFamily072.manifest(queue, queuePin, "ACADEMY_FACTORIZED_QUEUE/1");
+		require(entry(fields, "index").equals(index) && entry(fields, "environment").equals(environment)
+			&& entry(fields, "stockFirstRollKernel").equals(String.join("\t", kernel.plan(), kernel.result(), kernel.launch()))
+			&& entry(fields, source.prepared() ? "preparedRollPlan" : "plainRollPlan").equals(source.pin())
+			&& source.index().equals(index) && entry(source.fields(), "nativeEnvironment").equals(environment), "same qualified kernel queue");
+		final var admitted = new HashMap<String, Member>();
+		try (var in = reader(table(queue, fields, "driver-agenda.tsv.gz")))
+		{
+			final String header = in.readLine();
+			require(header != null && header.startsWith("driver\tfixture\toriginalRequirement\tindependentBlind\topeningWork\t")
+				&& header.contains("\tjointUnit\tjointPlan\tjointRoute\tjointEvidence\t"), "candidate kernel route columns");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				if (!drivers.contains(f[0])) { continue; }
+				require(f.length == 28, "whole driver row");
+				if (!f[16].equals(AcademyFactorizedQueue072.KERNEL_ROLL_ROUTE) || !f[15].equals(source.pin())) { continue; }
+				final var objective = AcademyObjectivePlan.decode(f[0]);
+				require(AcademyBasicAttackModel.directDriver(objective) && f[3].equals("false") && objective.blindFixturePin().isEmpty()
+					&& objective.fixturePin().equals(f[1]) && kernel.supports(f[14]) && f[17].equals(kernel.result()), "exact conditional model member");
+				final var branch = Branch.valueOf(f[14].split("/", 2)[0]);
+				require(admitted.putIfAbsent(f[0], new Member(source, f[1], f[14], branch, kernel.result(), true)) == null, "unique kernel member");
+			}
+		}
+		return admitted.isEmpty() ? NONE : new AcademyHitFamilyFit072(admitted);
+	}
+
 	int members() { return admitted.size(); }
 
 	long membersWithCritical() { return admitted.values().stream().filter(Member::criticalCalibrated).count(); }
