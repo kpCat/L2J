@@ -1684,12 +1684,13 @@ public final class AcademyActors implements AutoCloseable
 			org.l2jmobius.gameserver.taskmanagers.DecayTaskManager.getInstance().cancel(pet);
 			World.getInstance().removePet(player.getObjectId());
 			clearInventory(pet.getInventory());
-			if (pet.isSpawned())
-			{
-				final var region = ZoneManager.getInstance().getRegion(pet);
-				if (region != null) { region.removeFromZones(pet); }
-				pet.decayMe();
-			}
+		}
+		// Stock unsummon leaves a dead servitor spawned for its decay task. The scene has already cancelled that task.
+		if (summon.isSpawned())
+		{
+			final var region = ZoneManager.getInstance().getRegion(summon);
+			if (region != null) { region.removeFromZones(summon); }
+			summon.decayMe();
 		}
 		summon.setInstanceId(0);
 		summon.deleteMe();

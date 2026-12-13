@@ -7,6 +7,7 @@ import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
@@ -23,6 +24,7 @@ public final class AcademyScenario066Checks
 			AcademyActors.bootstrap(game, geo);
 			if (args.length == 3 && args[2].equals("specialized")) { specialized(); }
 			else if (args.length == 3 && args[2].equals("linked")) { linkedBasics(); }
+			else if (args.length == 3 && args[2].equals("private-servitor-exit")) { privateServitorExit(); }
 			else { run(); }
 		}
 		catch (Throwable failure) { failure.printStackTrace(); status = 1; }
@@ -180,6 +182,38 @@ public final class AcademyScenario066Checks
 				"reserved linked basic " + link + " " + result);
 			System.out.println("ACADEMY_066_LINKED_BASIC " + link + " " + result.atoms().stream().map(AcademyEffectTrace.Atom::operation).toList());
 			baseline.requireRestored("ACADEMY_066_LINKED_BASIC_CLEANUP");
+		}
+	}
+
+	private static void privateServitorExit() throws Exception
+	{
+		final var world = AcademyActors.idleBaseline();
+		final var rank = AcademyMechanisticModel.rank(1128, 1);
+		check(rank != null, "stock servitor rank");
+		for (boolean death : List.of(true, false))
+		{
+			final var recipe = new AcademyCampaign.Recipe("coliseum", new int[] { 39 }, new int[0], 20, 1,
+				death ? 76121 : 76122, "good", 8, false);
+			try (var scene = AcademyActors.open(recipe, 0, 22, null, "ordinary", true, null, false, rank))
+			{
+				final var owner = scene.left().getFirst();
+				check(AcademyEffectTrace.privateOwner(owner) && owner.getSummon() instanceof Servitor, "private stock servitor");
+				final var servitor = (Servitor) owner.getSummon();
+				check(servitor.isSpawned() && scene.contains(servitor) && !servitor.isDead(), "live servitor in the native roster");
+				final var killer = scene.monsters().getFirst();
+				PlayerNativeWork.run(owner, List.of(servitor, killer), "ACADEMY_PRIVATE_SERVITOR_EXIT", () ->
+				{
+					if (death) { check(servitor.doDie(killer) && servitor.isDead(), "native death committed"); }
+					else
+					{
+						servitor.unSummon(owner);
+						check(owner.getSummon() == null && !servitor.isSpawned(), "native unsummon cleared roster ownership");
+					}
+				});
+			}
+			AcademyActors.requireIdle(world);
+			StockCombatTrainingCapture.requireDatabaseFree();
+			System.out.println("ACADEMY_PRIVATE_SERVITOR_EXIT death=" + death + " drained=true");
 		}
 	}
 

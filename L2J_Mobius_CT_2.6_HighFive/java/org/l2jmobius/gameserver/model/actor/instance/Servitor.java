@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.data.sql.CharSummonTable;
 import org.l2jmobius.gameserver.data.sql.SummonEffectTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.Summon;
@@ -205,7 +206,10 @@ public class Servitor extends Summon implements Runnable
 		
 		stopSummonLifeTask();
 		
-		CharSummonTable.getInstance().removeServitor(getOwner());
+		if (!AcademyEffectTrace.privateOwner(getOwner()))
+		{
+			CharSummonTable.getInstance().removeServitor(getOwner());
+		}
 		if (finishMirroredResurrection())
 		{
 			startSummonLifeTask(5000);
@@ -228,13 +232,16 @@ public class Servitor extends Summon implements Runnable
 	public void stopSkillEffects(SkillFinishType type, int skillId)
 	{
 		super.stopSkillEffects(type, skillId);
-		SummonEffectTable.getInstance().removeServitorEffects(getOwner(), getReferenceSkill(), skillId);
+		if (!AcademyEffectTrace.privateOwner(getOwner()))
+		{
+			SummonEffectTable.getInstance().removeServitorEffects(getOwner(), getReferenceSkill(), skillId);
+		}
 	}
 	
 	@Override
 	public void storeMe()
 	{
-		if ((_referenceSkill == 0) || isDead())
+		if ((_referenceSkill == 0) || isDead() || AcademyEffectTrace.privateOwner(getOwner()))
 		{
 			return;
 		}
@@ -248,7 +255,8 @@ public class Servitor extends Summon implements Runnable
 	@Override
 	public void storeEffect(boolean storeEffects)
 	{
-		if (!PlayerConfig.SUMMON_STORE_SKILL_COOLTIME || (getOwner() == null) || getOwner().isInOlympiadMode())
+		if (!PlayerConfig.SUMMON_STORE_SKILL_COOLTIME || (getOwner() == null) || getOwner().isInOlympiadMode()
+			|| AcademyEffectTrace.privateOwner(getOwner()))
 		{
 			return;
 		}
@@ -333,7 +341,7 @@ public class Servitor extends Summon implements Runnable
 	@Override
 	public void restoreEffects()
 	{
-		if (getOwner().isInOlympiadMode())
+		if (getOwner().isInOlympiadMode() || AcademyEffectTrace.privateOwner(getOwner()))
 		{
 			return;
 		}
@@ -392,7 +400,7 @@ public class Servitor extends Summon implements Runnable
 		
 		super.unSummon(owner);
 		
-		if (!_restoreSummon)
+		if (!_restoreSummon && !AcademyEffectTrace.privateOwner(owner))
 		{
 			CharSummonTable.getInstance().removeServitor(owner);
 		}

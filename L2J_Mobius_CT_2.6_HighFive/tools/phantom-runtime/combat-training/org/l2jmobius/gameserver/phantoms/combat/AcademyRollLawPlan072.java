@@ -51,7 +51,7 @@ public final class AcademyRollLawPlan072
 	{
 		static final Exclusion NONE = new Exclusion("-", "-", Set.of());
 	}
-	record PreparationWork(long separate, long original, long selected, boolean fresh) { }
+	record PreparationWork(long separate, long original, long selected, long originalPrefix, long selectedPrefix, boolean fresh) { }
 	record LawRequest(SealedPlan source, Set<String> conditions, boolean kernel) { }
 
 	public static void main(String[] args) throws Exception
@@ -183,6 +183,11 @@ public final class AcademyRollLawPlan072
 				row(summary, "reservedStatusStepsInSeparateSourcePlans", cost.separate());
 				row(summary, "reservedStatusStepsInUnadjustedSample", cost.original());
 				row(summary, "reservedStatusStepsInSelectedSample", cost.selected());
+				if (stratified)
+				{
+					row(summary, "statusStepsInPhysicalCapPrefix", cost.originalPrefix(), cost.selectedPrefix(),
+						"INTERLEAVED_WITHOUT_ADMISSION_REORDER");
+				}
 			}
 			for (String condition : conditions) { row(summary, SCOPES, condition); }
 			for (String file : files) { row(summary, "fileSha256", file, digest(out.resolve(file))); }
@@ -310,7 +315,7 @@ public final class AcademyRollLawPlan072
 	private static PreparationWork selectPreparations(SealedPlan source, Map<String, Map<Stage, List<String[]>>> original,
 		Map<String, Map<Stage, List<String[]>>> candidates, Map<String, Preparation> profiles, boolean fullPool) throws IOException
 	{
-		long separate = 0, before = 0, after = 0;
+		long separate = 0, before = 0, after = 0, prefixBefore = 0, prefixAfter = 0;
 		final var conditions = new ArrayList<>(original.keySet());
 		final boolean fresh = original != candidates;
 		for (Stage stage : Stage.values())
@@ -326,16 +331,27 @@ public final class AcademyRollLawPlan072
 				require(pool != null && pool.size() >= count, "enough independent candidates for " + condition + " in " + stage);
 				final var previous = prior.subList(0, count);
 				final var selected = boundarySample(pool, profiles, count);
-				separate += prior.stream().mapToLong(row -> profiles.get(row[3]).statuses()).sum();
-				final long oldSteps = previous.stream().mapToLong(row -> profiles.get(row[3]).statuses()).sum();
-				final long newSteps = selected.stream().mapToLong(row -> profiles.get(row[3]).statuses()).sum();
+				separate += statusSteps(prior, profiles);
+				final long oldSteps = statusSteps(previous, profiles), newSteps = statusSteps(selected, profiles);
+				final int prefix = slots[i];
+				final long oldPrefix = statusSteps(previous.subList(0, prefix), profiles);
+				final long newPrefix = statusSteps(selected.subList(0, prefix), profiles);
 				before += oldSteps;
-				final boolean useSelected = fresh || newSteps < oldSteps;
+				// Adaptive phases may use only a prefix of each condition's full candidate pool.
+				// Keep the preselected boundaries, but price the order at the actual physical cap.
+				final boolean useSelected = fresh || newSteps < oldSteps || fullPool && newPrefix < oldPrefix;
 				after += useSelected ? newSteps : oldSteps;
+				prefixBefore += oldPrefix;
+				prefixAfter += useSelected ? newPrefix : oldPrefix;
 				candidates.get(condition).put(stage, List.copyOf(useSelected ? selected : previous));
 			}
 		}
-		return new PreparationWork(separate, before, after, fresh);
+		return new PreparationWork(separate, before, after, prefixBefore, prefixAfter, fresh);
+	}
+
+	private static long statusSteps(List<String[]> rows, Map<String, Preparation> profiles)
+	{
+		return rows.stream().mapToLong(row -> profiles.get(row[3]).statuses()).sum();
 	}
 
 	private static int[] quota(int conditions, int attempts, Stage stage)
