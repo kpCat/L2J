@@ -10,11 +10,13 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -33,12 +35,13 @@ final class AcademyRollFitBinding072
 	/** Prepare a candidate attachment from existing native certificates, without touching a course. */
 	public static void main(String[] args) throws Exception
 	{
-		final boolean kernel = args.length >= 6 && args[5].equals("--first-roll-kernel");
+		final boolean composed = args.length >= 6 && args[5].equals("--compose-joint");
+		final boolean kernel = composed || args.length >= 6 && args[5].equals("--first-roll-kernel");
 		final int firstProof = kernel ? 12 : 5;
 		require(args.length >= firstProof + (kernel ? 0 : 2) && (args.length - firstProof) % 2 == 0 && Boolean.getBoolean("phantom.academy.standalone")
-			&& args[1].matches("[a-z][a-z0-9-]{0,39}\\.tsv"),
+			&& (!composed || args.length == firstProof) && args[1].matches("[a-z][a-z0-9-]{0,39}\\.tsv"),
 			"<owned run> <new filename> <programme> <owned admissions> <owned geo>"
-			+ " [--first-roll-kernel <queue SHA> <controls SHA> <result SHA> <launch SHA> <plain SHA> <prepared SHA>]"
+			+ " [--first-roll-kernel|--compose-joint <queue SHA> <controls SHA> <result SHA> <launch SHA> <plain SHA> <prepared SHA>]"
 			+ " [<plan SHA> <result SHA>...]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[4]));
@@ -46,8 +49,8 @@ final class AcademyRollFitBinding072
 		require(stock.startsWith(root) && geo.startsWith(root) && admissions.startsWith(root) && !root.equals(stock),
 			"owned stock, geodata and candidate admissions");
 		final Path index = AcademyCampaign.plain(Path.of(args[2]).resolve("index.tsv"));
-		final var contents = new StringBuilder(kernel ? KERNEL_SCHEMA : SCHEMA)
-			.append('\t').append(PhantomSimCompatibility052.fileFingerprint(index)).append('\n');
+		final String indexPin = PhantomSimCompatibility052.fileFingerprint(index);
+		final var contents = new StringBuilder(kernel ? KERNEL_SCHEMA : SCHEMA).append('\t').append(indexPin).append('\n');
 		if (kernel)
 		{
 			contents.append(KERNEL_ENTRY);
@@ -55,6 +58,7 @@ final class AcademyRollFitBinding072
 			contents.append('\n');
 		}
 		for (int i = firstProof; i < args.length; i += 2) { contents.append(args[i]).append('\t').append(args[i + 1]).append('\n'); }
+		final var expected = composed ? compose(admissions, args[6], indexPin, contents) : Map.<String, AcademyHitFamilyFit072.Route>of();
 		final String raw = contents.toString();
 		require(raw.length() <= LIMIT, "binding size");
 		try
@@ -62,10 +66,35 @@ final class AcademyRollFitBinding072
 			AcademyCampaign.loadCatalogueStock(stock, true);
 			final var rules = load(admissions, raw, stock, geo, null);
 			require(rules.members() > 0, "qualified stock evidence");
+			if (composed)
+			{
+				require(rules.members() == expected.size(), "complete bank contains exactly the qualified queue routes");
+				for (var route : expected.values())
+				{ require(rules.admits(route), "missing or different qualified route for " + route.driver()); }
+			}
 			Files.writeString(root.resolve(args[1]), raw, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
 			System.out.printf("ACADEMY_ROLL_FIT_BINDING members=%d critical=%d pin=%s%n", rules.members(), rules.membersWithCritical(), digest(raw));
 		}
 		finally { ThreadPool.shutdown(); }
+	}
+
+	private static Map<String, AcademyHitFamilyFit072.Route> compose(Path admissions, String queuePin, String index, StringBuilder attachment)
+		throws IOException
+	{
+		require(hash(queuePin), "qualified queue pin");
+		final Path queue = AcademyCampaign.plain(admissions.resolve("roll-fit").resolve(queuePin));
+		final var fields = AcademyPassiveFamily072.manifest(queue, queuePin, "ACADEMY_FACTORIZED_QUEUE/1");
+		require(AcademyDiscoveryProbe072.entry(fields, "index").equals(index), "same accepted queue index");
+		final var expected = new HashMap<String, AcademyHitFamilyFit072.Route>();
+		final var sources = new TreeSet<String>();
+		AcademyHitFamilyFit072.visitQualified(queue, fields, null, route ->
+		{
+			require(hash(route.plan()) && hash(route.result()) && expected.putIfAbsent(route.driver(), route) == null,
+				"one qualified route per driver");
+			if (!route.kernel()) { sources.add(route.plan() + "\t" + route.result()); }
+		});
+		for (String source : sources) { attachment.append(source).append('\n'); }
+		return expected;
 	}
 
 	static boolean present(Path catalogue) { return !Files.notExists(catalogue.resolve(FILE), LinkOption.NOFOLLOW_LINKS); }

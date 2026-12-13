@@ -28,6 +28,9 @@ final class AcademyHitFamilyFit072
 	private final Map<String, Member> admitted;
 	record Source(Path result, String pin) { }
 	record Match(double probability, String proof) { }
+	record Route(String driver, String fixture, String unit, String plan, String result, boolean kernel) { }
+	@FunctionalInterface
+	interface RouteVisitor { void accept(Route route) throws IOException; }
 	private record Member(AcademyBasicCalibration072.SealedPlan plan, String fixture, String unit, Branch branch, String resultPin,
 		boolean criticalCalibrated) { }
 
@@ -115,28 +118,48 @@ final class AcademyHitFamilyFit072
 				&& plans.putIfAbsent(source.pin(), source) == null, "exact source role in the kernel queue");
 		}
 		final var admitted = new HashMap<String, Member>();
+		visitQualified(queue, fields, drivers, route ->
+		{
+			if (!route.kernel()) { return; }
+			final var source = plans.get(route.plan());
+			if (source == null) { return; }
+			require(kernel.supports(route.unit()) && route.result().equals(kernel.result())
+				&& (source.conditions().isEmpty() || source.conditions().contains(route.unit())), "exact conditional model member");
+			final var branch = Branch.valueOf(route.unit().split("/", 2)[0]);
+			require(admitted.putIfAbsent(route.driver(), new Member(source, route.fixture(), route.unit(), branch, kernel.result(), true)) == null,
+				"unique kernel member");
+		});
+		return admitted.isEmpty() ? NONE : new AcademyHitFamilyFit072(admitted);
+	}
+
+	static void visitQualified(Path queue, List<String> fields, Set<String> drivers, RouteVisitor visitor) throws IOException
+	{
 		try (var in = reader(table(queue, fields, "driver-agenda.tsv.gz")))
 		{
-			final String header = in.readLine();
-			require(header != null && header.startsWith("driver\tfixture\toriginalRequirement\tindependentBlind\topeningWork\t")
-				&& header.contains("\tjointUnit\tjointPlan\tjointRoute\tjointEvidence\t"), "candidate kernel route columns");
+			final String columns = in.readLine();
+			require(columns != null && columns.startsWith("driver\tfixture\toriginalRequirement\tindependentBlind\topeningWork\t")
+				&& columns.contains("\tjointUnit\tjointPlan\tjointRoute\tjointEvidence\t"), "qualified joint route columns");
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
 				if (drivers != null && !drivers.contains(f[0])) { continue; }
 				require(f.length == 28, "whole driver row");
-				if (!f[16].equals(AcademyFactorizedQueue072.KERNEL_ROLL_ROUTE)) { continue; }
-				final var source = plans.get(f[15]);
-				if (source == null) { continue; }
+				final boolean kernel = f[16].equals(AcademyFactorizedQueue072.KERNEL_ROLL_ROUTE);
+				if (!kernel && !f[16].equals("CALIBRATED_JOINT")) { continue; }
 				final var objective = AcademyObjectivePlan.decode(f[0]);
 				require(AcademyBasicAttackModel.directDriver(objective) && f[3].equals("false") && objective.blindFixturePin().isEmpty()
-					&& objective.fixturePin().equals(f[1]) && kernel.supports(f[14]) && f[17].equals(kernel.result())
-					&& (source.conditions().isEmpty() || source.conditions().contains(f[14])), "exact conditional model member");
-				final var branch = Branch.valueOf(f[14].split("/", 2)[0]);
-				require(admitted.putIfAbsent(f[0], new Member(source, f[1], f[14], branch, kernel.result(), true)) == null, "unique kernel member");
+					&& !f[1].isEmpty() && objective.fixturePin().equals(f[1]), "exact non-holdout joint member");
+				visitor.accept(new Route(f[0], f[1], f[14], f[15], f[17], kernel));
 			}
 		}
-		return admitted.isEmpty() ? NONE : new AcademyHitFamilyFit072(admitted);
+	}
+
+	boolean admits(Route route)
+	{
+		final var member = admitted.get(route.driver());
+		return member != null && member.criticalCalibrated() && member.plan().pin().equals(route.plan())
+			&& member.fixture().equals(route.fixture()) && member.resultPin().equals(route.result())
+			&& (route.kernel() ? member.unit() : member.plan().unit(member.unit())).equals(route.unit());
 	}
 
 	int members() { return admitted.size(); }

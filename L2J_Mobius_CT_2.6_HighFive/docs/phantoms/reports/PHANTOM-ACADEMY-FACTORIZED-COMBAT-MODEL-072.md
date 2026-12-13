@@ -4134,3 +4134,39 @@ SHA-256 вложения `3f837f4b0322966caf626c3330b9be34c2b04591b6048f4caf31a9
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
+
+## D1–D6. Полный банк доказанных совместных законов попадания и крита
+
+| Раздел | Результат |
+| --- | --- |
+| D1 | Независимо прочитаны все 319 108 строк закреплённой карты, из них 310 397 discovery. Карта назначает 70 873 цели пяти ранее принятым протоколам и 46 398 целей общему ядру. Эти множества не пересекаются. Все 26 исходных BLIND остались вне банка. |
+| D2 | `AcademyRollFitBinding072 --compose-joint` берёт пары плана и результата из закреплённой карты, проверяет штатным читателем прежние нативные ворота и собирает обычное вложение `roll-fit.tsv` формата /2. Перед записью сверяет у каждого ID точный fixture, семейство, план, доказательство и поддержку обоих бросков. Отсутствующая или лишняя строка останавливает сборку. Два Java-файла переиспользуют действующие валидаторы и codec выпуска. |
+| D3 | Штатному FIT доступны оба численных свойства для 117 271 цели, включая 82 930 PvE и 34 341 PvP. Добавленные 70 873 маршрута потребовали ноль новых нативных экспериментов. Это применение уже полученных доказательств. Дополнительного сокращения физических позиций относительно последней карты на этом шаге нет. |
+| D4 | Один изменённый байт в старом свидетельстве вызвал `ACADEMY_DISCOVERY_PLAN pinned native result` и код 1. Выходное вложение отсутствует. Читатель сохранил 29 572 строки с предыдущим отказом, 7 177 ссылок на прежний HIT-only и 2 768 маршрутов нативного fallback. Для этих строк новый совместный зачёт отсутствует. |
+| D5 | Воспроизведение использует шесть каталогов, перечисленных для `first-roll-runtime-proof`, и пять протоколов из таблицы ниже. Каталоги планов лежат в `admissions/roll-fit/<plan SHA>`, файлы доказательств в `admissions/roll-fit/<result SHA>.tsv`. `--compose-joint` принимает те же шесть пинов ядра. Старые доказательства читаются с первоначальными SHA. |
+| D6 | Сборка двух Java-исходников изолированным JDK25/Ant055 и `jar --validate` завершились кодом 0. Сборка и проверка всех членов банка заняли 15,83 с wall и 14,63 с CPU. Независимая сверка карты заняла 2,58 с. Отрицательная проверка завершилась через 11,99 с. Один логический CPU BelowNormal на Java-процесс. |
+
+| Каталог плана в scratch 072 | Файл доказательства |
+| --- | --- |
+| `joint-opening-calibration-proof/joint-bare-final` | `joint-opening-calibration-proof/joint-unarmed-final.tsv` |
+| `common-first-roll-proof/joint-kernel` | `common-first-roll-proof/kernel-native.tsv` |
+| `condition-reserved-roll-proof/condition-reserved-dual-solo` | `condition-reserved-roll-proof/condition-reserved-dual-solo-native.tsv` |
+| `roll-law-continuation-proof/admissions/roll-fit/05709ae969343ca5838ef15ca6c3523f7c959e37221046cbe0784e1874ad2908` | `roll-law-continuation-proof/admissions/roll-fit/dd69ede9013b5e4b21d6d123f28fd4de49bd92815c58393ba7071473e2ac7210.tsv` |
+| `pvp-prepared-roll-family-proof/prepared-pvp` | `pvp-prepared-roll-family-proof/native-pvp-prepared.tsv` |
+
+| Gate | Результат |
+| --- | --- |
+| K0 | Подтверждены ранее принятый индекс `93c6ad2d…`, окружение калибровки и SHA всех входов. |
+| K1–K2 | Один банк для доказанных параметрических законов первого обычного удара. Штатный читатель подтвердил фактическое членство и независимое принятие для каждого численного маршрута. Применимость на новом входе всё ещё зависит от реального аудита обычного открытия. |
+| K3 | Остаются четыре отдельных нативных резерва совместной проверки, 576 допустимых наблюдений и 768 попыток верхнего лимита. Отдельный фронт содержит 306 960 готовых позиций с прочими обязательствами. Модельный зачёт двух свойств сохраняет нативные требования к допуску, остальным результатам открытия и тактике. |
+| K4 | Повторных нативных калибровок нет. Сохраняются исходные FIT/QUAL/BLIND для остальных продуктов и все прежние причины отказа. Новых закрытий, квитанций курса и verified rows нет. |
+| K5 | 071 по-прежнему выбрана в `COURSE_NATIVE_QUARANTINE_LIMIT`, 3 069 durable jobs, 2 702 MEASURED и 0 in flight. В индексе 40 принятых закрытий, 424 строки baseline и 14 конфликтов. Checkpoint `e1d008c5e37924e5447bd336418a630bdeb561e6e4f9d5c213b18874dd9a16d9`. |
+| K6 | Смета при допущении о тактическом переносе остаётся 66 146–66 338 заданий против 55 372 за 14 суток при 206 jobs/h и 80% загрузке. Разрыв 10 774–10 966 заданий плюс неоценённый discovery. Надёжного ETA всего каталога нет. |
+| K7 | 072 не активирована. Academy OFF, NO_DEPLOY, 073 не начата. GS, LS и SQL не запускались. |
+
+SHA-256 итогового вложения `105251618d94723954cdb0643d48435acc96c795cc7bbe12197f944f96c4f40c`, trainer `322f0150df0f37b53d14cf25e7cdaac50b88369cd9d383150c3dc358b7fcf2fd`. В `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/composed-fit-bank-proof` создано 287 614 684 байта. После проверки владельца, путей, отсутствия reparse points, живых процессов и открытых файлов удалено 284 572 625 байт. Оставлены 8 файлов на 3 042 059 байт, включая trainer, вложение, измерения и журналы. Активных тестовых процессов, backup и блокеров уборки нет.
+
+Адресная публикация двух Java-файлов и отчёта использует `git fetch origin feature/phantom-world`, `git symbolic-ref --short HEAD`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git diff --stat -- <paths>`, `git diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git add -- <paths>`, `git diff --cached --check -- <paths>`, `git commit --only -m "Compose all qualified Academy opening roll routes" -- <paths>` и обычный `git push origin HEAD:feature/phantom-world`. Удалённая ветка проверяется отдельно через `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
