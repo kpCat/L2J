@@ -239,10 +239,15 @@ public final class AcademyPassiveFamily072
 
 	private static boolean matches(Member member, Result observed, Map<String, Double> components)
 	{
+		return matches(member.objective(), member.projection(), observed, components);
+	}
+
+	static boolean matches(Objective objective, AcademyPassiveExact072.Projection projection, Result observed, Map<String, Double> components)
+	{
 		if (!observed.outcome().equals("MEASURED") || components.isEmpty()) { return false; }
 		final var providers = new HashSet<String>();
 		final String relation = observed.opening().relation();
-		member.projection().providers().forEach(provider -> providers.add(relation + "!" + provider.suffix()));
+		projection.providers().forEach(provider -> providers.add(relation + "!" + provider.suffix()));
 		final var rules = AcademyStockDebit071.Rules.NONE.withPassiveWitnesses();
 		boolean numeric = false;
 		for (var entry : components.entrySet())
@@ -253,7 +258,7 @@ public final class AcademyPassiveFamily072
 			}
 			else
 			{
-				if (rules.proof(member.objective(), observed, entry.getKey(), entry.getValue()).isEmpty()) { return false; }
+				if (rules.proof(objective, observed, entry.getKey(), entry.getValue()).isEmpty()) { return false; }
 				numeric = true;
 			}
 		}

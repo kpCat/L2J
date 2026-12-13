@@ -236,8 +236,9 @@ public final class AcademyPassiveCalculatorWork072
 			providers.add(new Provider("ITEM", "Item" + item.piece().id(),
 				item.rank().minimumEnchant() == 0 ? "RANK_EQUIPPED" : "RANK_ENCHANT_4"));
 		}
-		return new Observer(route + (AcademyPassiveStats.stockDefinition(rank) ? "/LEGACY_STATS" : "/EXTRA_STATS"),
-			AcademyMechanics.equipmentFingerprint(actor), () -> AcademyScenario066.passiveStats(actor, option != null, expanded, pvp),
+		final boolean traits = AcademyPassiveStats.traitDefinition(rank);
+		return new Observer(route + (traits ? "/TRAIT_STATE" : AcademyPassiveStats.stockDefinition(rank) ? "/LEGACY_STATS" : "/EXTRA_STATS"),
+			AcademyMechanics.equipmentFingerprint(actor), () -> AcademyScenario066.passiveStats(actor, option != null, expanded, pvp, traits),
 			option != null, expanded, pvp, List.copyOf(providers));
 	}
 

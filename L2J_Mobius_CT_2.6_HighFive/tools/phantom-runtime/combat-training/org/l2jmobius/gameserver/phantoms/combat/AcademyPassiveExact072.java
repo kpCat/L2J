@@ -24,7 +24,7 @@ import org.l2jmobius.gameserver.taskmanagers.GameTimeTaskManager;
 final class AcademyPassiveExact072
 {
 	private static final String SCHEMA = "ACADEMY_072_NATIVE_PASSIVE_CALCULATOR/1";
-	private static final Pattern STAT = Pattern.compile("(?:-1:INTRINSIC:(?:AcquiredPassive|SkillStatFunctions)|[0-9]+:PASSIVE:Buff)"
+	private static final Pattern STAT = Pattern.compile("(?:-1:INTRINSIC:(?:AcquiredPassive|SkillStatFunctions)|[0-9]+:PASSIVE:(?:Buff|AttackTrait|DefenceTrait))"
 		+ ":PAIRED:[A-Z][A-Z0-9_]{0,43}:OWNER");
 	record Prediction(String fixture, Projection day, Projection night) { }
 	record Projection(String observer, String equipment, AcademyPassiveStats.Contrast contrast, String dependency, List<Provider> providers,
@@ -42,7 +42,9 @@ final class AcademyPassiveExact072
 
 	static Prediction predict(Recipe recipe, Objective objective, Skill rank, AugmentRoutes routes, PassiveEntry entry) throws Exception
 	{
-		if (!AcademyFactorizedPlan.passiveFixture(objective, recipe) || !AcademyPassiveStats.calculatorDefinition(rank)) { return null; }
+		if (!AcademyFactorizedPlan.passiveFixture(objective, recipe)
+			|| !(AcademyPassiveStats.calculatorDefinition(rank) || AcademyPassiveStats.traitDefinition(rank)
+				&& entry == null && recipe.setup().left().getFirst().gear() != null)) { return null; }
 		GameTimeTaskManager.getInstance();
 		try
 		{
@@ -71,9 +73,12 @@ final class AcademyPassiveExact072
 			{
 				final var observer = AcademyPassiveCalculatorWork072.observer(actor, recipe, rank);
 				if (observer == null) { return null; }
-				final var contrast = AcademyPassiveStats.calculatorContrast(actor, rank, observer.snapshot());
-				final String dependency = AcademyPassiveStats.openingObservation(rank, observer.option(), observer.supplied(), observer.playerOpponent());
-				return contrast.map(values -> new Projection(observer.route(), observer.equipment(), values, dependency, observer.providers(),
+				final boolean traits = AcademyPassiveStats.traitDefinition(rank);
+				final var contrast = traits ? AcademyPassiveStats.traitContrast(actor, rank, observer.snapshot())
+					: AcademyPassiveStats.calculatorContrast(actor, rank, observer.snapshot());
+				return contrast.map(values -> new Projection(observer.route(), observer.equipment(), values,
+					traits ? traitDependency(values) : AcademyPassiveStats.openingObservation(rank, observer.option(), observer.supplied(), observer.playerOpponent()),
+					observer.providers(),
 					entry == null ? 1 : entry.success())).orElse(null);
 			};
 			if (entry != null)
@@ -86,6 +91,15 @@ final class AcademyPassiveExact072
 				? AcademyActors.readDetachedPassiveOwner(recipe, objective.distance(), objective.weaponFamily(), routes, read)
 				: AcademyActors.readDetachedEquippedPassiveOwner(recipe, objective.distance(), objective.weaponFamily(), routes, read);
 		});
+	}
+
+	private static String traitDependency(AcademyPassiveStats.Contrast values)
+	{
+		return values.with().entrySet().stream().filter(e -> !e.getValue().equals(values.without().get(e.getKey())))
+			.map(e -> e.getKey().startsWith("ATTACK_TRAIT_") ? "ATTACK_TRAIT"
+				: e.getKey().startsWith("DEFENCE_TRAIT_") ? "DEFENCE_TRAIT"
+				: e.getKey().startsWith("TRAIT_IMMUNITY_") ? "TRAIT_IMMUNITY" : "OTHER")
+			.distinct().sorted().collect(Collectors.joining("+"));
 	}
 
 	static boolean night() { return GameTimeTaskManager.getInstance().isNight(); }

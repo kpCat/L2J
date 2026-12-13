@@ -106,6 +106,26 @@ final class AcademyPassiveStats
 			|| b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE);
 	}
 
+	/** Only stock trait handlers write these arrays. Other passive lifecycle effects keep native discovery. */
+	static boolean traitDefinition(Skill skill)
+	{
+		if (skill == null || !skill.isPassive() || skill.isGMSkill() || skill.isTransformation() || skill.isTriggeredSkill()
+			|| skill.hasCastPreconditions() || skill.hasItemCastPreconditions() || skill.getTargetType() != TargetType.SELF
+			|| skill.getStatFunctionTemplates() != null && !skill.getStatFunctionTemplates().isEmpty() || !skill.hasEffects(EffectScope.PASSIVE))
+		{ return false; }
+		for (var scope : EffectScope.values())
+		{
+			if (scope != EffectScope.PASSIVE && skill.hasEffects(scope)) { return false; }
+		}
+		return skill.getEffects(EffectScope.PASSIVE).stream().allMatch(effect ->
+		{
+			final String name = effect.getClass().getName();
+			return (name.equals("handlers.skill.effects.AttackTrait") || name.equals("handlers.skill.effects.DefenceTrait"))
+				&& !effect.hasAttachCondition() && effect.getTicks() == 0 && effect.getEffectFlags() == EffectFlag.NONE.getMask()
+				&& (effect.getFuncTemplates() == null || effect.getFuncTemplates().isEmpty());
+		});
+	}
+
 	/** Identify what the ordinary native passive observer can completely account for. */
 	static String bookObservation(Skill skill)
 	{
@@ -222,11 +242,7 @@ final class AcademyPassiveStats
 	/** Use the actor's actual calculator owners and the requested stock observation getters. */
 	static Optional<Contrast> calculatorContrast(Player actor, Skill rank, Supplier<Map<String, Double>> snapshot)
 	{
-		if (!DatabaseFactory.isDisabledForProcess() || actor.isSpawned()
-			|| World.getInstance().findObject(actor.getObjectId()) != null
-			|| actor.getNativeWorkOwner() == null || !actor.getNativeWorkOwner().isCurrent() || actor.getNativeWorkOwner().sealed()
-			|| actor.isTransformed() || actor.isMounted() || actor.isAlikeDead() || actor.isInCombat() || actor.getParty() != null
-			|| actor.getKnownSkill(rank.getId()) != rank) { return Optional.empty(); }
+		if (!detached(actor, rank)) { return Optional.empty(); }
 		final var owners = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
 		owners.add(rank);
 		for (var info : actor.getEffectList().getPassives())
@@ -242,6 +258,29 @@ final class AcademyPassiveStats
 			&& initial.equals(snapshot.get()) && actor.getCurrentHp() == hp && actor.getCurrentMp() == mp
 			&& actor.getCurrentCp() == cp && initial.values().stream().allMatch(Double::isFinite)
 			&& values.values().stream().allMatch(Double::isFinite)).map(values -> new Contrast(values, initial));
+	}
+
+	static Optional<Contrast> traitContrast(Player actor, Skill rank, Supplier<Map<String, Double>> snapshot)
+	{
+		if (!traitDefinition(rank) || !detached(actor, rank)) { return Optional.empty(); }
+		final var initial = snapshot.get();
+		final String gear = AcademyMechanics.equipmentFingerprint(actor);
+		final double hp = actor.getCurrentHp(), mp = actor.getCurrentMp(), cp = actor.getCurrentCp();
+		final var pair = compare(actor, rank, snapshot, restored -> actor.addSkill(restored, false));
+		return pair != null && initial.equals(pair.with()) && initial.equals(snapshot.get())
+			&& pair.without().values().stream().allMatch(Double::isFinite) && initial.values().stream().allMatch(Double::isFinite)
+			&& detached(actor, rank) && gear.equals(AcademyMechanics.equipmentFingerprint(actor))
+			&& actor.getCurrentHp() == hp && actor.getCurrentMp() == mp && actor.getCurrentCp() == cp
+			? Optional.of(pair) : Optional.empty();
+	}
+
+	private static boolean detached(Player actor, Skill rank)
+	{
+		return DatabaseFactory.isDisabledForProcess() && !actor.isSpawned()
+			&& World.getInstance().findObject(actor.getObjectId()) == null
+			&& actor.getNativeWorkOwner() != null && actor.getNativeWorkOwner().isCurrent() && !actor.getNativeWorkOwner().sealed()
+			&& !actor.isTransformed() && !actor.isMounted() && !actor.isAlikeDead() && !actor.isInCombat() && actor.getParty() == null
+			&& actor.getKnownSkill(rank.getId()) == rank;
 	}
 
 	private AcademyPassiveStats() { }

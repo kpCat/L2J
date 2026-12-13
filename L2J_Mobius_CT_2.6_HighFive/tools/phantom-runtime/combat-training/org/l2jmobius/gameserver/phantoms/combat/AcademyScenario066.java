@@ -1042,7 +1042,9 @@ public final class AcademyScenario066
 	{
 		final boolean beforeNight = prediction != null && AcademyPassiveExact072.night();
 		final String beforeEquipment = prediction == null ? "" : AcademyMechanics.equipmentFingerprint(actor);
-		final var contrast = AcademyPassiveStats.compare(actor, skill, () -> passiveStats(actor, equippedOption, setOpponent),
+		final boolean traits = prediction != null && AcademyPassiveStats.traitDefinition(skill);
+		final var contrast = AcademyPassiveStats.compare(actor, skill, () -> passiveStats(actor, equippedOption,
+			setOpponent != null, setOpponent != null && setOpponent.isPlayer(), traits),
 			rank ->
 			{
 				if (trace == null) { actor.addSkill(rank, false); }
@@ -1588,11 +1590,6 @@ public final class AcademyScenario066
 		return stats;
 	}
 
-	private static Map<String, Double> passiveStats(Player player, boolean equippedOption, Creature setOpponent)
-	{
-		return passiveStats(player, equippedOption, setOpponent != null, setOpponent != null && setOpponent.isPlayer());
-	}
-
 	static Map<String, Double> passiveStats(Player player, boolean equippedOption, boolean equipmentRank, boolean playerOpponent)
 	{
 		if (!equipmentRank) { return equippedOption ? optionStats(player) : stats(player); }
@@ -1614,6 +1611,24 @@ public final class AcademyScenario066
 			{
 				stats.put(stat.name(), player.calcStat(stat, 1, null, null));
 			}
+		}
+		return stats;
+	}
+
+	static Map<String, Double> passiveStats(Player player, boolean equippedOption, boolean equipmentRank, boolean playerOpponent, boolean traits)
+	{
+		final var result = passiveStats(player, equippedOption, equipmentRank, playerOpponent);
+		if (!traits) { return result; }
+		final var stats = new TreeMap<>(result);
+		final var stock = player.getStat();
+		for (var trait : TraitType.values())
+		{
+			final int i = trait.ordinal();
+			stats.put("ATTACK_TRAIT_" + trait.name(), (double) stock.getAttackTrait(trait));
+			stats.put("DEFENCE_TRAIT_" + trait.name(), (double) stock.getDefenceTrait(trait));
+			stats.put("ATTACK_TRAIT_COUNT_" + trait.name(), (double) stock.getAttackTraitsCount()[i]);
+			stats.put("DEFENCE_TRAIT_COUNT_" + trait.name(), (double) stock.getDefenceTraitsCount()[i]);
+			stats.put("TRAIT_IMMUNITY_" + trait.name(), (double) stock.getTraitsInvul()[i]);
 		}
 		return stats;
 	}
