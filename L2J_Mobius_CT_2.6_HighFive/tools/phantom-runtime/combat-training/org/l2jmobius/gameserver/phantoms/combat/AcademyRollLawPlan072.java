@@ -39,6 +39,8 @@ public final class AcademyRollLawPlan072
 	static final String PREFIX_RESULT = "native.tsv";
 	static final String STRATIFIED_POLICY = "samplingPolicy\tFIXED_STAGE_TOTAL_WITH_RESERVED_CONDITION_SAMPLES/1";
 	static final String STOP_POLICY = "physicalStopPolicy\tFIXED_CARDINALITY_UPPER_BOUND/1";
+	static final int LEGACY_WIDTH = 4, WIDE_WIDTH = 8;
+	private static final int MINIMUM_WIDE_STRATUM = 6;
 	static final String KERNEL_QUALIFICATION = "STOCK_FIRST_OWNER_ROLL_KERNEL/1";
 	private static final String BRANCH_QUALIFICATION = "STOCK_ROLL_LAW_ONLY";
 	static final String[] REQUEST_COLUMNS = { "scope", "phase", "attempt", "driver", "fixture", "condition" };
@@ -70,7 +72,8 @@ public final class AcademyRollLawPlan072
 			final boolean excludes = args[6].equals("--exclude-native");
 			require(!kernel || !excludes, "a new stock kernel uses independent reservations");
 			final int firstCondition = excludes ? 11 : 6;
-			require(args.length >= firstCondition + 2 && args.length <= firstCondition + 4, "two to four exact conditions");
+			final int maximum = kernel || excludes ? LEGACY_WIDTH : maximumWidth(source.sample());
+			require(args.length >= firstCondition + 2 && args.length <= firstCondition + maximum, "bounded exact conditions");
 			final var conditions = new TreeSet<>(Arrays.asList(args).subList(firstCondition, args.length));
 			final Path game = AcademyCampaign.plain(Path.of("."));
 			require(conditions.size() == args.length - firstCondition && game.startsWith(root) && !game.equals(root), "owned stock and distinct conditions");
@@ -119,13 +122,14 @@ public final class AcademyRollLawPlan072
 	static void reserve(Path root, String output, SealedPlan source, Set<String> conditions, Path programme, boolean fresh, boolean kernel)
 		throws IOException
 	{
-		reserve(root, output, source, conditions, programme, fresh, kernel, Exclusion.NONE, kernel);
+		reserve(root, output, source, conditions, programme, fresh, stratified(conditions, kernel), Exclusion.NONE, kernel);
 	}
 
 	private static void reserve(Path root, String output, SealedPlan source, Set<String> conditions, Path programme, boolean fresh,
 		boolean stratified, Exclusion previous, boolean kernel) throws IOException
 	{
 		require(source.joint() && source.conditions().isEmpty() && output.matches("[a-z][a-z0-9-]{0,39}"), "original joint source and output name");
+		require(admissibleWidth(source.sample(), conditions.size(), stratified), "fixed condition sample fits the phase reserve");
 		final String qualification = kernel ? KERNEL_QUALIFICATION : BRANCH_QUALIFICATION;
 		final String law = law(conditions, qualification);
 		final var original = schedules(source, conditions);
@@ -206,7 +210,7 @@ public final class AcademyRollLawPlan072
 			require(law.source().index().equals(index), "same programme boundary for every priced law");
 			final var original = schedules(law.source(), law.conditions());
 			originals.add(original);
-			candidates.add(fresh ? freshSchedules(law.source(), law.conditions(), original, law.kernel(), Set.of()) : original);
+			candidates.add(fresh ? freshSchedules(law.source(), law.conditions(), original, stratified(law.conditions(), law.kernel()), Set.of()) : original);
 		}
 		final var inputs = new ArrayList<>(originals);
 		for (int i = 0; i < laws.size(); i++)
@@ -216,7 +220,10 @@ public final class AcademyRollLawPlan072
 		final var profiles = preparations(index, inputs, programme);
 		final var costs = new ArrayList<PreparationWork>(laws.size());
 		for (int i = 0; i < laws.size(); i++)
-		{ costs.add(selectPreparations(laws.get(i).source(), originals.get(i), candidates.get(i), profiles, laws.get(i).kernel())); }
+		{
+			final var law = laws.get(i);
+			costs.add(selectPreparations(law.source(), originals.get(i), candidates.get(i), profiles, stratified(law.conditions(), law.kernel())));
+		}
 		return List.copyOf(costs);
 	}
 
@@ -538,7 +545,8 @@ public final class AcademyRollLawPlan072
 
 	static String law(Set<String> conditions, String qualification) throws IOException
 	{
-		require(conditions.size() >= 2 && conditions.size() <= 4, "independent law conditions");
+		final int maximum = qualification.equals(KERNEL_QUALIFICATION) ? LEGACY_WIDTH : WIDE_WIDTH;
+		require(conditions.size() >= 2 && conditions.size() <= maximum, "independent law conditions");
 		final var branches = new HashSet<Branch>();
 		final var contexts = new HashSet<String>();
 		for (String condition : conditions)
@@ -563,7 +571,20 @@ public final class AcademyRollLawPlan072
 		return condition.matches("(SIMPLE|DUAL|BOW|CROSSBOW)/[op]/(SOLO|PARTY)/ordinary/[A-Z_]+(/[A-Z_]+)?");
 	}
 
-	static int floor(int sample, int conditions) { return sample / (2 * conditions); }
+	static int floor(int sample, int conditions)
+	{
+		final int previous = sample / (2 * conditions);
+		return conditions <= LEGACY_WIDTH ? previous : Math.max(previous, MINIMUM_WIDE_STRATUM);
+	}
+
+	static int maximumWidth(int sample) { return Math.max(LEGACY_WIDTH, Math.min(WIDE_WIDTH, sample / MINIMUM_WIDE_STRATUM)); }
+
+	static boolean admissibleWidth(int sample, int conditions, boolean stratified)
+	{
+		return conditions <= LEGACY_WIDTH || stratified && conditions <= maximumWidth(sample) && conditions * floor(sample, conditions) <= sample;
+	}
+
+	private static boolean stratified(Set<String> conditions, boolean kernel) { return kernel || conditions.size() > LEGACY_WIDTH; }
 
 	private AcademyRollLawPlan072() { }
 }

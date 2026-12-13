@@ -62,15 +62,17 @@ public final class AcademyFactorizedQueue072
 		int exit = 1;
 		final boolean reservation = args.length == 5 && args[0].equals("--reserve");
 		final boolean lawReservation = (args.length == 9 || args.length == 10) && args[0].equals("--reserve-law");
-		final boolean fresh = args.length == 10 && (args[0].equals("--reserve-fresh-law") || args[0].equals("--price-fresh-laws"));
-		final boolean lawPricing = args.length == 10 && (args[0].equals("--price-laws") || args[0].equals("--price-fresh-laws"));
+		final boolean wide = args.length == 10 && (args[0].equals("--reserve-wide-law") || args[0].equals("--price-wide-laws"));
+		final boolean fresh = args.length == 10 && (wide || args[0].equals("--reserve-fresh-law") || args[0].equals("--price-fresh-laws"));
+		final boolean lawPricing = args.length == 10 && (args[0].equals("--price-laws") || args[0].equals("--price-fresh-laws")
+			|| args[0].equals("--price-wide-laws"));
 		final boolean completePassive = args.length > 0 && args[0].equals("--complete-passive");
 		try
 		{
 			require(Boolean.getBoolean("phantom.academy.standalone"), "standalone queue");
 			DatabaseFactory.disableForProcess();
 			if (reservation) { reserve(args); }
-			else if (lawReservation || lawPricing || fresh) { reserveLaw(args, lawPricing, fresh); }
+			else if (lawReservation || lawPricing || fresh) { reserveLaw(args, lawPricing, fresh, wide); }
 			else if (completePassive) { AcademyPassiveDiscovery072.compile(args); }
 			else { compile(args); }
 			exit = 0;
@@ -439,30 +441,41 @@ public final class AcademyFactorizedQueue072
 
 	private static PotentialLaws writeLawCandidates(Path file, List<RollUnit> pending, Map<RollUnit, Integer> members) throws IOException
 	{
-		final var ordinary = pending.stream().filter(unit -> AcademyRollLawPlan072.candidate(unit.scope())).toList();
-		final var byBranch = groupLaws(ordinary, false);
-		final var byKernel = groupLaws(ordinary, true);
-		final var groups = savedAttempts(byKernel) >= savedAttempts(byBranch) ? byKernel : byBranch;
+		final var candidates = lawCandidates(pending, members);
 		int replaced = 0, before = 0, after = 0;
 		try (var out = writer(file))
 		{
 			row(out, (Object[]) LAW_COLUMNS);
-			for (var group : groups)
+			for (var candidate : candidates)
 			{
-				final var units = group.units();
-				final var plan = units.getFirst().plan();
-				final var scopes = new java.util.TreeSet<>(units.stream().map(RollUnit::scope).toList());
-				final String law = group.kernel() ? AcademyRollLawPlan072.law(scopes, AcademyRollLawPlan072.KERNEL_QUALIFICATION)
-					: AcademyRollLawPlan072.law(scopes);
-				final int cap = plan.attempts() * Stage.values().length;
-				row(out, plan.pin(), law, units.stream().mapToInt(members::get).sum(),
-					units.size() * cap, cap, String.join(",", scopes), UNTESTED_LAW);
-				replaced += units.size();
-				before += units.size() * cap;
-				after += cap;
+				row(out, candidate.source().pin(), candidate.law(), candidate.members(), candidate.separate(), candidate.joint(),
+					candidate.conditions(), UNTESTED_LAW);
+				replaced += candidate.separate() / candidate.joint();
+				before += candidate.separate();
+				after += candidate.joint();
 			}
 		}
-		return new PotentialLaws(replaced, groups.size(), before, after);
+		return new PotentialLaws(replaced, candidates.size(), before, after);
+	}
+
+	private static List<LawCandidate> lawCandidates(List<RollUnit> pending, Map<RollUnit, Integer> members) throws IOException
+	{
+		final var ordinary = pending.stream().filter(unit -> AcademyRollLawPlan072.candidate(unit.scope())).toList();
+		final var byBranch = groupLaws(ordinary, false);
+		final var byKernel = groupLaws(ordinary, true);
+		final var groups = savedAttempts(byKernel) >= savedAttempts(byBranch) ? byKernel : byBranch;
+		final var result = new ArrayList<LawCandidate>(groups.size());
+		for (var group : groups)
+		{
+			final var units = group.units();
+			final var plan = units.getFirst().plan();
+			final var scopes = new java.util.TreeSet<>(units.stream().map(RollUnit::scope).toList());
+			final String law = group.kernel() ? AcademyRollLawPlan072.law(scopes, AcademyRollLawPlan072.KERNEL_QUALIFICATION)
+				: AcademyRollLawPlan072.law(scopes);
+			final int cap = plan.attempts() * Stage.values().length;
+			result.add(new LawCandidate(plan, law, units.stream().mapToInt(members::get).sum(), units.size() * cap, cap, String.join(",", scopes)));
+		}
+		return List.copyOf(result);
 	}
 
 	private static int savedAttempts(List<LawGroup> groups)
@@ -498,10 +511,11 @@ public final class AcademyFactorizedQueue072
 		}
 		for (var branch : byBranch.values())
 		{
+			final int capacity = AcademyRollLawPlan072.maximumWidth(branch.getFirst().plan().sample());
 			for (int offset = 0; offset + 1 < branch.size();)
 			{
 				final int remaining = branch.size() - offset;
-				final int width = remaining == 5 ? 3 : Math.min(remaining, 4);
+				final int width = remaining == capacity + 1 ? capacity - 1 : Math.min(remaining, capacity);
 				grouped.add(new LawGroup(List.copyOf(branch.subList(offset, offset + width)), false));
 				offset += width;
 			}
@@ -692,7 +706,7 @@ public final class AcademyFactorizedQueue072
 	}
 
 	/** Select one promising untested law from the same queue that prices the original reservations. */
-	private static void reserveLaw(String[] args, boolean priceOnly, boolean fresh) throws Exception
+	private static void reserveLaw(String[] args, boolean priceOnly, boolean fresh, boolean wide) throws Exception
 	{
 		final Path agenda = AcademyCampaign.plain(Path.of(args[3]));
 		final var rows = manifest(agenda, args[4], SCHEMA);
@@ -706,9 +720,10 @@ public final class AcademyFactorizedQueue072
 				&& field(plan.fields(), "nativeEnvironment").equals(field(rows, "environment")), "same original joint boundary");
 		}
 		final var plans = Map.of(plain.pin(), plain, prepared.pin(), prepared);
-		final var candidates = new ArrayList<LawCandidate>();
+		final var inherited = new ArrayList<LawCandidate>();
 		final var assigned = new HashSet<RollUnit>();
 		final var pending = new HashMap<RollUnit, Integer>();
+		final var pendingOrder = new ArrayList<RollUnit>();
 		try (var in = reader(table(agenda, rows, NATIVE)))
 		{
 			header(in, NATIVE_COLUMNS);
@@ -717,8 +732,10 @@ public final class AcademyFactorizedQueue072
 				final String[] f = line.split("\t", -1);
 				require(f.length == NATIVE_COLUMNS.length && plans.containsKey(f[0]), "original pending reservation");
 				final var source = plans.get(f[0]);
-				require(pending.putIfAbsent(new RollUnit(source, f[1]), reservationMembers(source, f)) == null,
+				final var unit = new RollUnit(source, f[1]);
+				require(pending.putIfAbsent(unit, reservationMembers(source, f)) == null,
 					"unique original pending work");
+				pendingOrder.add(unit);
 			}
 		}
 		try (var in = reader(table(agenda, rows, LAW_CANDIDATES)))
@@ -743,9 +760,10 @@ public final class AcademyFactorizedQueue072
 				final int cap = source.attempts() * Stage.values().length;
 				require(count == Integer.parseInt(f[2]) && cap * conditions.size() == Integer.parseInt(f[3]) && cap == Integer.parseInt(f[4]),
 					"candidate retains the actual membership and budget");
-				candidates.add(new LawCandidate(source, f[1], count, cap * conditions.size(), cap, f[5]));
+				inherited.add(new LawCandidate(source, f[1], count, cap * conditions.size(), cap, f[5]));
 			}
 		}
+		final var candidates = wide ? lawCandidates(pendingOrder, pending) : inherited;
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 		final Path programme = args.length == 10 ? AcademyCampaign.plain(Path.of(args[9])) : null;
 		if (programme != null)
@@ -759,7 +777,8 @@ public final class AcademyFactorizedQueue072
 		if (priceOnly)
 		{
 			require(args[2].matches("[a-z][a-z0-9-]{0,39}\\.tsv"), "owned budget file name");
-			writeLawBudget(root.resolve(args[2]), args[4], field(rows, "index"), candidates, programme, fresh);
+			writeLawBudget(root.resolve(args[2]), args[4], field(rows, "index"), candidates, programme, fresh,
+				wide ? inherited.stream().mapToInt(LawCandidate::joint).sum() : -1);
 			return;
 		}
 		final var candidate = candidates.stream().min(Comparator.<LawCandidate>comparingDouble(item -> (double) item.members() / item.joint()).reversed()
@@ -770,7 +789,8 @@ public final class AcademyFactorizedQueue072
 			field(rows, "index"), candidate.source().pin(), candidate.law(), candidate.members(), candidate.separate(), candidate.joint(), candidate.conditions());
 	}
 
-	private static void writeLawBudget(Path report, String queue, String index, List<LawCandidate> candidates, Path programme, boolean fresh) throws IOException
+	private static void writeLawBudget(Path report, String queue, String index, List<LawCandidate> candidates, Path programme, boolean fresh,
+		int previousGroupedCap) throws IOException
 	{
 		final var requests = candidates.stream().map(c -> new AcademyRollLawPlan072.LawRequest(c.source(),
 			Set.of(c.conditions().split(",", -1)), c.kernel())).toList();
@@ -780,6 +800,11 @@ public final class AcademyFactorizedQueue072
 			row(out, "ACADEMY_ROLL_PREPARATION_BUDGET/1", queue, index);
 			row(out, "scope", "PREDECLARED_STATUS_STEPS_ONLY", "NOT_WALL_TIME_OR_ADMITTED_NATIVE_SAVINGS");
 			if (fresh) { row(out, "candidatePool", "FULL_ELIGIBLE_MEMBERS_IF_SUFFICIENT", "EXCLUDES_ALL_SOURCE_RESERVATIONS"); }
+			if (previousGroupedCap >= 0)
+			{
+				row(out, "previousGroupedAttemptCap", previousGroupedCap);
+				row(out, "wideMinimumObservationsPerConditionPerPhase", AcademyRollLawPlan072.floor(48, AcademyRollLawPlan072.WIDE_WIDTH));
+			}
 			row(out, "totals", candidates.size(), candidates.stream().mapToInt(LawCandidate::members).sum(),
 				candidates.stream().mapToInt(LawCandidate::separate).sum(), candidates.stream().mapToInt(LawCandidate::joint).sum(),
 				costs.stream().mapToLong(AcademyRollLawPlan072.PreparationWork::separate).sum(),

@@ -207,6 +207,15 @@ public final class AcademyBasicCalibration072
 			checkStratification();
 			return;
 		}
+		if (args.length == 3 && args[0].equals("--inspect-reservation"))
+		{
+			final var plan = readPlan(AcademyCampaign.plain(Path.of(args[1])), args[2]);
+			final var requests = requests(plan, plan.law());
+			System.out.printf("ACADEMY_072_ROLL_RESERVATION conditions=%d stages=%d candidates=%d capPerPhase=%d floor=%d%n",
+				plan.conditions().size(), requests.size(), requests.values().stream().mapToInt(List::size).sum(), plan.attempts(),
+				AcademyRollLawPlan072.floor(plan.sample(), Math.max(1, plan.conditions().size())));
+			return;
+		}
 		if ((args.length == 8 || args.length == 9) && args[0].equals("--plan") && Boolean.getBoolean("phantom.academy.standalone"))
 		{
 			try { plan(args); }
@@ -269,6 +278,21 @@ public final class AcademyBasicCalibration072
 					sample.hit.conditions.getOrDefault("scarce", 0), covered);
 			}
 		}
+		final int width = AcademyRollLawPlan072.WIDE_WIDTH;
+		final var wide = new Sample(48, width, true);
+		final var hit = new Observation(new Hit(980, 0, 0, 0, 0, false, "BACK", true), new Critical(250, 0));
+		for (int group = 0; group < width; group++)
+		{
+			for (int i = 0; i < (group == width - 1 ? 5 : 7); i++) { wide.add(hit, "condition" + group); }
+		}
+		require(!wide.complete(true) && wide.hit.rolls.size() == 47 && wide.critical.rolls.size() == 47,
+			"surplus observations cannot replace the sixth slot in a wide condition");
+		wide.add(hit, "condition" + (width - 1));
+		require(wide.complete(true) && AcademyRollLawPlan072.admissibleWidth(48, width, true)
+			&& !AcademyRollLawPlan072.admissibleWidth(48, width, false)
+			&& !AcademyRollLawPlan072.admissibleWidth(24, width, true), "wide quota and intact old-size sampling");
+		System.out.printf("sampling=wide conditions=%d hit=%d critical=%d minPerCondition=%d%n",
+			width, wide.hit.rolls.size(), wide.critical.rolls.size(), AcademyRollLawPlan072.floor(48, width));
 	}
 
 	private static void jointPlan(String[] args) throws IOException
@@ -651,6 +675,8 @@ public final class AcademyBasicCalibration072
 		final var samplingPolicies = fields.stream().filter(line -> line.startsWith("samplingPolicy\t")).toList();
 		require(samplingPolicies.isEmpty() || samplingPolicies.equals(List.of(AcademyRollLawPlan072.STRATIFIED_POLICY))
 			&& !conditions.isEmpty() && joint && extension == null, "one versioned independent sampling policy");
+		require(AcademyRollLawPlan072.admissibleWidth(sample, conditions.size(), !samplingPolicies.isEmpty()),
+			"wide reservations keep every condition on all independent phases");
 		if (!samplingPolicies.isEmpty())
 		{
 			require(entry(fields, "sealedCandidatePoolPerStage").equals(Integer.toString(attempts * conditions.size())),
