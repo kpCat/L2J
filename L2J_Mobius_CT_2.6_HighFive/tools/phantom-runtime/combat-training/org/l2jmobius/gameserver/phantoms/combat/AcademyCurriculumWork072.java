@@ -49,12 +49,15 @@ public final class AcademyCurriculumWork072
 			next(args);
 			return;
 		}
-		final boolean passive = args.length >= 11 && args[args.length - 3].equals("--passive");
-		final int evidenceEnd = args.length - (passive ? 3 : 0);
+		final boolean sharedHit = args.length >= 11 && args[args.length - 3].equals("--hit-law");
+		final int hitStart = args.length - (sharedHit ? 3 : 0);
+		final boolean passive = hitStart >= 11 && args[hitStart - 3].equals("--passive");
+		final int evidenceEnd = hitStart - (passive ? 3 : 0);
 		if (evidenceEnd < 8 || (evidenceEnd - 8) % 8 != 0)
 		{ throw new IllegalArgumentException("AcademyCurriculumWork072 <owned run> <output> <catalogue> <catalogue SHA> <plan name> <plan SHA>"
 			+ " <programme> <owned plan run> [<source plan> <plan SHA> <family> <reservation> <reservation SHA> <result> <result SHA> <owned native run>]..."
-			+ " [--passive <stock passive work> <work SHA>] | --next <owned run> <work name> <work SHA> <programme> <owned evidence run>"); }
+			+ " [--passive <stock passive work> <work SHA>] [--hit-law <shared stock hit work> <work SHA>]"
+			+ " | --next <owned run> <work name> <work SHA> <programme> <owned evidence run>"); }
 		final long started = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path out = named(root, args[1], "");
@@ -84,6 +87,11 @@ public final class AcademyCurriculumWork072
 			? AcademyPassiveWork072.ready(Path.of(args[evidenceEnd + 1]), passivePin, args[3], index)
 			: Map.<String, AcademyPassiveWork072.Ready>of());
 		final int passiveUnits = passives.size();
+		final String hitPin = sharedHit ? args[hitStart + 2] : "-";
+		final var hitLaw = sharedHit ? AcademyBasicHitWork072.read(Path.of(args[hitStart + 1]), hitPin, args[5], index,
+			AcademyDiscoveryProbe072.entry(planRows, "laws")) : AcademyBasicHitWork072.Work.NONE;
+		final var distinctResults = new HashSet<>(hitLaw.results());
+		evidence.values().forEach(item -> distinctResults.add(item.result()));
 		final Path drivers = table(catalogue, catalogueRows, "drivers.tsv.gz");
 		final Set<String> holdouts = holdouts(table(catalogue, catalogueRows, "holdout-references.tsv"));
 		final var original = new HashMap<String, String[]>(368640);
@@ -110,6 +118,8 @@ public final class AcademyCurriculumWork072
 		final var disposition = new TreeMap<String, Work>();
 		final var simpleCounts = new EnumMap<Work, Integer>(Work.class);
 		final var memberCounts = new HashMap<String, Integer>();
+		final var sharedHitFamilies = new HashSet<String>();
+		int sharedHitMembers = 0;
 		int reopened = 0;
 		Files.createDirectory(out);
 		try (var in = reader(table(plan, planRows, "members.tsv.gz"));
@@ -127,6 +137,8 @@ public final class AcademyCurriculumWork072
 				final var family = families.get(f[2]);
 				final var attestation = evidence.get(f[2]);
 				final var preparedPassive = passives.remove(f[0]);
+				final String sharedThreshold = family != null && family.model() == Model.BASIC_LAUNCH && attestation == null
+					&& !hitLaw.confirmed().isEmpty() ? hitLaw.confirmed().get(AcademyBasicHitWork072.branch(family.binding())) : null;
 				final Work work;
 				if (preparedPassive != null)
 				{
@@ -149,6 +161,12 @@ public final class AcademyCurriculumWork072
 						work = attestation.confirmed() ? Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL : Work.EXACT_NATIVE_DISCOVERY;
 						if (work == Work.EXACT_NATIVE_DISCOVERY) { reopened++; }
 					}
+					else if (sharedThreshold != null)
+					{
+						work = Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL;
+						sharedHitMembers++;
+						sharedHitFamilies.add(f[2]);
+					}
 					else
 					{
 						work = family.model() == Model.BASIC_LAUNCH || family.model() == Model.OWNER_CAST_SCHEDULE
@@ -157,9 +175,11 @@ public final class AcademyCurriculumWork072
 					disposition.put(f[2], work);
 				}
 				simpleCounts.merge(work, 1, Integer::sum);
-				final String scope = preparedPassive != null ? preparedPassive.scope().name() : attestation != null && attestation.confirmed() ? attestation.scope() : "-";
+				final String scope = preparedPassive != null ? preparedPassive.scope().name()
+					: attestation != null && attestation.confirmed() ? attestation.scope()
+						: sharedThreshold != null ? AcademyBasicHitWork072.SCOPE : "-";
 				final String residual = preparedPassive == null ? f[5] : "ACTUAL_ACQUIRED_RANK_AND_ORDINARY_ACTOR_INPUT_GUARD_OR_ORIGINAL_NATIVE";
-				final String proof = preparedPassive != null ? passivePin : attestation == null ? "-" : attestation.result();
+				final String proof = preparedPassive != null ? passivePin : attestation != null ? attestation.result() : sharedThreshold != null ? sharedThreshold : "-";
 				row(map, f[0], f[1], before[1], false, f[2], work, scope, residual, proof);
 			}
 			require(passives.isEmpty() && original.size() == 8711, "complete passive integration and full decision and effect residual");
@@ -200,8 +220,13 @@ public final class AcademyCurriculumWork072
 			row(report, "originalDrivers", 319108);
 			row(report, "originalIndependentHoldouts", holdouts.size());
 			row(report, "actuallyClosedAtAcceptedBoundary", AcademyDiscoveryProbe072.entry(workload, "acceptedDriverClosures"));
-			row(report, "discoveryNativeProbeRequestsAlreadyExecuted", evidence.size() * 2);
+			row(report, "discoveryNativeProbeRequestsAlreadyExecuted", distinctResults.size() * 2);
 			row(report, "modelWorkConditionalOnLiveGuard", simpleCounts.getOrDefault(Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL, 0));
+			row(report, "sharedStockHitWorkSha", hitPin);
+			row(report, "sharedStockHitEngineStockGeo", hitLaw.engine(), hitLaw.stock(), hitLaw.geo());
+			row(report, "sharedStockHitBranches", hitLaw.confirmed().size());
+			row(report, "sharedStockHitFamiliesReusingThreshold", sharedHitFamilies.size());
+			row(report, "sharedStockHitMembersReusingThreshold", sharedHitMembers);
 			row(report, "stockPassiveModelWorkConditionalOnAdmissionGuard", passiveUnits);
 			row(report, "passiveEvidenceSha", passivePin);
 			row(report, "exactDiscoveryStartsRemaining", exactRemaining);
@@ -240,7 +265,7 @@ public final class AcademyCurriculumWork072
 			{ row(report, "fileSha256", file, digest(out.resolve(file))); }
 		}
 		System.out.printf("ACADEMY_CURRICULUM_WORK drivers=319108 nativeStartsAndProbes=%d observedPairs=%d exactStageJobsPriced=true elapsedNs=%d%n",
-			firstWave, evidence.size(), System.nanoTime() - started);
+			firstWave, distinctResults.size(), System.nanoTime() - started);
 	}
 
 	private static Evidence readEvidence(Path root, List<String> current, String index, String[] args, int i,

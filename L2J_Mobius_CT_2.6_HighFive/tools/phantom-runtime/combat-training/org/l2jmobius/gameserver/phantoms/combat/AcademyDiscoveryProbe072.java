@@ -28,7 +28,9 @@ public final class AcademyDiscoveryProbe072
 	private static final String APPLICABILITY = "ACADEMY_DISCOVERY_APPLICABILITY/1";
 	private record Endpoint(String id, String fixture) { }
 	record Specification(String family, Model model, String path, int members, Map<ProbeRole, Endpoint> endpoints) { }
-	record Assessment(String state, String scope, String stock) { }
+	record Assessment(String state, String scope, String stock, String engine, String geometry) { }
+	private record NativePins(Path geo, String geometry, String engine, String stock) { }
+	private record ProbeRequest(Specification spec, String reservation, Path output, Map<ProbeRole, Job> jobs) { }
 	private enum Finding { NUMERIC_MATCH, NO_APPLICABLE_WITNESS, COUNTEREXAMPLE }
 	private record Observation(Finding finding, String detail, int testedParts) { }
 
@@ -94,7 +96,7 @@ public final class AcademyDiscoveryProbe072
 		final String scope = numericScope(spec);
 		require(rows.get(3).equals(String.join("\t", "decision", spec.family(), state, scope, Integer.toString(spec.members()))),
 			"derived decision");
-		return new Assessment(state, scope, provenance[5]);
+		return new Assessment(state, scope, provenance[5], provenance[4], provenance[3]);
 	}
 
 	static void verifyReservation(Path path, String pin, String planPin, String index, Specification spec) throws IOException
@@ -118,10 +120,11 @@ public final class AcademyDiscoveryProbe072
 
 	static void reserve(String[] args) throws Exception
 	{
-		if (args.length != 7)
-		{ throw new IllegalArgumentException("--reserve <owned run> <plan name> <plan SHA> <programme> <family SHA> <output name>"); }
+		if (args.length != 7 && args.length != 8)
+		{ throw new IllegalArgumentException("--reserve <owned run> <plan name> <plan SHA> <programme> <family SHA> <output name> [<owned plan run>]"); }
 		final var owned = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
-		final var plan = named(owned, args[2], "");
+		final var planRun = args.length == 8 ? AcademyFactorizedPlan.ownedRun(Path.of(args[7])) : owned;
+		final var plan = named(planRun, args[2], "");
 		reserve(plan, args[3], AcademyCampaign.plain(Path.of(args[4])), args[5], named(owned, args[6], ".tsv"));
 	}
 
@@ -176,12 +179,21 @@ public final class AcademyDiscoveryProbe072
 			System.out.println("ACADEMY_DISCOVERY_PINNED_PAIR " + spec.family() + " " + spec.model());
 			return;
 		}
-		if ((args.length != 10 && args.length != 11) || !Boolean.getBoolean("phantom.academy.standalone") || !Boolean.getBoolean("phantom.academy.basicAudit"))
+		final boolean batch = args.length > 0 && args[0].equals("--batch");
+		final boolean count = batch ? args.length >= 12 && args.length <= 21 && (args.length - 9) % 3 == 0
+			: args.length == 10 || args.length == 11;
+		if (!count || !Boolean.getBoolean("phantom.academy.standalone") || !Boolean.getBoolean("phantom.academy.basicAudit"))
 		{ throw new IllegalArgumentException("AcademyDiscoveryProbe072 <owned run> <plan name> <plan SHA> <reservation name> "
 			+ "<reservation SHA> <geo> <geo SHA> <engine SHA> <stock SHA> <output name> [<owned plan run>]"
+			+ " | --batch <owned run> <owned plan run> <plan name> <plan SHA> <geo> <geo SHA> <engine SHA> <stock SHA>"
+			+ " [<reservation name> <reservation SHA> <output name>]..."
 			+ " | --inspect <owned run> <owned plan run> <plan name> <plan SHA> <reservation name> <reservation SHA>"); }
 		DatabaseFactory.disableForProcess();
-		try { run(args); }
+		try
+		{
+			if (batch) { batch(args); }
+			else { run(args); }
+		}
 		finally { ThreadPool.shutdown(); }
 	}
 
@@ -190,36 +202,69 @@ public final class AcademyDiscoveryProbe072
 		final var owned = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var planRun = args.length == 11 ? AcademyFactorizedPlan.ownedRun(Path.of(args[10])) : owned;
 		final var plan = named(planRun, args[1], "");
-		final var manifest = manifest(plan, args[2]);
-		final var reservation = AcademyCampaign.plain(named(owned, args[3], ".tsv"));
-		final var output = named(owned, args[9], ".tsv");
-		require(digest(reservation).equals(args[4]) && !Files.exists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS), "reservation pin and new output");
-		final var spec = reservationSpecification(plan, args[2], reservation, args[4]);
-		require(spec.model() == Model.BASIC_LAUNCH || spec.model() == Model.OWNER_CAST_SCHEDULE, "supported native comparison");
-		final var frames = Files.readAllLines(reservation);
+		run(owned, plan, args[2], new NativePins(Path.of(args[5]), args[6], args[7], args[8]),
+			List.of(request(owned, plan, args[2], args[3], args[4], args[9])));
+	}
+
+	private static void batch(String[] args) throws Exception
+	{
+		final var owned = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+		final var planRun = AcademyFactorizedPlan.ownedRun(Path.of(args[2]));
+		final var plan = named(planRun, args[3], "");
+		final var requests = new ArrayList<ProbeRequest>();
+		for (int i = 9; i < args.length; i += 3)
+		{ requests.add(request(owned, plan, args[4], args[i], args[i + 1], args[i + 2])); }
+		run(owned, plan, args[4], new NativePins(Path.of(args[5]), args[6], args[7], args[8]), requests);
+	}
+
+	private static void run(Path owned, Path plan, String planPin, NativePins pins, List<ProbeRequest> requests) throws Exception
+	{
+		final var manifest = manifest(plan, planPin);
+		final var seeds = new java.util.HashSet<Long>();
+		final var fixtures = new java.util.HashSet<String>();
+		final var outputs = new java.util.HashSet<Path>();
+		for (var request : requests)
+		{
+			require(outputs.add(request.output()), "independent work outputs");
+			for (var job : request.jobs().values())
+			{ require(seeds.add(job.recipe().seed()) && fixtures.add(Job.fixturePin(job.recipe())), "disjoint work across probes"); }
+		}
 		final var game = AcademyCampaign.plain(Path.of("."));
-		final var geo = AcademyCampaign.plain(Path.of(args[5]));
+		final var geo = AcademyCampaign.plain(pins.geo());
 		require(game.startsWith(owned) && !owned.equals(game) && geo.startsWith(owned) && !owned.equals(geo)
-			&& AcademyOrdinaryGeometry.fingerprint(geo).equals(args[6]) && AcademyKnowledge.enginePin().equals(args[7])
-			&& AcademyKnowledge.stockPin(game, true).equals(args[8]) && entry(manifest, "laws").endsWith("\t" + args[8]), "isolated engine, stock and geo pins");
+			&& AcademyOrdinaryGeometry.fingerprint(geo).equals(pins.geometry()) && AcademyKnowledge.enginePin().equals(pins.engine())
+			&& AcademyKnowledge.stockPin(game, true).equals(pins.stock()) && entry(manifest, "laws").endsWith("\t" + pins.stock()), "isolated engine, stock and geo pins");
 		System.setProperty("phantom.academy.root", owned.toString());
 		AcademyActors.bootstrap(game, geo);
-		final var world = AcademyActors.idleBaseline();
-		final var findings = new EnumMap<ProbeRole, Observation>(ProbeRole.class);
-		final var seeds = new java.util.HashSet<Long>();
-		final var requests = new EnumMap<ProbeRole, Job>(ProbeRole.class);
+		for (var request : requests) { runPair(planPin, pins, request); }
+	}
+
+	private static ProbeRequest request(Path owned, Path plan, String planPin, String reservationName, String pin, String outputName) throws IOException
+	{
+		final var reservation = AcademyCampaign.plain(named(owned, reservationName, ".tsv"));
+		final var output = named(owned, outputName, ".tsv");
+		require(!Files.exists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS), "new probe output");
+		final var spec = reservationSpecification(plan, planPin, reservation, pin);
+		require(spec.model() == Model.BASIC_LAUNCH || spec.model() == Model.OWNER_CAST_SCHEDULE, "supported native comparison");
+		final var frames = Files.readAllLines(reservation);
+		final var jobs = new EnumMap<ProbeRole, Job>(ProbeRole.class);
 		for (String line : frames.subList(1, frames.size()))
 		{
-			final var fields = line.split("\t", -1);
-			require(fields.length == 2, "single exact work request");
-			final var role = ProbeRole.valueOf(fields[0]);
-			final var job = Job.decode(AcademyContinuation.unfield(fields[1]));
-			verify(job, spec.endpoints().get(role));
-			require(seeds.add(job.recipe().seed()) && requests.putIfAbsent(role, job) == null, "disjoint work requests");
+			final var f = line.split("\t", -1);
+			final var role = ProbeRole.valueOf(f[0]);
+			jobs.put(role, Job.decode(AcademyContinuation.unfield(f[1])));
 		}
+		return new ProbeRequest(spec, pin, output, Map.copyOf(jobs));
+	}
+
+	private static void runPair(String planPin, NativePins pins, ProbeRequest request) throws Exception
+	{
+		final var spec = request.spec();
+		final var world = AcademyActors.idleBaseline();
+		final var findings = new EnumMap<ProbeRole, Observation>(ProbeRole.class);
 		for (var role : ProbeRole.values())
 		{
-			final var job = requests.get(role);
+			final var job = request.jobs().get(role);
 			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
 			final boolean basic = spec.model() == Model.BASIC_LAUNCH;
 			if (basic)
@@ -238,13 +283,13 @@ public final class AcademyDiscoveryProbe072
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		final String state = decision(findings);
-		try (var out = writer(output))
+		try (var out = writer(request.output()))
 		{
-			row(out, APPLICABILITY, args[2], args[4], args[6], args[7], args[8], AcademyCampaign.trainerPin());
+			row(out, APPLICABILITY, planPin, request.reservation(), pins.geometry(), pins.engine(), pins.stock(), AcademyCampaign.trainerPin());
 			for (var role : ProbeRole.values())
 			{
 				final var observation = findings.get(role);
-				row(out, "native", role, requests.get(role).objectiveId(), observation.finding(), observation.detail(), observation.testedParts());
+				row(out, "native", role, request.jobs().get(role).objectiveId(), observation.finding(), observation.detail(), observation.testedParts());
 			}
 			row(out, "decision", spec.family(), state, numericScope(spec), spec.members());
 			row(out, "verifiedRows", 0);
