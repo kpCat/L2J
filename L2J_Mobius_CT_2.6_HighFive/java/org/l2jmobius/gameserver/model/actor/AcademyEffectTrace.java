@@ -68,6 +68,8 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final Map<BuffInfo, Binding> pendingLinkedEnd = new IdentityHashMap<>();
 	private final Map<Object, Binding> links = new IdentityHashMap<>();
 	private final List<Atom> atoms = new ArrayList<>();
+	private final Map<String, Double> buffStatForecasts = new java.util.TreeMap<>();
+	private final Set<String> ambiguousBuffStats = new java.util.HashSet<>();
 	private final Set<Creature> roster;
 	private final PlayerNativeWork.Owner owner;
 	private final Creature source;
@@ -695,6 +697,8 @@ public final class AcademyEffectTrace implements AutoCloseable
 		final var functions = effect.getStatFuncs(info.getEffector(), recipient, info.getSkill());
 		final var absent = new java.util.EnumMap<org.l2jmobius.gameserver.model.stats.Stat, Double>(org.l2jmobius.gameserver.model.stats.Stat.class);
 		for (var function : functions) { absent.computeIfAbsent(function.getStat(), stat -> nativeStat(recipient, stat)); }
+		final var projected = recipient instanceof Player player && info.getMirrorSource() == null && numericBuff(info.getSkill())
+			? projectBuffFunctions(player, functions, absent.keySet()) : Map.<Stat, Double>of();
 		recipient.addStatFuncs(functions);
 		try (var frame = enter(info, effect, null, "STAT"))
 		{
@@ -703,8 +707,88 @@ public final class AcademyEffectTrace implements AutoCloseable
 			{
 				final double after = nativeStat(recipient, stat);
 				if (Double.isFinite(before) && Double.isFinite(after)) { write(recipient, stat.name(), before, after); }
+				final Double expected = projected.get(stat);
+				if (expected != null && Double.isFinite(before) && Double.isFinite(expected))
+				{ frame.trace.rememberBuffStat(frame, recipient, stat, expected - before); }
 			});
 		}
+	}
+
+	/** One ordinary numeric Buff handler. Effect admission, eviction, uptime and subsequent callbacks stay native. */
+	public static boolean numericBuff(Skill skill)
+	{
+		if (skill == null || !skill.isActive() || !skill.isContinuous() || skill.isSelfContinuous() || skill.isAbnormalInstant()
+			|| skill.isDebuff() || skill.hasNegativeEffect() || skill.isToggle() || skill.isTriggeredSkill() || skill.isChanneling()
+			|| skill.isSimultaneousCast() || skill.isGMSkill() || skill.isTransformation() || skill.getAbnormalType().isNone()
+			|| skill.getStatFunctionTemplates() != null && !skill.getStatFunctionTemplates().isEmpty()
+			|| !skill.hasEffects(EffectScope.GENERAL) || skill.getEffects(EffectScope.GENERAL).size() != 1) { return false; }
+		for (var scope : EffectScope.values())
+		{
+			if (scope != EffectScope.GENERAL && skill.hasEffects(scope)) { return false; }
+		}
+		final var effect = skill.getEffects(EffectScope.GENERAL).getFirst();
+		return effect.getClass().getName().equals("handlers.skill.effects.Buff") && !effect.hasAttachCondition()
+			&& effect.getTicks() == 0 && effect.getEffectFlags() == org.l2jmobius.gameserver.model.effects.EffectFlag.NONE.getMask()
+			&& effect.getFuncTemplates() != null
+			&& !effect.getFuncTemplates().isEmpty() && effect.getFuncTemplates().stream().allMatch(template ->
+				template.getAttachCondition() == null && template.getApplyCondition() == null && Double.isFinite(template.getValue())
+				&& switch (template.getFunctionName())
+				{
+					case "FuncAdd", "FuncSub", "FuncMul", "FuncSet" -> true;
+					case "FuncDiv" -> template.getValue() != 0;
+					default -> false;
+				});
+	}
+
+	/** The calculator change if the original native handler adds its functions to this private actor state. */
+	public static Map<Stat, Double> projectNumericBuff(Player effector, Player recipient, Skill skill)
+	{
+		if (!numericBuff(skill) || !privateOwner(effector) || !privateOwner(recipient) || effector.getInstanceId() != recipient.getInstanceId()
+			|| effector.isAlikeDead() || recipient.isAlikeDead() || effector.getKnownSkill(skill.getId()) != skill
+			|| recipient.getEffectList().inspectAbnormalSlot(skill)
+				!= org.l2jmobius.gameserver.model.actor.holders.creature.EffectList.AbnormalSlot.FREE) { return Map.of(); }
+		final var functions = skill.getEffects(EffectScope.GENERAL).getFirst().getStatFuncs(effector, recipient, skill);
+		final Set<Stat> stats = java.util.EnumSet.noneOf(Stat.class);
+		for (var function : functions) { stats.add(function.getStat()); }
+		return projectBuffFunctions(recipient, functions, stats);
+	}
+
+	private static Map<Stat, Double> projectBuffFunctions(Player recipient,
+		List<org.l2jmobius.gameserver.model.stats.functions.AbstractFunction> functions, Set<Stat> stats)
+	{
+		return recipient.getStat().readAcademyStatsWith(functions, () ->
+		{
+			final Map<Stat, Double> values = new java.util.EnumMap<>(Stat.class);
+			for (Stat stat : stats)
+			{
+				final double value = nativeStat(recipient, stat);
+				if (Double.isFinite(value)) { values.put(stat, value); }
+			}
+			return Map.copyOf(values);
+		}).orElseGet(Map::of);
+	}
+
+	public static String buffStatMetric(int target, Stat stat) { return "stockBuff072_" + target + "_" + stat.ordinal(); }
+
+	private synchronized void rememberBuffStat(Frame frame, Creature target, Stat stat, double delta)
+	{
+		if (closed || frame.previous != null || frame.info.getSkill() != skill || frame.info.getEffector() != source
+			|| frame.binding.ordinal != 0 || !frame.binding.scope.equals("GENERAL") || !frame.binding.handler.equals("Buff")
+			|| !frame.binding.child.isEmpty() || !Double.isFinite(delta)) { return; }
+		final String key = buffStatMetric(target.getObjectId(), stat);
+		if (buffStatForecasts.remove(key) != null)
+		{
+			ambiguousBuffStats.add(key);
+		}
+		else if (!ambiguousBuffStats.contains(key) && buffStatForecasts.size() + ambiguousBuffStats.size() < 32)
+		{
+			buffStatForecasts.put(key, delta);
+		}
+	}
+
+	public synchronized void copyBuffStatForecasts(Map<String, Double> metrics)
+	{
+		if (metrics.size() + buffStatForecasts.size() <= 64) { metrics.putAll(buffStatForecasts); }
 	}
 
 	private static double nativeStat(Creature actor, org.l2jmobius.gameserver.model.stats.Stat stat)

@@ -104,6 +104,10 @@ final class AcademyMechanisticModel
 			"exactRank,recipient,activeSlotOwner,abnormalLevel,blockedSlots,beneficialBlock",
 			"free,refreshSameSkill,replaceOtherSkill,blocked",
 			"conditional on reaching EffectList.add; no probability, capacity eviction, duration or stat application"),
+		BUFF_STAT_PAYLOAD("AbstractEffect.getStatFuncs+CreatureStat.readAcademyStatsWith+AcademyEffectTrace.numericBuff",
+			"exactAcquiredRank,recipientCalculator,ordinaryBuffHandler,admittedAttachment",
+			"stockStatAfterAttachment",
+			"numerical payload of one admitted Buff; legality, effect lifetime and slot eviction remain separate"),
 		STATUS_DURATION("BuffInfo+Formulas.trainingEffectDuration",
 			"exactRank,casterMastery,recipientStats,traits,attributes,debuffDurationResistConfig",
 			"ordinarySeconds,masteredSeconds,masteryProbability",
@@ -171,6 +175,8 @@ final class AcademyMechanisticModel
 		}
 		if (ordinaryContinuous(skill)) { result.add(Rule.CONTINUOUS_ROLL); }
 		if (namedAbnormalSlot(skill)) { result.add(Rule.ABNORMAL_SLOT); }
+		if (AcademyActiveStat072.available() && org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.numericBuff(skill))
+		{ result.add(Rule.BUFF_STAT_PAYLOAD); }
 		if (durationScope(skill) != DurationScope.UNSUPPORTED) { result.add(Rule.STATUS_DURATION); }
 		if (AcademyPassiveStats.stockDefinition(skill)) { result.add(Rule.PASSIVE_STATS); }
 		if (AcademyStockDebit071.itemCost(skill) != null) { result.add(Rule.OWNER_ITEM_DEBIT); }
@@ -291,6 +297,12 @@ final class AcademyMechanisticModel
 		}
 		final var transition = target.getEffectList().inspectAbnormalSlot(skill);
 		return transition == AbnormalSlot.UNMODELED ? Optional.empty() : Optional.of(transition);
+	}
+
+	static java.util.Map<org.l2jmobius.gameserver.model.stats.Stat, Double> buffStatPayload(Player actor, Player target, Skill skill)
+	{
+		return AcademyActiveStat072.available() && sameScene(actor, target) && (actor == target || AcademyActors.allies(actor, target))
+			? org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.projectNumericBuff(actor, target, skill) : java.util.Map.of();
 	}
 
 	/** Caller supplies the recipient in the ordinary cast route, before any attachment writes. */

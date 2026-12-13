@@ -638,6 +638,7 @@ public final class AcademyScenario066
 		metrics.put("nativePetLinked", actor.hasSummon() && scene.contains(actor.getSummon()) ? 1d : 0d);
 		List<AcademyEffectTrace.Atom> atoms;
 		Map<String, Double> castTiming = Map.of();
+		final Map<String, Double> buffStatForecasts = new TreeMap<>();
 		String passiveMetric = "";
 		final var recipients = new TreeMap<Integer, AcademyCampaign.Recipient>();
 		final var roster = new HashSet<Creature>();
@@ -793,6 +794,7 @@ public final class AcademyScenario066
 				}
 				final var values = new ArrayList<>(channel ? trace.completedChannelAtoms() : trace.atoms());
 				castTiming = AcademyCastTiming072.capture(clock, trace, actor, skill, values);
+				if (AcademyActiveStat072.available()) { trace.copyBuffStatForecasts(buffStatForecasts); }
 				if (trace.trapSourceId() > 0) { metrics.put("primitiveTrapSourceId", (double) trace.trapSourceId()); }
 				if (cubicMode != null)
 				{
@@ -888,6 +890,7 @@ public final class AcademyScenario066
 		if (!passiveMetric.isEmpty() && metrics.size() < 64) { metrics.put(passiveMetric, 1d); }
 		final String equipmentProof = AcademyStockEquipment072.settle(equipmentBefore, actor, recipe, skill, atoms);
 		if (!equipmentProof.isEmpty() && metrics.size() < 64) { metrics.put(equipmentProof, 1d); }
+		if (metrics.size() + buffStatForecasts.size() <= 64) { metrics.putAll(buffStatForecasts); }
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
 			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
 	}

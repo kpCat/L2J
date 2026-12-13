@@ -119,14 +119,15 @@ public final class AcademyStockDebit071
 		private final NativeCastRules nativeCast;
 		private final boolean passiveWitnesses;
 		private final boolean equipmentWitnesses;
+		private final boolean activeStatWitnesses;
 
 		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls, NativeCastRules nativeCast)
 		{
-			this(rules, clocks, souls, nativeCast, false, false);
+			this(rules, clocks, souls, nativeCast, false, false, false);
 		}
 
 		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls, NativeCastRules nativeCast,
-			boolean passiveWitnesses, boolean equipmentWitnesses)
+			boolean passiveWitnesses, boolean equipmentWitnesses, boolean activeStatWitnesses)
 		{
 			this.rules = Map.copyOf(rules);
 			this.clocks = Map.copyOf(clocks);
@@ -134,10 +135,12 @@ public final class AcademyStockDebit071
 			this.nativeCast = nativeCast;
 			this.passiveWitnesses = passiveWitnesses;
 			this.equipmentWitnesses = equipmentWitnesses;
+			this.activeStatWitnesses = activeStatWitnesses;
 		}
 
-		Rules withPassiveWitnesses() { return new Rules(rules, clocks, souls, nativeCast, true, equipmentWitnesses); }
-		Rules withEquipmentWitnesses() { return new Rules(rules, clocks, souls, nativeCast, passiveWitnesses, true); }
+		Rules withPassiveWitnesses() { return new Rules(rules, clocks, souls, nativeCast, true, equipmentWitnesses, activeStatWitnesses); }
+		Rules withEquipmentWitnesses() { return new Rules(rules, clocks, souls, nativeCast, passiveWitnesses, true, activeStatWitnesses); }
+		Rules withActiveStatWitnesses() { return new Rules(rules, clocks, souls, nativeCast, passiveWitnesses, equipmentWitnesses, true); }
 
 		String proof(Objective objective, Result result, String component, double amount)
 		{
@@ -158,6 +161,11 @@ public final class AcademyStockDebit071
 			{
 				final String equipment = AcademyStockEquipment072.proof(objective, result, component, amount);
 				if (!equipment.isEmpty()) { return equipment; }
+			}
+			if (activeStatWitnesses)
+			{
+				final String stat = AcademyActiveStat072.proof(objective, result, component, amount);
+				if (!stat.isEmpty()) { return stat; }
 			}
 			final var rank = new Rank(objective.first(), objective.firstRank());
 			if (souls != null && component.equals(result.opening().relation() + "!" + SOUL_COMPONENT))
@@ -366,7 +374,7 @@ public final class AcademyStockDebit071
 
 	static Rules auditedRules072(Path stock, Path course) throws Exception
 	{
-		return rules(stock, audit(stock, course, true), true).withPassiveWitnesses().withEquipmentWitnesses();
+		return rules(stock, audit(stock, course, true), true).withPassiveWitnesses().withEquipmentWitnesses().withActiveStatWitnesses();
 	}
 
 	private static Rules rules(Path stock, Audit audit, boolean includeSouls) throws IOException

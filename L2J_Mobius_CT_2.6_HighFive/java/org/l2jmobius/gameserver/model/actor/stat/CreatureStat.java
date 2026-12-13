@@ -21,6 +21,7 @@
 package org.l2jmobius.gameserver.model.actor.stat;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -31,8 +32,10 @@ import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.transform.Transform;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.instance.Item;
@@ -41,6 +44,7 @@ import org.l2jmobius.gameserver.model.stats.Calculator;
 import org.l2jmobius.gameserver.model.stats.MoveType;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.stats.TraitType;
+import org.l2jmobius.gameserver.model.stats.functions.AbstractFunction;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
 
 public class CreatureStat
@@ -171,6 +175,20 @@ public class CreatureStat
 			|| player.getNativeWorkOwner() == null || !player.getNativeWorkOwner().isCurrent()
 			|| player.getNativeWorkOwner().sealed() || ACADEMY_STAT_READ.get() != null || owners.isEmpty())
 		{ return Optional.empty(); }
+		return readAcademyStats(owners, List.of(), read);
+	}
+
+	/** Evaluate admitted stat functions in the private native work scope without adding them to the actor. */
+	public <T> Optional<T> readAcademyStatsWith(List<AbstractFunction> additions, Supplier<T> read)
+	{
+		if (!ACADEMY_STAT_READS || !(_creature instanceof Player player) || !AcademyEffectTrace.privateOwner(player)
+			|| PlayerNativeWork.current(player.getNativeWorkOwner()) == null || ACADEMY_STAT_READ.get() != null || additions.isEmpty())
+		{ return Optional.empty(); }
+		return readAcademyStats(Set.of(), additions, read);
+	}
+
+	private <T> Optional<T> readAcademyStats(Set<?> owners, List<AbstractFunction> additions, Supplier<T> read)
+	{
 		final var current = _creature.getCalculators();
 		final var original = new Calculator[current.length];
 		final var projection = new Calculator[current.length];
@@ -180,11 +198,18 @@ public class CreatureStat
 			if (calculator == null) { continue; }
 			original[i] = new Calculator(calculator);
 			projection[i] = original[i];
-			if (Arrays.stream(original[i].getFunctions()).anyMatch(f -> owners.contains(f.getFuncOwner())))
+			if (!owners.isEmpty() && Arrays.stream(original[i].getFunctions()).anyMatch(f -> owners.contains(f.getFuncOwner())))
 			{
 				projection[i] = new Calculator(original[i]);
 				for (var owner : owners) { projection[i].removeOwner(owner); }
 			}
+		}
+		for (var function : additions)
+		{
+			final int stat = function.getStat().ordinal();
+			if (projection[stat] == null) { projection[stat] = new Calculator(); }
+			else if (projection[stat] == original[stat]) { projection[stat] = new Calculator(original[stat]); }
+			projection[stat].addFunc(function);
 		}
 		final T value;
 		ACADEMY_STAT_READ.set(new StatRead(this, projection));
