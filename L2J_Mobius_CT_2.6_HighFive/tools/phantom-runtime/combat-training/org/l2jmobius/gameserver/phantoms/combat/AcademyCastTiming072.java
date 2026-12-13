@@ -40,6 +40,18 @@ final class AcademyCastTiming072
 	static Optional<Forecast> forecast(Player actor, Skill skill)
 	{
 		if (!AVAILABLE || !stockDefinition(skill) || AcademyTactics.trainingSkill(actor, skill.getId()) != skill) { return Optional.empty(); }
+		return calculate(actor, skill);
+	}
+
+	/** Evaluates a stock definition passed by the caller's exact rank preparation contract. */
+	static Optional<Forecast> forecastProjectedRank(Player actor, Skill skill)
+	{
+		if (!AVAILABLE || !stockDefinition(skill)) { return Optional.empty(); }
+		return calculate(actor, skill);
+	}
+
+	private static Optional<Forecast> calculate(Player actor, Skill skill)
+	{
 		final int advertised = actor.calculateSkillCastTime(skill);
 		return advertised >= 0 ? Optional.of(new Forecast(advertised, Creature.scheduledCastImpactMillis(advertised))) : Optional.empty();
 	}

@@ -30,7 +30,7 @@ public final class AcademyNativeWorkWave072
 	private static final int CAPACITY = 4;
 
 	private record Frontier(List<List<String>> nativeIds, List<Set<String>> stockIds) { }
-	private record RankOrder(String fixture, String inputs, List<String> laws) { }
+	record RankOrder(String fixture, String inputs, List<String> laws) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -40,9 +40,11 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		final boolean shared = args.length == 12;
+		final boolean casts = args.length == 14;
+		final boolean shared = args.length == 12 || casts;
 		require((args.length == 10 || shared) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo> [family work <SHA>]");
+			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>"
+				+ " [basic families <SHA> [cast families <SHA>]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -64,8 +66,23 @@ public final class AcademyNativeWorkWave072
 		require(source.coverage() && source.workers() <= CAPACITY, "ordinary coverage scheduler and resource bounds");
 		final var limits = new Limits(source.episodes(), source.workers(), source.seconds(), source.deadlineSeconds(), source.storageMiB(),
 			source.heapMiB(), source.strata(), source.seed(), source.arenas(), source.loadouts(), List.of(), true, true, true);
-		final Map<String, String> waiting = shared ? AcademyBasicFixtureFamily072.read(AcademyCampaign.plain(Path.of(args[10])), args[11],
-			index, environment, args[3]) : Map.of();
+		final Map<String, String> waiting = new HashMap<>();
+		int castWaiting = 0;
+		if (shared)
+		{
+			final Path basic = AcademyCampaign.plain(Path.of(args[10]));
+			if (casts)
+			{
+				final var cast = AcademyCastComponentFamily072.read(AcademyCampaign.plain(Path.of(args[12])), args[13],
+					index, environment, args[3], args[5], args[11]);
+				waiting.putAll(AcademyBasicFixtureFamily072.read(basic, args[11], index, environment, args[3], cast.basicTrainer()));
+				for (var link : cast.aliases().entrySet())
+				{ require(waiting.putIfAbsent(link.getKey(), link.getValue()) == null, "disjoint launch and cast discovery"); }
+				castWaiting = cast.aliases().size();
+			}
+			else { waiting.putAll(AcademyBasicFixtureFamily072.read(basic, args[11], index, environment, args[3])); }
+			require(java.util.Collections.disjoint(waiting.keySet(), waiting.values()), "retain every shared discovery representative");
+		}
 		AcademyCampaign.loadCatalogueStock(game, true);
 		final var catalogue = AcademyProgram070.candidateCatalogue(programme, index);
 		final var frontier = readFrontier(frontierRoot, front, catalogue.size());
@@ -173,6 +190,11 @@ public final class AcademyNativeWorkWave072
 			if (shared)
 			{
 				row(out, "familyWork", args[11]);
+				if (casts)
+				{
+					row(out, "castFamilyWork", args[13]);
+					row(out, "waitingForSharedCastDiscovery", castWaiting);
+				}
 				row(out, "waitingForSharedDiscovery", deferred);
 				row(out, "readyNativeStarts", candidate - deferred);
 				row(out, "sharedDiscoveryCourseCredit", "NONE");
@@ -222,7 +244,7 @@ public final class AcademyNativeWorkWave072
 		return new Frontier(nativeIds, stockIds);
 	}
 
-	private static Map<String, RankOrder> readRanks(Path path, List<String> fields) throws IOException
+	static Map<String, RankOrder> readRanks(Path path, List<String> fields) throws IOException
 	{
 		final var orders = new HashMap<String, RankOrder>();
 		try (var in = reader(table(path, fields, "conditioned-discovery.tsv.gz")))

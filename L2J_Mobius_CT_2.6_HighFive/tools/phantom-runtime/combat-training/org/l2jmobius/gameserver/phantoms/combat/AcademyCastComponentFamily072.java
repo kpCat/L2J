@@ -1,0 +1,612 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.*;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.field;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.manifest;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+
+import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.holders.creature.EffectList.AbnormalSlot;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
+import org.l2jmobius.gameserver.model.effects.EffectFlag;
+import org.l2jmobius.gameserver.model.events.EventDispatcher;
+import org.l2jmobius.gameserver.model.events.EventType;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
+import org.l2jmobius.gameserver.model.options.OptionSkillType;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyNativeWorkWave072.RankOrder;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
+import org.l2jmobius.gameserver.phantoms.player.AcademyPreparedEnchant072;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+
+/** Initial primary cast discovery from actual stock state and independent native boundaries. */
+public final class AcademyCastComponentFamily072
+{
+	private static final String SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/1";
+	private static final String MEMBERS = "cast-members.tsv.gz", PAIRS = "native-cast-pairs.tsv";
+	private static final String RESIDUAL = "KEEP_ADMISSION_COMPLETION_AND_NATIVE_QUALIFICATION";
+	private static final List<ShotType> SHOTS = List.of(ShotType.SOULSHOTS, ShotType.SPIRITSHOTS, ShotType.BLESSED_SPIRITSHOTS);
+
+	private enum Payload { BUFF, PHYSICAL_DAMAGE, MAGICAL_DAMAGE }
+	private record Candidate(Objective objective, Recipe recipe, Skill rank, Payload payload, RankOrder preparation)
+	{
+		String id() { return objective.id(); }
+	}
+
+	private record Forecast(String family, Set<Stat> stats, int damageMaximum, int requestedMaximum, boolean zeroDamage, String pin) { }
+	private record Projected(Candidate candidate, Forecast forecast) { }
+	private record Probe(String outcome, int observed) { }
+	private record Witness(String first, String second) { }
+	private record Link(String family, String representative, boolean deferred) { }
+	record Work(String basicTrainer, Map<String, String> aliases) { }
+
+	public static void main(String[] args) throws Exception
+	{
+		try { compile(args); }
+		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void compile(String[] args) throws Exception
+	{
+		require(args.length == 11 && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <output> <frontier> <SHA> <conditioned ranks> <SHA> <programme> <owned geo> <basic family> <SHA> <basic trainer>");
+		final long started = System.nanoTime();
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), stock = AcademyCampaign.plain(Path.of("."));
+		final Path frontier = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
+		final Path programme = AcademyCampaign.plain(Path.of(args[6])), geo = AcademyCampaign.plain(Path.of(args[7]));
+		require(stock.startsWith(root) && !stock.equals(root) && geo.startsWith(root) && !geo.equals(root), "isolated stock and Geo");
+		final var front = manifest(frontier, args[3], "ACADEMY_CANDIDATE_NATIVE_FRONTIER_FULL/2");
+		final var rankManifest = manifest(conditioned, args[5], "ACADEMY_QUALIFIED_CONDITIONED_DISCOVERY/1");
+		final String index = field(front, "index"), environment = field(front, "environment");
+		require(field(rankManifest, "index").equals(index) && field(rankManifest, "environment").equals(environment)
+			&& field(rankManifest, "sourceNativeFrontier").equals(args[3]) && field(rankManifest, "verifiedRows").equals("0")
+			&& environment.equals(String.join("\t", AcademyKnowledge.enginePin(), AcademyKnowledge.stockPin(stock, true),
+				AcademyOrdinaryGeometry.fingerprint(geo))), "same accepted index, prepared ranks and native environment");
+		final var basic = AcademyBasicFixtureFamily072.read(Path.of(args[8]), args[9], index, environment, args[3], args[10]);
+		final var fresh = AcademyBasicFixtureFamily072.fresh(frontier, front, AcademyProgram070.observedDriversAt(programme, index));
+		require(fresh.containsAll(basic.keySet()) && fresh.containsAll(basic.values()), "preserve original shared attack work");
+		final var orders = AcademyNativeWorkWave072.readRanks(conditioned, rankManifest);
+		System.setProperty("phantom.academy.root", root.toString());
+		AcademyActors.bootstrap(stock, geo);
+		final var npcIds = AcademyActors.ordinaryTemplates().stream().map(template -> template.getId()).collect(Collectors.toUnmodifiableSet());
+		final var groups = new TreeMap<String, List<Projected>>();
+		final var candidates = new TreeMap<String, Candidate>();
+		final var refused = new TreeMap<String, String>();
+		final var targets = new HashMap<Integer, Monster>();
+		final var geometry = new HashMap<String, AcademyOrdinaryGeometry.MeleeContact>();
+		final var augmentRoutes = new AcademyEquipment066.AugmentRoutes();
+		try
+		{
+			final var accepted = AcademyProgram070.visitDriverRecipes(programme,
+				o -> fresh.contains(o.id()) && candidate(o) && !basic.containsKey(o.id()), (objective, recipe) ->
+			{
+				if (recipe == null || !fixture(objective, recipe, npcIds)) { return; }
+				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+				final var payload = payload(rank, objective);
+				if (payload == null) { return; }
+				final var member = new Candidate(objective, recipe, rank, payload, orders.get(objective.id()));
+				require(candidates.putIfAbsent(member.id(), member) == null, "unique original cast fixture");
+			});
+			require(accepted.index().equals(index), "same original discovery recipes");
+			for (var member : candidates.values())
+			{
+				try
+				{
+					AcademyActors.readDetachedEquippedPassiveOwner(member.recipe(), member.objective().distance(), member.objective().weaponFamily(),
+						augmentRoutes, owner ->
+					{
+						final var projected = project(member, owner, targets, geometry, refused);
+						if (projected != null) { groups.computeIfAbsent(projected.family(), unused -> new ArrayList<>()).add(new Projected(member, projected)); }
+						return null;
+					});
+				}
+				catch (AcademyActors.Unsupported unavailable)
+				{
+					if (unavailable.getSuppressed().length > 0) { throw unavailable; }
+					refused.put(member.id(), "OWNER_PREPARATION_REFUSED");
+				}
+			}
+		}
+		finally { targets.values().forEach(Monster::deleteMe); }
+		final long modelNanos = System.nanoTime() - started;
+		final Path out = Files.createDirectory(root.resolve(args[1]));
+		final var qualified = new HashSet<String>();
+		int witnessJobs = 0;
+		try (var rows = writer(out.resolve(PAIRS)))
+		{
+			row(rows, "family", "first", "second", "firstOutcome", "secondOutcome", "firstPayload", "secondPayload", "finding");
+			final var idle = AcademyActors.idleBaseline();
+			for (var entry : groups.entrySet())
+			{
+				final var members = entry.getValue();
+				if (members.size() < 2) { continue; }
+				final var first = members.stream().min(boundaryOrder()).orElseThrow();
+				final var second = members.stream().filter(m -> !m.candidate().id().equals(first.candidate().id()))
+					.max(boundaryOrder()).orElseThrow();
+				final var a = observe(index, first);
+				AcademyActors.requireIdle(idle);
+				final var b = observe(index, second);
+				AcademyActors.requireIdle(idle);
+				witnessJobs += 2;
+				final boolean pass = a.outcome().equals("MATCHED") && b.outcome().equals("MATCHED") && a.observed() > 0 && b.observed() > 0;
+				if (pass) { qualified.add(entry.getKey()); }
+				row(rows, entry.getKey(), first.candidate().id(), second.candidate().id(), a.outcome(), b.outcome(), a.observed(), b.observed(),
+					pass ? "MATCHED" : "KEEP_ORIGINAL");
+			}
+		}
+		int links = 0, projected = 0;
+		try (var rows = AcademyFactorizedQueue072.compressed(out.resolve(MEMBERS)))
+		{
+			row(rows, "driver", "fixture", "rank", "payload", "family", "stockForecast", "representative", "work", "residual", "reason", "nativeCredit");
+			for (var entry : groups.entrySet())
+			{
+				final var members = entry.getValue();
+				final String representative = members.stream().map(m -> m.candidate().id()).min(Comparator.naturalOrder()).orElseThrow();
+				for (var item : members)
+				{
+					final boolean defer = qualified.contains(entry.getKey()) && !item.candidate().id().equals(representative);
+					if (defer) { links++; }
+					projected++;
+					writeMember(rows, item.candidate(), entry.getKey(), item.forecast().pin(), defer ? representative : "-", defer,
+						qualified.contains(entry.getKey()) ? "-" : "NATIVE_BOUNDARY_NOT_QUALIFIED");
+				}
+			}
+			for (var item : refused.entrySet())
+			{ writeMember(rows, candidates.get(item.getKey()), "-", "-", "-", false, item.getValue()); }
+		}
+		require(projected + refused.size() == candidates.size() && digest(AcademyCampaign.plain(programme.resolve("index.tsv"))).equals(index),
+			"one model or unresolved row for every candidate on the accepted boundary");
+		StockCombatTrainingCapture.requireDatabaseFree();
+		final int before = Integer.parseInt(field(front, "candidateEligibleNativeObjectives")) - basic.size();
+		final Path pending = out.resolve("summary.pending.tsv");
+		try (var rows = writer(pending))
+		{
+			row(rows, SCHEMA);
+			row(rows, "index", index);
+			row(rows, "environment", environment);
+			row(rows, "trainer", AcademyCampaign.trainerPin());
+			row(rows, "sourceNativeFrontier", args[3]);
+			row(rows, "conditioned", args[5]);
+			row(rows, "basicFamily", args[9]);
+			row(rows, "basicTrainer", args[10]);
+			row(rows, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
+			row(rows, "independentBlind", AcademyProgram070.HOLDOUT_COUNT);
+			row(rows, "retainedPendingStates", field(front, "retainedPendingStates"));
+			row(rows, "candidateFixtures", candidates.size());
+			row(rows, "stockProjections", projected);
+			row(rows, "qualificationCredit", "NONE");
+			row(rows, "verifiedRows", 0);
+			row(rows, "qualifiedFamilies", qualified.size());
+			row(rows, "nativeWitnessJobs", witnessJobs);
+			row(rows, "deferredDuplicateStarts", links);
+			row(rows, "readyBefore", before);
+			row(rows, "readyAfter", before - links);
+			row(rows, "modelNanos", modelNanos);
+			for (String file : List.of(MEMBERS, PAIRS)) { row(rows, "fileSha256", file, digest(out.resolve(file))); }
+		}
+		Files.move(pending, out.resolve("summary.tsv"), StandardCopyOption.ATOMIC_MOVE);
+		System.out.printf("ACADEMY_CAST_DISCOVERY_FAMILY candidates=%d projected=%d qualified=%d native=%d deferred=%d ready=%d elapsedNs=%d%n",
+			candidates.size(), projected, qualified.size(), witnessJobs, links, before - links, System.nanoTime() - started);
+	}
+
+	private static Comparator<Projected> boundaryOrder()
+	{
+		return Comparator.<Projected>comparingInt(item -> item.forecast().damageMaximum())
+			.thenComparingInt(item -> item.forecast().requestedMaximum()).thenComparing(item -> item.candidate().id());
+	}
+
+	private static void writeMember(java.io.BufferedWriter rows, Candidate candidate, String family, String forecast, String representative,
+		boolean defer, String reason) throws IOException
+	{
+		row(rows, candidate.id(), candidate.objective().fixturePin(), candidate.rank().getId() + ":" + candidate.rank().getLevel(),
+			candidate.payload(), family, forecast, representative, defer ? "WAIT_FOR_SHARED_CAST_DISCOVERY" : "KEEP_ORIGINAL",
+			RESIDUAL, reason, "NONE");
+	}
+
+	private static boolean candidate(Objective objective)
+	{
+		return AcademyActiveStat072.ownerCast(objective) && (objective.domain() == 'o' || objective.domain() == 'p')
+			&& objective.leftSize() == 1 && objective.rightSize() == 1 && objective.distance() > 0;
+	}
+
+	private static boolean fixture(Objective objective, Recipe recipe, Set<Integer> ordinaryNpcs)
+	{
+		final var setup = recipe.setup();
+		if (setup == null || recipe.holdout() || !objective.matchesFixture(recipe)
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))
+			|| !recipe.loadout().equals("ordinary")) { return false; }
+		final var owner = setup.left().getFirst();
+		if (owner.beastShots() != null || !owner.loadout().equals("ordinary")) { return false; }
+		if (setup.npcs().isEmpty()) { return true; }
+		final var npc = setup.npcs().getFirst();
+		return ordinaryNpcs.contains(npc.id()) && npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level()))
+			&& NpcData.getInstance().getTemplate(npc.id()).getLevel() == npc.level();
+	}
+
+	private static Payload payload(Skill rank, Objective objective)
+	{
+		if (!AcademyCastTiming072.stockDefinition(rank) || rank.isTransformation() || rank.isSuicideAttack()
+			|| rank.getItemConsumeId() != 0 || rank.getItemConsumeCount() != 0 || rank.getChargeConsumeCount() != 0
+			|| rank.getMaxSoulConsumeCount() != 0 || rank.getFlyRadius() > 0 || rank.getFlyType() != null) { return null; }
+		if (rank.getTargetType() == TargetType.SELF)
+		{ return numericSelfBuff(rank) ? Payload.BUFF : null; }
+		if (objective.domain() != 'o' || rank.getTargetType() != TargetType.ONE || !rank.hasEffects(EffectScope.GENERAL)
+			|| rank.getEffects(EffectScope.GENERAL).size() != 1) { return null; }
+		if (AcademyPhysicalDamageLaw.supports(rank)) { return Payload.PHYSICAL_DAMAGE; }
+		return AcademyMagicDamageLaw.supports(rank) ? Payload.MAGICAL_DAMAGE : null;
+	}
+
+	/** Inspect the pinned effect's stat program, without attaching an active effect or casting. */
+	private static boolean numericSelfBuff(Skill rank)
+	{
+		if (!rank.isContinuous() || rank.isSelfContinuous() || rank.isAbnormalInstant() || rank.isDebuff()
+			|| rank.hasNegativeEffect() || rank.getAbnormalType().isNone()
+			|| rank.getStatFunctionTemplates() != null && !rank.getStatFunctionTemplates().isEmpty()
+			|| !rank.hasEffects(EffectScope.GENERAL) || rank.getEffects(EffectScope.GENERAL).size() != 1) { return false; }
+		for (EffectScope scope : EffectScope.values())
+		{
+			if (scope != EffectScope.GENERAL && rank.hasEffects(scope)) { return false; }
+		}
+		final var effect = rank.getEffects(EffectScope.GENERAL).getFirst();
+		return effect.getClass().getName().equals("handlers.skill.effects.Buff") && !effect.hasAttachCondition()
+			&& effect.getTicks() == 0 && effect.getEffectFlags() == EffectFlag.NONE.getMask()
+			&& effect.getFuncTemplates() != null && !effect.getFuncTemplates().isEmpty()
+			&& effect.getFuncTemplates().stream().allMatch(f -> f.getAttachCondition() == null && f.getApplyCondition() == null
+				&& Double.isFinite(f.getValue()) && switch (f.getFunctionName())
+				{
+					case "FuncAdd", "FuncSub", "FuncMul", "FuncSet" -> true;
+					case "FuncDiv" -> f.getValue() != 0;
+					default -> false;
+				});
+	}
+
+	private static Forecast project(Candidate member, Player owner, Map<Integer, Monster> targets,
+		Map<String, AcademyOrdinaryGeometry.MeleeContact> geometry, Map<String, String> refused) throws Exception
+	{
+		final var skill = member.rank();
+		if (!rankInputAvailable(member, owner))
+		{
+			refused.put(member.id(), "EXACT_CAST_RANK_UNPROVEN");
+			return null;
+		}
+		final var weapon = owner.getActiveWeaponItem();
+		final var events = EventDispatcher.getInstance();
+		if (owner.hasSummon() || owner.getPlayerClass().isSummoner() || owner.isTransformed()
+			|| weapon != null && weapon.hasTriggeredSkills()
+			|| owner.getTriggerSkills().values().stream().anyMatch(trigger -> trigger.getSkillType() == OptionSkillType.MAGIC)
+			|| events.hasListener(EventType.ON_CREATURE_SKILL_USE, owner) || events.hasListener(EventType.ON_CREATURE_DAMAGE_RECEIVED, owner))
+		{
+			refused.put(member.id(), "CAST_SETUP_OR_REACTION");
+			return null;
+		}
+		final var recipe = member.recipe();
+		final int distance = member.objective().distance();
+		final var frame = geometry.computeIfAbsent(AcademyOrdinaryGeometry.key(recipe, distance),
+			unused -> AcademyOrdinaryGeometry.meleeContact(recipe, distance));
+		if (frame == null)
+		{
+			refused.put(member.id(), "ORIGINAL_GEOMETRY_UNAVAILABLE");
+			return null;
+		}
+		owner.setXYZ(frame.owner());
+		final Monster target;
+		if (member.payload() == Payload.BUFF) { target = null; }
+		else
+		{
+			final int npc = recipe.setup().npcs().getFirst().id();
+			target = targets.computeIfAbsent(npc, id -> new Monster(NpcData.getInstance().getTemplate(id)));
+			target.setXYZ(frame.target());
+			target.setHeading(frame.target().getHeading());
+			owner.setHeading(owner.calculateHeadingTo(target));
+			if (target.isInvul() || target.isInsidePeaceZone(owner) || !target.isTargetable() || skill.getCastRange() <= 0
+				|| owner.calculateDistance3D(target) > skill.getCastRange() || !GeoEngine.getInstance().canSeeTarget(owner, target)
+				|| events.hasListener(EventType.ON_CREATURE_DAMAGE_DEALT, owner)
+				|| events.hasListener(EventType.ON_CREATURE_DAMAGE_RECEIVED, target)
+				|| target.getTemplate().getSkills().values().stream().filter(Skill::isPassive).flatMap(s -> AcademyMechanics.bindings(s).stream())
+					.anyMatch(binding -> switch (binding.mechanism())
+					{
+						case REFLECT, TRANSFER_DAMAGE, PROC -> true;
+						default -> false;
+					}))
+			{
+				refused.put(member.id(), "CAST_IMPACT_ADMISSION_OR_REDIRECTION");
+				return null;
+			}
+		}
+		final var recipient = target == null ? owner : target;
+		final var forecast = new TreeMap<String, String>();
+		final var stats = new HashSet<Stat>();
+		int maximumDamage = 0, maximumRequested = 0;
+		boolean zeroDamage = false;
+		for (boolean night : List.of(false, true))
+		{
+			final var pair = ConditionGameTime.withStockCaptureNight(night, () -> projectPhase(member, owner, target, forecast, stats, night));
+			if (pair == null)
+			{
+				refused.put(member.id(), "STOCK_CONDITION_OR_MODEL_UNAVAILABLE");
+				return null;
+			}
+			maximumDamage = Math.max(maximumDamage, pair.damage());
+			maximumRequested = Math.max(maximumRequested, pair.requested());
+			zeroDamage |= pair.zeroDamage();
+		}
+		if (maximumRequested >= TimeUnit.SECONDS.toMillis(recipe.durationSeconds()) || target != null && (maximumDamage == 0 || maximumDamage >= recipient.getMaxHp()))
+		{
+			refused.put(member.id(), "OUTSIDE_FIXED_FIRST_PAYLOAD");
+			return null;
+		}
+		final String route = member.preparation() == null ? "OWNED_RANK" : "PREPARED_RANK";
+		final String family = member.payload() + ":" + member.objective().domain() + ":" + route
+			+ (target == null ? "" : zeroDamage ? ":ZERO_ALLOWED" : ":POSITIVE_DAMAGE");
+		return new Forecast(family, Set.copyOf(stats), maximumDamage, maximumRequested, zeroDamage,
+			PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + family + "\n" + forecast));
+	}
+
+	private record PhaseForecast(int damage, int requested, boolean zeroDamage) { }
+
+	private static PhaseForecast projectPhase(Candidate member, Player owner, Monster target, Map<String, String> values,
+		Set<Stat> stats, boolean night) throws IOException
+	{
+		final var skill = member.rank();
+		final var recipient = target == null ? owner : target;
+		if (!owner.checkDoCastConditions(skill) || !skill.checkCondition(owner, recipient, false, false)
+			|| !skill.checkCondition(owner, recipient, true, false)) { return null; }
+		final var picked = skill.getTargetList(owner, false, recipient);
+		if (picked.size() != 1 || !picked.contains(recipient)) { return null; }
+		final var before = SHOTS.stream().map(owner::isChargedShot).toList();
+		int damage = 0, time = 0;
+		boolean zeroDamage = false;
+		final var shotStates = new ArrayList<ShotType>();
+		// This is only a prediction over possible launch charges. Charging, debit and admission still belong to native work.
+		shotStates.add(null);
+		if (owner.getActiveWeaponItem() != null && (!owner.getAutoSoulShot().isEmpty() || before.contains(true)))
+		{
+			if (skill.isPhysical()) { shotStates.add(ShotType.SOULSHOTS); }
+			if (skill.useSpiritShot()) { shotStates.addAll(List.of(ShotType.SPIRITSHOTS, ShotType.BLESSED_SPIRITSHOTS)); }
+		}
+		try
+		{
+			for (var charge : shotStates)
+			{
+				for (var shot : SHOTS) { owner.setChargedShot(shot, shot == charge); }
+				final var clock = AcademyCastTiming072.forecastProjectedRank(owner, skill);
+				if (clock.isEmpty()) { return null; }
+				time = Math.max(time, clock.get().requestedMillis());
+				final String state = (night ? "night:" : "day:") + charge;
+				if (member.payload() == Payload.BUFF)
+				{
+					final var program = projectBuffProgram(owner, skill, stats);
+					if (program.isEmpty()) { return null; }
+					values.put(state, clock.get() + ":" + program);
+				}
+				else if (member.payload() == Payload.PHYSICAL_DAMAGE)
+				{
+					final var payload = AcademyPhysicalDamageLaw.forecast(owner, target, skill);
+					if (payload.isEmpty()) { return null; }
+					damage = Math.max(damage, payload.get().maximum());
+					zeroDamage |= payload.get().minimum() == 0;
+					values.put(state, clock.get() + ":" + payload.get());
+				}
+				else
+				{
+					final var payload = AcademyMagicDamageLaw.forecast(owner, target, skill);
+					if (payload.isEmpty()) { return null; }
+					damage = Math.max(damage, payload.get().maximum());
+					zeroDamage |= payload.get().minimum() == 0;
+					values.put(state, clock.get() + ":" + payload.get());
+				}
+			}
+		}
+		finally
+		{
+			for (int i = 0; i < SHOTS.size(); i++) { owner.setChargedShot(SHOTS.get(i), before.get(i)); }
+		}
+		return new PhaseForecast(damage, time, zeroDamage);
+	}
+
+	private static String projectBuffProgram(Player owner, Skill skill, Set<Stat> stats) throws IOException
+	{
+		if (!AcademyEffectTrace.privateOwner(owner) || owner.isSpawned() || owner.getEffectList().inspectAbnormalSlot(skill) != AbnormalSlot.FREE)
+		{ return ""; }
+		final var effect = skill.getEffects(EffectScope.GENERAL).getFirst();
+		final var functions = effect.getStatFuncs(owner, owner, skill);
+		if (functions.size() != effect.getFuncTemplates().size()) { return ""; }
+		final var parameters = functions.stream().map(function -> function.getStat()).collect(Collectors.toCollection(java.util.TreeSet::new));
+		final var before = programSnapshot(owner, parameters);
+		final StringBuilder after = new StringBuilder();
+		PlayerNativeWork.run(owner, "ACADEMY_CAST_PAYLOAD_PROJECTION", () ->
+		{
+			try
+			{
+				functions.forEach(owner::addStatFunc);
+				after.append(programSnapshot(owner, parameters));
+			}
+			finally { functions.forEach(owner::removeStatFunc); }
+		});
+		require(before.equals(programSnapshot(owner, parameters)), "restore private buff program calculators");
+		if (after.isEmpty() || before.contentEquals(after)) { return ""; }
+		stats.addAll(parameters);
+		return before + "->" + after;
+	}
+
+	private static String programSnapshot(Player owner, Set<Stat> stats)
+	{
+		return stats.stream().map(stat -> stat.name() + ":" + Double.toHexString(owner.calcStat(stat, 0, null, null))
+			+ ":" + Double.toHexString(owner.calcStat(stat, 1, null, null))).collect(Collectors.joining(","));
+	}
+
+	private static boolean rankInputAvailable(Candidate member, Player owner) throws IOException
+	{
+		final var skill = member.rank();
+		final var entry = member.preparation();
+		if (entry == null) { return owner.getKnownSkill(skill.getId()) == skill; }
+		final var ranks = AcademyEnchantWork072.initialRanks(member.objective(), member.recipe(), entry.inputs());
+		if (ranks.size() != 1 || ranks.getFirst().seat() != 0 || ranks.getFirst().skill() != skill || entry.laws().size() != 1)
+		{ return false; }
+		// The detached evaluator observes the original book. Only the native witness materializes
+		// a reachable active rank, after checking the same law in its admitted private instance.
+		return skill.matchesScalarWeaponConditions(owner.getActiveWeaponItem())
+			&& entry.laws().getFirst().equals(AcademyEnchantWork072.availableLawPin(AcademyPreparedEnchant072.forecast(owner, skill)));
+	}
+
+	private static Probe observe(String index, Projected item) throws Exception
+	{
+		final var member = item.candidate();
+		final var forecast = item.forecast();
+		final var original = member.recipe();
+		final long seed = Long.parseUnsignedLong(PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + index + "\n" + member.id())
+			.substring(0, 16), 16);
+		final var recipe = Job.schedule(original, seed, original.durationSeconds(), false, false);
+		final var entry = member.preparation();
+		final Result nativeResult;
+		if (entry == null)
+		{ nativeResult = AcademyScenario066.runBootstrapped(recipe, member.objective(), 0, AcademyKnowledge.empty(), () -> false); }
+		else
+		{
+			final var prepared = AcademyScenario066.observeWithSealedRanks(recipe, member.objective(),
+				AcademyEnchantWork072.initialRanks(member.objective(), recipe, entry.inputs()), entry.laws());
+			if (prepared.initializedRanks() != 1) { return new Probe(prepared.outcome(), 0); }
+			nativeResult = prepared.nativeResult();
+		}
+		if (!nativeResult.outcome().equals("MEASURED") || nativeResult.opening() == null
+			|| nativeResult.opening().skillId() != member.rank().getId() || !AcademyCastTiming072.matchesRequestedDelay(nativeResult.metrics())
+			|| nativeResult.metrics().get(AcademyCastTiming072.PROGRAMMED) > forecast.requestedMaximum())
+		{ return new Probe(nativeResult.outcome().equals("MEASURED") ? "NATIVE_CAST_CLOCK_OR_SOURCE_CHANGED" : nativeResult.outcome(), 0); }
+		final var components = AcademyAdaptivePlanner.componentValues(member.objective(), nativeResult);
+		int observed = 0;
+		for (var component : components.entrySet())
+		{
+			final String suffix = component.getKey().split("!", 2)[1];
+			if (member.payload() == Payload.BUFF && suffix.equals("0:GENERAL:Buff:ATTACH:STATUS:OWNER") && component.getValue() == 1)
+			{
+				// Older engines do not emit STAT for every calculator stat. The observed native
+				// attachment confirms this input path while its numeric program comes from stock.
+				observed++;
+			}
+			else if (member.payload() == Payload.BUFF && suffix.startsWith("0:GENERAL:Buff:STAT:"))
+			{
+				final boolean expected = forecast.stats().stream().anyMatch(stat -> suffix.equals("0:GENERAL:Buff:STAT:" + stat + ":OWNER"));
+				if (!expected || !Double.isFinite(component.getValue()) || component.getValue() == 0)
+				{ return new Probe("NATIVE_BUFF_PAYLOAD_CHANGED", observed); }
+			}
+			else if (member.payload() != Payload.BUFF && suffix.equals("0:GENERAL:"
+				+ (member.payload() == Payload.PHYSICAL_DAMAGE ? "PhysicalDamage" : "MagicalDamage") + ":INSTANT:HP:TARGET"))
+			{
+				if (component.getValue() >= 0 || -component.getValue() > forecast.damageMaximum())
+				{ return new Probe("NATIVE_DAMAGE_OUTSIDE_STOCK_OFFER", observed); }
+				observed++;
+			}
+			else if (member.payload() != Payload.BUFF && forecast.zeroDamage() && component.getValue() == 1
+				&& suffix.equals("0:GENERAL:" + (member.payload() == Payload.PHYSICAL_DAMAGE ? "PhysicalDamage" : "MagicalDamage")
+					+ ":TRIAL:INSTANT_RESIST:TARGET"))
+			{
+				observed++;
+			}
+		}
+		return new Probe(observed == 0 ? "NATIVE_PRIMARY_PAYLOAD_MISSING" : "MATCHED", observed);
+	}
+
+	static Work read(Path path, String pin, String index, String environment, String frontier, String conditioned, String basic) throws IOException
+	{
+		final var proof = manifest(path, pin, SCHEMA);
+		final String basicTrainer = field(proof, "basicTrainer");
+		require(field(proof, "index").equals(index) && field(proof, "environment").equals(environment)
+			&& field(proof, "sourceNativeFrontier").equals(frontier) && field(proof, "conditioned").equals(conditioned)
+			&& field(proof, "basicFamily").equals(basic) && basicTrainer.matches("[a-f0-9]{64}")
+			&& field(proof, "trainer").equals(AcademyCampaign.trainerPin()) && field(proof, "qualificationCredit").equals("NONE")
+			&& field(proof, "verifiedRows").equals("0"), "same native cast and basic work boundary");
+		final var witnesses = new HashMap<String, Witness>();
+		try (var rows = reader(table(path, proof, PAIRS)))
+		{
+			header(rows, "family", "first", "second", "firstOutcome", "secondOutcome", "firstPayload", "secondPayload", "finding");
+			for (String line; (line = rows.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 8 && !f[1].equals(f[2]), "independent cast fixtures");
+				if (f[7].equals("MATCHED"))
+				{
+					require(f[3].equals("MATCHED") && f[4].equals("MATCHED") && Integer.parseInt(f[5]) > 0 && Integer.parseInt(f[6]) > 0
+						&& witnesses.putIfAbsent(f[0], new Witness(f[1], f[2])) == null, "native cast boundary payload present");
+				}
+				else { require(f[7].equals("KEEP_ORIGINAL"), "cast witness disposition"); }
+			}
+		}
+		require(witnesses.size() == Integer.parseInt(field(proof, "qualifiedFamilies")), "exact cast witness membership");
+		final var members = new HashMap<String, Link>();
+		final var unique = new HashSet<String>();
+		try (var rows = reader(table(path, proof, MEMBERS)))
+		{
+			header(rows, "driver", "fixture", "rank", "payload", "family", "stockForecast", "representative", "work", "residual", "reason", "nativeCredit");
+			for (String line; (line = rows.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 11 && RESIDUAL.equals(f[8]) && f[10].equals("NONE") && unique.add(f[0]), "unique first cast discovery scope");
+				final var driver = AcademyObjectivePlan.decode(f[0]);
+				final boolean deferred = f[7].equals("WAIT_FOR_SHARED_CAST_DISCOVERY");
+				require(candidate(driver) && f[1].equals(driver.fixturePin()) && f[2].equals(driver.first() + ":" + driver.firstRank())
+					&& (deferred || f[7].equals("KEEP_ORIGINAL") && f[6].equals("-")), "keep non-qualified original cast work");
+				if (!f[4].equals("-"))
+				{
+					final var payload = Payload.valueOf(f[3]);
+					final String outcomes = payload == Payload.BUFF ? "" : ":(ZERO_ALLOWED|POSITIVE_DAMAGE)";
+					require(f[4].matches(payload + ":" + driver.domain() + ":(OWNED|PREPARED)_RANK" + outcomes)
+						&& f[5].matches("[a-f0-9]{64}"), "exact parameterized stock cast forecast");
+					members.put(f[0], new Link(f[4], f[6], deferred));
+				}
+				else { require(!deferred && f[5].equals("-"), "unsupported cast stays native"); }
+			}
+		}
+		require(unique.size() == Integer.parseInt(field(proof, "candidateFixtures"))
+			&& members.size() == Integer.parseInt(field(proof, "stockProjections")), "one cast disposition per original candidate");
+		for (var anchor : witnesses.entrySet())
+		{
+			final var first = members.get(anchor.getValue().first());
+			final var second = members.get(anchor.getValue().second());
+			require(first != null && second != null && anchor.getKey().equals(first.family()) && anchor.getKey().equals(second.family()),
+				"both observed cast fixtures retain the same stock law");
+		}
+		final var aliases = new HashMap<String, String>();
+		for (var item : members.entrySet())
+		{
+			final var link = item.getValue();
+			if (!link.deferred()) { continue; }
+			final var representative = members.get(link.representative());
+			require(witnesses.containsKey(link.family()) && representative != null && !representative.deferred()
+				&& item.getKey().compareTo(link.representative()) > 0 && link.family().equals(representative.family()),
+				"same witnessed cast family and retained representative");
+			aliases.put(item.getKey(), link.representative());
+		}
+		require(aliases.size() == Integer.parseInt(field(proof, "deferredDuplicateStarts")), "complete first cast work");
+		return new Work(basicTrainer, Map.copyOf(aliases));
+	}
+
+	private AcademyCastComponentFamily072() { }
+}
