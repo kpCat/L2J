@@ -59,16 +59,16 @@ public final class AcademyConditionedDiscovery072
 				case "--plan" -> plan(args);
 				case "--bind" -> bind(args);
 				case "--probe" -> probe(args, false, false);
-				case "--dispatch" -> probe(args, true, false);
+				case "--dispatch", "--dispatch-wave" -> probe(args, true, false);
 				case "--compare" -> probe(args, true, true);
-				default -> throw new IOException("Expected --plan, --bind, --probe, --dispatch or --compare");
+				default -> throw new IOException("Expected --plan, --bind, --probe, --dispatch, --dispatch-wave or --compare");
 			}
 			exit = 0;
 		}
 		catch (Exception | LinkageError | AssertionError failure) { failure.printStackTrace(System.err); }
 		finally
 		{
-			if (args.length > 0 && Set.of("--probe", "--dispatch", "--compare").contains(args[0])) { ThreadPool.shutdown(); }
+			if (args.length > 0 && Set.of("--probe", "--dispatch", "--dispatch-wave", "--compare").contains(args[0])) { ThreadPool.shutdown(); }
 			System.exit(exit);
 		}
 	}
@@ -265,8 +265,11 @@ public final class AcademyConditionedDiscovery072
 
 	private static void probe(String[] args, boolean qualified, boolean compare) throws Exception
 	{
-		require(args.length >= 9 && args.length < 8 + MAX_PROBES,
-			"--probe|--dispatch|--compare <owned run> <plan> <plan SHA> <programme> <owned geo> <trainer SHA> <output name> <driver> [<driver>...]");
+		final boolean wave = args[0].equals("--dispatch-wave");
+		final int firstDriver = wave ? 10 : 8;
+		require(args.length > firstDriver && args.length < firstDriver + MAX_PROBES,
+			"--probe|--dispatch|--dispatch-wave|--compare <owned run> <plan> <plan SHA> <programme> <owned geo> <trainer SHA> <output name>"
+				+ " [<wave> <wave SHA> for --dispatch-wave] <driver> [<driver>...]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1])), out = named(root, args[7] + "-result.tsv");
 		final Path plan = AcademyCampaign.plain(Path.of(args[2])), geo = AcademyCampaign.plain(Path.of(args[5])),
 			game = AcademyCampaign.plain(Path.of("."));
@@ -277,7 +280,7 @@ public final class AcademyConditionedDiscovery072
 			AcademyOrdinaryGeometry.fingerprint(geo));
 		require(environment.equals(field(report, "environment")) && AcademyCampaign.trainerPin().equals(args[6]),
 			"same isolated stock, engine, Geo and trainer");
-		final var wanted = Set.of(java.util.Arrays.copyOfRange(args, 8, args.length));
+		final var wanted = Set.of(java.util.Arrays.copyOfRange(args, firstDriver, args.length));
 		final var probes = new TreeMap<String, Probe>();
 		try (var in = reader(table(plan, report, ORDERS)))
 		{
@@ -294,6 +297,8 @@ public final class AcademyConditionedDiscovery072
 		require(probes.keySet().equals(wanted), "selected orders are available");
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
+		final var reserved = wave ? AcademyNativeWorkWave072.preparedJobs(AcademyCampaign.plain(Path.of(args[8])), args[9], args[3],
+			field(report, "index"), environment, wanted) : Map.<String, AcademyNativeWorkWave072.PreparedJob>of();
 		final var recipes = new HashMap<String, Recipe>();
 		final var baseline = AcademyProgram070.visitDriverRecipes(Path.of(args[4]), objective -> wanted.contains(objective.id()), (objective, recipe) ->
 		{
@@ -304,7 +309,12 @@ public final class AcademyConditionedDiscovery072
 		int measured = 0;
 		try (var log = writer(out))
 		{
-			if (qualified)
+			if (wave)
+			{
+				row(log, "ACADEMY_CONDITIONED_WAVE_OBSERVATION/1", args[9], args[3], args[6], baseline.index(),
+					field(report, "qualifiedAcquisitionReceipt"));
+			}
+			else if (qualified)
 			{
 				row(log, "ACADEMY_QUALIFIED_CONDITIONED_OBSERVATION/1", args[3], args[6], baseline.index(),
 					field(report, "qualifiedAcquisitionReceipt"));
@@ -319,7 +329,11 @@ public final class AcademyConditionedDiscovery072
 				require(objective.component() && objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(order.fixture())
 					&& objective.matchesFixture(original), "non-holdout combat at its original fixture");
 				final var ranks = AcademyEnchantWork072.initialRanks(objective, original, order.inputs());
-				final var recipe = Job.schedule(original, order.seed(), original.durationSeconds(), false, false);
+				final var worker = reserved.get(objective.id());
+				require(worker == null || worker.inputs().equals(order.inputs()) && worker.laws().equals(order.laws())
+					&& Job.fixturePin(worker.job().recipe()).equals(order.fixture()) && worker.job().recipe().durationSeconds() == original.durationSeconds(),
+					"frozen worker order from the same qualified recipe and rank laws");
+				final var recipe = worker == null ? Job.schedule(original, order.seed(), original.durationSeconds(), false, false) : worker.job().recipe();
 				if ((!qualified || compare) && entry.getKey().equals(probes.firstKey()))
 				{
 					final var wrong = new ArrayList<>(order.laws());
@@ -334,7 +348,7 @@ public final class AcademyConditionedDiscovery072
 				final long start = System.nanoTime();
 				final var observation = AcademyScenario066.observeWithSealedRanks(recipe, objective, ranks, order.laws());
 				if (observation.initializedRanks() == ranks.size() && observation.opening() && observation.outcome().equals("MEASURED")) { measured++; }
-				row(log, objective.id(), order.fixture(), order.seed(), observation.initializedRanks(), observation.opening(),
+				row(log, objective.id(), order.fixture(), recipe.seed(), observation.initializedRanks(), observation.opening(),
 					observation.outcome(), (System.nanoTime() - start) / 1_000_000d, "NONE");
 				AcademyActors.requireIdle(idle);
 				if (compare)

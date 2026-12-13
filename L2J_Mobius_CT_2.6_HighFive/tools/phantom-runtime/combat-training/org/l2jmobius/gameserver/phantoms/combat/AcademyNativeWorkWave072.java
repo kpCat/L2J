@@ -1,0 +1,264 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.*;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.field;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.manifest;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+
+/** Materialize the next scheduler wave from qualified work, without opening a rolling course or issuing a receipt. */
+public final class AcademyNativeWorkWave072
+{
+	private static final String SCHEMA = "ACADEMY_NATIVE_WORK_WAVE/1";
+	private static final String NATIVE = "native-work.tsv.gz", MODEL = "model-exclusions.tsv.gz";
+	private static final String BATCH = "native-orders.tsv", SHARDS = "shards.tsv";
+	private static final int CAPACITY = 4;
+
+	private record Frontier(List<List<String>> nativeIds, List<Set<String>> stockIds) { }
+	private record RankOrder(String fixture, String inputs, List<String> laws) { }
+
+	public static void main(String[] args) throws Exception
+	{
+		try { compile(args); }
+		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void compile(String[] args) throws Exception
+	{
+		require(args.length == 10 && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>");
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
+		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
+		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
+		final Path geo = AcademyCampaign.plain(Path.of(args[9])), indexFile = AcademyCampaign.plain(programme.resolve("index.tsv"));
+		require(game.startsWith(root) && !game.equals(root) && geo.startsWith(root) && !geo.equals(root), "owned stock and Geo");
+		final var front = manifest(frontierRoot, args[3], "ACADEMY_CANDIDATE_NATIVE_FRONTIER_FULL/2");
+		final var orders = manifest(conditioned, args[5], "ACADEMY_QUALIFIED_CONDITIONED_DISCOVERY/1");
+		final String index = field(front, "index"), environment = field(front, "environment");
+		require(index.equals(digest(indexFile)) && field(orders, "index").equals(index) && field(orders, "environment").equals(environment)
+			&& field(orders, "sourceNativeFrontier").equals(args[3]) && field(orders, "verifiedRows").equals("0")
+			&& field(front, "acceptedNativeRowsWritten").equals("0")
+			&& field(orders, "qualifiedAcquisitionReceipt").equals(field(front, "acquisitionNativeProof"))
+			&& environment.equals(String.join("\t", AcademyKnowledge.enginePin(), AcademyKnowledge.stockPin(game, true),
+				AcademyOrdinaryGeometry.fingerprint(geo))), "same qualified work, candidate engine and accepted index");
+		final Path manifestFile = AcademyCampaign.plain(Path.of(args[7]));
+		final String frozen = PhantomCombatTrainingCampaign.read(manifestFile, AcademyCampaign.MANIFEST_LIMIT);
+		require(PhantomCombatScenarioGenerator.digest(frozen).equals(args[8]), "source limits pin");
+		final var source = AcademyCampaign.Manifest.parse(frozen).limits();
+		require(source.coverage() && source.workers() <= CAPACITY, "ordinary coverage scheduler and resource bounds");
+		final var limits = new Limits(source.episodes(), source.workers(), source.seconds(), source.deadlineSeconds(), source.storageMiB(),
+			source.heapMiB(), source.strata(), source.seed(), source.arenas(), source.loadouts(), List.of(), true, true, true);
+		AcademyCampaign.loadCatalogueStock(game, true);
+		final var catalogue = AcademyProgram070.candidateCatalogue(programme, index);
+		final var frontier = readFrontier(frontierRoot, front, catalogue.size());
+		final var ranks = readRanks(conditioned, orders);
+		final var observed = AcademyProgram070.observedDriversAt(programme, index);
+		final int window = Math.min(limits.strata(), limits.episodes() / 2);
+		final long started = System.nanoTime();
+		Files.createDirectory(output);
+		int control = 0, candidate = 0, preserved = 0, blind = 0, jobs = 0, prepared = 0, partial = 0;
+		try (var batch = writer(output.resolve(BATCH)); var shards = writer(output.resolve(SHARDS)))
+		{
+			row(batch, "shard", "job", "driver", "phase", "initialState", "rankInputs", "rankLaws", "nativeCourseCredit");
+			row(shards, "shard", "catalogue", "nativeBefore", "nativeAfter", "partialRetained", "pendingScheduled", "firstJobs", "preparedRankJobs");
+			for (int shard = 0; shard < catalogue.size(); shard++)
+			{
+				final var slice = catalogue.slice(shard);
+				final var pending = new TreeMap<String, AcademyContinuation.State>();
+				slice.trials().forEach((id, trial) -> { if (trial.active() != null) { pending.put(id, trial.active()); } });
+				final var excluded = frontier.stockIds().get(shard);
+				validateStock(slice, excluded);
+				final var before = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), pending, Set.of(), window);
+				final var after = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), pending, excluded, window);
+				require(after.eligible().equals(frontier.nativeIds().get(shard)) && after.eligible().containsAll(pending.keySet())
+					&& before.eligible().size() - after.eligible().size() == excluded.size(), "same sealed candidate native work");
+				final var seed = limits.forCourse("072-wave-" + args[3] + "-" + shard);
+				final String baseline = AcademyContinuation.baseline(pending, seed);
+				final var compatible = new TreeMap<>(pending);
+				compatible.values().removeIf(state -> baseline == null || !state.binding().equals(AcademyContinuation.binding(seed, baseline)));
+				final var selected = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), compatible, excluded, window);
+				final var scheduler = new AcademyCampaignPlan(seed.freeze(selected.selected()), selected.eligible(), null, selected.closed(),
+					selected.fixtures());
+				scheduler.objectives().restoreContinuation(compatible, args[3], baseline == null ? "-" : baseline);
+				final var first = scheduler.next(0, limits.workers());
+				int preparedHere = 0, partialHere = 0;
+				for (var job : first)
+				{
+					final var objective = AcademyObjectivePlan.objective(seed, job);
+					final String id = job.objectiveId();
+					require(!excluded.contains(AcademyProgram070.driver(id)) && after.eligible().contains(id), "only reserved native work is issued");
+					final var rank = ranks.get(id);
+					final boolean useRank = rank != null && !observed.contains(id) && job.phase() == Phase.FIT && job.round() == 0
+						&& !job.recipe().holdout() && objective.blindFixturePin().isEmpty() && objective.matchesFixture(job.recipe())
+						&& rank.fixture().equals(Job.fixturePin(job.recipe()));
+					if (useRank)
+					{
+						require(AcademyEnchantWork072.initialRanks(objective, job.recipe(), rank.inputs()).size() == rank.laws().size(),
+							"exact rank inputs for the selected native job");
+						preparedHere++;
+					}
+					final boolean continuation = compatible.containsKey(id);
+					if (continuation)
+					{
+						require(job.phase() == compatible.get(id).phase() && !useRank, "same continuing phase and original native route");
+						partialHere++;
+					}
+					row(batch, shard, AcademyContinuation.field(job.encode()), id, job.phase(),
+						useRank ? "PREPARED_RANK" : continuation ? "CONTINUATION" : "ORIGINAL",
+						useRank ? rank.inputs() : "-", useRank ? String.join(",", rank.laws()) : "-", "NONE");
+				}
+				row(shards, shard, slice.catalogue(), before.eligible().size(), after.eligible().size(), pending.size(), partialHere,
+					first.size(), preparedHere);
+				control += before.eligible().size();
+				candidate += after.eligible().size();
+				preserved += pending.size();
+				blind += (int) slice.target().drivers().stream().filter(id -> !AcademyObjectivePlan.decode(id).blindFixturePin().isEmpty()).count();
+				jobs += first.size();
+				prepared += preparedHere;
+				partial += partialHere;
+			}
+		}
+		require(blind == AcademyProgram070.HOLDOUT_COUNT && digest(indexFile).equals(index)
+			&& control == Integer.parseInt(field(front, "controlEligibleNativeObjectives"))
+			&& candidate == Integer.parseInt(field(front, "candidateEligibleNativeObjectives"))
+			&& preserved == Integer.parseInt(field(front, "retainedPendingStates")), "whole original native frontier and history");
+		StockCombatTrainingCapture.requireDatabaseFree();
+		final Path summary = output.resolve("summary.pending.tsv");
+		try (var out = writer(summary))
+		{
+			row(out, SCHEMA);
+			row(out, "index", index);
+			row(out, "environment", environment);
+			row(out, "frontier", args[3]);
+			row(out, "conditioned", args[5]);
+			row(out, "sourceLimits", args[8]);
+			row(out, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
+			row(out, "independentBlind", blind);
+			row(out, "nativeBefore", control);
+			row(out, "nativeAfter", candidate);
+			row(out, "modelStartsRemoved", control - candidate);
+			row(out, "retainedPartial", preserved);
+			row(out, "scheduledPartial", partial);
+			row(out, "firstNativeJobOrders", jobs);
+			row(out, "preparedRankOrders", prepared);
+			row(out, "nativeReceipts", 0);
+			row(out, "qualifiedFullCourseEta", "UNAVAILABLE");
+			row(out, "plannerNanos", System.nanoTime() - started);
+			for (String file : List.of(BATCH, SHARDS)) { row(out, "fileSha256", file, digest(output.resolve(file))); }
+		}
+		Files.move(summary, output.resolve("summary.tsv"), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+		System.out.printf("ACADEMY_NATIVE_WORK_WAVE eligible=%d->%d firstOrders=%d preparedRank=%d retainedPartial=%d scheduledPartial=%d%n",
+			control, candidate, jobs, prepared, preserved, partial);
+	}
+
+	private static Frontier readFrontier(Path path, List<String> fields, int shards) throws IOException
+	{
+		final List<List<String>> nativeIds = new ArrayList<>();
+		final List<Set<String>> stockIds = new ArrayList<>();
+		for (int i = 0; i < shards; i++) { nativeIds.add(new ArrayList<>()); stockIds.add(new HashSet<>()); }
+		try (var in = reader(table(path, fields, NATIVE)))
+		{
+			header(in, "shard", "objective", "phase", "openingWork");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 4, "native frontier row");
+				nativeIds.get(Integer.parseInt(f[0])).add(f[1]);
+			}
+		}
+		final var unique = new HashSet<String>();
+		try (var in = reader(table(path, fields, MODEL)))
+		{
+			header(in, "shard", "driver", "fixture", "proof", "acquisitionLaw", "acquisitionProof");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 6 && unique.add(f[1]) && f[3].matches("[a-f0-9]{64}")
+					&& (f[4].equals("-") && f[5].equals("-") || f[4].matches("[a-f0-9]{64}") && f[5].equals(field(fields, "acquisitionNativeProof")))
+					&& AcademyObjectivePlan.decode(f[1]).fixturePin().equals(f[2]), "qualified model exclusion row");
+				stockIds.get(Integer.parseInt(f[0])).add(f[1]);
+			}
+		}
+		return new Frontier(nativeIds, stockIds);
+	}
+
+	private static Map<String, RankOrder> readRanks(Path path, List<String> fields) throws IOException
+	{
+		final var orders = new HashMap<String, RankOrder>();
+		try (var in = reader(table(path, fields, "conditioned-discovery.tsv.gz")))
+		{
+			header(in, "driver", "fixture", "priorOpeningWork", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart",
+				"probeSeed", "courseCredit");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 8 && f[7].equals("NONE") && AcademyObjectivePlan.decode(f[0]).fixturePin().equals(f[1]),
+					"exact conditioned route without receipt credit");
+				final var laws = List.of(f[4].split(",", -1));
+				require(laws.stream().allMatch(law -> law.matches("[a-f0-9]{64}"))
+					&& orders.putIfAbsent(f[0], new RankOrder(f[1], f[3], laws)) == null, "one sealed rank order per fixture");
+			}
+		}
+		require(orders.size() == Integer.parseInt(field(fields, "sameCombatRowsWithPreparedRank")), "all qualified prepared routes");
+		return orders;
+	}
+
+	record PreparedJob(Job job, String inputs, List<String> laws) { }
+
+	static Map<String, PreparedJob> preparedJobs(Path path, String pin, String conditioned, String index, String environment,
+		Set<String> wanted) throws IOException
+	{
+		final var fields = manifest(path, pin, SCHEMA);
+		require(field(fields, "conditioned").equals(conditioned) && field(fields, "index").equals(index)
+			&& field(fields, "environment").equals(environment) && field(fields, "nativeReceipts").equals("0"),
+			"same reserved wave and evidence inputs");
+		final var result = new HashMap<String, PreparedJob>();
+		try (var in = reader(table(path, fields, BATCH)))
+		{
+			header(in, "shard", "job", "driver", "phase", "initialState", "rankInputs", "rankLaws", "nativeCourseCredit");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 8 && f[7].equals("NONE"), "reserved worker order");
+				if (!wanted.contains(f[2])) { continue; }
+				final var objective = AcademyObjectivePlan.decode(f[2]);
+				final var job = Job.decode(AcademyContinuation.unfield(f[1]));
+				require(f[4].equals("PREPARED_RANK") && f[3].equals("FIT") && job.phase() == Phase.FIT && job.round() == 0
+					&& objective.component() && objective.blindFixturePin().isEmpty() && !job.recipe().holdout()
+					&& job.objectiveId().equals(f[2]) && objective.matchesFixture(job.recipe())
+					&& result.putIfAbsent(f[2], new PreparedJob(job, f[5], List.of(f[6].split(",", -1)))) == null,
+					"only the prepared job selected in the first FIT wave");
+			}
+		}
+		require(result.keySet().equals(wanted), "all requested prepared worker orders present");
+		return result;
+	}
+
+	private static void validateStock(AcademyProgram070.CandidateSlice slice, Set<String> excluded) throws IOException
+	{
+		require(slice.target().drivers().containsAll(excluded), "stock facts belong to this original shard");
+		for (String id : excluded)
+		{
+			final var objective = AcademyObjectivePlan.decode(id);
+			final var recipe = slice.target().fixtures().get(objective.fixturePin());
+			require(AcademyFactorizedPlan.passiveFixture(objective, recipe) && objective.matchesFixture(recipe), "same exact passive fixture");
+		}
+	}
+
+	private AcademyNativeWorkWave072() { }
+}
