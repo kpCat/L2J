@@ -29,14 +29,22 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicHitWork072.Branch;
 public final class AcademyRollLawPlan072
 {
 	static final String SCOPES = "launchLawCondition";
+	static final String PREFIX = "law-prefix";
+	static final String PREFIX_RESULT = "native.tsv";
 	static final String[] REQUEST_COLUMNS = { "scope", "phase", "attempt", "driver", "fixture", "condition" };
 	private static final String[] MEMBER_COLUMNS = { "scope", "driver", "fixture", "hitCalibration", "otherNativeObligations" };
 	private static final String PENDING = "PENDING_INDEPENDENT_PHASES";
-	private static final String PREPARED = "prepared-ranks.tsv.gz";
+	static final String PREPARED = "prepared-ranks.tsv.gz";
 
 	public static void main(String[] args) throws IOException
 	{
-		require(args.length >= 6 && args.length <= 8 && Boolean.getBoolean("phantom.academy.standalone")
+		require(Boolean.getBoolean("phantom.academy.standalone"), "standalone stock roll law plan");
+		if (args.length == 9 && args[0].equals("--continue"))
+		{
+			continueLaw(args);
+			return;
+		}
+		require(args.length >= 6 && args.length <= 8
 			&& args[1].matches("[a-z][a-z0-9-]{0,39}"), "<owned run> <output> <joint plan> <SHA> <condition> <condition>...");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var source = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[2])), args[3]);
@@ -46,7 +54,7 @@ public final class AcademyRollLawPlan072
 		final var schedules = schedules(source, conditions);
 		final Path out = root.resolve(args[1]);
 		Files.createDirectory(out);
-		writeRequests(out, source, schedules, law);
+		writeRequests(out, schedules, law, source.attempts());
 		final int members = writeMembers(out, source, conditions);
 		final var files = new ArrayList<>(List.of(AcademyBasicCalibration072.REQUESTS, AcademyBasicCalibration072.MEMBERS));
 		if (source.prepared())
@@ -98,7 +106,7 @@ public final class AcademyRollLawPlan072
 		return schedules;
 	}
 
-	private static void writeRequests(Path out, SealedPlan source, Map<String, Map<Stage, List<String[]>>> schedules, String law) throws IOException
+	private static void writeRequests(Path out, Map<String, Map<Stage, List<String[]>>> schedules, String law, int attempts) throws IOException
 	{
 		final var ordered = new ArrayList<>(schedules.values());
 		final var fixtures = new HashSet<String>();
@@ -108,7 +116,7 @@ public final class AcademyRollLawPlan072
 			row(rows, (Object[]) REQUEST_COLUMNS);
 			for (Stage stage : Stage.values())
 			{
-				for (int i = 0; i < source.attempts(); i++)
+				for (int i = 0; i < attempts; i++)
 				{
 					final var original = ordered.get((i + stage.ordinal()) % ordered.size()).get(stage).get(i / ordered.size());
 					require(fixtures.add(original[4]) && drivers.add(original[3]), "separate recipes for each phase and condition");
@@ -116,6 +124,50 @@ public final class AcademyRollLawPlan072
 				}
 			}
 		}
+	}
+
+	private static void continueLaw(String[] args) throws IOException
+	{
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+		require(args[2].matches("[a-z][a-z0-9-]{0,39}"), "continuation output name");
+		final var previous = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[3])), args[4]);
+		final Path result = AcademyCampaign.plain(Path.of(args[5]));
+		final var source = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[7])), args[8]);
+		require(source.pin().equals(entry(previous.fields(), "inheritedHitPlanSha")) && source.joint() && source.conditions().isEmpty()
+			&& previous.extension() == null && !previous.conditions().isEmpty(), "extend the original condition reservations only once");
+		AcademyBasicCalibration072.shortPrefix(previous, result, args[6]);
+		final var schedules = schedules(source, previous.conditions());
+		final Path out = root.resolve(args[2]);
+		Files.createDirectory(out);
+		final Path prefix = Files.createDirectory(out.resolve(PREFIX));
+		final var tables = new ArrayList<>(List.of(AcademyBasicCalibration072.MEMBERS, AcademyBasicCalibration072.REQUESTS));
+		if (previous.prepared()) { tables.add(PREPARED); }
+		for (String name : tables) { Files.copy(table(previous.path(), previous.fields(), name), prefix.resolve(name)); }
+		Files.copy(AcademyCampaign.plain(previous.path().resolve("summary.tsv")), prefix.resolve("summary.tsv"));
+		Files.copy(result, prefix.resolve(PREFIX_RESULT));
+		for (String name : tables)
+		{
+			if (!name.equals(AcademyBasicCalibration072.REQUESTS)) { Files.copy(prefix.resolve(name), out.resolve(name)); }
+		}
+		final int attempts = previous.attempts() + previous.sample() / 3;
+		writeRequests(out, schedules, previous.law(), attempts);
+		final Set<String> updated = Set.of("calibrationTrainer", "reservedNativeJobsPerStage", "jointAttemptCapPerStage", "fileSha256");
+		try (var summary = writer(out.resolve("summary.tsv")))
+		{
+			for (String line : previous.fields())
+			{
+				if (!updated.contains(line.split("\t", 2)[0])) { row(summary, line); }
+			}
+			row(summary, "calibrationTrainer", AcademyCampaign.trainerPin());
+			row(summary, "reservedNativeJobsPerStage", attempts);
+			row(summary, "jointAttemptCapPerStage", attempts);
+			row(summary, "lawPrefix", previous.pin(), args[6]);
+			for (String file : tables) { row(summary, "fileSha256", file, digest(out.resolve(file))); }
+		}
+		final var resumed = AcademyBasicCalibration072.readPlan(out, digest(out.resolve("summary.tsv")));
+		AcademyBasicCalibration072.requireReservations(resumed, resumed.law());
+		System.out.printf("ACADEMY_ROLL_LAW_CONTINUATION law=%s prior=%s additionalReserve=%d%n",
+			resumed.law(), previous.pin(), (attempts - previous.attempts()) * Stage.values().length);
 	}
 
 	private static int writeMembers(Path out, SealedPlan source, Set<String> conditions) throws IOException
