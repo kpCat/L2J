@@ -39,6 +39,8 @@ public final class AcademyRollLawPlan072
 	static final String PREFIX_RESULT = "native.tsv";
 	static final String STRATIFIED_POLICY = "samplingPolicy\tFIXED_STAGE_TOTAL_WITH_RESERVED_CONDITION_SAMPLES/1";
 	static final String STOP_POLICY = "physicalStopPolicy\tFIXED_CARDINALITY_UPPER_BOUND/1";
+	static final String KERNEL_QUALIFICATION = "STOCK_FIRST_OWNER_ROLL_KERNEL/1";
+	private static final String BRANCH_QUALIFICATION = "STOCK_ROLL_LAW_ONLY";
 	static final String[] REQUEST_COLUMNS = { "scope", "phase", "attempt", "driver", "fixture", "condition" };
 	private static final String[] MEMBER_COLUMNS = { "scope", "driver", "fixture", "hitCalibration", "otherNativeObligations" };
 	private static final String PENDING = "PENDING_INDEPENDENT_PHASES";
@@ -50,7 +52,7 @@ public final class AcademyRollLawPlan072
 		static final Exclusion NONE = new Exclusion("-", "-", Set.of());
 	}
 	record PreparationWork(long separate, long original, long selected, boolean fresh) { }
-	record LawRequest(SealedPlan source, Set<String> conditions) { }
+	record LawRequest(SealedPlan source, Set<String> conditions, boolean kernel) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -60,11 +62,13 @@ public final class AcademyRollLawPlan072
 			continueLaw(args);
 			return;
 		}
-		if (args.length >= 8 && args[0].equals("--stratified"))
+		if (args.length >= 8 && (args[0].equals("--stratified") || args[0].equals("--stock-kernel")))
 		{
+			final boolean kernel = args[0].equals("--stock-kernel");
 			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 			final var source = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[3])), args[4]);
 			final boolean excludes = args[6].equals("--exclude-native");
+			require(!kernel || !excludes, "a new stock kernel uses independent reservations");
 			final int firstCondition = excludes ? 11 : 6;
 			require(args.length >= firstCondition + 2 && args.length <= firstCondition + 4, "two to four exact conditions");
 			final var conditions = new TreeSet<>(Arrays.asList(args).subList(firstCondition, args.length));
@@ -77,7 +81,7 @@ public final class AcademyRollLawPlan072
 					+ AcademyKnowledge.stockPin(game, true) + "\t"), "same native stock and engine");
 				AcademyCampaign.loadCatalogueStock(game, true);
 				final var exclude = excludes ? exclusion(source, conditions, args) : Exclusion.NONE;
-				reserve(root, args[2], source, conditions, Path.of(args[5]), true, true, exclude);
+				reserve(root, args[2], source, conditions, Path.of(args[5]), true, true, exclude, kernel);
 			}
 			finally { ThreadPool.shutdown(); }
 			return;
@@ -88,7 +92,7 @@ public final class AcademyRollLawPlan072
 		final var source = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[2])), args[3]);
 		final var conditions = new TreeSet<>(Arrays.asList(args).subList(4, args.length));
 		require(conditions.size() == args.length - 4, "independent source conditions");
-		reserve(root, args[1], source, conditions, null, false);
+		reserve(root, args[1], source, conditions, null, false, false);
 	}
 
 	private static Exclusion exclusion(SealedPlan source, Set<String> conditions, String[] args) throws IOException
@@ -112,16 +116,18 @@ public final class AcademyRollLawPlan072
 		return new Exclusion(parent.pin(), verified.pin(), Set.copyOf(fixtures));
 	}
 
-	static void reserve(Path root, String output, SealedPlan source, Set<String> conditions, Path programme, boolean fresh) throws IOException
+	static void reserve(Path root, String output, SealedPlan source, Set<String> conditions, Path programme, boolean fresh, boolean kernel)
+		throws IOException
 	{
-		reserve(root, output, source, conditions, programme, fresh, false, Exclusion.NONE);
+		reserve(root, output, source, conditions, programme, fresh, kernel, Exclusion.NONE, kernel);
 	}
 
 	private static void reserve(Path root, String output, SealedPlan source, Set<String> conditions, Path programme, boolean fresh,
-		boolean stratified, Exclusion previous) throws IOException
+		boolean stratified, Exclusion previous, boolean kernel) throws IOException
 	{
 		require(source.joint() && source.conditions().isEmpty() && output.matches("[a-z][a-z0-9-]{0,39}"), "original joint source and output name");
-		final String law = law(conditions);
+		final String qualification = kernel ? KERNEL_QUALIFICATION : BRANCH_QUALIFICATION;
+		final String law = law(conditions, qualification);
 		final var original = schedules(source, conditions);
 		final var candidates = fresh ? freshSchedules(source, conditions, original, stratified, previous.fixtures()) : original;
 		final var cost = programme == null ? null : selectPreparations(source, original, candidates,
@@ -147,7 +153,7 @@ public final class AcademyRollLawPlan072
 			}
 			row(summary, "calibrationTrainer", AcademyCampaign.trainerPin());
 			row(summary, "inheritedHitPlanSha", source.pin());
-			row(summary, "qualificationUnit", "STOCK_ROLL_LAW_ONLY");
+			row(summary, "qualificationUnit", qualification);
 			row(summary, "law", law);
 			row(summary, "lawMembers", members);
 			row(summary, "minimumObservationsPerConditionPerPhase", floor(source.sample(), conditions.size()));
@@ -195,7 +201,7 @@ public final class AcademyRollLawPlan072
 			require(law.source().index().equals(index), "same programme boundary for every priced law");
 			final var original = schedules(law.source(), law.conditions());
 			originals.add(original);
-			candidates.add(fresh ? freshSchedules(law.source(), law.conditions(), original, false, Set.of()) : original);
+			candidates.add(fresh ? freshSchedules(law.source(), law.conditions(), original, law.kernel(), Set.of()) : original);
 		}
 		final var inputs = new ArrayList<>(originals);
 		for (int i = 0; i < laws.size(); i++)
@@ -205,7 +211,7 @@ public final class AcademyRollLawPlan072
 		final var profiles = preparations(index, inputs, programme);
 		final var costs = new ArrayList<PreparationWork>(laws.size());
 		for (int i = 0; i < laws.size(); i++)
-		{ costs.add(selectPreparations(laws.get(i).source(), originals.get(i), candidates.get(i), profiles, false)); }
+		{ costs.add(selectPreparations(laws.get(i).source(), originals.get(i), candidates.get(i), profiles, laws.get(i).kernel())); }
 		return List.copyOf(costs);
 	}
 
@@ -511,14 +517,28 @@ public final class AcademyRollLawPlan072
 
 	static String law(Set<String> conditions) throws IOException
 	{
+		return law(conditions, BRANCH_QUALIFICATION);
+	}
+
+	static String law(Set<String> conditions, String qualification) throws IOException
+	{
 		require(conditions.size() >= 2 && conditions.size() <= 4, "independent law conditions");
 		final var branches = new HashSet<Branch>();
+		final var contexts = new HashSet<String>();
 		for (String condition : conditions)
 		{
 			require(candidate(condition), "ordinary launch owner and first roll");
-			branches.add(Branch.valueOf(condition.split("/", 2)[0]));
+			final var parts = condition.split("/", 2);
+			branches.add(Branch.valueOf(parts[0]));
+			contexts.add(parts[1]);
 		}
-		require(branches.size() == 1, "same native launch dispatch branch");
+		if (qualification.equals(KERNEL_QUALIFICATION))
+		{
+			// Creature dispatches the first primary-target roll through the same Formulas calls in all these paths.
+			require(contexts.size() == 1 && branches.size() == conditions.size(), "distinct launch branches at the same preparation boundary");
+			return KERNEL_QUALIFICATION;
+		}
+		require(qualification.equals(BRANCH_QUALIFICATION) && branches.size() == 1, "same native launch dispatch branch");
 		return branches.iterator().next() + "/STOCK_FIRST_OWNER_ROLL";
 	}
 

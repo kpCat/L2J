@@ -50,6 +50,7 @@ public final class AcademyBasicCalibration072
 	private static final String JOINT_NATIVE = "ACADEMY_JOINT_BASIC_ROLL_NATIVE/1";
 	private static final String CONTINUED_NATIVE = "ACADEMY_JOINT_BASIC_ROLL_CONTINUATION/1";
 	private static final String STRATIFIED_NATIVE = "ACADEMY_STRATIFIED_BASIC_ROLL_NATIVE/1";
+	private static final String KERNEL_NATIVE = "ACADEMY_FIRST_OWNER_ROLL_KERNEL_NATIVE/1";
 	static final String HIT = "CONDITIONAL_HIT_THRESHOLD";
 	static final String REQUESTS = "native-requests.tsv";
 	private static final String NATIVE = "ACADEMY_BASIC_CALIBRATION_NATIVE/1";
@@ -75,7 +76,8 @@ public final class AcademyBasicCalibration072
 		boolean stopImpossible() { return fields.contains(AcademyRollLawPlan072.STOP_POLICY); }
 		String unit(String condition) { return conditions.contains(condition) ? law : condition; }
 	}
-	record Evidence(String unit, String pin, Gate gate, int attempts, int phasesPassed, int criticalPhasesPassed)
+	record Evidence(String unit, String pin, Gate gate, int attempts, int phasesPassed, int criticalPhasesPassed,
+		Set<String> attemptedFixtures, Set<Long> seeds)
 	{
 		boolean criticalCalibrated() { return gate == Gate.MATCHED_RESERVED_SAMPLE && criticalPhasesPassed == Stage.values().length; }
 	}
@@ -496,7 +498,6 @@ public final class AcademyBasicCalibration072
 					"pinned recipes in the selected preparation and launch condition");
 			}
 		}
-		final Branch branch = Branch.valueOf(unit.split("/", -1)[0]);
 		final var seeds = new HashSet<Long>();
 		int inherited = 0;
 		try (var out = writer(output))
@@ -556,6 +557,7 @@ public final class AcademyBasicCalibration072
 						break;
 					}
 					final Observation observed;
+					final Branch branch = Branch.valueOf(request.condition().split("/", 2)[0]);
 					try { observed = observe(branch, frame.metrics(), frame.openingHit(), frame.openingCritical(), sealed.joint()); }
 					catch (IOException divergence)
 					{
@@ -639,10 +641,9 @@ public final class AcademyBasicCalibration072
 		if (declared.isEmpty()) { law = ""; }
 		else
 		{
-			law = AcademyRollLawPlan072.law(conditions);
+			law = AcademyRollLawPlan072.law(conditions, entry(fields, "qualificationUnit"));
 			require(joint && declared.size() == conditions.size() && entry(fields, "law").equals(law)
 				&& entry(fields, "minimumObservationsPerConditionPerPhase").equals(Integer.toString(AcademyRollLawPlan072.floor(sample, conditions.size())))
-				&& entry(fields, "qualificationUnit").equals("STOCK_ROLL_LAW_ONLY")
 				&& entry(fields, "independentCourseHoldoutsUnchanged").equals(Integer.toString(AcademyProgram070.HOLDOUT_COUNT)),
 				"same threshold law, explicit conditions, and independent phase bounds");
 		}
@@ -655,6 +656,8 @@ public final class AcademyBasicCalibration072
 			require(entry(fields, "sealedCandidatePoolPerStage").equals(Integer.toString(attempts * conditions.size())),
 				"physical attempt cap separate from candidate pool");
 		}
+		require(!law.equals(AcademyRollLawPlan072.KERNEL_QUALIFICATION) || !samplingPolicies.isEmpty() && extension == null,
+			"stock kernel witnesses each branch in each independent stage");
 		final var stopPolicies = fields.stream().filter(line -> line.startsWith("physicalStopPolicy\t")).toList();
 		require(stopPolicies.isEmpty() || stopPolicies.equals(List.of(AcademyRollLawPlan072.STOP_POLICY))
 			&& !samplingPolicies.isEmpty(), "early stop must be sealed with the sample policy");
@@ -664,6 +667,7 @@ public final class AcademyBasicCalibration072
 	private static String nativeSchema(SealedPlan plan)
 	{
 		if (plan.extension() != null) { return CONTINUED_NATIVE; }
+		if (plan.law().equals(AcademyRollLawPlan072.KERNEL_QUALIFICATION)) { return KERNEL_NATIVE; }
 		if (plan.stratified()) { return STRATIFIED_NATIVE; }
 		return plan.joint() ? JOINT_NATIVE : plan.prepared() ? PREPARED_NATIVE : NATIVE;
 	}
@@ -811,6 +815,7 @@ public final class AcademyBasicCalibration072
 			final var reservations = requests(plan, unit);
 			final var previous = prefix(plan, unit, reservations);
 			final var seeds = new HashSet<Long>();
+			final var attemptedFixtures = new HashSet<String>();
 			int phasesPassed = 0, criticalPhasesPassed = 0;
 			Gate gate = Gate.MATCHED_RESERVED_SAMPLE;
 			for (Stage stage : Stage.values())
@@ -819,6 +824,8 @@ public final class AcademyBasicCalibration072
 				final boolean wantsCritical = plan.joint() && criticalPhasesPassed == stage.ordinal();
 				final var phaseRequests = reservations.get(stage);
 				int attempted = continuePhase(previous, stage, phaseRequests, sample, seeds);
+				for (int i = 0; i < attempted; i++)
+				{ require(attemptedFixtures.add(phaseRequests.get(i).member().fixture()), "independent inherited fixture"); }
 				final var available = new ArrayList<>(phaseRequests.subList(attempted, phaseRequests.size()));
 				String line = in.readLine();
 				while (line != null && line.startsWith("native\t"))
@@ -833,7 +840,7 @@ public final class AcademyBasicCalibration072
 					final String[] f = fields(line);
 					require(f.length >= 7 && f[1].equals(stage.name()) && f[2].equals(Integer.toString(attempted))
 						&& f[3].equals(request.member().driver()) && f[4].equals(request.member().fixture())
-						&& f[5].equals(Long.toString(seed)) && seeds.add(seed), "unchanged reserved fixture and seed");
+						&& f[5].equals(Long.toString(seed)) && seeds.add(seed) && attemptedFixtures.add(f[4]), "unchanged reserved fixture and seed");
 					if (plan.joint() && f.length == 18 || !plan.joint() && f.length == 15)
 					{
 						final var hit = readHit(f);
@@ -864,7 +871,7 @@ public final class AcademyBasicCalibration072
 				&& (!plan.joint() || ("criticalPhasesPassed\t" + criticalPhasesPassed).equals(in.readLine()))
 				&& "verifiedRows\t0".equals(in.readLine())
 				&& "qualifiedDriverClosures\t0".equals(in.readLine()) && in.readLine() == null, "result and native-only provenance");
-			return new Evidence(unit, pin, gate, seeds.size(), phasesPassed, criticalPhasesPassed);
+			return new Evidence(unit, pin, gate, seeds.size(), phasesPassed, criticalPhasesPassed, Set.copyOf(attemptedFixtures), Set.copyOf(seeds));
 		}
 	}
 
