@@ -180,6 +180,22 @@ public final class AcademyPassiveExact072Checks
 		final int next = candidate.next(1, 1).size(), oldNext = control.next(1, 1).size();
 		require(equipment > 0 && oldNext == 1 && (reactive ? stochastic > 0 && next == 1 : stochastic == 0 && next == 0)
 			&& candidate.witnesses().isEmpty(), "one scene closes only deterministic work " + driver.id() + " " + values);
+		if (reactive)
+		{
+			final var onlyEquipment = result.atoms().stream().filter(atom -> atom.scope().equals("EQUIPMENT")).toList();
+			filtered.put(AcademyStockEquipment072.marker(driver.fixturePin(), onlyEquipment), 1d);
+			final var noReaction = new Result(result.outcome(), result.actions(), result.leftSurvivors(), result.rightSurvivors(),
+				result.elapsedMillis(), filtered, result.opening(), onlyEquipment, Map.of());
+			final var components = AcademyAdaptivePlanner.componentValues(driver, noReaction);
+			require(components.size() == equipment && components.entrySet().stream().allMatch(e ->
+				!AcademyKnowledge.probabilityFeature(e.getKey()) && AcademyStockEquipment072.proof(driver, noReaction, e.getKey(), e.getValue()).isEmpty()),
+				"a valid equipment marker cannot stand in for a missing reaction");
+			final var pending = planner(driver, recipe, rules);
+			require(pending.next(0, 1).getFirst().encode().equals(job.encode()), "same reactive discovery job");
+			pending.accept(job, noReaction, PhantomCombatScenarioGenerator.digest(AcademyCampaignWorker.encode(SEAL, job, noReaction)));
+			require(pending.next(1, 1).size() == 1 && pending.witnesses().isEmpty(), "pending native follow-up without reaction");
+			System.out.println("ACADEMY_EQUIPMENT_NO_REACTION nativeNext=1 verifiedRows=0");
+		}
 		System.out.printf("ACADEMY_EQUIPMENT_EXACT driver=%s equipment=%d stochastic=%d candidateNext=%d controlNext=%d nativeSceneNs=%d verifiedRows=0%n",
 			driver.id(), equipment, stochastic, next, oldNext, elapsed);
 	}

@@ -20,7 +20,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 /** A stable, native-equipped source grants an exact rank independently of its outcome in combat. */
 final class AcademyStockEquipment072
 {
-	static final String SCHEMA = "ACADEMY_STOCK_EQUIPMENT_PROVENANCE/1";
+	static final String SCHEMA = "ACADEMY_STOCK_EQUIPMENT_PROVENANCE/2";
 	private static final String PREFIX = "stockEquipment_";
 	private static final Pattern SUFFIX = Pattern.compile("-1:EQUIPMENT:(?:Option[1-9][0-9]*:PROVENANCE:RANK_EQUIPPED"
 		+ "|Item[1-9][0-9]*:PROVENANCE:(?:RANK_EQUIPPED|RANK_ENCHANT_4)"
@@ -55,7 +55,7 @@ final class AcademyStockEquipment072
 		if (before == null || !before.equals(snapshot(actor, recipe, rank))) { return ""; }
 		final var measured = equipmentAtoms(atoms, before.owner(), before.epoch(), before.instance(), rank.getId(), rank.getLevel());
 		return measured.stream().map(AcademyStockEquipment072::suffix).sorted().toList().equals(before.providers())
-			? marker(Job.fixturePin(recipe), measured) : "";
+			? marker(Job.fixturePin(recipe), atoms) : "";
 	}
 
 	static boolean state(Objective objective, String component, double amount)
@@ -77,9 +77,15 @@ final class AcademyStockEquipment072
 			instance = metrics.getOrDefault("primitiveInstanceId", -1d);
 		if (owner <= 0 || epoch <= 0 || instance < 0 || metrics.getOrDefault("primitiveSourceId", -1d) != owner) { return ""; }
 		final var measured = equipmentAtoms(result.atoms(), owner, epoch, instance, objective.first(), objective.firstRank());
-		final String marker = marker(objective.fixturePin(), measured);
-		return metrics.getOrDefault(marker, 0d) == 1d && measured.stream().filter(atom -> suffix(atom).equals(suffix)).count() == 1
-			? digest(SCHEMA + "\n" + marker + "\n" + component) : "";
+		final String marker = marker(objective.fixturePin(), result.atoms());
+		if (metrics.getOrDefault(marker, 0d) != 1d || measured.stream().filter(atom -> suffix(atom).equals(suffix)).count() != 1)
+		{ return ""; }
+		final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+		// Keeping provenance in FIT prevents an unobserved reaction from leaving only terminal stock products.
+		if (!AcademyPassiveStats.calculatorDefinition(rank) && !AcademyPassiveStats.traitDefinition(rank)
+			&& AcademyAdaptivePlanner.componentValues(objective, result).keySet().stream().noneMatch(AcademyKnowledge::probabilityFeature))
+		{ return ""; }
+		return digest(SCHEMA + "\n" + marker + "\n" + component);
 	}
 
 	private static List<Atom> equipmentAtoms(List<Atom> atoms, double owner, double epoch, double instance, int skill, int rank)
@@ -94,7 +100,7 @@ final class AcademyStockEquipment072
 		return atom.ordinal() + ":" + atom.scope() + ":" + atom.handler() + ":" + atom.phase() + ":" + atom.operation() + ":OWNER";
 	}
 
-	private static String marker(String fixture, List<Atom> atoms)
+	static String marker(String fixture, List<Atom> atoms)
 	{
 		return PREFIX + digest(SCHEMA + "\n" + fixture + "\n"
 			+ atoms.stream().map(Atom::toString).sorted().collect(java.util.stream.Collectors.joining("\n"))).substring(0, 32);
