@@ -3,9 +3,11 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.*;
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryProbe072.entry;
 
+import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,7 +24,10 @@ import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.data.xml.HitConditionBonusData;
+import org.l2jmobius.gameserver.data.xml.HitConditionBonusData.Side;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
+import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicHitWork072.Branch;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
@@ -35,16 +40,28 @@ public final class AcademyBasicCalibration072
 {
 	private static final String SCHEMA = "ACADEMY_BASIC_CALIBRATION/2";
 	private static final String HIT = "CONDITIONAL_HIT_THRESHOLD";
-	private static final String REQUESTS = "native-requests.tsv", MEMBERS = "hit-members.tsv.gz";
+	private static final String REQUESTS = "native-requests.tsv", NATIVE = "ACADEMY_BASIC_CALIBRATION_NATIVE/1";
+	static final String MEMBERS = "hit-members.tsv.gz";
 	private static final String[] REQUEST_COLUMNS = { "scope", "phase", "attempt", "driver", "fixture" };
 	private static final int MINIMUM_SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
 	private static final double MARGIN = .25, TAIL = .025;
 	private enum Stage { FIT, QUAL, BLIND }
+	enum Gate { MATCHED_RESERVED_SAMPLE, INSUFFICIENT_NATIVE_SAMPLE, CALIBRATION_OUTSIDE_MARGIN, MISSING_NATIVE_FRAME, NATIVE_FRAME_DIVERGED }
+	record SealedPlan(Path path, String pin, List<String> fields, String index, int sample, int attempts, String seedDomain) { }
+	record Evidence(String unit, String pin, Gate gate, int attempts, int phasesPassed) { }
 	private record Member(String driver, String fixture, int level, int distance) { }
 	private record Request(int attempt, Member member) { }
 	private record Hit(int threshold, int roll, int accuracy, int evasion, int height, boolean night, String side, boolean landed)
 	{
 		double probability() { return (threshold + 1) / 1000d; }
+	}
+	private record Measurement(int attempted, int size, long landed, double predicted, double lower, double upper, Gate gate)
+	{
+		String line(Stage phase)
+		{
+			return String.join("\t", "phase", phase.name(), Integer.toString(attempted), Integer.toString(size), Long.toString(landed),
+				Double.toString(predicted), Double.toString(lower), Double.toString(upper), Boolean.toString(gate == Gate.MATCHED_RESERVED_SAMPLE));
+		}
 	}
 
 	public static void main(String[] args) throws Exception
@@ -197,37 +214,16 @@ public final class AcademyBasicCalibration072
 		final Path plan = AcademyCampaign.plain(Path.of(args[2])), game = AcademyCampaign.plain(Path.of("."));
 		final Path programme = AcademyCampaign.plain(Path.of(args[4])), geo = AcademyCampaign.plain(Path.of(args[5]));
 		final Path output = named(root, args[7], ".tsv");
-		final var fields = manifest(plan, args[3], SCHEMA);
-		final String unit = args[6], index = entry(fields, "index");
-		final int sample = sampleSize(entry(fields, "eligibleNativeJobsPerStage")), attempts = sample + sample / 3;
-		require(Integer.toString(attempts).equals(entry(fields, "reservedNativeJobsPerStage")), "sealed sample and reserve");
-		final String seedDomain = entry(fields, "curriculumSha") + "\n" + entry(fields, "discoverySha") + "\n" + index + "\n" + sample;
+		final var sealed = readPlan(plan, args[3]);
+		final var fields = sealed.fields();
+		final String unit = args[6];
 		require(game.startsWith(root) && !game.equals(root) && geo.startsWith(root) && !geo.equals(root)
 			&& entry(fields, "calibrationTrainer").equals(AcademyCampaign.trainerPin())
 			&& entry(fields, "nativeEnvironment").equals(String.join("\t", AcademyKnowledge.enginePin(),
 				AcademyKnowledge.stockPin(game, true), AcademyOrdinaryGeometry.fingerprint(geo))), "same isolated engine, stock, and geo");
-		final var requests = new EnumMap<Stage, List<Request>>(Stage.class);
-		final var fixtures = new HashSet<String>();
+		final var requests = requests(sealed, unit);
 		final var ids = new HashSet<String>();
-		try (var in = reader(table(plan, fields, REQUESTS)))
-		{
-			header(in, REQUEST_COLUMNS);
-			for (String line; (line = in.readLine()) != null;)
-			{
-				final String[] f = line.split("\t", -1);
-				require(f.length == REQUEST_COLUMNS.length, "exact native request");
-				if (!f[0].equals(unit)) { continue; }
-				final Stage phase = Stage.valueOf(f[1]);
-				final var objective = AcademyObjectivePlan.decode(f[3]);
-				final var list = requests.computeIfAbsent(phase, unused -> new ArrayList<>());
-				require(1 + list.size() == Integer.parseInt(f[2]) && !objective.fixturePin().isEmpty()
-					&& objective.fixturePin().equals(f[4]) && objective.blindFixturePin().isEmpty()
-					&& ids.add(f[3]) && fixtures.add(f[4]), "disjoint phase requests");
-				list.add(new Request(list.size() + 1, new Member(f[3], f[4], objective.level(), objective.distance())));
-			}
-		}
-		require(requests.size() == Stage.values().length && requests.values().stream().allMatch(list -> list.size() == attempts),
-			"complete predeclared phases");
+		requests.values().forEach(list -> list.forEach(request -> ids.add(request.member().driver())));
 		final var recipes = new HashMap<String, Recipe>();
 		final var accepted = AcademyProgram070.visitDriverRecipes(programme, objective -> ids.contains(objective.id()), (objective, recipe) ->
 		{
@@ -236,7 +232,7 @@ public final class AcademyBasicCalibration072
 				&& Job.fixturePin(recipe).equals(objective.fixturePin()) && recipes.putIfAbsent(objective.id(), recipe) == null,
 				"exact frozen native recipe");
 		});
-		require(index.equals(accepted.index()) && recipes.keySet().equals(ids), "same accepted recipes and index");
+		require(sealed.index().equals(accepted.index()) && recipes.keySet().equals(ids), "same accepted recipes and index");
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
 		final var world = AcademyActors.idleBaseline();
@@ -244,8 +240,8 @@ public final class AcademyBasicCalibration072
 		final var seeds = new HashSet<Long>();
 		try (var out = writer(output))
 		{
-			row(out, "ACADEMY_BASIC_CALIBRATION_NATIVE/1", args[3], index, unit, AcademyCampaign.trainerPin());
-			String state = "MATCHED_RESERVED_SAMPLE";
+			row(out, NATIVE, sealed.pin(), sealed.index(), unit, AcademyCampaign.trainerPin());
+			Gate state = Gate.MATCHED_RESERVED_SAMPLE;
 			for (Stage stage : Stage.values())
 			{
 				final var hits = new ArrayList<Hit>();
@@ -254,9 +250,7 @@ public final class AcademyBasicCalibration072
 				{
 					final var objective = AcademyObjectivePlan.decode(request.member().driver());
 					final var base = recipes.get(objective.id());
-					final String seedPin = PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + seedDomain + "\n" + unit + "\n" + stage
-						+ "\n" + request.attempt() + "\n" + objective.id());
-					final long seed = Long.parseUnsignedLong(seedPin.substring(0, 16), 16);
+					final long seed = seed(sealed, unit, stage, request);
 					require(seeds.add(seed), "independent native replicates");
 					final var recipe = Job.schedule(base, seed, base.durationSeconds(), stage != Stage.FIT, false);
 					final var route = AcademyBasicAttackModel.plan(objective, recipe);
@@ -274,36 +268,28 @@ public final class AcademyBasicCalibration072
 						row(out, "native", stage, attempted, objective.id(), request.member().fixture(), seed, result.outcome(),
 							preLaunch ? "PRE_LAUNCH_REFUSAL" : "NO_APPLICABLE_FRAME");
 						if (preLaunch) { continue; }
-						state = "MISSING_NATIVE_FRAME";
+						state = Gate.MISSING_NATIVE_FRAME;
 						break;
 					}
 					final Hit hit;
 					try { hit = hit(branch, objective, result); }
 					catch (IOException divergence)
 					{
-						row(out, "native", stage, attempted, objective.id(), request.member().fixture(), seed, "NATIVE_FRAME_DIVERGED");
-						state = "NATIVE_FRAME_DIVERGED";
+						row(out, "native", stage, attempted, objective.id(), request.member().fixture(), seed, Gate.NATIVE_FRAME_DIVERGED);
+						state = Gate.NATIVE_FRAME_DIVERGED;
 						break;
 					}
 					row(out, "native", stage, attempted, objective.id(), request.member().fixture(), seed, hit.threshold(), hit.roll(),
 						hit.accuracy(), hit.evasion(), hit.height(), hit.night(), hit.side(), hit.landed(), result.elapsedMillis());
 					hits.add(hit);
-					if (hits.size() == sample) { break; }
+					if (hits.size() == sealed.sample()) { break; }
 				}
-				final long landed = hits.stream().filter(Hit::landed).count();
-				final double predicted = hits.stream().mapToDouble(Hit::probability).average().orElse(0d);
-				final double empirical = hits.isEmpty() ? 0d : landed / (double) hits.size();
-				final double lower = bound(empirical, hits.size(), 0d), upper = bound(empirical, hits.size(), 1d);
-				final boolean matches = state.equals("MATCHED_RESERVED_SAMPLE") && hits.size() == sample
-					&& lower >= predicted - MARGIN && upper <= predicted + MARGIN;
-				row(out, "phase", stage, attempted, hits.size(), landed, predicted, lower, upper, matches);
+				final var measurement = measure(hits, attempted, sealed.sample(), state);
+				out.write(measurement.line(stage));
+				out.newLine();
 				out.flush();
-				if (!matches)
-				{
-					if (state.equals("MATCHED_RESERVED_SAMPLE"))
-					{ state = hits.size() < sample ? "INSUFFICIENT_NATIVE_SAMPLE" : "CALIBRATION_OUTSIDE_MARGIN"; }
-					break;
-				}
+				state = measurement.gate();
+				if (state != Gate.MATCHED_RESERVED_SAMPLE) { break; }
 			}
 			StockCombatTrainingCapture.requireDatabaseFree();
 			row(out, "result", state);
@@ -311,6 +297,132 @@ public final class AcademyBasicCalibration072
 			row(out, "qualifiedDriverClosures", 0);
 			System.out.printf("ACADEMY_BASIC_CALIBRATION_NATIVE scope=%s state=%s jobs=%d%n", unit, state, seeds.size());
 		}
+	}
+
+	static SealedPlan readPlan(Path path, String pin) throws IOException
+	{
+		final var fields = manifest(path, pin, SCHEMA);
+		final String index = entry(fields, "index");
+		final int sample = sampleSize(entry(fields, "eligibleNativeJobsPerStage")), attempts = sample + sample / 3;
+		require(Integer.toString(attempts).equals(entry(fields, "reservedNativeJobsPerStage")) && index.matches("[a-f0-9]{64}"), "sealed sample and reserve");
+		final String seedDomain = entry(fields, "curriculumSha") + "\n" + entry(fields, "discoverySha") + "\n" + index + "\n" + sample;
+		return new SealedPlan(path, pin, fields, index, sample, attempts, seedDomain);
+	}
+
+	private static Map<Stage, List<Request>> requests(SealedPlan plan, String unit) throws IOException
+	{
+		final var requests = new EnumMap<Stage, List<Request>>(Stage.class);
+		final var fixtures = new HashSet<String>();
+		final var ids = new HashSet<String>();
+		try (var in = reader(table(plan.path(), plan.fields(), REQUESTS)))
+		{
+			header(in, REQUEST_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == REQUEST_COLUMNS.length, "exact native request");
+				if (!f[0].equals(unit)) { continue; }
+				final Stage phase = Stage.valueOf(f[1]);
+				final var objective = AcademyObjectivePlan.decode(f[3]);
+				final var list = requests.computeIfAbsent(phase, unused -> new ArrayList<>());
+				require(1 + list.size() == Integer.parseInt(f[2]) && !objective.fixturePin().isEmpty()
+					&& objective.fixturePin().equals(f[4]) && objective.blindFixturePin().isEmpty()
+					&& ids.add(f[3]) && fixtures.add(f[4]), "disjoint phase requests");
+				list.add(new Request(list.size() + 1, new Member(f[3], f[4], objective.level(), objective.distance())));
+			}
+		}
+		require(requests.size() == Stage.values().length && requests.values().stream().allMatch(list -> list.size() == plan.attempts()),
+			"complete predeclared phases");
+		return requests;
+	}
+
+	private static long seed(SealedPlan plan, String unit, Stage stage, Request request)
+	{
+		final String pin = PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + plan.seedDomain() + "\n" + unit + "\n" + stage
+			+ "\n" + request.attempt() + "\n" + request.member().driver());
+		return Long.parseUnsignedLong(pin.substring(0, 16), 16);
+	}
+
+	static Evidence readEvidence(SealedPlan plan, Path file, String pin) throws IOException
+	{
+		final String transcript = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(file), 256 * 1024);
+		require(PhantomCombatScenarioGenerator.digest(transcript).equals(pin), "pinned native result");
+		try (var in = new BufferedReader(new StringReader(transcript)))
+		{
+			final String[] head = fields(in.readLine());
+			require(head.length == 5 && head[0].equals(NATIVE) && head[1].equals(plan.pin()) && head[2].equals(plan.index())
+				&& head[4].equals(entry(plan.fields(), "calibrationTrainer")), "exact native result authority");
+			final String unit = head[3];
+			final var reservations = requests(plan, unit);
+			final var seeds = new HashSet<Long>();
+			int phasesPassed = 0;
+			Gate gate = Gate.MATCHED_RESERVED_SAMPLE;
+			for (Stage stage : Stage.values())
+			{
+				final var hits = new ArrayList<Hit>();
+				int attempted = 0;
+				String line = in.readLine();
+				while (line != null && line.startsWith("native\t"))
+				{
+					require(attempted < plan.attempts() && hits.size() < plan.sample() && gate == Gate.MATCHED_RESERVED_SAMPLE, "native stage stop");
+					final var request = reservations.get(stage).get(attempted++);
+					final long seed = seed(plan, unit, stage, request);
+					final String[] f = fields(line);
+					require(f.length >= 7 && f[1].equals(stage.name()) && f[2].equals(Integer.toString(attempted))
+						&& f[3].equals(request.member().driver()) && f[4].equals(request.member().fixture())
+						&& f[5].equals(Long.toString(seed)) && seeds.add(seed), "unchanged reserved fixture and seed");
+					if (f.length == 15) { hits.add(readHit(f)); }
+					else if (f.length == 7 && f[6].equals(Gate.NATIVE_FRAME_DIVERGED.name())) { gate = Gate.NATIVE_FRAME_DIVERGED; }
+					else if (f.length == 8 && preLaunchRefusal(f[6]) && f[7].equals("PRE_LAUNCH_REFUSAL")) { /* consumes only an attempt */ }
+					else if (f.length == 8 && !preLaunchRefusal(f[6]) && f[7].equals("NO_APPLICABLE_FRAME")) { gate = Gate.MISSING_NATIVE_FRAME; }
+					else { throw new IOException("ACADEMY_072_HIT_NATIVE_FRAME"); }
+					line = in.readLine();
+				}
+				require(gate != Gate.MATCHED_RESERVED_SAMPLE || hits.size() == plan.sample() || attempted == plan.attempts(), "complete native phase boundary");
+				final var measurement = measure(hits, attempted, plan.sample(), gate);
+				require(measurement.line(stage).equals(line), "independently recomputed phase result");
+				gate = measurement.gate();
+				if (gate != Gate.MATCHED_RESERVED_SAMPLE) { break; }
+				phasesPassed++;
+			}
+			require(("result\t" + gate).equals(in.readLine()) && "verifiedRows\t0".equals(in.readLine())
+				&& "qualifiedDriverClosures\t0".equals(in.readLine()) && in.readLine() == null, "result and native-only provenance");
+			return new Evidence(unit, pin, gate, seeds.size(), phasesPassed);
+		}
+	}
+
+	private static Measurement measure(List<Hit> hits, int attempts, int sample, Gate observed)
+	{
+		final long landed = hits.stream().filter(Hit::landed).count();
+		final double predicted = hits.stream().mapToDouble(Hit::probability).average().orElse(0d);
+		final double empirical = hits.isEmpty() ? 0d : landed / (double) hits.size();
+		final double lower = bound(empirical, hits.size(), 0d), upper = bound(empirical, hits.size(), 1d);
+		Gate gate = observed;
+		if (gate == Gate.MATCHED_RESERVED_SAMPLE)
+		{
+			if (hits.size() < sample) { gate = Gate.INSUFFICIENT_NATIVE_SAMPLE; }
+			else if (lower < predicted - MARGIN || upper > predicted + MARGIN) { gate = Gate.CALIBRATION_OUTSIDE_MARGIN; }
+		}
+		return new Measurement(attempts, hits.size(), landed, predicted, lower, upper, gate);
+	}
+
+	private static Hit readHit(String[] f) throws IOException
+	{
+		final int threshold = Integer.parseInt(f[6]), roll = Integer.parseInt(f[7]), accuracy = Integer.parseInt(f[8]), evasion = Integer.parseInt(f[9]);
+		final int height = Integer.parseInt(f[10]);
+		final Side side = Side.valueOf(f[12]);
+		final boolean night = Boolean.parseBoolean(f[11]), landed = Boolean.parseBoolean(f[13]);
+		require(f[11].equals(Boolean.toString(night)) && f[13].equals(Boolean.toString(landed)) && Long.parseLong(f[14]) >= 0
+			&& roll >= 0 && roll < 1000 && accuracy >= 0 && evasion >= 0 && landed == (roll <= threshold)
+			&& threshold == Formulas.physicalHitChance(accuracy - evasion, HitConditionBonusData.getInstance().getConditionBonus(height, night, side)),
+			"pinned stock inputs and native outcome");
+		return new Hit(threshold, roll, accuracy, evasion, height, night, side.name(), landed);
+	}
+
+	private static String[] fields(String line) throws IOException
+	{
+		require(line != null, "incomplete native result");
+		return line.split("\t", -1);
 	}
 
 	private static int sampleSize(String value) throws IOException
