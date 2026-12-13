@@ -109,6 +109,11 @@ final class AcademyPassiveStats
 	/** Identify what the ordinary native passive observer can completely account for. */
 	static String bookObservation(Skill skill)
 	{
+		return openingObservation(skill, false, false, false);
+	}
+
+	static String openingObservation(Skill skill, boolean option, boolean equipment, boolean playerOpponent)
+	{
 		if (!calculatorDefinition(skill) || skill.getTargetType() != TargetType.SELF
 			|| AcademyMechanics.bindings(skill).stream().anyMatch(binding -> !binding.researchable())) { return ""; }
 		final var functions = new ArrayList<FuncTemplate>();
@@ -117,14 +122,25 @@ final class AcademyPassiveStats
 		{
 			skill.getEffects(EffectScope.PASSIVE).forEach(effect -> functions.addAll(effect.getFuncTemplates()));
 		}
-		if (functions.isEmpty() || functions.stream().anyMatch(f -> !switch (f.getStat())
-		{
-			case POWER_ATTACK, MAGIC_ATTACK, POWER_DEFENCE, MAGIC_DEFENCE, MAX_HP, MAX_MP, MAX_CP, POWER_ATTACK_SPEED, MOVE_SPEED -> true;
-			default -> false;
-		})) { return ""; }
+		if (functions.isEmpty() || functions.stream().anyMatch(f -> !observed(f.getStat(), option, equipment, playerOpponent)))
+		{ return ""; }
 		// The operands and actual conditions still come from the stock calculator. Group only by dependencies.
 		return functions.stream().map(f -> dependency(f.getAttachCondition()) + "/" + dependency(f.getApplyCondition()))
 			.distinct().sorted().collect(Collectors.joining("+"));
+	}
+
+	private static boolean observed(Stat stat, boolean option, boolean equipment, boolean playerOpponent)
+	{
+		return switch (stat)
+		{
+			case POWER_ATTACK, MAGIC_ATTACK, POWER_DEFENCE, MAGIC_DEFENCE, MAX_HP, MAX_MP, MAX_CP, POWER_ATTACK_SPEED, MOVE_SPEED -> true;
+			case MAGIC_ATTACK_SPEED, ACCURACY_COMBAT, EVASION_RATE, CRITICAL_RATE, MCRITICAL_RATE, SHIELD_DEFENCE,
+				REGENERATE_HP_RATE, REGENERATE_MP_RATE, REGENERATE_CP_RATE -> option || equipment;
+			case ATTACK_COUNT_MAX, FIRE_RES, WATER_RES, WIND_RES, EARTH_RES, HOLY_RES, DARK_RES -> equipment;
+			case PVP_PHYSICAL_DEF, PVP_PHYS_SKILL_DEF, PVP_MAGICAL_DEF, PVP_PHYSICAL_DMG, PVP_PHYS_SKILL_DMG, PVP_MAGICAL_DMG ->
+				equipment && playerOpponent;
+			default -> false;
+		};
 	}
 
 	private static String dependency(Condition condition)

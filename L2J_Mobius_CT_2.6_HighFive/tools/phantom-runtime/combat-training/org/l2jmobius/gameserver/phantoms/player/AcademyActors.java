@@ -715,17 +715,24 @@ public final class AcademyActors implements AutoCloseable
 	public static <T> T readDetachedOrdinaryOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon,
 		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
 	{
-		return readDetachedPassiveOwner(recipe, openingDistance, openingWeapon, false, null, read);
+		return readDetachedPassiveOwner(recipe, openingDistance, openingWeapon, false, false, null, read);
 	}
 
 	/** The same quiet owner preparation, with the exact stock paperdoll where supplied. */
 	public static <T> T readDetachedPassiveOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon, AcademyEquipment066.AugmentRoutes routes,
 		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
 	{
-		return readDetachedPassiveOwner(recipe, openingDistance, openingWeapon, true, routes, read);
+		return readDetachedPassiveOwner(recipe, openingDistance, openingWeapon, true, false, routes, read);
 	}
 
-	private static <T> T readDetachedPassiveOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon, boolean exactGear,
+	/** A passive observes the opening paperdoll, including a stock charge already prepared through the normal handler. */
+	public static <T> T readDetachedEquippedPassiveOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon,
+		AcademyEquipment066.AugmentRoutes routes, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		return readDetachedPassiveOwner(recipe, openingDistance, openingWeapon, true, true, routes, read);
+	}
+
+	private static <T> T readDetachedPassiveOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon, boolean exactGear, boolean preparedCharge,
 		AcademyEquipment066.AugmentRoutes routes, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
 	{
 		final var setup = recipe.setup();
@@ -737,9 +744,19 @@ public final class AcademyActors implements AutoCloseable
 		{ throw new Unsupported("DETACHED_ORDINARY_OWNER_SCOPE"); }
 		final var owner = setup.left().getFirst();
 		final var gear = owner.gear();
-		if (gear != null && (!exactGear || gear.shot() != AcademyScenarioSpec.Shot.NONE || gear.pieces().stream().anyMatch(piece -> piece.mana() != -1)))
+		if (gear != null && (!exactGear || !preparedCharge && gear.shot() != AcademyScenarioSpec.Shot.NONE
+			|| gear.pieces().stream().anyMatch(piece -> piece.mana() != -1)))
 		{
 			throw new Unsupported("DETACHED_ORDINARY_OWNER_GEAR");
+		}
+		if (gear != null && preparedCharge && (gear.pieces().stream().anyMatch(piece ->
+		{
+			final var item = ItemData.getInstance().getTemplate(piece.id());
+			return item == null || item.getDuration() > 0 || item.getTime() != -1;
+		}) || gear.supplies().stream().anyMatch(supply ->
+			ItemData.getInstance().getTemplate(supply.id()) instanceof EtcItem item && AcademyEquipment066.inventoryCombatRune(item) != null)))
+		{
+			throw new Unsupported("DETACHED_PASSIVE_OWNER_ACTIVE_SUPPLY");
 		}
 		return readDetachedBasicOwner(recipe, owner, openingWeapon, routes, read);
 	}

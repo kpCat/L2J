@@ -39,7 +39,12 @@ public final class AcademyPassiveCalculatorWork072
 	private record Inputs(String fixture, String rank) { }
 	private record Read(String observer, String equipment, String values, boolean parity) { }
 	private record Sample(String observer, String driver, String rank, int profession, String fixture, boolean matched) { }
-	record Observer(String route, String equipment, Supplier<Map<String, Double>> snapshot) { }
+	record Provider(String kind, String handler, String operation)
+	{
+		String suffix() { return "-1:EQUIPMENT:" + handler + ":PROVENANCE:" + operation + ":OWNER"; }
+	}
+	record Observer(String route, String equipment, Supplier<Map<String, Double>> snapshot, boolean option, boolean supplied,
+		boolean playerOpponent, List<Provider> providers) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -219,8 +224,21 @@ public final class AcademyPassiveCalculatorWork072
 		final boolean pvp = expanded && recipe.rightClasses().length > 0;
 		final String route = expanded ? pvp ? "EQUIPMENT_PVP" : "EQUIPMENT_PVE"
 			: option != null ? "AUGMENT" : gear != null ? "PAPERDOLL" : "CLASS_BOOK";
+		final var providers = new ArrayList<Provider>();
+		if (option != null)
+		{
+			providers.add(new Provider(option.piece().augment() == null ? "ENCHANT_OPTION" : "AUGMENT",
+				"Option" + option.optionId(), "RANK_EQUIPPED"));
+		}
+		if (set != null) { providers.add(new Provider("SET", "ArmorSet" + set.set().getChestId(), set.bonus().name())); }
+		if (item != null)
+		{
+			providers.add(new Provider("ITEM", "Item" + item.piece().id(),
+				item.rank().minimumEnchant() == 0 ? "RANK_EQUIPPED" : "RANK_ENCHANT_4"));
+		}
 		return new Observer(route + (AcademyPassiveStats.stockDefinition(rank) ? "/LEGACY_STATS" : "/EXTRA_STATS"),
-			AcademyMechanics.equipmentFingerprint(actor), () -> AcademyScenario066.passiveStats(actor, option != null, expanded, pvp));
+			AcademyMechanics.equipmentFingerprint(actor), () -> AcademyScenario066.passiveStats(actor, option != null, expanded, pvp),
+			option != null, expanded, pvp, List.copyOf(providers));
 	}
 
 	private static boolean parity(Player actor, Skill rank, Supplier<Map<String, Double>> snapshot, String equipment,

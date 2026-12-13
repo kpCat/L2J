@@ -13,7 +13,10 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveCalculatorWork072.Provider;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066.AugmentRoutes;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture.StockBookRead;
 import org.l2jmobius.gameserver.taskmanagers.GameTimeTaskManager;
 
 /** A detached calculator result can explain a complete native passive contrast, without creating a learned product. */
@@ -23,16 +26,21 @@ final class AcademyPassiveExact072
 	private static final Pattern STAT = Pattern.compile("(?:-1:INTRINSIC:(?:AcquiredPassive|SkillStatFunctions)|[0-9]+:PASSIVE:Buff)"
 		+ ":PAIRED:[A-Z][A-Z0-9_]{0,43}:OWNER");
 	record Prediction(String fixture, Projection day, Projection night) { }
-	record Projection(String observer, String equipment, AcademyPassiveStats.Contrast contrast) { }
+	record Projection(String observer, String equipment, AcademyPassiveStats.Contrast contrast, String dependency, List<Provider> providers) { }
 
 	static Prediction predict(Recipe recipe, Objective objective, Skill rank) throws Exception
+	{
+		return predict(recipe, objective, rank, null);
+	}
+
+	static Prediction predict(Recipe recipe, Objective objective, Skill rank, AugmentRoutes routes) throws Exception
 	{
 		if (!AcademyFactorizedPlan.passiveFixture(objective, recipe) || !AcademyPassiveStats.calculatorDefinition(rank)) { return null; }
 		GameTimeTaskManager.getInstance();
 		try
 		{
-			final var day = project(recipe, objective, rank, false);
-			final var night = project(recipe, objective, rank, true);
+			final var day = project(recipe, objective, rank, false, routes);
+			final var night = project(recipe, objective, rank, true, routes);
 			return day == null && night == null ? null : new Prediction(objective.fixturePin(), day, night);
 		}
 		catch (AcademyActors.Unsupported fallback)
@@ -47,16 +55,22 @@ final class AcademyPassiveExact072
 		}
 	}
 
-	private static Projection project(Recipe recipe, Objective objective, Skill rank, boolean night) throws Exception
+	private static Projection project(Recipe recipe, Objective objective, Skill rank, boolean night, AugmentRoutes routes) throws Exception
 	{
 		return ConditionGameTime.withStockCaptureNight(night, () ->
-			AcademyActors.readDetachedPassiveOwner(recipe, objective.distance(), objective.weaponFamily(), null, actor ->
+		{
+			final StockBookRead<Projection> read = actor ->
 			{
 				final var observer = AcademyPassiveCalculatorWork072.observer(actor, recipe, rank);
 				if (observer == null) { return null; }
 				final var contrast = AcademyPassiveStats.calculatorContrast(actor, rank, observer.snapshot());
-				return contrast.map(read -> new Projection(observer.route(), observer.equipment(), read)).orElse(null);
-			}));
+				final String dependency = AcademyPassiveStats.openingObservation(rank, observer.option(), observer.supplied(), observer.playerOpponent());
+				return contrast.map(values -> new Projection(observer.route(), observer.equipment(), values, dependency, observer.providers())).orElse(null);
+			};
+			return recipe.setup().left().getFirst().gear() == null
+				? AcademyActors.readDetachedPassiveOwner(recipe, objective.distance(), objective.weaponFamily(), routes, read)
+				: AcademyActors.readDetachedEquippedPassiveOwner(recipe, objective.distance(), objective.weaponFamily(), routes, read);
+		});
 	}
 
 	static boolean night() { return GameTimeTaskManager.getInstance().isNight(); }
@@ -69,6 +83,7 @@ final class AcademyPassiveExact072
 		if (projection == null || !projection.contrast().equals(observed) || !projection.equipment().equals(beforeEquipment)) { return ""; }
 		final var observer = AcademyPassiveCalculatorWork072.observer(actor, recipe, rank);
 		return observer != null && observer.route().equals(projection.observer()) && observer.equipment().equals(beforeEquipment)
+			&& observer.providers().equals(projection.providers())
 			&& observer.snapshot().get().equals(observed.with()) ? marker(prediction.fixture(), atoms) : "";
 	}
 
