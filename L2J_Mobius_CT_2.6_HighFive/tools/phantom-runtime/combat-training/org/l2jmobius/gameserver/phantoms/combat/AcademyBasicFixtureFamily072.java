@@ -51,6 +51,9 @@ import org.l2jmobius.gameserver.taskmanagers.GameTimeTaskManager;
 public final class AcademyBasicFixtureFamily072
 {
 	static final String SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/1", MIXED_SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/2";
+	static final String COMPONENT_SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/3";
+	static final String COMPONENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/1";
+	static final String COMPONENT_MEMBERS = "components-opening-members.tsv.gz";
 	static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
 	private static final Set<Class<?>> FUNCTIONS = Set.of(FuncAdd.class, FuncSub.class, FuncMul.class, FuncDiv.class, FuncSet.class);
 	private record Candidate(Objective objective, Recipe recipe, Augment augment, String band) { }
@@ -58,6 +61,7 @@ public final class AcademyBasicFixtureFamily072
 	private record ContactPair(AcademyOrdinaryGeometry.MeleeContact forward, AcademyOrdinaryGeometry.MeleeContact reverse) { }
 	private record State(Map<String, Double> stats, Map<Integer, Skill> skills, List<AcademyBasicAttackModel.Forecast> frame) { }
 	private record Probe(State state, String result, boolean hit) { }
+	private record ComponentMember(String fixture, String family, boolean waiting) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -468,33 +472,45 @@ public final class AcademyBasicFixtureFamily072
 		final Path summary = AcademyCampaign.plain(path.resolve("summary.tsv"));
 		require(digest(summary).equals(pin), "exact basic fixture family input");
 		final var proof = Files.readAllLines(summary);
-		require(!proof.isEmpty() && List.of(SCHEMA, MIXED_SCHEMA).contains(proof.getFirst()), "basic fixture family schema");
+		require(!proof.isEmpty() && List.of(SCHEMA, MIXED_SCHEMA, COMPONENT_SCHEMA).contains(proof.getFirst()), "basic fixture family schema");
 		return proof;
 	}
 
 	static Map<String, String> read(Path path, List<String> proof, String index, String environment, String frontier,
 		String trainer) throws IOException
 	{
-		final boolean typedPreparation = proof.getFirst().equals(MIXED_SCHEMA);
+		final boolean componentSchema = proof.getFirst().equals(COMPONENT_SCHEMA);
+		final boolean typedPreparation = !proof.getFirst().equals(SCHEMA);
 		require(field(proof, "index").equals(index) && field(proof, "environment").equals(environment)
 			&& field(proof, "sourceNativeFrontier").equals(frontier) && trainer.matches("[a-f0-9]{64}") && field(proof, "trainer").equals(trainer)
 			&& field(proof, "scope").equals("INITIAL_BASIC_ATTACK_DISCOVERY")
 			&& field(proof, "qualificationAndBlindCredit").equals("0") && field(proof, "verifiedRows").equals("0"), "same native discovery frontier");
 		final var qualified = new HashSet<String>();
+		final var supportedFamilies = new HashMap<String, String>();
 		try (var in = reader(table(path, proof, WITNESSES)))
 		{
-			header(in, "band", "family", "first", "second", "firstOutcome", "secondOutcome", "firstHit", "secondHit", "sameStockState", "finding");
+			header(in, "band", "family", "first", "second", "firstOutcome", "secondOutcome", "firstHit", "secondHit",
+				componentSchema ? "sameDiscoveryRule" : "sameStockState", "finding");
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
 				require(f.length == 10, "native witness format");
 				if (f[9].equals("MATCHED"))
-				{ require(f[4].equals("MATCHED") && f[5].equals("MATCHED") && (f[6].equals("true") || f[7].equals("true"))
-					&& f[8].equals("true") && qualified.add(f[0]), "two matching independently prepared native fixtures"); }
+				{
+					require(f[4].equals("MATCHED") && f[5].equals("MATCHED") && (f[6].equals("true") || f[7].equals("true"))
+						&& f[8].equals("true") && qualified.add(f[0]), "two matching independently prepared native fixtures");
+					if (f[0].startsWith("COMPONENTS:"))
+					{
+						require(componentSchema && !f[2].equals(f[3]) && supportedFamilies.putIfAbsent(f[0], f[1]) == null,
+							"distinct stock component boundary witnesses");
+					}
+				}
 			}
 		}
+		final var members = componentSchema ? componentMembers(path, proof) : Map.<String, ComponentMember>of();
 		final var aliases = new HashMap<String, String>();
 		final var reps = new HashMap<String, String>();
+		final var componentReps = new HashMap<String, String>();
 		try (var in = reader(table(path, proof, ALIASES)))
 		{
 			header(in, "alias", "representative", "family", "band", typedPreparation ? "aliasPreparation" : "aliasStoneAndOptions",
@@ -505,23 +521,59 @@ public final class AcademyBasicFixtureFamily072
 				require(f.length == 7, "seven basic family fields");
 				final var alias = AcademyObjectivePlan.decode(f[0]);
 				final var representative = AcademyObjectivePlan.decode(f[1]);
+				final boolean componentFamily = f[3].startsWith("COMPONENTS:");
+				if (componentFamily)
+				{
+					final var modelAlias = members.get(f[0]);
+					final var modelRepresentative = members.get(f[1]);
+					require(f[2].equals(supportedFamilies.get(f[3])) && modelAlias != null && modelRepresentative != null
+						&& modelAlias.waiting() && !modelRepresentative.waiting() && f[2].equals(modelAlias.family()) && f[2].equals(modelRepresentative.family())
+						&& modelAlias.fixture().equals(alias.fixturePin()) && modelRepresentative.fixture().equals(representative.fixturePin()),
+						"sealed first-discovery support for both fixtures");
+				}
 				require(f[6].equals("NONE") && f[2].matches("[a-f0-9]{64}") && qualified.contains(f[3])
 					&& f[0].compareTo(f[1]) > 0 && AcademyOpeningHitPlan.candidate(alias)
 					&& AcademyOpeningHitPlan.candidate(representative)
 					&& (!typedPreparation || samePreparationType(f, alias, representative)) && aliases.putIfAbsent(f[0], f[1]) == null,
 					"one exact fresh representative per deferred original");
-				final String family = reps.putIfAbsent(f[1], f[2]);
+				final var representatives = componentFamily ? componentReps : reps;
+				final String family = representatives.putIfAbsent(f[1], f[2]);
 				require(family == null || family.equals(f[2]), "unambiguous representative");
 			}
 		}
+		final var roots = new HashSet<>(reps.keySet());
+		roots.addAll(componentReps.keySet());
+		if (componentSchema)
+		{
+			// The exact-law edges stay in the artifact. Only the first-discovery representative
+			// is resolved through the new component family, with the numerical and native stages untouched.
+			final var resolved = new HashMap<String, String>();
+			for (var alias : aliases.entrySet())
+			{
+				final var intermediate = alias.getValue();
+				final var root = aliases.get(intermediate);
+				if (root == null) { continue; }
+				final var middle = members.get(intermediate);
+				require(middle != null && middle.waiting() && componentReps.containsKey(root) && !aliases.containsKey(root),
+					"bounded composition through a sealed component family");
+				resolved.put(alias.getKey(), root);
+			}
+			aliases.putAll(resolved);
+			roots.removeAll(aliases.keySet());
+		}
 		require(aliases.size() == Integer.parseInt(field(proof, "deferredDuplicateStarts"))
-			&& reps.size() == Integer.parseInt(field(proof, "qualifiedRepresentativeStarts"))
-			&& java.util.Collections.disjoint(aliases.keySet(), reps.keySet()), "all originals and independent representatives");
+			&& roots.size() == Integer.parseInt(field(proof, "qualifiedRepresentativeStarts"))
+			&& members.entrySet().stream().filter(entry -> entry.getValue().waiting()).allMatch(entry -> aliases.containsKey(entry.getKey()))
+			&& java.util.Collections.disjoint(aliases.keySet(), roots), "all originals and independent representatives");
 		return Map.copyOf(aliases);
 	}
 
 	private static boolean samePreparationType(String[] fields, Objective alias, Objective representative)
 	{
+		if (fields[3].startsWith("COMPONENTS:"))
+		{
+			return fields[4].equals("fixture:" + alias.fixturePin()) && fields[5].equals("fixture:" + representative.fixturePin());
+		}
 		if (fields[3].startsWith("HENNA:"))
 		{
 			final String pattern = "henna:[1-9][0-9]*(?:,[1-9][0-9]*){0,2}";
@@ -530,6 +582,32 @@ public final class AcademyBasicFixtureFamily072
 		}
 		final String pattern = "augment:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*";
 		return fields[4].matches(pattern) && fields[5].matches(pattern);
+	}
+
+	private static Map<String, ComponentMember> componentMembers(Path path, List<String> proof) throws IOException
+	{
+		require(field(proof, "componentsRule").equals(COMPONENT_LAW), "versioned reachability of first-discovery products");
+		final var members = new HashMap<String, ComponentMember>();
+		try (var in = reader(table(path, proof, COMPONENT_MEMBERS)))
+		{
+			header(in, "driver", "fixture", "componentFamily", "stockOpeningLaw", "firstDiscoveryWork", "qualificationCredit", "refusal");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 7 && f[1].matches("[a-f0-9]{64}") && f[5].equals("NONE")
+					&& (f[4].equals("KEEP_ORIGINAL") || f[4].equals("WAIT_FOR_SHARED_OPENING")), "no model qualification credit");
+				if (f[2].equals("-"))
+				{
+					require(f[3].equals("-") && f[4].equals("KEEP_ORIGINAL"), "retain unmapped original work");
+					continue;
+				}
+				require(f[2].matches("[a-f0-9]{64}") && f[3].matches("[a-f0-9]{64}") && f[6].equals("-")
+					&& members.putIfAbsent(f[0], new ComponentMember(f[1], f[2], f[4].equals("WAIT_FOR_SHARED_OPENING"))) == null,
+					"unique calculated first-discovery member");
+			}
+		}
+		require(members.size() == Integer.parseInt(field(proof, "stockOpeningProjections")), "complete component family member table");
+		return members;
 	}
 
 	private AcademyBasicFixtureFamily072() { }

@@ -2,9 +2,11 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.NavigableMap;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.l2jmobius.gameserver.config.PlayerConfig;
@@ -52,6 +54,13 @@ final class AcademyBasicAttackModel
 		Range hpDepletionProbability, Range contactProbability, double missProbability) { }
 	/** Impact-time pools with direct damage admission, ordinary depletion and no intervening writes or effects. */
 	record FixedPools(double hp, double cp, boolean cpEligible) { }
+	enum OpeningComponent
+	{
+		HIT("TRIAL:HIT"), CRITICAL("TRIAL:CRIT_GIVEN_HIT"), HP_LOSS("HIT:HP_LOSS"), CONTACT("HIT:CONTACT"), MISS("HIT:MISS");
+
+		final String atom;
+		OpeningComponent(String operation) { atom = "-1:INTRINSIC:BasicAttack:" + operation + ":TARGET"; }
+	}
 	private record Part(double probability, boolean miss, int minimum, int maximum) { }
 	private static final Part NO_SECOND_PART = new Part(1, true, 0, 0);
 
@@ -254,6 +263,31 @@ final class AcademyBasicAttackModel
 		return Optional.of(new FirstImpact(new Range(Math.min(hp, hpLower), Math.min(hp, hpUpper)),
 			new Range(Math.min(cp, cpLower), Math.min(cp, cpUpper)),
 			new Range(Math.min(1, defeatLower), Math.min(1, defeatUpper))));
+	}
+
+	/** Component reachability of the stock melee settlement against an ordinary, unredirected and surviving NPC. */
+	static Set<OpeningComponent> openingComponents(Forecast forecast, double targetHp, long availableMillis)
+	{
+		final var route = forecast.route();
+		if (route != Route.SINGLE && route != Route.DUAL || !Double.isFinite(targetHp) || targetHp <= 0
+			|| forecast.attackMillis() >= availableMillis || forecast.resources().ammo() != 0
+			|| forecast.resources().ordinaryMp() != 0 || forecast.resources().discountedMp() != 0
+			|| !forecast.resources().affordableOnEveryRoll()) { return Set.of(); }
+		final var result = EnumSet.of(OpeningComponent.HIT);
+		if (forecast.hitChance() < 1) { result.add(OpeningComponent.MISS); }
+		if (forecast.hitChance() > 0)
+		{
+			if (forecast.hitBranches().isEmpty()) { return Set.of(); }
+			result.add(OpeningComponent.CRITICAL);
+			for (Branch branch : forecast.hitBranches())
+			{
+				if (branch.probability() <= 0) { continue; }
+				if (branch.law() == null || (route == Route.DUAL ? 2L : 1L) * branch.maximum() >= targetHp) { return Set.of(); }
+				if (branch.minimum() == 0) { result.add(OpeningComponent.CONTACT); }
+				if (branch.maximum() > 0) { result.add(OpeningComponent.HP_LOSS); }
+			}
+		}
+		return Collections.unmodifiableSet(result);
 	}
 
 	/** The two parts of a dual attack independently draw from the same frozen launch state. */
