@@ -857,7 +857,15 @@ public final class AcademyScenario066
 				atoms = List.copyOf(values);
 			}
 		}
-		if (atoms.isEmpty()) { return refused("NO_NATIVE_COMPONENT_WRITE"); }
+		if (atoms.isEmpty())
+		{
+			if (passiveMetric.startsWith("passiveInactive_"))
+			{
+				return new AcademyCampaign.Result("UNSUPPORTED_STOCK_PASSIVE_INACTIVE", List.of(), 0, 0,
+					TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), Map.of(passiveMetric, 1d));
+			}
+			return refused("NO_NATIVE_COMPONENT_WRITE");
+		}
 		if (elementScroll != null)
 		{
 			atoms = new ArrayList<>(atoms);

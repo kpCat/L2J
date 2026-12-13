@@ -30,6 +30,7 @@ import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.model.stats.functions.AbstractFunction;
 import org.l2jmobius.gameserver.model.stats.functions.FuncTemplate;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
@@ -278,14 +279,8 @@ final class AcademyPassiveStats
 	static Optional<Contrast> calculatorContrast(Player actor, Skill rank, Supplier<Map<String, Double>> snapshot)
 	{
 		if (!detached(actor, rank)) { return Optional.empty(); }
-		final var owners = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
-		owners.add(rank);
-		for (var info : actor.getEffectList().getPassives())
-		{
-			if (info.getSkill().getId() != rank.getId()) { continue; }
-			if (info.getSkill() != rank) { return Optional.empty(); }
-			owners.addAll(info.getEffects());
-		}
+		final var owners = calculatorOwners(actor, rank);
+		if (owners.isEmpty()) { return Optional.empty(); }
 		final var initial = snapshot.get();
 		final double hp = actor.getCurrentHp(), mp = actor.getCurrentMp(), cp = actor.getCurrentCp();
 		final var without = actor.getStat().readAcademyStatsWithout(owners, snapshot);
@@ -293,6 +288,49 @@ final class AcademyPassiveStats
 			&& initial.equals(snapshot.get()) && actor.getCurrentHp() == hp && actor.getCurrentMp() == mp
 			&& actor.getCurrentCp() == cp && initial.values().stream().allMatch(Double::isFinite)
 			&& values.values().stream().allMatch(Double::isFinite)).map(values -> new Contrast(values, initial));
+	}
+
+	private static Set<Object> calculatorOwners(Player actor, Skill rank)
+	{
+		final var owners = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+		owners.add(rank);
+		for (var info : actor.getEffectList().getPassives())
+		{
+			if (info.getSkill().getId() != rank.getId()) { continue; }
+			if (info.getSkill() != rank) { return Set.of(); }
+			owners.addAll(info.getEffects());
+		}
+		return owners;
+	}
+
+	/** An inactive installed program has no functions that can act on this paperdoll with any combat target or base. */
+	static boolean inactiveProgram(Player actor, Skill rank)
+	{
+		if (!calculatorDefinition(rank) || actor.getKnownSkill(rank.getId()) != rank) { return false; }
+		final var owners = calculatorOwners(actor, rank);
+		if (owners.isEmpty()) { return false; }
+		// Use the native factories as well as the installed calculators. A missing registration alone proves nothing.
+		if (rank.getStatFuncs(null, actor).stream().anyMatch(function -> canContribute(actor, function))
+			|| rank.hasEffects(EffectScope.PASSIVE) && rank.getEffects(EffectScope.PASSIVE).stream()
+				.flatMap(effect -> effect.getStatFuncs(actor, actor, rank).stream()).anyMatch(function -> canContribute(actor, function)))
+		{ return false; }
+		for (var calculator : actor.getCalculators())
+		{
+			if (calculator == null) { continue; }
+			for (var function : calculator.getFunctions())
+			{
+				if (owners.contains(function.getFuncOwner()) && canContribute(actor, function)) { return false; }
+			}
+		}
+		return true;
+	}
+
+	private static boolean canContribute(Player actor, AbstractFunction function)
+	{
+		final var condition = function.getApplyCond();
+		return !function.getClass().getPackageName().equals(AbstractFunction.class.getPackageName())
+			|| !FUNCTIONS.contains(function.getClass().getSimpleName())
+			|| condition == null || !modelCondition(condition, false) || condition.test(actor, null, (Skill) null);
 	}
 
 	static Optional<Contrast> traitContrast(Player actor, Skill rank, Supplier<Map<String, Double>> snapshot)

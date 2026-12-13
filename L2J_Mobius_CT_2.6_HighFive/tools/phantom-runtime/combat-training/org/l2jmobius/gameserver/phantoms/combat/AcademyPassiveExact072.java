@@ -28,7 +28,7 @@ final class AcademyPassiveExact072
 		+ ":PAIRED:[A-Z][A-Z0-9_]{0,43}:OWNER");
 	record Prediction(String fixture, Projection day, Projection night, boolean program) { }
 	record Projection(String observer, String equipment, AcademyPassiveStats.Contrast contrast, String dependency, List<Provider> providers,
-		double acquisitionChance) { }
+		double acquisitionChance, boolean inactive) { }
 
 	static Prediction predict(Recipe recipe, Objective objective, Skill rank) throws Exception
 	{
@@ -96,7 +96,7 @@ final class AcademyPassiveExact072
 				{
 					return AcademyPassiveStats.calculatorContrast(actor, rank, () -> AcademyPassiveStats.programSnapshot(actor, rank))
 						.map(values -> new Projection(observer.route(), observer.equipment(), values, program, observer.providers(),
-							entry == null ? 1 : entry.success()))
+							entry == null ? 1 : entry.success(), values.with().equals(values.without()) && AcademyPassiveStats.inactiveProgram(actor, rank)))
 						.orElse(null);
 				}
 				final boolean traits = AcademyPassiveStats.traitDefinition(rank);
@@ -105,7 +105,7 @@ final class AcademyPassiveExact072
 				return contrast.map(values -> new Projection(observer.route(), observer.equipment(), values,
 					traits ? traitDependency(values) : AcademyPassiveStats.openingObservation(rank, observer.option(), observer.supplied(), observer.playerOpponent()),
 					observer.providers(),
-					entry == null ? 1 : entry.success())).orElse(null);
+					entry == null ? 1 : entry.success(), false)).orElse(null);
 			};
 			if (entry != null)
 			{
@@ -134,14 +134,22 @@ final class AcademyPassiveExact072
 	static String settle(Prediction prediction, Player actor, Recipe recipe, Skill rank, boolean beforeNight, String beforeEquipment,
 		AcademyPassiveStats.Contrast observed, List<Atom> atoms)
 	{
-		if (prediction == null || atoms.isEmpty() || beforeNight != night()) { return ""; }
+		if (prediction == null || beforeNight != night()) { return ""; }
 		final var projection = beforeNight ? prediction.night() : prediction.day();
 		if (projection == null || !projection.contrast().equals(observed) || !projection.equipment().equals(beforeEquipment)) { return ""; }
 		final var observer = AcademyPassiveCalculatorWork072.observer(actor, recipe, rank);
-		return observer != null && observer.route().equals(projection.observer()) && observer.equipment().equals(beforeEquipment)
-			&& observer.providers().equals(projection.providers())
-			&& (prediction.program() ? AcademyPassiveStats.programSnapshot(actor, rank) : observer.snapshot().get()).equals(observed.with())
-			? marker(prediction.fixture(), atoms) : "";
+		if (observer == null || !observer.route().equals(projection.observer()) || !observer.equipment().equals(beforeEquipment)
+			|| !observer.providers().equals(projection.providers())
+			|| !(prediction.program() ? AcademyPassiveStats.programSnapshot(actor, rank) : observer.snapshot().get()).equals(observed.with())) { return ""; }
+		if (!atoms.isEmpty()) { return marker(prediction.fixture(), atoms); }
+		return projection.inactive() && AcademyPassiveStats.inactiveProgram(actor, rank) ? inactiveMarker(prediction.fixture(), projection) : "";
+	}
+
+	static String inactiveMarker(String fixture, Projection projection)
+	{
+		final String fingerprint = digest("ACADEMY_INACTIVE_PASSIVE/1\n" + fixture + "\n" + projection.equipment() + "\n"
+			+ projection.dependency() + "\n" + projection.contrast());
+		return "passiveInactive_" + fingerprint.substring(0, 32);
 	}
 
 	static boolean state(Objective objective, String suffix, double change)

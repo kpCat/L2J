@@ -37,7 +37,7 @@ public final class AcademyNativeFrontier072
 		boolean conditioned() { return !acquisitionLaw.equals("-"); }
 	}
 	private record Coverage(Map<String, StockFact> unconditional, Map<String, StockFact> qualifiedRank, Set<String> conditioned,
-		AcademyEnchantKernel072.Qualified kernel, String bookProof, int bookCount)
+		AcademyEnchantKernel072.Qualified kernel, String bookProof, int bookCount, String inactiveProof, int inactiveCount)
 	{
 		int excluded() { return unconditional.size() + qualifiedRank.size(); }
 	}
@@ -47,14 +47,16 @@ public final class AcademyNativeFrontier072
 	public static void main(String[] args) throws Exception
 	{
 		final boolean whole = args.length >= 6 && args[5].equals("--all");
-		final boolean ranked = whole && (args.length == 15 || args.length == 18);
-		final boolean book = whole && args.length == 18;
+		final boolean ranked = whole && (args.length == 15 || args.length == 18 || args.length == 21);
+		final boolean book = whole && (args.length == 18 || args.length == 21);
+		final boolean inactive = whole && args.length == 21;
 		require(Boolean.getBoolean("phantom.academy.standalone") && args.length >= 6
 			&& args[1].matches("[a-z][a-z0-9-]{0,39}") && (!whole || args.length == 10 || ranked)
-			&& (!ranked || args[10].equals("--qualified-acquisition")) && (!book || args[15].equals("--class-book")),
+			&& (!ranked || args[10].equals("--qualified-acquisition")) && (!book || args[15].equals("--class-book"))
+			&& (!inactive || args[18].equals("--inactive-prepared")),
 			"<owned run> <output> <composed work> <SHA> <programme> <shard> [<shard>...]"
 				+ " or --all <catalogue> <SHA> <cast law> <SHA> [--qualified-acquisition <kernel> <SHA> <receipt> <SHA>"
-				+ " [--class-book <work> <SHA>]]");
+				+ " [--class-book <work> <SHA> [--inactive-prepared <work> <SHA>]]]");
 		DatabaseFactory.disableForProcess();
 		final long start = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
@@ -70,7 +72,8 @@ public final class AcademyNativeFrontier072
 			: AcademyEnchantKernel072.Qualified.NONE;
 		require(!ranked || kernel.enchant().equals(field(summary, "rankAcquisitionWork")), "same composed acquisition law source");
 		final var base = coverage(model, summary, kernel);
-		final var coverage = book ? classBook(base, Path.of(args[16]), args[17], index, args[7], environment) : base;
+		final var classBook = book ? classBook(base, Path.of(args[16]), args[17], index, args[7], environment) : base;
+		final var coverage = inactive ? inactivePrepared(classBook, Path.of(args[19]), args[20], index, args[7], environment) : classBook;
 		final var observed = AcademyProgram070.observedDriversAt(program, index);
 		require(java.util.Collections.disjoint(observed, coverage.unconditional().keySet())
 			&& java.util.Collections.disjoint(observed, coverage.qualifiedRank().keySet())
@@ -179,6 +182,11 @@ public final class AcademyNativeFrontier072
 				row(out, "nativeStartsRemovedByQualifiedAcquisition", coverage.qualifiedRank().size());
 				row(out, "acquisitionNativePacketAttempts", coverage.kernel().attempts());
 				row(out, "acquisitionNativeProof", coverage.kernel().proof());
+			}
+			if (!coverage.inactiveProof().equals("-"))
+			{
+				row(out, "inactivePreparedProof", coverage.inactiveProof());
+				row(out, "nativeStartsRemovedByInactivePreparedProgram", coverage.inactiveCount());
 			}
 			row(out, "conditionedRetainingNativeRankAcquisition", conditioned);
 			cast.summarize(out);
@@ -304,7 +312,7 @@ public final class AcademyNativeFrontier072
 			&& unconditional.size() == Integer.parseInt(field(summary, "unconditionalOnRankAcquisition"))
 			&& conditioned.size() + qualifiedRank.size() == Integer.parseInt(field(summary, "completeOnlyAtAlreadyAcquiredRank")),
 			"complete original scope and proof partition");
-		return new Coverage(Map.copyOf(unconditional), Map.copyOf(qualifiedRank), Set.copyOf(conditioned), kernel, "-", 0);
+		return new Coverage(Map.copyOf(unconditional), Map.copyOf(qualifiedRank), Set.copyOf(conditioned), kernel, "-", 0, "-", 0);
 	}
 
 	private static Coverage classBook(Coverage base, Path work, String pin, String index, String catalogue, String environment) throws IOException
@@ -322,7 +330,29 @@ public final class AcademyNativeFrontier072
 				&& merged.putIfAbsent(id, new StockFact(opening.fixture(), pin, "-")) == null,
 				"new class-book fact with disjoint existing evidence");
 		}
-		return new Coverage(Map.copyOf(merged), base.qualifiedRank(), base.conditioned(), base.kernel(), pin, openings.size());
+		return new Coverage(Map.copyOf(merged), base.qualifiedRank(), base.conditioned(), base.kernel(), pin, openings.size(), "-", 0);
+	}
+
+	private static Coverage inactivePrepared(Coverage base, Path work, String pin, String index, String catalogue, String environment) throws IOException
+	{
+		final var mode = AcademyPassivePaperdoll072.Mode.INACTIVE;
+		final var proof = manifest(work, pin, mode.schema);
+		require(field(proof, "enchantWork").equals(base.kernel().enchant()), "same source of reachable ranks");
+		final var openings = AcademyPassivePaperdoll072.read(work, pin, index, catalogue, environment, mode);
+		final var merged = new HashMap<>(base.qualifiedRank());
+		for (var entry : openings.entrySet())
+		{
+			final String id = entry.getKey();
+			final var opening = entry.getValue();
+			final var objective = AcademyObjectivePlan.decode(id);
+			require(opening.fixture().equals(objective.fixturePin()) && hash(opening.paperdoll()) && objective.firstRank() >= 100
+				&& opening.family().startsWith(objective.domain() + "/PRESET/PREPARED_CLASS_BOOK/")
+				&& !base.unconditional().containsKey(id) && !base.conditioned().contains(id), "exact inactive prepared rank");
+			if (!base.kernel().laws().contains(opening.acquisitionLaw())) { continue; }
+			require(merged.putIfAbsent(id, new StockFact(opening.fixture(), pin, opening.acquisitionLaw())) == null, "disjoint passive evidence");
+		}
+		return new Coverage(base.unconditional(), Map.copyOf(merged), base.conditioned(), base.kernel(), base.bookProof(), base.bookCount(),
+			pin, merged.size() - base.qualifiedRank().size());
 	}
 
 	private static Selection select(AcademyProgram070.CandidateSlice slice, Coverage coverage) throws IOException
@@ -341,7 +371,9 @@ public final class AcademyNativeFrontier072
 			final var recipe = slice.target().fixtures().get(fact.fixture());
 			require(recipe != null && objective.matchesFixture(recipe) && !recipe.holdout()
 				&& AcademyFactorizedPlan.passiveFixture(objective, recipe)
-				&& (!fact.proof().equals(coverage.bookProof()) || AcademyPassivePaperdoll072.bookFixture(objective, recipe)),
+				&& (!fact.proof().equals(coverage.bookProof()) || AcademyPassivePaperdoll072.bookFixture(objective, recipe))
+				&& (!fact.proof().equals(coverage.inactiveProof()) || objective.selector().isEmpty() && objective.rightSize() == 1
+					&& recipe.loadout().equals("ordinary") && recipe.setup().left().getFirst().gear() == null),
 				"exact original model-applicable recipe");
 			stockSatisfied.put(id, fact);
 		}
