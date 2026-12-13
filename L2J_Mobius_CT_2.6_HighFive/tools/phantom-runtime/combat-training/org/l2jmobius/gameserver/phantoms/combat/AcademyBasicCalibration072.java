@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.zip.GZIPOutputStream;
 
@@ -57,12 +58,15 @@ public final class AcademyBasicCalibration072
 	{
 		BARE, KNOWN_STATUS, ENCHANT_RANK, OTHER_ACQUISITION, ITEM_OR_AGATHION, LINKED_ACTOR, OTHER_STATUS, UNKNOWN
 	}
-	enum Gate { MATCHED_RESERVED_SAMPLE, INSUFFICIENT_NATIVE_SAMPLE, CALIBRATION_OUTSIDE_MARGIN, MISSING_NATIVE_FRAME, NATIVE_FRAME_DIVERGED }
-	record SealedPlan(Path path, String pin, List<String> fields, String index, int sample, int attempts, String seedDomain)
+	enum Gate { MATCHED_RESERVED_SAMPLE, INSUFFICIENT_NATIVE_SAMPLE, CALIBRATION_OUTSIDE_MARGIN, MISSING_NATIVE_FRAME, NATIVE_FRAME_DIVERGED,
+		INSUFFICIENT_CONDITION_COVERAGE }
+	record SealedPlan(Path path, String pin, List<String> fields, String index, int sample, int attempts, String seedDomain,
+		Set<String> conditions, String law)
 	{
 		boolean conditionalStatus() { return fields.getFirst().equals(SCHEMA); }
 		boolean prepared() { return fields.getFirst().equals(PREPARED_SCHEMA); }
 		boolean joint() { return fields.contains("rollCalibration\t" + JOINT); }
+		String unit(String condition) { return conditions.contains(condition) ? law : condition; }
 	}
 	record Evidence(String unit, String pin, Gate gate, int attempts, int phasesPassed, int criticalPhasesPassed)
 	{
@@ -70,7 +74,7 @@ public final class AcademyBasicCalibration072
 	}
 	private record Member(String driver, String fixture, int level, int distance) { }
 	private record Setup(Preparation preparation, int statuses, int firstId) { }
-	private record Request(int attempt, Member member) { }
+	private record Request(int attempt, Member member, String condition) { }
 	private record Frame(String outcome, Map<String, Double> metrics, long elapsedMillis, Double openingHit, Double openingCritical) { }
 	interface Roll
 	{
@@ -92,16 +96,37 @@ public final class AcademyBasicCalibration072
 	{
 		private final List<Hit> hits = new ArrayList<>();
 		private final List<Critical> criticals = new ArrayList<>();
+		private final Map<String, Integer> hitConditions = new HashMap<>();
+		private final Map<String, Integer> criticalConditions = new HashMap<>();
 
-		void add(Observation observed, int size)
+		void add(Observation observed, int size, String condition)
 		{
-			if (hits.size() < size) { hits.add(observed.hit()); }
-			if (observed.critical() != null && criticals.size() < size) { criticals.add(observed.critical()); }
+			if (hits.size() < size)
+			{
+				hits.add(observed.hit());
+				hitConditions.merge(condition, 1, Integer::sum);
+			}
+			if (observed.critical() != null && criticals.size() < size)
+			{
+				criticals.add(observed.critical());
+				criticalConditions.merge(condition, 1, Integer::sum);
+			}
 		}
 
 		boolean complete(int size, boolean wantsCritical)
 		{
 			return hits.size() == size && (!wantsCritical || criticals.size() == size);
+		}
+
+		Measurement measure(SealedPlan plan, int attempts, Gate gate, boolean critical)
+		{
+			final var counts = critical ? criticalConditions : hitConditions;
+			final var rolls = critical ? criticals : hits;
+			final int floor = AcademyRollLawPlan072.floor(plan.sample(), Math.max(1, plan.conditions().size()));
+			if (gate == Gate.MATCHED_RESERVED_SAMPLE && rolls.size() == plan.sample()
+				&& plan.conditions().stream().anyMatch(condition -> counts.getOrDefault(condition, 0) < floor))
+			{ gate = Gate.INSUFFICIENT_CONDITION_COVERAGE; }
+			return AcademyBasicCalibration072.measure(rolls, attempts, plan.sample(), gate);
 		}
 	}
 	private record Measurement(int attempted, int size, long landed, double predicted, double lower, double upper, Gate gate)
@@ -356,10 +381,14 @@ public final class AcademyBasicCalibration072
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
 		final var world = AcademyActors.idleBaseline();
-		for (var entry : recipes.entrySet())
+		for (var list : requests.values())
 		{
-			require(unit.equals(launchScope(AcademyObjectivePlan.decode(entry.getKey()), entry.getValue(), sealed)),
-				"pinned recipes in the selected preparation and launch scope");
+			for (var request : list)
+			{
+				final String driver = request.member().driver();
+				require(request.condition().equals(launchScope(AcademyObjectivePlan.decode(driver), recipes.get(driver), sealed)),
+					"pinned recipes in the selected preparation and launch condition");
+			}
 		}
 		final Branch branch = Branch.valueOf(unit.split("/", -1)[0]);
 		final var seeds = new HashSet<Long>();
@@ -380,7 +409,7 @@ public final class AcademyBasicCalibration072
 					final long seed = seed(sealed, unit, stage, request);
 					require(seeds.add(seed), "independent native replicates");
 					final var recipe = Job.schedule(base, seed, base.durationSeconds(), !sealed.prepared() && stage != Stage.FIT, false);
-					require(unit.equals(launchScope(objective, recipe, sealed)), "actual launch scope");
+					require(request.condition().equals(launchScope(objective, recipe, sealed)), "actual launch condition");
 					final Frame frame;
 					try (var audit = AcademyImpact.requestBasicAudit())
 					{
@@ -430,14 +459,14 @@ public final class AcademyBasicCalibration072
 							critical == null ? "-" : critical.succeeded());
 					}
 					else { row(out, stem); }
-					sample.add(observed, sealed.sample());
+					sample.add(observed, sealed.sample(), request.condition());
 					if (sample.complete(sealed.sample(), wantsCritical)) { break; }
 				}
-				final var measurement = measure(sample.hits, attempted, sealed.sample(), state);
+				final var measurement = sample.measure(sealed, attempted, state, false);
 				row(out, measurement.line(stage));
 				if (sealed.joint())
 				{
-					final var critical = measure(sample.criticals, attempted, sealed.sample(), state);
+					final var critical = sample.measure(sealed, attempted, state, true);
 					row(out, "critical_" + critical.line(stage));
 					if (wantsCritical && critical.gate() == Gate.MATCHED_RESERVED_SAMPLE) { criticalPhasesPassed++; }
 				}
@@ -470,7 +499,21 @@ public final class AcademyBasicCalibration072
 		}
 		final String seedDomain = entry(fields, "curriculumSha") + "\n" + source + "\n" + index + "\n" + sample
 			+ (joint ? "\n" + JOINT + "\n" + pin : "");
-		return new SealedPlan(path, pin, fields, index, sample, attempts, seedDomain);
+		final String prefix = AcademyRollLawPlan072.SCOPES + "\t";
+		final var declared = fields.stream().filter(line -> line.startsWith(prefix)).map(line -> line.substring(prefix.length())).toList();
+		final Set<String> conditions = Set.copyOf(declared);
+		final String law;
+		if (declared.isEmpty()) { law = ""; }
+		else
+		{
+			law = AcademyRollLawPlan072.law(conditions);
+			require(joint && declared.size() == conditions.size() && entry(fields, "law").equals(law)
+				&& entry(fields, "minimumObservationsPerConditionPerPhase").equals(Integer.toString(AcademyRollLawPlan072.floor(sample, conditions.size())))
+				&& entry(fields, "qualificationUnit").equals("STOCK_ROLL_LAW_ONLY")
+				&& entry(fields, "independentCourseHoldoutsUnchanged").equals(Integer.toString(AcademyProgram070.HOLDOUT_COUNT)),
+				"same threshold law, explicit conditions, and independent phase bounds");
+		}
+		return new SealedPlan(path, pin, fields, index, sample, attempts, seedDomain, conditions, law);
 	}
 
 	private static String nativeSchema(SealedPlan plan)
@@ -483,13 +526,16 @@ public final class AcademyBasicCalibration072
 		final var requests = new EnumMap<Stage, List<Request>>(Stage.class);
 		final var fixtures = new HashSet<String>();
 		final var ids = new HashSet<String>();
+		final boolean grouped = !plan.conditions().isEmpty();
+		require(!grouped || unit.equals(plan.law()), "pinned law work unit");
 		try (var in = reader(table(plan.path(), plan.fields(), REQUESTS)))
 		{
-			header(in, REQUEST_COLUMNS);
+			final String[] columns = grouped ? AcademyRollLawPlan072.REQUEST_COLUMNS : REQUEST_COLUMNS;
+			header(in, columns);
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final String[] f = line.split("\t", -1);
-				require(f.length == REQUEST_COLUMNS.length, "exact native request");
+				require(f.length == columns.length, "exact native request");
 				if (!f[0].equals(unit)) { continue; }
 				final Stage phase = Stage.valueOf(f[1]);
 				final var objective = AcademyObjectivePlan.decode(f[3]);
@@ -497,11 +543,21 @@ public final class AcademyBasicCalibration072
 				require(1 + list.size() == Integer.parseInt(f[2]) && !objective.fixturePin().isEmpty()
 					&& objective.fixturePin().equals(f[4]) && objective.blindFixturePin().isEmpty()
 					&& ids.add(f[3]) && fixtures.add(f[4]), "disjoint phase requests");
-				list.add(new Request(list.size() + 1, new Member(f[3], f[4], objective.level(), objective.distance())));
+				final String condition = grouped ? f[5] : unit;
+				require(!grouped || plan.conditions().contains(condition), "predeclared stratum");
+				list.add(new Request(list.size() + 1, new Member(f[3], f[4], objective.level(), objective.distance()), condition));
 			}
 		}
 		require(requests.size() == Stage.values().length && requests.values().stream().allMatch(list -> list.size() == plan.attempts()),
 			"complete predeclared phases");
+		for (var list : requests.values())
+		{
+			for (String condition : plan.conditions())
+			{
+				require(list.stream().filter(request -> request.condition().equals(condition)).count() >= plan.attempts() / plan.conditions().size(),
+					"balanced independent condition reservations");
+			}
+		}
 		return requests;
 	}
 
@@ -551,7 +607,7 @@ public final class AcademyBasicCalibration072
 					if (plan.joint() && f.length == 18 || !plan.joint() && f.length == 15)
 					{
 						final var hit = readHit(f);
-						sample.add(new Observation(hit, plan.joint() ? readCritical(f, hit.landed()) : null), plan.sample());
+						sample.add(new Observation(hit, plan.joint() ? readCritical(f, hit.landed()) : null), plan.sample(), request.condition());
 					}
 					else if (f.length == 7 && f[6].equals(Gate.NATIVE_FRAME_DIVERGED.name())) { gate = Gate.NATIVE_FRAME_DIVERGED; }
 					else if (f.length == 8 && preLaunchRefusal(plan, f[6]) && f[7].equals("PRE_LAUNCH_REFUSAL")) { /* consumes only an attempt */ }
@@ -561,11 +617,11 @@ public final class AcademyBasicCalibration072
 				}
 				require(gate != Gate.MATCHED_RESERVED_SAMPLE || sample.complete(plan.sample(), wantsCritical)
 					|| attempted == plan.attempts(), "complete native phase boundary");
-				final var measurement = measure(sample.hits, attempted, plan.sample(), gate);
+				final var measurement = sample.measure(plan, attempted, gate, false);
 				require(measurement.line(stage).equals(line), "independently recomputed phase result");
 				if (plan.joint())
 				{
-					final var critical = measure(sample.criticals, attempted, plan.sample(), gate);
+					final var critical = sample.measure(plan, attempted, gate, true);
 					require(("critical_" + critical.line(stage)).equals(in.readLine()), "independently recomputed conditional critical phase");
 					if (wantsCritical && critical.gate() == Gate.MATCHED_RESERVED_SAMPLE) { criticalPhasesPassed++; }
 				}

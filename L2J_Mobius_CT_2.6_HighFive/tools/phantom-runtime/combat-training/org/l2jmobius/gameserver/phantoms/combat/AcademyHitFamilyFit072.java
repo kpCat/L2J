@@ -64,8 +64,9 @@ final class AcademyHitFamilyFit072
 			{
 				final String[] f = line.split("\t", -1);
 				require(f.length == 5 && f[4].equals("KEEP_ORIGINAL"), "preserved native obligations");
+				require(sealed.conditions().isEmpty() || sealed.conditions().contains(f[0]), "declared launch condition");
 				if (drivers != null && !drivers.contains(f[1])) { continue; }
-				final var proof = evidence.get(f[0]);
+				final var proof = evidence.get(sealed.unit(f[0]));
 				if (proof == null || proof.gate() != Gate.MATCHED_RESERVED_SAMPLE || !f[3].equals("PENDING_INDEPENDENT_PHASES")) { continue; }
 				final var objective = AcademyObjectivePlan.decode(f[1]);
 				require(AcademyBasicAttackModel.directDriver(objective) && objective.selector().isEmpty()
