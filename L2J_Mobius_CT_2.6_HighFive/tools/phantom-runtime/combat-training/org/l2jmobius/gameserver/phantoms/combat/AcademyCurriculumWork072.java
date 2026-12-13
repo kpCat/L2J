@@ -30,6 +30,7 @@ public final class AcademyCurriculumWork072
 	private static final String SCHEMA = "ACADEMY_CURRICULUM_WORK/1";
 	private static final String NATIVE = "NATIVE_";
 	private static final String MODEL_MATCH = "NUMERIC_APPLICABILITY_CONFIRMED";
+	private static final String DAMAGE_BY_DRIVER = "damage-by-driver.tsv";
 	private static final String[] FAMILY_COLUMNS = { "family", "model", "bindingSignature", "memberCount", "representative", "independentApplicability" };
 	private static final String[] MEMBER_COLUMNS = { "driver", "fixture", "family", "model", "initialWork", "nativeResidual" };
 	private enum Work
@@ -38,6 +39,7 @@ public final class AcademyCurriculumWork072
 		PASSIVE_CALCULATOR_WITH_NATIVE_RESIDUAL, APPLICABILITY_PAIR, NATIVE_CHECK_ROUTE_REQUIRED, NATIVE_STAGE_CYCLE
 	}
 	private record Family(String id, Model model, String binding, int size) { }
+	private record DamagePrerequisite(String rank, Model rule) { }
 	private record Evidence(Family target, String sourcePlan, String sourceFamily, String result, String reservation,
 		String scope, String state, Set<String> members, Set<String> withoutObservation)
 	{
@@ -57,8 +59,10 @@ public final class AcademyCurriculumWork072
 			next(args);
 			return;
 		}
-		final boolean calculator = args.length >= 11 && args[args.length - 3].equals("--passive-calculator");
-		final int calculatorStart = args.length - (calculator ? 3 : 0);
+		final boolean damage = args.length >= 11 && args[args.length - 3].equals("--damage-law");
+		final int damageStart = args.length - (damage ? 3 : 0);
+		final boolean calculator = damageStart >= 11 && args[damageStart - 3].equals("--passive-calculator");
+		final int calculatorStart = damageStart - (calculator ? 3 : 0);
 		final boolean sharedCast = calculatorStart >= 11 && args[calculatorStart - 3].equals("--cast-law");
 		final int castStart = calculatorStart - (sharedCast ? 3 : 0);
 		final boolean sharedHit = castStart >= 11 && args[castStart - 3].equals("--hit-law");
@@ -71,6 +75,7 @@ public final class AcademyCurriculumWork072
 			+ " [--passive <stock passive work> <work SHA>] [--hit-law <shared stock hit work> <work SHA>]"
 			+ " [--cast-law <shared stock cast work> <work SHA>]"
 			+ " [--passive-calculator <acquired passive calculator work> <work SHA>]"
+			+ " [--damage-law <offered damage work> <work SHA>]"
 			+ " | --next <owned run> <work name> <work SHA> <programme> <owned evidence run>"); }
 		final long started = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -116,6 +121,10 @@ public final class AcademyCurriculumWork072
 			? AcademyPassiveCalculatorWork072.ready(Path.of(args[calculatorStart + 1]), calculatorPin, args[3], index,
 				AcademyDiscoveryProbe072.entry(planRows, "laws"))
 			: Map.<String, String>of());
+		final var damageLaw = damage ? AcademyDamageLawWork072.read(Path.of(args[damageStart + 1]), args[damageStart + 2], args[5], index,
+			AcademyDiscoveryProbe072.entry(planRows, "laws"), AcademyDiscoveryProbe072.entry(catalogueRows, "ordinaryGeometryGeo"))
+			: AcademyDamageLawWork072.Work.NONE;
+		final var damageByDriver = new HashMap<String, DamagePrerequisite>();
 		final var original = new HashMap<String, String[]>(368640);
 		final var comparisons = new EnumMap<NativeWork, Integer>(NativeWork.class);
 		final var comparisonFamilies = new EnumMap<NativeWork, Set<String>>(NativeWork.class);
@@ -130,7 +139,15 @@ public final class AcademyCurriculumWork072
 				require(f.length == 14 && original.putIfAbsent(f[0], new String[] { f[1], f[11] }) == null
 					&& f[11].startsWith(NATIVE), "pinned driver work");
 				final var work = NativeWork.valueOf(f[11].substring(NATIVE.length()));
-				if (work == NativeWork.DISCOVER_AND_QUALIFY) { continue; }
+				if (work == NativeWork.DISCOVER_AND_QUALIFY)
+				{
+					if (f[5].equals("ACTION") && f[6].equals(f[7]) && !holdouts.contains(f[0]))
+					{
+						final var law = damageLaw.ranks().get(f[6]);
+						if (law != null) { damageByDriver.put(f[0], new DamagePrerequisite(f[6], law)); }
+					}
+					continue;
+				}
 				comparisons.merge(work, 1, Integer::sum);
 				if (holdouts.contains(f[0])) { reservedHoldouts.merge(work, 1, Integer::sum); }
 				else { comparisonFamilies.computeIfAbsent(work, unused -> new HashSet<>()).add(f[12]); }
@@ -144,14 +161,18 @@ public final class AcademyCurriculumWork072
 		final var sharedCastFamilies = new HashSet<String>();
 		int sharedHitMembers = 0;
 		int sharedCastMembers = 0;
+		int primaryDamageCount = 0;
+		int extraDamageCount = 0;
 		int reopened = 0;
 		Files.createDirectory(out);
 		try (var in = reader(table(plan, planRows, "members.tsv.gz"));
 			var map = new java.io.BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(out.resolve("work-by-driver.tsv.gz"),
-				StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)), StandardCharsets.UTF_8)))
+				StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)), StandardCharsets.UTF_8));
+			var damageRows = damage ? writer(out.resolve(DAMAGE_BY_DRIVER)) : null)
 		{
 			header(in, MEMBER_COLUMNS);
 			row(map, "driver", "fixture", "originalRequirement", "independentBlind", "family", "nextWork", "numericScope", "nativeResidual", "evidenceSha");
+			if (damageRows != null) { row(damageRows, "driver", "fixture", "rank", "scope", "routing", "evidenceSha"); }
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final String[] f = line.split("\t", -1);
@@ -162,6 +183,10 @@ public final class AcademyCurriculumWork072
 				final var attestation = evidence.get(f[2]);
 				final var preparedPassive = passives.remove(f[0]);
 				final var calculatedPassive = calculated.remove(f[0]);
+				final var damageWork = damageByDriver.remove(f[0]);
+				final var damageKind = damageWork == null ? null : damageWork.rule();
+				final boolean primaryDamage = damageKind != null && attestation == null && preparedPassive == null && calculatedPassive == null
+					&& (family == null || family.model() == damageKind);
 				final String sharedThreshold = family != null && family.model() == Model.BASIC_LAUNCH && attestation == null
 					&& !hitLaw.confirmed().isEmpty() ? hitLaw.confirmed().get(AcademyBasicHitWork072.branch(family.binding())) : null;
 				final boolean sharedSchedule = sharedCast && family != null && family.model() == Model.OWNER_CAST_SCHEDULE
@@ -182,7 +207,7 @@ public final class AcademyCurriculumWork072
 				else if (family == null)
 				{
 					require(f[2].equals("-") && f[4].equals("EXACT_NATIVE_FALLBACK"), "native fallback source");
-					work = Work.EXACT_NATIVE_DISCOVERY;
+					work = primaryDamage ? Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL : Work.EXACT_NATIVE_DISCOVERY;
 				}
 				else
 				{
@@ -209,6 +234,7 @@ public final class AcademyCurriculumWork072
 						sharedHitMembers++;
 						sharedHitFamilies.add(f[2]);
 					}
+					else if (primaryDamage) { work = Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL; }
 					else
 					{
 						work = family.model() == Model.BASIC_LAUNCH || family.model() == Model.OWNER_CAST_SCHEDULE
@@ -219,17 +245,28 @@ public final class AcademyCurriculumWork072
 				simpleCounts.merge(work, 1, Integer::sum);
 				final String scope = preparedPassive != null ? preparedPassive.scope().name()
 					: calculatedPassive != null ? AcademyPassiveCalculatorWork072.SCOPE
+					: primaryDamage ? AcademyDamageLawWork072.scope(damageKind)
 					: attestation != null && attestation.confirmed() ? attestation.scope()
 						: sharedSchedule ? AcademyCastWork072.SCOPE
 						: sharedThreshold != null ? AcademyBasicHitWork072.SCOPE : "-";
-				final String residual = calculatedPassive != null ? "RANK_ACQUISITION/PAPERDOLL_AND_PROVIDER_PROVENANCE/ADMITTED_SCENE_PARITY/" + f[5]
+				final String residual = primaryDamage && family == null ? "CAST_AND_HIT_ADMISSION/REDIRECTION_AND_POOL_WRITES/RANDOM_OUTCOME_QUALIFICATION/" + f[5]
+					: calculatedPassive != null ? "RANK_ACQUISITION/PAPERDOLL_AND_PROVIDER_PROVENANCE/ADMITTED_SCENE_PARITY/" + f[5]
 					: preparedPassive == null ? f[5] : "ACTUAL_ACQUIRED_RANK_AND_ORDINARY_ACTOR_INPUT_GUARD_OR_ORIGINAL_NATIVE";
-				final String proof = calculatedPassive != null ? calculatorPin : preparedPassive != null ? passivePin : sharedSchedule ? castLaw.pin()
+				final String proof = primaryDamage ? damageLaw.pin()
+					: calculatedPassive != null ? calculatorPin : preparedPassive != null ? passivePin : sharedSchedule ? castLaw.pin()
 					: attestation != null ? attestation.result()
 					: sharedThreshold != null ? sharedThreshold : "-";
 				row(map, f[0], f[1], before[1], false, f[2], work, scope, residual, proof);
+				if (damageWork != null)
+				{
+					row(damageRows, f[0], f[1], damageWork.rank(), AcademyDamageLawWork072.scope(damageKind),
+						primaryDamage ? "MAIN" : "ADDITIONAL", damageLaw.pin());
+					if (primaryDamage) { primaryDamageCount++; }
+					else { extraDamageCount++; }
+				}
 			}
-			require(calculated.isEmpty() && passives.isEmpty() && original.size() == 8711, "complete passive integration and full decision and effect residual");
+			require(damageByDriver.isEmpty() && calculated.isEmpty() && passives.isEmpty() && original.size() == 8711,
+				"complete numerical integration and full decision and effect residual");
 			for (var item : new TreeMap<>(original).entrySet())
 			{
 				require(!item.getValue()[1].equals(NATIVE + NativeWork.DISCOVER_AND_QUALIFY), "every discovery driver mapped");
@@ -253,6 +290,9 @@ public final class AcademyCurriculumWork072
 		final int pvpExtra = Integer.parseInt(AcademyDiscoveryProbe072.entry(workload, "pvpSeparateLayoutScenarioJobs"));
 		require(pvpExtra % 3 == 0, "independent additional stages");
 		final int exactRemaining = simpleCounts.getOrDefault(Work.EXACT_NATIVE_DISCOVERY, 0);
+		final int modelDrivers = simpleCounts.getOrDefault(Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL, 0)
+			+ simpleCounts.getOrDefault(Work.STOCK_PASSIVE_WITH_ADMISSION_GUARD, 0)
+			+ simpleCounts.getOrDefault(Work.PASSIVE_CALCULATOR_WITH_NATIVE_RESIDUAL, 0);
 		final long blocked = disposition.values().stream().filter(s -> s == Work.NATIVE_CHECK_ROUTE_REQUIRED).count();
 		final long firstWave = exactRemaining + 2L * (candidatePairs.size() + blocked);
 		final int throughput = Integer.parseInt(AcademyDiscoveryProbe072.entry(planRows, "observedBaselineJobsPerHour"));
@@ -282,6 +322,11 @@ public final class AcademyCurriculumWork072
 			row(report, "passiveEvidenceSha", passivePin);
 			row(report, "stockPassiveCalculatorWorkConditionalOnAdmissionGuard", simpleCounts.getOrDefault(Work.PASSIVE_CALCULATOR_WITH_NATIVE_RESIDUAL, 0));
 			row(report, "passiveCalculatorEvidenceSha", calculatorPin);
+			row(report, "stockDamageLawEvidenceSha", damageLaw.pin());
+			row(report, "stockDamagePrimaryWorkConditionalOnAdmittedImpact", primaryDamageCount);
+			row(report, "stockDamageAdditionalWorkConditionalOnAdmittedImpact", extraDamageCount);
+			row(report, "distinctDriversWithConditionalNumericWork", modelDrivers);
+			row(report, "conditionalNumericObligationsIncludingAdditionalDamage", modelDrivers + extraDamageCount);
 			row(report, "exactDiscoveryStartsRemaining", exactRemaining);
 			row(report, "exactStartsReopenedByEvidence", reopened);
 			row(report, "executableApplicabilityProbeRequestsRemaining", candidatePairs.size() * 2);
@@ -316,6 +361,7 @@ public final class AcademyCurriculumWork072
 			row(report, "capacity14Days", (long) (14 * 24 * throughput * utilization));
 			for (String file : List.of("work-by-driver.tsv.gz", "ready-native-pairs.tsv", "evidence.tsv"))
 			{ row(report, "fileSha256", file, digest(out.resolve(file))); }
+			if (damage) { row(report, "fileSha256", DAMAGE_BY_DRIVER, digest(out.resolve(DAMAGE_BY_DRIVER))); }
 		}
 		System.out.printf("ACADEMY_CURRICULUM_WORK drivers=319108 nativeStartsAndProbes=%d observedPairs=%d exactStageJobsPriced=true elapsedNs=%d%n",
 			firstWave, distinctResults.size(), System.nanoTime() - started);

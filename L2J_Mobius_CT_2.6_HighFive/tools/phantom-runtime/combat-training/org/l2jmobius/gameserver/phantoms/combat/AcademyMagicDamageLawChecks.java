@@ -49,24 +49,33 @@ public final class AcademyMagicDamageLawChecks
 
 	private static void run(String[] args) throws Exception
 	{
-		if (args.length != 4 || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("AcademyMagicDamageLawChecks <owned run> <geo> <engine SHA> <stock SHA>"); }
+		final boolean bridge = args.length == 6 && args[4].equals("--bridge");
+		if ((!bridge && args.length != 4) || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("AcademyMagicDamageLawChecks <owned run> <geo> <engine SHA> <stock SHA> [--bridge <Geo SHA>]"); }
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var game = AcademyCampaign.plain(Path.of("."));
 		final var geo = AcademyCampaign.plain(Path.of(args[1]));
 		if (!game.startsWith(root) || game.equals(root) || !geo.startsWith(root) || geo.equals(root)
-			|| !AcademyKnowledge.enginePin().equals(args[2]) || !AcademyKnowledge.stockPin(game, true).equals(args[3]))
+			|| !AcademyKnowledge.enginePin().equals(args[2]) || !AcademyKnowledge.stockPin(game, true).equals(args[3])
+			|| bridge && !AcademyOrdinaryGeometry.fingerprint(geo).equals(args[5]))
 		{ throw new IllegalArgumentException("ACADEMY_MAGIC_DAMAGE_PINS"); }
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
 		final var baseline = new AcademyActors.WorldBaseline();
-		checkMonster(20067, 25, 4158, 1);
-		checkMonster(25528, 22, 5265, 6);
-		checkPlayer();
-		checkPlayerPve();
+		if (!bridge)
+		{
+			checkMonster(20067, 25, 4158, 1);
+			checkMonster(25528, 22, 5265, 6);
+		}
+		checkPlayer(bridge);
+		checkPlayerPve(bridge);
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
 		writeRanks(root, args[2], args[3]);
+		if (bridge)
+		{
+			System.out.printf("ACADEMY_MAGIC_DAMAGE_BRIDGE\t%s\t%s\t%s\t%s%n", args[2], args[3], args[5], AcademyCampaign.trainerPin());
+		}
 	}
 
 	private static void checkMonster(int npc, int level, int skillId, int party) throws Exception
@@ -129,7 +138,7 @@ public final class AcademyMagicDamageLawChecks
 		}
 	}
 
-	private static void checkPlayerPve() throws Exception
+	private static void checkPlayerPve(boolean bridge) throws Exception
 	{
 		try (var scene = AcademyActors.open("coliseum", new int[] { PlayerClass.ARCHMAGE.getId() }, new int[0],
 			79, 1, 8253L, "good", 0, 36, null, "ordinary", false))
@@ -137,6 +146,11 @@ public final class AcademyMagicDamageLawChecks
 			final var caster = scene.left().getFirst();
 			final var target = scene.monsters().getFirst();
 			final var skill = AcademyTactics.trainingSkill(caster, 1230);
+			if (bridge)
+			{
+				compare(caster, target, skill, 192, "BRIDGE_PVE");
+				return;
+			}
 			final var ordinary = compare(caster, target, skill, 480, "PVE_PLAYER");
 			caster.setChargedShot(ShotType.SPIRITSHOTS, true);
 			final var charged = compare(caster, target, skill, 480, "PVE_PLAYER_CHARGE");
@@ -144,7 +158,7 @@ public final class AcademyMagicDamageLawChecks
 		}
 	}
 
-	private static void checkPlayer() throws Exception
+	private static void checkPlayer(boolean bridge) throws Exception
 	{
 		final int profession = PlayerClass.ARCHMAGE.getId();
 		final var shieldGear = new AcademyScenarioSpec.Gear(List.of(new AcademyScenarioSpec.Piece(1, 0),
@@ -162,6 +176,12 @@ public final class AcademyMagicDamageLawChecks
 			require(!AcademyMagicDamageLaw.supports(AcademyTactics.trainingSkill(caster, 1231)), "extra effects stay outside the law");
 			target.setHeading(LocationUtil.calculateHeadingFrom(target, caster));
 			require(Formulas.trainingShieldRate(caster, target) > 0, "native shield active");
+			if (bridge)
+			{
+				caster.setChargedShot(ShotType.BLESSED_SPIRITSHOTS, true);
+				compare(caster, target, skill, 192, "BRIDGE_PVP");
+				return;
+			}
 			final var ordinary = compare(caster, target, skill, 480, "PVP_SHIELD");
 			caster.setChargedShot(ShotType.BLESSED_SPIRITSHOTS, true);
 			final var charged = compare(caster, target, skill, 480, "PVP_SHIELD_CHARGE");
