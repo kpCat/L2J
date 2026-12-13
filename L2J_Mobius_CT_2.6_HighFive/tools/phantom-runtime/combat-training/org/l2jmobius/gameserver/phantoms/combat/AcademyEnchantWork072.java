@@ -38,7 +38,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyEnchantWork072
 {
 	static final String SCHEMA = "ACADEMY_ENCHANT_WORK/1";
-	private static final String FRONTIER = "work-by-driver.tsv.gz";
+	static final String FRONTIER = "work-by-driver.tsv.gz";
 	static final String LAWS = "enchant-laws.tsv";
 	static final String INPUTS = "enchant-inputs.tsv";
 	static final String CONDITIONED = "CONDITIONED_COMBAT_CANDIDATE";

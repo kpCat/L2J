@@ -86,6 +86,21 @@ public final class AcademyScenario066
 	static ConditionedObservation observeWithInitialRanks(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
 		List<InitialRank> ranks) throws Exception
 	{
+		return observeWithInitialRanks(recipe, objective, ranks, List.of());
+	}
+
+	/** Check the private books against the reservation before applying ranks or dispatching combat. */
+	static ConditionedObservation observeWithSealedRanks(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		List<InitialRank> ranks, List<String> laws) throws Exception
+	{
+		if (ranks.size() != laws.size() || laws.stream().anyMatch(pin -> !pin.matches("[0-9a-f]{64}")))
+		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_RANK_LAW_BINDING"); }
+		return observeWithInitialRanks(recipe, objective, ranks, laws);
+	}
+
+	private static ConditionedObservation observeWithInitialRanks(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		List<InitialRank> ranks, List<String> laws) throws Exception
+	{
 		if (ranks.isEmpty() || !objective.blindFixturePin().isEmpty() || recipe.holdout() || !objective.matchesFixture(recipe))
 		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_PRIMARY_FIXTURE_REQUIRED"); }
 		final int[] initialized = { 0 };
@@ -93,11 +108,21 @@ public final class AcademyScenario066
 		{
 			final var actors = new java.util.ArrayList<>(arena.left());
 			actors.addAll(arena.right());
-			for (var rank : ranks)
+			for (int i = 0; i < laws.size(); i++)
 			{
+				final var rank = ranks.get(i);
+				final var forecast = org.l2jmobius.gameserver.phantoms.player.AcademyPreparedEnchant072.forecast(actors.get(rank.seat()), rank.skill());
+				if (!laws.get(i).equals(AcademyEnchantWork072.availableLawPin(forecast)))
+				{ throw new AcademyActors.Unsupported("CONDITIONED_ENCHANT_SEALED_LAW_CHANGED"); }
+			}
+			for (int i = 0; i < ranks.size(); i++)
+			{
+				final var rank = ranks.get(i);
 				final var prediction = org.l2jmobius.gameserver.phantoms.player.AcademyPreparedEnchant072.condition(actors.get(rank.seat()), rank.skill());
 				if (!prediction.available() || prediction.success() == 0 || prediction.steps().isEmpty())
 				{ throw new AcademyActors.Unsupported("CONDITIONED_ENCHANT_" + prediction.rejection()); }
+				if (!laws.isEmpty() && !laws.get(i).equals(AcademyEnchantWork072.availableLawPin(prediction)))
+				{ throw new AcademyActors.Unsupported("CONDITIONED_ENCHANT_SEALED_LAW_CHANGED"); }
 				initialized[0]++;
 			}
 		});
