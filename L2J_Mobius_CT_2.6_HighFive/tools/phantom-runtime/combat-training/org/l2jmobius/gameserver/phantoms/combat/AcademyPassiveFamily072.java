@@ -464,7 +464,7 @@ public final class AcademyPassiveFamily072
 			model, nativeChecks, before, before - removed, System.nanoTime() - started);
 	}
 
-	private static List<String> manifest(Path root, String pin, String schema) throws IOException
+	static List<String> manifest(Path root, String pin, String schema) throws IOException
 	{
 		final var file = AcademyCampaign.plain(root.resolve("summary.tsv"));
 		require(digest(file).equals(pin), "exact passive family input summary");
@@ -473,7 +473,7 @@ public final class AcademyPassiveFamily072
 		return rows;
 	}
 
-	private static String field(List<String> rows, String name) throws IOException { return AcademyDiscoveryProbe072.entry(rows, name); }
+	static String field(List<String> rows, String name) throws IOException { return AcademyDiscoveryProbe072.entry(rows, name); }
 
 	private AcademyPassiveFamily072() { }
 }
