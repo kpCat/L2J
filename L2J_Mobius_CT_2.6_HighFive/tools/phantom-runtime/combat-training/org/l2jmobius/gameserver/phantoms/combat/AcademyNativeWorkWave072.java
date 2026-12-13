@@ -40,12 +40,14 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		final boolean contact = args.length == 17;
+		final boolean passive = args.length == 20;
+		final boolean contact = args.length == 17 || passive;
 		final boolean casts = args.length == 14 || contact;
 		final boolean shared = args.length == 12 || casts;
 		require((args.length == 10 || shared) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>"
-				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>]]]");
+				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>"
+				+ " [complete passive families <SHA> <historical contact trainer SHA>]]]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -89,7 +91,8 @@ public final class AcademyNativeWorkWave072
 					require(List.of(AcademyBasicFixtureFamily072.STOCK_CONTACT_LAW, AcademyBasicFixtureFamily072.PVE_STOCK_CONTACT_LAW).contains(rule)
 						&& rootFamily.equals(args[11] + "\t" + cast.basicTrainer()),
 						"stock contact must extend the same historical attack families");
-					final var extended = AcademyBasicFixtureFamily072.read(cumulative, proof, index, environment, args[3], AcademyCampaign.trainerPin());
+					final var extended = AcademyBasicFixtureFamily072.read(cumulative, proof, index, environment, args[3],
+						passive ? args[19] : AcademyCampaign.trainerPin());
 					require(extended.entrySet().containsAll(waiting.entrySet()), "unchanged historical attack representatives");
 					contactWaiting = extended.size() - waiting.size();
 					waiting.putAll(extended);
@@ -106,12 +109,15 @@ public final class AcademyNativeWorkWave072
 		final var frontier = readFrontier(frontierRoot, front, catalogue.size());
 		final var ranks = readRanks(conditioned, orders);
 		final var observed = AcademyProgram070.observedDriversAt(programme, index);
+		final var completePassives = passive ? passiveSupplement(Path.of(args[17]), args[18], args[3], field(front, "stockCataloguePin"),
+			index, environment) : new HashMap<String, AcademyPassivePaperdoll072.Opening>();
+		final int passiveCount = completePassives.size();
 		if (shared)
 		{
-			final Set<String> fresh = new HashSet<>();
-			frontier.nativeIds().forEach(shard -> shard.stream().filter(id -> !observed.contains(AcademyProgram070.driver(id))
-				&& AcademyProgram070.driver(id).equals(id)).forEach(fresh::add));
+			final var fresh = AcademyBasicFixtureFamily072.fresh(frontierRoot, front, observed);
 			require(fresh.containsAll(waiting.keySet()) && fresh.containsAll(waiting.values()), "defer only proven fresh originals and retain their representatives");
+			require(fresh.containsAll(completePassives.keySet()) && java.util.Collections.disjoint(completePassives.keySet(), waiting.keySet())
+				&& java.util.Collections.disjoint(completePassives.keySet(), waiting.values()), "only fresh disjoint passive work can leave the native queue");
 		}
 		final int window = Math.min(limits.strata(), limits.episodes() / 2);
 		final long started = System.nanoTime();
@@ -126,17 +132,19 @@ public final class AcademyNativeWorkWave072
 				final var slice = catalogue.slice(shard);
 				final var pending = new TreeMap<String, AcademyContinuation.State>();
 				slice.trials().forEach((id, trial) -> { if (trial.active() != null) { pending.put(id, trial.active()); } });
-				final var excluded = frontier.stockIds().get(shard);
-				validateStock(slice, excluded);
+				final var sealed = frontier.stockIds().get(shard);
+				validateStock(slice, sealed);
 				final var before = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), pending, Set.of(), window);
-				final var after = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), pending, excluded, window);
+				final var after = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), pending, sealed, window);
 				require(after.eligible().equals(frontier.nativeIds().get(shard)) && after.eligible().containsAll(pending.keySet())
-					&& before.eligible().size() - after.eligible().size() == excluded.size(), "same sealed candidate native work");
+					&& before.eligible().size() - after.eligible().size() == sealed.size(), "same sealed candidate native work");
+				final var excluded = passive ? supplementalExclusions(slice, sealed, after.eligible(), completePassives) : sealed;
 				final var seed = limits.forCourse("072-wave-" + args[3] + "-" + shard);
 				final String baseline = AcademyContinuation.baseline(pending, seed);
 				final var compatible = new TreeMap<>(pending);
 				compatible.values().removeIf(state -> baseline == null || !state.binding().equals(AcademyContinuation.binding(seed, baseline)));
 				final var selected = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), compatible, excluded, window);
+				final int afterModel = after.eligible().size() - (excluded.size() - sealed.size());
 				final var ready = shared ? selected.eligible().stream().filter(id -> !waiting.containsKey(id)).toList() : selected.eligible();
 				deferred += selected.eligible().size() - ready.size();
 				final List<Job> first;
@@ -175,7 +183,7 @@ public final class AcademyNativeWorkWave072
 						useRank ? "PREPARED_RANK" : continuation ? "CONTINUATION" : "ORIGINAL",
 						useRank ? rank.inputs() : "-", useRank ? String.join(",", rank.laws()) : "-", "NONE");
 				}
-				row(shards, shard, slice.catalogue(), before.eligible().size(), after.eligible().size(), pending.size(), partialHere,
+				row(shards, shard, slice.catalogue(), before.eligible().size(), afterModel, pending.size(), partialHere,
 					first.size(), preparedHere);
 				control += before.eligible().size();
 				candidate += after.eligible().size();
@@ -186,7 +194,7 @@ public final class AcademyNativeWorkWave072
 				partial += partialHere;
 			}
 		}
-		require(blind == AcademyProgram070.HOLDOUT_COUNT && digest(indexFile).equals(index)
+		require(completePassives.isEmpty() && blind == AcademyProgram070.HOLDOUT_COUNT && digest(indexFile).equals(index)
 			&& control == Integer.parseInt(field(front, "controlEligibleNativeObjectives"))
 			&& candidate == Integer.parseInt(field(front, "candidateEligibleNativeObjectives"))
 			&& deferred == waiting.size() && preserved == Integer.parseInt(field(front, "retainedPendingStates")), "whole original native frontier and history");
@@ -203,8 +211,8 @@ public final class AcademyNativeWorkWave072
 			row(out, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
 			row(out, "independentBlind", blind);
 			row(out, "nativeBefore", control);
-			row(out, "nativeAfter", candidate);
-			row(out, "modelStartsRemoved", control - candidate);
+			row(out, "nativeAfter", candidate - passiveCount);
+			row(out, "modelStartsRemoved", control - candidate + passiveCount);
 			if (shared)
 			{
 				row(out, "familyWork", args[11]);
@@ -214,13 +222,19 @@ public final class AcademyNativeWorkWave072
 					row(out, "waitingForSharedCastDiscovery", castWaiting);
 				}
 				row(out, "waitingForSharedDiscovery", deferred);
-				row(out, "readyNativeStarts", candidate - deferred);
+				row(out, "readyNativeStarts", candidate - passiveCount - deferred);
 				row(out, "sharedDiscoveryCourseCredit", "NONE");
 			}
 			if (contact)
 			{
 				row(out, "stockContactFamilyWork", args[15]);
 				row(out, "waitingForSharedStockContact", contactWaiting);
+			}
+			if (passive)
+			{
+				row(out, "sealedNativeAfter", candidate);
+				row(out, "completePassiveFamilyWork", args[18]);
+				row(out, "nativeStartsRemovedByAdditionalPassives", passiveCount);
 			}
 			row(out, "retainedPartial", preserved);
 			row(out, "scheduledPartial", partial);
@@ -233,7 +247,37 @@ public final class AcademyNativeWorkWave072
 		}
 		Files.move(summary, output.resolve("summary.tsv"), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
 		System.out.printf("ACADEMY_NATIVE_WORK_WAVE eligible=%d->%d firstOrders=%d preparedRank=%d retainedPartial=%d scheduledPartial=%d%n",
-			control, candidate, jobs, prepared, preserved, partial);
+			control, candidate - passiveCount, jobs, prepared, preserved, partial);
+	}
+
+	private static HashMap<String, AcademyPassivePaperdoll072.Opening> passiveSupplement(Path path, String pin, String frontier,
+		String catalogue, String index, String environment) throws IOException
+	{
+		final var mode = AcademyPassivePaperdoll072.Mode.REMAINING;
+		final var proof = manifest(path, pin, mode.schema);
+		require(field(proof, "inputQueue").equals(frontier) && field(proof, "trainer").equals(AcademyCampaign.trainerPin()),
+			"same pinned frontier and trainer for complete passive work");
+		return new HashMap<>(AcademyPassivePaperdoll072.read(path, pin, index, catalogue, environment, mode));
+	}
+
+	private static Set<String> supplementalExclusions(AcademyProgram070.CandidateSlice slice, Set<String> sealed, List<String> eligible,
+		Map<String, AcademyPassivePaperdoll072.Opening> remaining) throws IOException
+	{
+		final var added = new HashSet<String>();
+		for (String id : eligible)
+		{
+			final var fact = remaining.remove(id);
+			if (fact == null) { continue; }
+			final var objective = AcademyObjectivePlan.decode(id);
+			final var recipe = slice.target().fixtures().get(fact.fixture());
+			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+			require(objective.selector().isEmpty() && objective.firstRank() < 100 && AcademyFactorizedPlan.passiveFixture(objective, recipe)
+				&& objective.matchesFixture(recipe) && (AcademyPassiveStats.traitDefinition(rank)
+					|| !AcademyPassiveStats.program(rank).isEmpty()), "complete stock calculator applies to the same original passive recipe");
+			added.add(id);
+		}
+		added.addAll(sealed);
+		return added;
 	}
 
 	private static Frontier readFrontier(Path path, List<String> fields, int shards) throws IOException
