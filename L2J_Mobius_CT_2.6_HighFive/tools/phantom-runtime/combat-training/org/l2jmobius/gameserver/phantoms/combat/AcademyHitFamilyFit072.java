@@ -97,11 +97,23 @@ final class AcademyHitFamilyFit072
 	static AcademyHitFamilyFit072 readKernel(Path queue, String queuePin, AcademyBasicCalibration072.SealedPlan source,
 		AcademyFirstRollKernel072.Qualified kernel, String index, String environment, Set<String> drivers) throws IOException
 	{
+		return readKernel(queue, queuePin, List.of(source), kernel, index, environment, drivers);
+	}
+
+	static AcademyHitFamilyFit072 readKernel(Path queue, String queuePin, List<AcademyBasicCalibration072.SealedPlan> sources,
+		AcademyFirstRollKernel072.Qualified kernel, String index, String environment, Set<String> drivers) throws IOException
+	{
 		final var fields = AcademyPassiveFamily072.manifest(queue, queuePin, "ACADEMY_FACTORIZED_QUEUE/1");
 		require(entry(fields, "index").equals(index) && entry(fields, "environment").equals(environment)
-			&& entry(fields, "stockFirstRollKernel").equals(String.join("\t", kernel.plan(), kernel.result(), kernel.launch()))
-			&& entry(fields, source.prepared() ? "preparedRollPlan" : "plainRollPlan").equals(source.pin())
-			&& source.index().equals(index) && entry(source.fields(), "nativeEnvironment").equals(environment), "same qualified kernel queue");
+			&& entry(fields, "stockFirstRollKernel").equals(String.join("\t", kernel.plan(), kernel.result(), kernel.launch())),
+			"same qualified kernel queue");
+		final var plans = new HashMap<String, AcademyBasicCalibration072.SealedPlan>();
+		for (var source : sources)
+		{
+			require(entry(fields, source.prepared() ? "preparedRollPlan" : "plainRollPlan").equals(source.pin())
+				&& source.index().equals(index) && entry(source.fields(), "nativeEnvironment").equals(environment)
+				&& plans.putIfAbsent(source.pin(), source) == null, "exact source role in the kernel queue");
+		}
 		final var admitted = new HashMap<String, Member>();
 		try (var in = reader(table(queue, fields, "driver-agenda.tsv.gz")))
 		{
@@ -111,12 +123,15 @@ final class AcademyHitFamilyFit072
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
-				if (!drivers.contains(f[0])) { continue; }
+				if (drivers != null && !drivers.contains(f[0])) { continue; }
 				require(f.length == 28, "whole driver row");
-				if (!f[16].equals(AcademyFactorizedQueue072.KERNEL_ROLL_ROUTE) || !f[15].equals(source.pin())) { continue; }
+				if (!f[16].equals(AcademyFactorizedQueue072.KERNEL_ROLL_ROUTE)) { continue; }
+				final var source = plans.get(f[15]);
+				if (source == null) { continue; }
 				final var objective = AcademyObjectivePlan.decode(f[0]);
 				require(AcademyBasicAttackModel.directDriver(objective) && f[3].equals("false") && objective.blindFixturePin().isEmpty()
-					&& objective.fixturePin().equals(f[1]) && kernel.supports(f[14]) && f[17].equals(kernel.result()), "exact conditional model member");
+					&& objective.fixturePin().equals(f[1]) && kernel.supports(f[14]) && f[17].equals(kernel.result())
+					&& (source.conditions().isEmpty() || source.conditions().contains(f[14])), "exact conditional model member");
 				final var branch = Branch.valueOf(f[14].split("/", 2)[0]);
 				require(admitted.putIfAbsent(f[0], new Member(source, f[1], f[14], branch, kernel.result(), true)) == null, "unique kernel member");
 			}

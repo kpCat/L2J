@@ -41,17 +41,19 @@ public final class AcademyHitFamilyFit072Checks
 	private static void run(String[] args) throws Exception
 	{
 		final boolean joint = args.length == 11 && args[10].equals("--joint");
-		final boolean frozen = args.length == 13 && args[10].equals("--frozen");
+		final boolean kernel = args.length == 13 && args[10].equals("--frozen-kernel");
+		final boolean frozen = kernel || args.length == 13 && args[10].equals("--frozen");
 		require((args.length == 10 || joint || frozen) && Boolean.getBoolean("phantom.academy.standalone") && Boolean.getBoolean("phantom.academy.basicAudit"),
 			"<run> <geo> <programme> <index SHA> <plan> <plan SHA> <native result> <result SHA> <joint driver> <driver>"
-			+ " [--joint | --frozen <admissions> <admission plan SHA>]");
+			+ " [--joint | --frozen <admissions> <admission plan SHA> | --frozen-kernel <admissions> <admission plan SHA>]");
 		DatabaseFactory.disableForProcess();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[1]));
 		require(stock.startsWith(root) && !root.equals(stock) && geo.startsWith(root) && !root.equals(geo), "isolated exact inputs");
 		final Path programme = Path.of(args[2]);
-		final var wanted = Set.of(args[8], args[9]);
-		final var evidence = frozen ? frozen(root, stock, geo, List.copyOf(wanted), Path.of(args[11]), args[12], args[3])
+		final var frontier = List.of(args[8], args[9]);
+		final var wanted = kernel ? Set.of(args[8]) : Set.copyOf(frontier);
+		final var evidence = frozen ? frozen(root, stock, geo, frontier, Path.of(args[11]), args[12], args[3], kernel)
 			: AcademyHitFamilyFit072.read(Path.of(args[4]), args[5], args[3], stock, geo,
 				List.of(new AcademyHitFamilyFit072.Source(Path.of(args[6]), args[7])));
 		final var recipes = new TreeMap<String, Recipe>();
@@ -75,7 +77,7 @@ public final class AcademyHitFamilyFit072Checks
 	}
 
 	private static AcademyHitFamilyFit072 frozen(Path root, Path stock, Path geo, List<String> wanted,
-		Path admissions, String plan, String index) throws Exception
+		Path admissions, String plan, String index, boolean kernel) throws Exception
 	{
 		final Path candidate = Files.createTempDirectory(root, "roll-catalogue-check-");
 		final var legacy = new StringBuilder("ACADEMY_070_SEGMENT_CATALOGUE/1\n");
@@ -95,7 +97,8 @@ public final class AcademyHitFamilyFit072Checks
 		Files.writeString(attachment, captured.rollFit() + "\n");
 		require(!AcademyProgram070.cataloguePin(candidate).equals(captured.pin()), "changed attachment changes catalogue identity");
 		final var rules = AcademyRollFitBinding072.load(admissions, captured.rollFit(), stock, geo, wanted);
-		require(rules.members() == wanted.size() && rules.membersWithCritical() == 1, "scoped historic and joint model proofs coexist");
+		require(rules.members() == (kernel ? 1 : wanted.size()) && rules.membersWithCritical() == 1,
+			kernel ? "the held native driver keeps its reservation" : "scoped historic and joint model proofs coexist");
 		return rules;
 	}
 
@@ -117,6 +120,7 @@ public final class AcademyHitFamilyFit072Checks
 		final String seal = PhantomCombatScenarioGenerator.digest("ACADEMY_072_HIT_FAMILY_FIT_CHECK");
 		final String receipt = AcademyCampaignWorker.encode(seal, job, observed);
 		final Result result = AcademyCampaignWorker.decode(receipt, seal, job);
+		require(result.opening() != null, "native fixture started combat: " + result.outcome());
 		final String feature = result.opening().relation() + "!" + AcademyHitFamilyFit072.COMPONENT;
 		final var amounts = AcademyAdaptivePlanner.componentValues(driver, result);
 		require(amounts.containsKey(feature) && amounts.size() > 1, "native hit and remaining native components");
