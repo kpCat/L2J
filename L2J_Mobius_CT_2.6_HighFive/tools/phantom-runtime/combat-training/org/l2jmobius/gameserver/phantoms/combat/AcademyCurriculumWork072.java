@@ -39,7 +39,15 @@ public final class AcademyCurriculumWork072
 	}
 	private record Family(String id, Model model, String binding, int size) { }
 	private record Evidence(Family target, String sourcePlan, String sourceFamily, String result, String reservation,
-		String scope, boolean confirmed, Set<String> members) { }
+		String scope, String state, Set<String> members, Set<String> withoutObservation)
+	{
+		boolean confirmed() { return state.equals(MODEL_MATCH); }
+		boolean allowsSharedCast(String driver)
+		{
+			// A physical counterexample still keeps the whole narrower family open. An unobserved cast stays exact at its own fixture.
+			return state.equals("KEEP_NATIVE_OPEN") && !withoutObservation.contains(driver);
+		}
+	}
 
 	public static void main(String[] args) throws Exception
 	{
@@ -49,14 +57,17 @@ public final class AcademyCurriculumWork072
 			next(args);
 			return;
 		}
-		final boolean sharedHit = args.length >= 11 && args[args.length - 3].equals("--hit-law");
-		final int hitStart = args.length - (sharedHit ? 3 : 0);
+		final boolean sharedCast = args.length >= 11 && args[args.length - 3].equals("--cast-law");
+		final int castStart = args.length - (sharedCast ? 3 : 0);
+		final boolean sharedHit = castStart >= 11 && args[castStart - 3].equals("--hit-law");
+		final int hitStart = castStart - (sharedHit ? 3 : 0);
 		final boolean passive = hitStart >= 11 && args[hitStart - 3].equals("--passive");
 		final int evidenceEnd = hitStart - (passive ? 3 : 0);
 		if (evidenceEnd < 8 || (evidenceEnd - 8) % 8 != 0)
 		{ throw new IllegalArgumentException("AcademyCurriculumWork072 <owned run> <output> <catalogue> <catalogue SHA> <plan name> <plan SHA>"
 			+ " <programme> <owned plan run> [<source plan> <plan SHA> <family> <reservation> <reservation SHA> <result> <result SHA> <owned native run>]..."
 			+ " [--passive <stock passive work> <work SHA>] [--hit-law <shared stock hit work> <work SHA>]"
+			+ " [--cast-law <shared stock cast work> <work SHA>]"
 			+ " | --next <owned run> <work name> <work SHA> <programme> <owned evidence run>"); }
 		final long started = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -94,6 +105,9 @@ public final class AcademyCurriculumWork072
 		evidence.values().forEach(item -> distinctResults.add(item.result()));
 		final Path drivers = table(catalogue, catalogueRows, "drivers.tsv.gz");
 		final Set<String> holdouts = holdouts(table(catalogue, catalogueRows, "holdout-references.tsv"));
+		final var castLaw = sharedCast ? AcademyCastWork072.read(Path.of(args[castStart + 1]), args[castStart + 2], index,
+			AcademyDiscoveryProbe072.entry(planRows, "laws"), AcademyDiscoveryProbe072.entry(catalogueRows, "ordinaryGeometryGeo"), holdouts)
+			: AcademyCastWork072.Work.NONE;
 		final var original = new HashMap<String, String[]>(368640);
 		final var comparisons = new EnumMap<NativeWork, Integer>(NativeWork.class);
 		final var comparisonFamilies = new EnumMap<NativeWork, Set<String>>(NativeWork.class);
@@ -119,7 +133,9 @@ public final class AcademyCurriculumWork072
 		final var simpleCounts = new EnumMap<Work, Integer>(Work.class);
 		final var memberCounts = new HashMap<String, Integer>();
 		final var sharedHitFamilies = new HashSet<String>();
+		final var sharedCastFamilies = new HashSet<String>();
 		int sharedHitMembers = 0;
+		int sharedCastMembers = 0;
 		int reopened = 0;
 		Files.createDirectory(out);
 		try (var in = reader(table(plan, planRows, "members.tsv.gz"));
@@ -139,6 +155,8 @@ public final class AcademyCurriculumWork072
 				final var preparedPassive = passives.remove(f[0]);
 				final String sharedThreshold = family != null && family.model() == Model.BASIC_LAUNCH && attestation == null
 					&& !hitLaw.confirmed().isEmpty() ? hitLaw.confirmed().get(AcademyBasicHitWork072.branch(family.binding())) : null;
+				final boolean sharedSchedule = sharedCast && family != null && family.model() == Model.OWNER_CAST_SCHEDULE
+					&& (attestation == null || attestation.allowsSharedCast(f[0]));
 				final Work work;
 				if (preparedPassive != null)
 				{
@@ -158,6 +176,15 @@ public final class AcademyCurriculumWork072
 					if (attestation != null)
 					{
 						require(attestation.members().contains(f[0] + "\t" + f[1]), "same exact members under earlier evidence");
+					}
+					if (sharedSchedule)
+					{
+						work = Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL;
+						sharedCastMembers++;
+						sharedCastFamilies.add(f[2]);
+					}
+					else if (attestation != null)
+					{
 						work = attestation.confirmed() ? Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL : Work.EXACT_NATIVE_DISCOVERY;
 						if (work == Work.EXACT_NATIVE_DISCOVERY) { reopened++; }
 					}
@@ -177,9 +204,11 @@ public final class AcademyCurriculumWork072
 				simpleCounts.merge(work, 1, Integer::sum);
 				final String scope = preparedPassive != null ? preparedPassive.scope().name()
 					: attestation != null && attestation.confirmed() ? attestation.scope()
+						: sharedSchedule ? AcademyCastWork072.SCOPE
 						: sharedThreshold != null ? AcademyBasicHitWork072.SCOPE : "-";
 				final String residual = preparedPassive == null ? f[5] : "ACTUAL_ACQUIRED_RANK_AND_ORDINARY_ACTOR_INPUT_GUARD_OR_ORIGINAL_NATIVE";
-				final String proof = preparedPassive != null ? passivePin : attestation != null ? attestation.result() : sharedThreshold != null ? sharedThreshold : "-";
+				final String proof = preparedPassive != null ? passivePin : sharedSchedule ? castLaw.pin() : attestation != null ? attestation.result()
+					: sharedThreshold != null ? sharedThreshold : "-";
 				row(map, f[0], f[1], before[1], false, f[2], work, scope, residual, proof);
 			}
 			require(passives.isEmpty() && original.size() == 8711, "complete passive integration and full decision and effect residual");
@@ -227,6 +256,10 @@ public final class AcademyCurriculumWork072
 			row(report, "sharedStockHitBranches", hitLaw.confirmed().size());
 			row(report, "sharedStockHitFamiliesReusingThreshold", sharedHitFamilies.size());
 			row(report, "sharedStockHitMembersReusingThreshold", sharedHitMembers);
+			row(report, "sharedStockCastWorkSha", castLaw.pin());
+			row(report, "sharedStockCastNativeSamplesExecuted", castLaw.nativeSamples());
+			row(report, "sharedStockCastFamiliesReusingSchedule", sharedCastFamilies.size());
+			row(report, "sharedStockCastMembersReusingSchedule", sharedCastMembers);
 			row(report, "stockPassiveModelWorkConditionalOnAdmissionGuard", passiveUnits);
 			row(report, "passiveEvidenceSha", passivePin);
 			row(report, "exactDiscoveryStartsRemaining", exactRemaining);
@@ -297,7 +330,7 @@ public final class AcademyCurriculumWork072
 		}
 		require(members.size() == target.size(), "source evidence membership");
 		return new Evidence(target, args[i + 1], spec.family(), args[i + 6], args[i + 4], assessment.scope(),
-			assessment.state().equals(MODEL_MATCH), Set.copyOf(members));
+			assessment.state(), Set.copyOf(members), assessment.withoutObservation());
 	}
 
 	private static Map<String, Family> readFamilies(Path plan, List<String> manifest) throws IOException

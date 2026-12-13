@@ -47,8 +47,15 @@ final class AcademyCastTiming072
 	static OptionalInt fixed(Skill skill)
 	{
 		final long declared = (long) skill.getHitTime() + skill.getCoolTime();
-		return AVAILABLE && declared >= 0 && declared <= Integer.MAX_VALUE && (skill.isStatic() || declared == 0)
+		// A static magical cast can still consume the caster's shot-speed bonus.
+		return AVAILABLE && declared >= 0 && declared <= Integer.MAX_VALUE && (declared == 0 || skill.isStatic() && !skill.isMagic())
 			? OptionalInt.of(Creature.scheduledCastImpactMillis((int) declared)) : OptionalInt.empty();
+	}
+
+	static boolean matchesRequestedDelay(Map<String, Double> metrics)
+	{
+		final Double programmed = metrics.get(PROGRAMMED), launch = metrics.get(LAUNCH), impact = metrics.get(IMPACT);
+		return programmed != null && launch != null && impact != null && programmed == launch + impact;
 	}
 
 	static Mode mode(int launchMillis)

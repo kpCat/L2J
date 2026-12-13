@@ -28,7 +28,7 @@ public final class AcademyDiscoveryProbe072
 	private static final String APPLICABILITY = "ACADEMY_DISCOVERY_APPLICABILITY/1";
 	private record Endpoint(String id, String fixture) { }
 	record Specification(String family, Model model, String path, int members, Map<ProbeRole, Endpoint> endpoints) { }
-	record Assessment(String state, String scope, String stock, String engine, String geometry) { }
+	record Assessment(String state, String scope, String stock, String engine, String geometry, Set<String> withoutObservation) { }
 	private record NativePins(Path geo, String geometry, String engine, String stock) { }
 	private record ProbeRequest(Specification spec, String reservation, Path output, Map<ProbeRole, Job> jobs) { }
 	private enum Finding { NUMERIC_MATCH, NO_APPLICABLE_WITNESS, COUNTEREXAMPLE }
@@ -84,19 +84,22 @@ public final class AcademyDiscoveryProbe072
 			&& java.util.Arrays.stream(provenance, 2, 7).allMatch(value -> value.matches("[0-9a-f]{64}"))
 			&& rows.get(4).equals("verifiedRows\t0") && rows.get(5).equals("fitQualBlindGateCredit\t0"), "applicability only");
 		final var findings = new EnumMap<ProbeRole, Observation>(ProbeRole.class);
+		final var withoutObservation = new java.util.HashSet<String>();
 		for (String line : rows.subList(1, 3))
 		{
 			final var fields = line.split("\t", -1);
 			require(fields.length == 6 && fields[0].equals("native"), "native observation");
 			final var role = ProbeRole.valueOf(fields[1]);
+			final var finding = Finding.valueOf(fields[3]);
 			require(fields[2].equals(spec.endpoints().get(role).id()) && findings.putIfAbsent(role,
-				new Observation(Finding.valueOf(fields[3]), fields[4], Integer.parseInt(fields[5]))) == null, "independent observation");
+				new Observation(finding, fields[4], Integer.parseInt(fields[5]))) == null, "independent observation");
+			if (finding == Finding.NO_APPLICABLE_WITNESS) { withoutObservation.add(fields[2]); }
 		}
 		final String state = decision(findings);
 		final String scope = numericScope(spec);
 		require(rows.get(3).equals(String.join("\t", "decision", spec.family(), state, scope, Integer.toString(spec.members()))),
 			"derived decision");
-		return new Assessment(state, scope, provenance[5], provenance[4], provenance[3]);
+		return new Assessment(state, scope, provenance[5], provenance[4], provenance[3], Set.copyOf(withoutObservation));
 	}
 
 	static void verifyReservation(Path path, String pin, String planPin, String index, Specification spec) throws IOException
@@ -336,9 +339,10 @@ public final class AcademyDiscoveryProbe072
 		final var metrics = result.metrics();
 		if (!result.outcome().equals("MEASURED") || !metrics.containsKey(AcademyCastTiming072.IMPACT))
 		{ return new Observation(Finding.NO_APPLICABLE_WITNESS, result.outcome(), 0); }
-		final boolean same = metrics.get(AcademyCastTiming072.IMPACT).equals(metrics.get(AcademyCastTiming072.PROGRAMMED));
+		final boolean same = AcademyCastTiming072.matchesRequestedDelay(metrics);
 		return new Observation(same ? Finding.NUMERIC_MATCH : Finding.COUNTEREXAMPLE,
-			metrics.get(AcademyCastTiming072.PROGRAMMED) + ":" + metrics.get(AcademyCastTiming072.IMPACT) + ":" + metrics.get(AcademyCastTiming072.WALL), 1);
+			metrics.get(AcademyCastTiming072.PROGRAMMED) + ":" + metrics.get(AcademyCastTiming072.LAUNCH) + ":"
+				+ metrics.get(AcademyCastTiming072.IMPACT) + ":" + metrics.get(AcademyCastTiming072.WALL), 1);
 	}
 
 	private static String decision(Map<ProbeRole, Observation> findings)

@@ -1,7 +1,10 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -42,39 +45,50 @@ public final class AcademyCastTimingChecks
 
 	private static void run(String[] args) throws Exception
 	{
+		final boolean certify = args.length == 11 && args[6].equals("--certify");
 		final boolean historical = args.length == 8 && args[6].equals("--historical");
-		require((historical || args.length == 9 && args[6].equals("--native")) && Boolean.getBoolean("phantom.academy.standalone"),
-			"<run> <geo> <engine SHA> <stock SHA> <programme> <index SHA> --native <inline ID> <timed ID> or --historical <timed ID>");
+		require((certify || historical || args.length == 9 && args[6].equals("--native")) && Boolean.getBoolean("phantom.academy.standalone"),
+			"<run> <geo> <engine SHA> <stock SHA> <programme> <index SHA> --native <inline ID> <timed ID>"
+				+ " or --historical <timed ID> or --certify <inline ID> <timed ID> <Geo SHA> <output name>");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[1]));
 		require(stock.startsWith(root) && !root.equals(stock) && geo.startsWith(root) && !root.equals(geo)
 			&& AcademyKnowledge.enginePin().equals(args[2]) && AcademyKnowledge.stockPin(stock, true).equals(args[3]), "input pins");
-		final var wanted = Set.of(Arrays.copyOfRange(args, 7, args.length));
+		final Path output = certify ? root.resolve(args[10] + ".tsv") : null;
+		if (certify)
+		{
+			require(args[10].matches("[a-z][a-z0-9-]{0,39}") && !Files.exists(output, LinkOption.NOFOLLOW_LINKS)
+				&& AcademyOrdinaryGeometry.fingerprint(geo).equals(args[9]), "new owned evidence output and Geo pin");
+		}
+		final int end = historical ? 8 : 9;
+		final var wanted = Set.of(Arrays.copyOfRange(args, 7, end));
 		final var recipes = new TreeMap<String, Recipe>();
 		final var accepted = AcademyProgram070.visitDriverRecipes(Path.of(args[4]), o -> wanted.contains(o.id()), (o, recipe) ->
 		{
-			if (recipe != null) { recipes.put(o.id(), recipe); }
+			if (recipe != null && !recipe.holdout() && o.blindFixturePin().isEmpty() && o.matchesFixture(recipe)) { recipes.put(o.id(), recipe); }
 		});
 		require(accepted.index().equals(args[5]) && recipes.keySet().equals(wanted) && AcademyCastTiming072.available() != historical,
 			"pinned non-holdout fixtures and engine capability");
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
 		final var world = AcademyActors.idleBaseline();
-		for (int i = 7; i < args.length; i++)
+		final var samples = new ArrayList<AcademyCastWork072.Sample>();
+		for (int i = 7; i < end; i++)
 		{
 			final var mode = i == 7 ? AcademyCastTiming072.Mode.INLINE : AcademyCastTiming072.Mode.QUEUED_TIMED_LAUNCH;
-			probe(args[i], recipes.get(args[i]), historical ? null : mode, 74100L + 16L * i);
+			probe(args[i], recipes.get(args[i]), historical ? null : mode, 74100L + 16L * i, samples);
 		}
 		if (!historical)
 		{
-			shortNative();
+			shortNative(samples);
 			cancelledAndRepeated();
 		}
 		AcademyActors.requireIdle(world);
 		StockCombatTrainingCapture.requireDatabaseFree();
+		if (certify) { AcademyCastWork072.write(output, accepted.index(), args[2], args[3], args[9], samples); }
 	}
 
-	private static void shortNative() throws Exception
+	private static void shortNative(List<AcademyCastWork072.Sample> samples) throws Exception
 	{
 		double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
 		for (int sample = 0; sample < 3; sample++)
@@ -103,6 +117,8 @@ public final class AcademyCastTimingChecks
 						&& metrics.get(AcademyCastTiming072.MODE) == AcademyCastTiming072.Mode.QUEUED_ZERO_LAUNCH.ordinal()
 						&& metrics.get(AcademyCastTiming072.LAUNCH) == 0
 						&& metrics.get(AcademyCastTiming072.IMPACT) == forecast.requestedMillis(), "actual zero launch delay followed by timed impact");
+					samples.add(AcademyCastWork072.Sample.observed(AcademyCastTiming072.Mode.QUEUED_ZERO_LAUNCH,
+						"coliseum/adventurer/81/dagger/821:1", 74317L + sample, metrics));
 					final double residual = metrics.get(AcademyCastTiming072.WALL) - forecast.requestedMillis();
 					min = Math.min(min, residual);
 					max = Math.max(max, residual);
@@ -113,7 +129,7 @@ public final class AcademyCastTimingChecks
 			+ "wallResidualMs=%.3f..%.3f verifiedRows=0%n", Creature.scheduledCastImpactMillis(1), min, max);
 	}
 
-	private static void probe(String id, Recipe base, AcademyCastTiming072.Mode expected, long seed) throws Exception
+	private static void probe(String id, Recipe base, AcademyCastTiming072.Mode expected, long seed, List<AcademyCastWork072.Sample> samples) throws Exception
 	{
 		final var objective = AcademyObjectivePlan.decode(id);
 		require(objective.component() && objective.single() && objective.itemId() == 0 && objective.linkedSource().isEmpty(),
@@ -140,7 +156,7 @@ public final class AcademyCastTimingChecks
 			final double advertised = metrics.get(AcademyCastTiming072.ADVERTISED), launch = metrics.get(AcademyCastTiming072.LAUNCH);
 			final double impact = metrics.get(AcademyCastTiming072.IMPACT), model = metrics.get(AcademyCastTiming072.PROGRAMMED);
 			final double wall = metrics.get(AcademyCastTiming072.WALL);
-			require(model == launch + impact && wall == clocks.getFirst().after()
+			require(AcademyCastTiming072.matchesRequestedDelay(metrics) && wall == clocks.getFirst().after()
 				&& metrics.get(AcademyCastTiming072.MODE) == expected.ordinal(),
 				"model and native phase parity " + id + " expected " + expected + " advertised " + advertised
 					+ " model " + model + " launch " + launch + " impact " + impact + " mode " + metrics.get(AcademyCastTiming072.MODE));
@@ -150,6 +166,7 @@ public final class AcademyCastTimingChecks
 				case QUEUED_ZERO_LAUNCH -> advertised > 0 && advertised < impact && launch == 0;
 				case QUEUED_TIMED_LAUNCH -> launch > 0 && advertised == launch + impact;
 			}, "selected phase boundary");
+			samples.add(AcademyCastWork072.Sample.observed(expected, id, recipe.seed(), metrics));
 			programmed = (int) model;
 			min = Math.min(min, wall - model);
 			max = Math.max(max, wall - model);
