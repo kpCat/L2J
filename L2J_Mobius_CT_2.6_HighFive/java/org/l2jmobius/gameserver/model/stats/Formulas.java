@@ -22,6 +22,8 @@ package org.l2jmobius.gameserver.model.stats;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.DoubleBinaryOperator;
+import java.util.function.DoubleUnaryOperator;
 
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.config.GeneralConfig;
@@ -788,6 +790,7 @@ public class Formulas
 		double criticalPowerFactor = 1;
 		boolean completeBasic;
 		final List<Double> factors = new ArrayList<>(4);
+		List<DoubleUnaryOperator> physicalSkillTail;
 
 		DirectDamage snapshot(boolean physical) { return new DirectDamage(beforeSpread, physical, factors); }
 	}
@@ -795,12 +798,18 @@ public class Formulas
 	private static double factor(double multiplier, DirectDamageCapture direct)
 	{
 		if (direct != null) { direct.factors.add(multiplier); }
-		return multiplier;
+		return physicalSkillFactor(multiplier, direct);
 	}
 
 	private static double completeBasicFactor(double multiplier, DirectDamageCapture direct)
 	{
-		return direct != null && direct.completeBasic ? factor(multiplier, direct) : multiplier;
+		return direct != null && direct.completeBasic ? factor(multiplier, direct) : physicalSkillFactor(multiplier, direct);
+	}
+
+	private static double physicalSkillFactor(double multiplier, DirectDamageCapture direct)
+	{
+		if (direct != null && direct.physicalSkillTail != null) { direct.physicalSkillTail.add(amount -> amount * multiplier); }
+		return multiplier;
 	}
 
 	public static DirectDamage captureTrainingRangedDamage(Player attacker, Creature target, boolean crit, boolean ss)
@@ -835,6 +844,25 @@ public class Formulas
 		final var capture = new DirectDamageCapture();
 		calcPhysDam(attacker, target, skill, shield, crit, ss, false, capture, attack, defence);
 		return capture.snapshot(true);
+	}
+
+	/** Replays the stock post-roll phase for one physical skill branch in a fixed actor state. */
+	public static DoubleBinaryOperator captureTrainingPhysicalSkillBranch(Creature attacker, Creature target, Skill skill,
+		byte shield, boolean critical, boolean soulshot)
+	{
+		if (skill == null) { throw new IllegalArgumentException("Physical skill required"); }
+		if (shield == SHIELD_DEFENSE_PERFECT_BLOCK) { return (first, second) -> 1; }
+		final var capture = new DirectDamageCapture();
+		capture.physicalSkillTail = new ArrayList<>(8);
+		calcPhysDam(attacker, target, skill, shield, critical, soulshot, false, capture);
+		final double base = capture.beforeSpread;
+		final var tail = List.copyOf(capture.physicalSkillTail);
+		return (first, second) ->
+		{
+			double amount = base * first * second;
+			for (var operation : tail) { amount = operation.applyAsDouble(amount); }
+			return amount;
+		};
 	}
 
 	/** Captures the full multiplication order for an ordinary hit, with caller-supplied spread draws. */
@@ -953,21 +981,16 @@ public class Formulas
 		
 		if ((shld > 0) && PlayerConfig.ALT_GAME_SHIELD_BLOCKS)
 		{
-			damage -= target.getShldDef();
-			if (damage < 0)
+			final double shieldDefense = target.getShldDef();
+			damage = subtractPhysicalShield(damage, shieldDefense);
+			if (direct != null && direct.physicalSkillTail != null)
 			{
-				damage = 0;
+				direct.physicalSkillTail.add(amount -> subtractPhysicalShield(amount, shieldDefense));
 			}
 		}
 		
-		if ((damage > 0) && (damage < 1))
-		{
-			damage = 1;
-		}
-		else if (damage < 0)
-		{
-			damage = 0;
-		}
+		damage = floorPhysicalDamage(damage);
+		if (direct != null && direct.physicalSkillTail != null) { direct.physicalSkillTail.add(Formulas::floorPhysicalDamage); }
 		
 		// Dmg bonuses in PvP fight
 		if (isPvP)
@@ -979,8 +1002,8 @@ public class Formulas
 			}
 			else
 			{
-				damage *= attacker.calcStat(Stat.PVP_PHYS_SKILL_DMG, 1, null, null);
-				damage *= ClassBalanceConfig.PVP_PHYSICAL_SKILL_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()];
+				damage *= physicalSkillFactor(attacker.calcStat(Stat.PVP_PHYS_SKILL_DMG, 1, null, null), direct);
+				damage *= physicalSkillFactor(ClassBalanceConfig.PVP_PHYSICAL_SKILL_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()], direct);
 			}
 		}
 		
@@ -988,6 +1011,10 @@ public class Formulas
 		if (skill != null)
 		{
 			damage = attacker.calcStat(Stat.PHYSICAL_SKILL_POWER, damage, null, null);
+			if (direct != null && direct.physicalSkillTail != null)
+			{
+				direct.physicalSkillTail.add(amount -> attacker.calcStat(Stat.PHYSICAL_SKILL_POWER, amount, null, null));
+			}
 		}
 		
 		damage *= factor(calcAttributeBonus(attacker, target, skill), direct);
@@ -998,7 +1025,7 @@ public class Formulas
 			{
 				if (skill != null)
 				{
-					damage *= attacker.calcStat(Stat.PVE_BOW_SKILL_DMG, 1, null, null);
+					damage *= physicalSkillFactor(attacker.calcStat(Stat.PVE_BOW_SKILL_DMG, 1, null, null), direct);
 				}
 				else
 				{
@@ -1017,7 +1044,7 @@ public class Formulas
 					}
 					else
 					{
-						damage *= ClassBalanceConfig.PVE_PHYSICAL_SKILL_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()];
+						damage *= physicalSkillFactor(ClassBalanceConfig.PVE_PHYSICAL_SKILL_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()], direct);
 					}
 				}
 			}
@@ -1032,11 +1059,11 @@ public class Formulas
 					{
 						if (levelDiff >= NpcConfig.NPC_SKILL_DMG_PENALTY.length)
 						{
-							damage *= NpcConfig.NPC_SKILL_DMG_PENALTY[NpcConfig.NPC_SKILL_DMG_PENALTY.length - 1];
+							damage *= physicalSkillFactor(NpcConfig.NPC_SKILL_DMG_PENALTY[NpcConfig.NPC_SKILL_DMG_PENALTY.length - 1], direct);
 						}
 						else
 						{
-							damage *= NpcConfig.NPC_SKILL_DMG_PENALTY[levelDiff];
+							damage *= physicalSkillFactor(NpcConfig.NPC_SKILL_DMG_PENALTY[levelDiff], direct);
 						}
 					}
 					else if (crit)
@@ -1066,6 +1093,18 @@ public class Formulas
 		}
 		
 		return damage;
+	}
+
+	private static double subtractPhysicalShield(double amount, double shieldDefense)
+	{
+		final double reduced = amount - shieldDefense;
+		return reduced < 0 ? 0 : reduced;
+	}
+
+	private static double floorPhysicalDamage(double amount)
+	{
+		if (amount > 0 && amount < 1) { return 1; }
+		return amount < 0 ? 0 : amount;
 	}
 	
 	public static double calcMagicDam(Creature attacker, Creature target, Skill skill, byte shld, boolean sps, boolean bss, boolean mcrit)
@@ -2058,7 +2097,7 @@ public class Formulas
 			return false;
 		}
 		
-		if (Rnd.get(100) < target.calcStat(Stat.P_SKILL_EVASION, 0, null, skill))
+		if (Rnd.get(100) < physicalSkillEvasionRate(target, skill))
 		{
 			notifySkillEvasion(creature, target);
 			
@@ -2066,6 +2105,12 @@ public class Formulas
 		}
 		
 		return false;
+	}
+
+	/** Native threshold before the PhysicalDamage effect rolls evasion. */
+	public static double physicalSkillEvasionRate(Creature target, Skill skill)
+	{
+		return skill.isMagic() || skill.isDebuff() ? 0 : target.calcStat(Stat.P_SKILL_EVASION, 0, null, skill);
 	}
 
 	/** Percentage for hostile magic. The same native stat feeds the combat projection. */

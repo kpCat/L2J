@@ -879,11 +879,19 @@ public final class AcademyTactics
 		AcademyKnowledge knowledge, boolean allowStock)
 	{
 		final var calibrated = calibratedNpcBurst(baseline, rank, knowledge);
-		if (calibrated.estimate() != null || !allowStock || !AcademyEffectTrace.privateOwner(victim)
-			|| !Boolean.getBoolean("phantom.academy.magicDamageModel")) { return calibrated; }
+		if (calibrated.estimate() != null || !allowStock || !AcademyEffectTrace.privateOwner(victim)) { return calibrated; }
 		// Incoming damage uses the admissible upper branch as a conservative pressure estimate.
-		final var forecast = AcademyMagicDamageLaw.forecast(source, victim, rank);
-		return forecast.isPresent() ? new ObservedNpcBurst(forecast.get().maximum(), null) : calibrated;
+		if (Boolean.getBoolean("phantom.academy.magicDamageModel"))
+		{
+			final var forecast = AcademyMagicDamageLaw.forecast(source, victim, rank);
+			if (forecast.isPresent()) { return new ObservedNpcBurst(forecast.get().maximum(), null); }
+		}
+		if (Boolean.getBoolean("phantom.academy.physicalDamageModel"))
+		{
+			final var maximum = AcademyPhysicalDamageLaw.maximumThreat(source, victim, rank);
+			if (maximum.isPresent()) { return new ObservedNpcBurst(maximum.getAsInt(), null); }
+		}
+		return calibrated;
 	}
 
 	static ObservedNpcBurst calibratedNpcBurst(NpcBurst forecast, Skill rank, AcademyKnowledge knowledge)
