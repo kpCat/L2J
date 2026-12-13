@@ -1,0 +1,327 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.*;
+
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.zip.GZIPOutputStream;
+
+import org.l2jmobius.commons.database.DatabaseFactory;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryProbe072.Specification;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyFactorizedPlan.NativeWork;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
+
+/** Rebuild the executable discovery frontier from sealed native applicability, and price all other stage obligations. */
+public final class AcademyCurriculumWork072
+{
+	private static final String SCHEMA = "ACADEMY_CURRICULUM_WORK/1";
+	private static final String NATIVE = "NATIVE_";
+	private static final String MODEL_MATCH = "NUMERIC_APPLICABILITY_CONFIRMED";
+	private static final String[] FAMILY_COLUMNS = { "family", "model", "bindingSignature", "memberCount", "representative", "independentApplicability" };
+	private static final String[] MEMBER_COLUMNS = { "driver", "fixture", "family", "model", "initialWork", "nativeResidual" };
+	private enum Work { STOCK_NUMERIC_WITH_NATIVE_RESIDUAL, EXACT_NATIVE_DISCOVERY, APPLICABILITY_PAIR, NATIVE_CHECK_ROUTE_REQUIRED, NATIVE_STAGE_CYCLE }
+	private record Family(String id, Model model, String binding, int size) { }
+	private record Evidence(Family target, String sourcePlan, String sourceFamily, String result, String reservation,
+		String scope, boolean confirmed, Set<String> members) { }
+
+	public static void main(String[] args) throws Exception
+	{
+		DatabaseFactory.disableForProcess();
+		if (args.length == 6 && args[0].equals("--next"))
+		{
+			next(args);
+			return;
+		}
+		if (args.length < 8 || (args.length - 8) % 8 != 0)
+		{ throw new IllegalArgumentException("AcademyCurriculumWork072 <owned run> <output> <catalogue> <catalogue SHA> <plan name> <plan SHA>"
+			+ " <programme> <owned plan run> [<source plan> <plan SHA> <family> <reservation> <reservation SHA> <result> <result SHA> <owned native run>]..."
+			+ " | --next <owned run> <work name> <work SHA> <programme> <owned evidence run>"); }
+		final long started = System.nanoTime();
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
+		final Path out = named(root, args[1], "");
+		final Path catalogue = AcademyCampaign.plain(Path.of(args[2]));
+		final Path manifest = AcademyCampaign.plain(catalogue.resolve("summary.tsv"));
+		require(digest(manifest).equals(args[3]), "source catalogue pin");
+		final var catalogueRows = Files.readAllLines(manifest);
+		final Path evidenceRoot = AcademyFactorizedPlan.ownedRun(Path.of(args[7]));
+		final Path plan = named(evidenceRoot, args[4], "");
+		final var planRows = AcademyDiscoveryProbe072.manifest(plan, args[5]);
+		require(AcademyDiscoveryProbe072.entry(planRows, "catalogue").equals(args[3] + "\t319108\t26"), "same original catalogue");
+		final String index = AcademyDiscoveryProbe072.entry(planRows, "index");
+		final Path programme = AcademyCampaign.plain(Path.of(args[6]));
+		require(digest(AcademyCampaign.plain(programme.resolve("index.tsv"))).equals(index), "same accepted programme boundary");
+		final var families = readFamilies(plan, planRows);
+		final var byBinding = new HashMap<String, Family>();
+		for (var family : families.values())
+		{ require(byBinding.putIfAbsent(key(family.model(), family.binding()), family) == null, "unique model and guard"); }
+		final var evidence = new TreeMap<String, Evidence>();
+		for (int i = 8; i < args.length; i += 8)
+		{
+			final var attestation = readEvidence(evidenceRoot, planRows, index, args, i, byBinding);
+			require(evidence.putIfAbsent(attestation.target().id(), attestation) == null, "one accepted conclusion for family");
+		}
+		final Path drivers = table(catalogue, catalogueRows, "drivers.tsv.gz");
+		final Set<String> holdouts = holdouts(table(catalogue, catalogueRows, "holdout-references.tsv"));
+		final var original = new HashMap<String, String[]>(368640);
+		final var comparisons = new EnumMap<NativeWork, Integer>(NativeWork.class);
+		final var comparisonFamilies = new EnumMap<NativeWork, Set<String>>(NativeWork.class);
+		final var reservedHoldouts = new EnumMap<NativeWork, Integer>(NativeWork.class);
+		try (var in = reader(drivers))
+		{
+			header(in, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
+				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily", "geometryWitness");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 14 && original.putIfAbsent(f[0], new String[] { f[1], f[11] }) == null
+					&& f[11].startsWith(NATIVE), "pinned driver work");
+				final var work = NativeWork.valueOf(f[11].substring(NATIVE.length()));
+				if (work == NativeWork.DISCOVER_AND_QUALIFY) { continue; }
+				comparisons.merge(work, 1, Integer::sum);
+				if (holdouts.contains(f[0])) { reservedHoldouts.merge(work, 1, Integer::sum); }
+				else { comparisonFamilies.computeIfAbsent(work, unused -> new HashSet<>()).add(f[12]); }
+			}
+		}
+		require(original.size() == 319108 && original.keySet().containsAll(holdouts), "original scope");
+		final var disposition = new TreeMap<String, Work>();
+		final var simpleCounts = new EnumMap<Work, Integer>(Work.class);
+		final var memberCounts = new HashMap<String, Integer>();
+		int exact = 0;
+		Files.createDirectory(out);
+		try (var in = reader(table(plan, planRows, "members.tsv.gz"));
+			var map = new java.io.BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(out.resolve("work-by-driver.tsv.gz"),
+				StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)), StandardCharsets.UTF_8)))
+		{
+			header(in, MEMBER_COLUMNS);
+			row(map, "driver", "fixture", "originalRequirement", "independentBlind", "family", "nextWork", "numericScope", "nativeResidual", "evidenceSha");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 6 && !holdouts.contains(f[0]), "discovery work without original holdout");
+				final var before = original.remove(f[0]);
+				require(before != null && before[0].equals(f[1]) && before[1].equals(NATIVE + NativeWork.DISCOVER_AND_QUALIFY), "exact original discovery work");
+				final var family = families.get(f[2]);
+				final var attestation = evidence.get(f[2]);
+				final Work work;
+				if (family == null)
+				{
+					require(f[2].equals("-") && f[4].equals("EXACT_NATIVE_FALLBACK"), "native fallback source");
+					work = Work.EXACT_NATIVE_DISCOVERY;
+					exact++;
+				}
+				else
+				{
+					require(f[3].equals(family.model().name()), "model scope preserved");
+					memberCounts.merge(family.id(), 1, Integer::sum);
+					if (attestation != null)
+					{
+						require(attestation.members().contains(f[0] + "\t" + f[1]), "same exact members under earlier evidence");
+						work = attestation.confirmed() ? Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL : Work.EXACT_NATIVE_DISCOVERY;
+					}
+					else
+					{
+						work = family.model() == Model.BASIC_LAUNCH || family.model() == Model.OWNER_CAST_SCHEDULE
+							? Work.APPLICABILITY_PAIR : Work.NATIVE_CHECK_ROUTE_REQUIRED;
+					}
+					disposition.put(f[2], work);
+				}
+				simpleCounts.merge(work, 1, Integer::sum);
+				row(map, f[0], f[1], before[1], false, f[2], work, attestation != null && attestation.confirmed() ? attestation.scope() : "-",
+					f[5], attestation == null ? "-" : attestation.result());
+			}
+			require(original.size() == 8711, "full decision and effect residual");
+			for (var item : new TreeMap<>(original).entrySet())
+			{
+				require(!item.getValue()[1].equals(NATIVE + NativeWork.DISCOVER_AND_QUALIFY), "every discovery driver mapped");
+				row(map, item.getKey(), item.getValue()[0], item.getValue()[1], holdouts.contains(item.getKey()), "-",
+					Work.NATIVE_STAGE_CYCLE, "-", item.getValue()[1], "-");
+			}
+		}
+		for (var family : families.values())
+		{ require(family.size() == memberCounts.getOrDefault(family.id(), 0), "family membership denominator"); }
+		final var candidatePairs = families.values().stream().filter(f -> disposition.get(f.id()) == Work.APPLICABILITY_PAIR)
+			.sorted(Comparator.comparingInt(Family::size).reversed().thenComparing(Family::id)).toList();
+		try (var queue = writer(out.resolve("ready-native-pairs.tsv")); var results = writer(out.resolve("evidence.tsv")))
+		{
+			row(queue, "family", "model", "affectedDrivers");
+			for (var item : candidatePairs) { row(queue, item.id(), item.model(), item.size()); }
+			row(results, "family", "sourcePlanSha", "sourceFamily", "resultSha", "reservationSha", "confirmedScope", "members");
+			for (var item : evidence.values())
+			{ row(results, item.target().id(), item.sourcePlan(), item.sourceFamily(), item.result(), item.reservation(), item.confirmed() ? item.scope() : "-", item.members().size()); }
+		}
+		final var workload = Files.readAllLines(table(catalogue, catalogueRows, "workload.tsv"));
+		final int pvpExtra = Integer.parseInt(AcademyDiscoveryProbe072.entry(workload, "pvpSeparateLayoutScenarioJobs"));
+		require(pvpExtra % 3 == 0, "independent additional stages");
+		final int exactRemaining = simpleCounts.getOrDefault(Work.EXACT_NATIVE_DISCOVERY, 0);
+		final long blocked = disposition.values().stream().filter(s -> s == Work.NATIVE_CHECK_ROUTE_REQUIRED).count();
+		final long firstWave = exactRemaining + 2L * (candidatePairs.size() + blocked);
+		final int throughput = Integer.parseInt(AcademyDiscoveryProbe072.entry(planRows, "observedBaselineJobsPerHour"));
+		final double utilization = Double.parseDouble(AcademyDiscoveryProbe072.entry(planRows, "capacityAssumedUtilization"));
+		try (var report = writer(out.resolve("summary.tsv")))
+		{
+			row(report, SCHEMA);
+			row(report, "catalogue", args[3]);
+			row(report, "plan", args[4]);
+			row(report, "planSha", args[5]);
+			row(report, "index", index);
+			row(report, "originalDrivers", 319108);
+			row(report, "originalIndependentHoldouts", holdouts.size());
+			row(report, "actuallyClosedAtAcceptedBoundary", AcademyDiscoveryProbe072.entry(workload, "acceptedDriverClosures"));
+			row(report, "discoveryNativeProbeRequestsAlreadyExecuted", evidence.size() * 2);
+			row(report, "modelWorkConditionalOnLiveGuard", simpleCounts.getOrDefault(Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL, 0));
+			row(report, "exactDiscoveryStartsRemaining", exactRemaining);
+			row(report, "exactStartsReopenedByEvidence", exactRemaining - exact);
+			row(report, "executableApplicabilityProbeRequestsRemaining", candidatePairs.size() * 2);
+			row(report, "applicabilityRequestsWithoutExecutor", blocked * 2);
+			row(report, "discoveryStartsAndProbesRemaining", firstWave);
+			row(report, "discoveryResidualFollowingFirstWave", "UNKNOWN");
+			row(report, "qualifiedFullCourseUpperBound", "UNKNOWN");
+			row(report, "estimatedFullCourseETA", "UNAVAILABLE");
+			row(report, "stageBudgetColumns", "product", "originalDrivers", "assumedRepresentatives", "unchangedHoldouts", "jobsPerUnitPerStage",
+				"exactFit", "exactQual", "exactBlind", "representativeFit", "representativeQual", "representativeBlind");
+			long exactPerStage = 0, representativePerStage = 0;
+			for (var item : comparisons.entrySet())
+			{
+				final var product = item.getKey();
+				final int stageJobs = AcademyAdaptivePlanner.eligibleJobsPerStage(Product.valueOf(product.name()));
+				final int originalRequests = item.getValue() * stageJobs;
+				final int preserved = reservedHoldouts.getOrDefault(product, 0);
+				final int assumedReps = comparisonFamilies.getOrDefault(product, Set.of()).size();
+				final int representative = (assumedReps + preserved) * stageJobs;
+				exactPerStage += originalRequests;
+				representativePerStage += representative;
+				row(report, "stageBudget", product, item.getValue(), assumedReps, preserved, stageJobs,
+					originalRequests, originalRequests, originalRequests, representative, representative, representative);
+			}
+			final long comparisonScenario = representativePerStage * 3 + pvpExtra;
+			final long grossScenario = firstWave + comparisonScenario;
+			row(report, "fullExactComparisonCycleScenarioJobs", exactPerStage * 3);
+			row(report, "unprovedRepresentativeComparisonJobsPerStage", representativePerStage);
+			row(report, "unprovedAddedPvpComparisonJobsPerStage", pvpExtra / 3);
+			row(report, "scenarioCombinedJobsIgnoringCrossCreditRetriesAndDiscoveryResidual", grossScenario);
+			row(report, "scenarioCombinedDaysAtObservedCapacity", grossScenario / (24 * throughput * utilization));
+			row(report, "capacity14Days", (long) (14 * 24 * throughput * utilization));
+			for (String file : List.of("work-by-driver.tsv.gz", "ready-native-pairs.tsv", "evidence.tsv"))
+			{ row(report, "fileSha256", file, digest(out.resolve(file))); }
+		}
+		System.out.printf("ACADEMY_CURRICULUM_WORK drivers=319108 nativeStartsAndProbes=%d observedPairs=%d exactStageJobsPriced=true elapsedNs=%d%n",
+			firstWave, evidence.size(), System.nanoTime() - started);
+	}
+
+	private static Evidence readEvidence(Path root, List<String> current, String index, String[] args, int i,
+		Map<String, Family> byBinding) throws IOException
+	{
+		final var source = named(root, args[i], "");
+		final var sourceRows = AcademyDiscoveryProbe072.manifest(source, args[i + 1], true);
+		for (String pin : List.of("index", "catalogue", "laws"))
+		{ require(AcademyDiscoveryProbe072.entry(sourceRows, pin).equals(AcademyDiscoveryProbe072.entry(current, pin)), "same evidence " + pin); }
+		final Specification spec = AcademyDiscoveryProbe072.specification(source, sourceRows, args[i + 2]);
+		final var target = byBinding.get(key(spec.model(), spec.path()));
+		require(target != null && target.size() == spec.members(), "same evidence branch and size");
+		final Path nativeRoot = AcademyFactorizedPlan.ownedRun(Path.of(args[i + 7]));
+		final Path reservation = AcademyCampaign.plain(named(nativeRoot, args[i + 3], ".tsv"));
+		final Path result = AcademyCampaign.plain(named(nativeRoot, args[i + 5], ".tsv"));
+		AcademyDiscoveryProbe072.verifyReservation(reservation, args[i + 4], args[i + 1], index, spec);
+		final var assessment = AcademyDiscoveryProbe072.assessment(result, args[i + 6], args[i + 1], args[i + 4], spec);
+		require(AcademyDiscoveryProbe072.entry(current, "laws").endsWith("\t" + assessment.stock()), "native evidence stock pin");
+		final var members = new HashSet<String>();
+		try (var in = reader(table(source, sourceRows, "members.tsv.gz")))
+		{
+			header(in, MEMBER_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == MEMBER_COLUMNS.length, "source membership");
+				if (f[2].equals(spec.family())) { require(members.add(f[0] + "\t" + f[1]), "unique source membership"); }
+			}
+		}
+		require(members.size() == target.size(), "source evidence membership");
+		return new Evidence(target, args[i + 1], spec.family(), args[i + 6], args[i + 4], assessment.scope(),
+			assessment.state().equals(MODEL_MATCH), Set.copyOf(members));
+	}
+
+	private static Map<String, Family> readFamilies(Path plan, List<String> manifest) throws IOException
+	{
+		final var families = new HashMap<String, Family>();
+		try (var in = reader(table(plan, manifest, "families.tsv")))
+		{
+			header(in, FAMILY_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == FAMILY_COLUMNS.length && f[0].matches("[0-9a-f]{64}"), "family input");
+				final var item = new Family(f[0], Model.valueOf(f[1]), f[2], Integer.parseInt(f[3]));
+				require(item.size() > 2 && families.putIfAbsent(item.id(), item) == null, "unique family input");
+			}
+		}
+		return families;
+	}
+
+	private static Set<String> holdouts(Path path) throws IOException
+	{
+		final var ids = new HashSet<String>();
+		try (var in = reader(path))
+		{
+			header(in, "driver", "immutableFixturePin");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 2 && f[1].matches("[0-9a-f]{64}") && ids.add(f[0]), "original holdout reference");
+			}
+		}
+		require(ids.size() == 26, "original holdout denominator");
+		return ids;
+	}
+
+	private static void next(String[] args) throws Exception
+	{
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+		final Path work = named(root, args[2], "");
+		final Path summary = AcademyCampaign.plain(work.resolve("summary.tsv"));
+		require(digest(summary).equals(args[3]), "sealed curriculum work pin");
+		final var manifest = Files.readAllLines(summary);
+		require(!manifest.isEmpty() && manifest.getFirst().equals(SCHEMA), "curriculum work schema");
+		final String plan = AcademyDiscoveryProbe072.entry(manifest, "plan");
+		final String planPin = AcademyDiscoveryProbe072.entry(manifest, "planSha");
+		final Path evidenceRoot = AcademyFactorizedPlan.ownedRun(Path.of(args[5]));
+		final Path programme = AcademyCampaign.plain(Path.of(args[4]));
+		try (var in = reader(table(work, manifest, "ready-native-pairs.tsv")))
+		{
+			header(in, "family", "model", "affectedDrivers");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 3 && f[0].matches("[0-9a-f]{64}"), "curriculum queue member");
+				final String output = "family-" + f[0].substring(0, 32);
+				if (Files.exists(named(root, output, ".tsv"), LinkOption.NOFOLLOW_LINKS)) { continue; }
+				AcademyDiscoveryProbe072.reserve(named(evidenceRoot, plan, ""), planPin, programme, f[0], named(root, output, ".tsv"));
+				System.out.println("ACADEMY_CURRICULUM_NEXT " + output + " " + f[0] + " " + f[1]);
+				return;
+			}
+		}
+		System.out.println("ACADEMY_CURRICULUM_NEXT NO_READY_UNRESERVED_APPLICABILITY_PAIR");
+	}
+
+	private static String key(Model model, String binding) { return model.name() + "\t" + binding; }
+
+	private static Path named(Path root, String name, String suffix) throws IOException
+	{
+		require(name.matches("[a-z][a-z0-9-]{0,39}"), "owned output name");
+		return root.resolve(name + suffix);
+	}
+
+	private AcademyCurriculumWork072() { }
+}

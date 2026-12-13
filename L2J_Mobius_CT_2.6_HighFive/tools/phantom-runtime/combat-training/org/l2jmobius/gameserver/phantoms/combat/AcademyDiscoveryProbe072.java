@@ -27,7 +27,8 @@ public final class AcademyDiscoveryProbe072
 	private static final String SCHEMA = "ACADEMY_DISCOVERY_RESERVATION/1";
 	private static final String APPLICABILITY = "ACADEMY_DISCOVERY_APPLICABILITY/1";
 	private record Endpoint(String id, String fixture) { }
-	private record Specification(String family, Model model, String path, int members, Map<ProbeRole, Endpoint> endpoints) { }
+	record Specification(String family, Model model, String path, int members, Map<ProbeRole, Endpoint> endpoints) { }
+	record Assessment(String state, String scope, String stock) { }
 	private enum Finding { NUMERIC_MATCH, NO_APPLICABLE_WITNESS, COUNTEREXAMPLE }
 	private record Observation(Finding finding, String detail, int testedParts) { }
 
@@ -40,23 +41,9 @@ public final class AcademyDiscoveryProbe072
 		final var manifest = manifest(plan, args[3], true);
 		final var spec = specification(plan, manifest, args[6]);
 		final var evidence = AcademyCampaign.plain(named(owned, args[4], ".tsv"));
-		require(digest(evidence).equals(args[5]), "applicability evidence pin");
-		final var rows = Files.readAllLines(evidence);
-		require(rows.size() == 6 && rows.getFirst().startsWith(APPLICABILITY + "\t" + args[3] + "\t")
-			&& rows.get(4).equals("verifiedRows\t0") && rows.get(5).equals("fitQualBlindGateCredit\t0"), "applicability only");
-		final var findings = new EnumMap<ProbeRole, Observation>(ProbeRole.class);
-		for (String line : rows.subList(1, 3))
-		{
-			final var fields = line.split("\t", -1);
-			require(fields.length == 6 && fields[0].equals("native"), "native observation");
-			final var role = ProbeRole.valueOf(fields[1]);
-			require(fields[2].equals(spec.endpoints().get(role).id()) && findings.putIfAbsent(role,
-				new Observation(Finding.valueOf(fields[3]), fields[4], Integer.parseInt(fields[5]))) == null, "independent observation");
-		}
-		final String state = decision(findings);
-		final String scope = numericScope(spec);
-		require(rows.get(3).equals(String.join("\t", "decision", spec.family(), state, scope, Integer.toString(spec.members()))),
-			"derived decision");
+		final var assessment = assessment(evidence, args[5], args[3], null, spec);
+		final String state = assessment.state();
+		final String scope = assessment.scope();
 		final String numericWork = switch (state)
 		{
 			case "NUMERIC_APPLICABILITY_CONFIRMED" -> "MODEL_ON_ACTUAL_INPUTS_OR_NATIVE_IF_GUARD_REFUSES";
@@ -85,17 +72,65 @@ public final class AcademyDiscoveryProbe072
 			spec.family(), scope, state.equals("NUMERIC_APPLICABILITY_CONFIRMED") ? members.size() : 0, members.size());
 	}
 
+	static Assessment assessment(Path evidence, String pin, String planPin, String reservationPin, Specification spec) throws IOException
+	{
+		require(digest(evidence).equals(pin), "applicability evidence pin");
+		final var rows = Files.readAllLines(evidence);
+		final String[] provenance = rows.isEmpty() ? new String[0] : rows.getFirst().split("\t", -1);
+		require(rows.size() == 6 && provenance.length == 7 && provenance[0].equals(APPLICABILITY) && provenance[1].equals(planPin)
+			&& (reservationPin == null || provenance[2].equals(reservationPin))
+			&& java.util.Arrays.stream(provenance, 2, 7).allMatch(value -> value.matches("[0-9a-f]{64}"))
+			&& rows.get(4).equals("verifiedRows\t0") && rows.get(5).equals("fitQualBlindGateCredit\t0"), "applicability only");
+		final var findings = new EnumMap<ProbeRole, Observation>(ProbeRole.class);
+		for (String line : rows.subList(1, 3))
+		{
+			final var fields = line.split("\t", -1);
+			require(fields.length == 6 && fields[0].equals("native"), "native observation");
+			final var role = ProbeRole.valueOf(fields[1]);
+			require(fields[2].equals(spec.endpoints().get(role).id()) && findings.putIfAbsent(role,
+				new Observation(Finding.valueOf(fields[3]), fields[4], Integer.parseInt(fields[5]))) == null, "independent observation");
+		}
+		final String state = decision(findings);
+		final String scope = numericScope(spec);
+		require(rows.get(3).equals(String.join("\t", "decision", spec.family(), state, scope, Integer.toString(spec.members()))),
+			"derived decision");
+		return new Assessment(state, scope, provenance[5]);
+	}
+
+	static void verifyReservation(Path path, String pin, String planPin, String index, Specification spec) throws IOException
+	{
+		require(digest(path).equals(pin), "evidence reservation pin");
+		final var rows = Files.readAllLines(path);
+		require(rows.size() == 3 && rows.getFirst().equals(String.join("\t", SCHEMA, planPin, index, spec.family(), spec.model().name())),
+			"evidence reservation envelope");
+		final var seeds = new java.util.HashSet<Long>();
+		final var roles = java.util.EnumSet.noneOf(ProbeRole.class);
+		for (String line : rows.subList(1, 3))
+		{
+			final var f = line.split("\t", -1);
+			require(f.length == 2, "evidence reservation frame");
+			final var role = ProbeRole.valueOf(f[0]);
+			final var job = Job.decode(AcademyContinuation.unfield(f[1]));
+			verify(job, spec.endpoints().get(role));
+			require(seeds.add(job.recipe().seed()) && roles.add(role), "independent evidence requests");
+		}
+	}
+
 	static void reserve(String[] args) throws Exception
 	{
 		if (args.length != 7)
 		{ throw new IllegalArgumentException("--reserve <owned run> <plan name> <plan SHA> <programme> <family SHA> <output name>"); }
 		final var owned = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 		final var plan = named(owned, args[2], "");
-		final var manifest = manifest(plan, args[3]);
+		reserve(plan, args[3], AcademyCampaign.plain(Path.of(args[4])), args[5], named(owned, args[6], ".tsv"));
+	}
+
+	static void reserve(Path plan, String planPin, Path programme, String family, Path output) throws Exception
+	{
+		final var manifest = manifest(plan, planPin);
 		final String index = entry(manifest, "index");
-		final var programme = AcademyCampaign.plain(Path.of(args[4]));
 		require(PhantomSimCompatibility052.fileFingerprint(programme.resolve("index.tsv")).equals(index), "reservation index");
-		final var spec = specification(plan, manifest, args[5]);
+		final var spec = specification(plan, manifest, family);
 		final var ids = List.of(spec.endpoints().get(ProbeRole.REPRESENTATIVE).id(), spec.endpoints().get(ProbeRole.INDEPENDENT_APPLICABILITY).id());
 		final var fixtures = new HashMap<String, Recipe>();
 		final var accepted = AcademyProgram070.visitDriverRecipes(programme, o -> ids.contains(o.id()), (o, recipe) ->
@@ -115,9 +150,9 @@ public final class AcademyDiscoveryProbe072
 		final var planner = new AcademyAdaptivePlanner(limits, ids, null, Set.of(), fixtures);
 		final var jobs = planner.nextFitProbe(0, 2);
 		require(jobs.size() == 2 && jobs.getFirst().recipe().seed() != jobs.getLast().recipe().seed(), "independent FIT work");
-		try (var out = writer(named(owned, args[6], ".tsv")))
+		try (var out = writer(output))
 		{
-			row(out, SCHEMA, args[3], index, spec.family(), spec.model());
+			row(out, SCHEMA, planPin, index, spec.family(), spec.model());
 			for (var role : ProbeRole.values())
 			{
 				final var endpoint = spec.endpoints().get(role);
@@ -130,9 +165,21 @@ public final class AcademyDiscoveryProbe072
 
 	public static void main(String[] args) throws Exception
 	{
-		if (args.length != 10 || !Boolean.getBoolean("phantom.academy.standalone") || !Boolean.getBoolean("phantom.academy.basicAudit"))
+		if (args.length == 7 && args[0].equals("--inspect"))
+		{
+			DatabaseFactory.disableForProcess();
+			final var run = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+			final var planRun = AcademyFactorizedPlan.ownedRun(Path.of(args[2]));
+			final var plan = named(planRun, args[3], "");
+			final var reservation = AcademyCampaign.plain(named(run, args[5], ".tsv"));
+			final var spec = reservationSpecification(plan, args[4], reservation, args[6]);
+			System.out.println("ACADEMY_DISCOVERY_PINNED_PAIR " + spec.family() + " " + spec.model());
+			return;
+		}
+		if ((args.length != 10 && args.length != 11) || !Boolean.getBoolean("phantom.academy.standalone") || !Boolean.getBoolean("phantom.academy.basicAudit"))
 		{ throw new IllegalArgumentException("AcademyDiscoveryProbe072 <owned run> <plan name> <plan SHA> <reservation name> "
-			+ "<reservation SHA> <geo> <geo SHA> <engine SHA> <stock SHA> <output name>"); }
+			+ "<reservation SHA> <geo> <geo SHA> <engine SHA> <stock SHA> <output name> [<owned plan run>]"
+			+ " | --inspect <owned run> <owned plan run> <plan name> <plan SHA> <reservation name> <reservation SHA>"); }
 		DatabaseFactory.disableForProcess();
 		try { run(args); }
 		finally { ThreadPool.shutdown(); }
@@ -141,19 +188,15 @@ public final class AcademyDiscoveryProbe072
 	private static void run(String[] args) throws Exception
 	{
 		final var owned = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
-		final var plan = named(owned, args[1], "");
+		final var planRun = args.length == 11 ? AcademyFactorizedPlan.ownedRun(Path.of(args[10])) : owned;
+		final var plan = named(planRun, args[1], "");
 		final var manifest = manifest(plan, args[2]);
 		final var reservation = AcademyCampaign.plain(named(owned, args[3], ".tsv"));
 		final var output = named(owned, args[9], ".tsv");
 		require(digest(reservation).equals(args[4]) && !Files.exists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS), "reservation pin and new output");
+		final var spec = reservationSpecification(plan, args[2], reservation, args[4]);
+		require(spec.model() == Model.BASIC_LAUNCH || spec.model() == Model.OWNER_CAST_SCHEDULE, "supported native comparison");
 		final var frames = Files.readAllLines(reservation);
-		require(frames.size() == 3, "exact two requests");
-		final var envelope = frames.getFirst().split("\t", -1);
-		require(envelope.length == 5 && envelope[0].equals(SCHEMA) && envelope[1].equals(args[2])
-			&& envelope[2].equals(entry(manifest, "index")), "reservation envelope");
-		final var spec = specification(plan, manifest, envelope[3]);
-		require(envelope[4].equals(spec.model().name())
-			&& (spec.model() == Model.BASIC_LAUNCH || spec.model() == Model.OWNER_CAST_SCHEDULE), "supported native comparison");
 		final var game = AcademyCampaign.plain(Path.of("."));
 		final var geo = AcademyCampaign.plain(Path.of(args[5]));
 		require(game.startsWith(owned) && !owned.equals(game) && geo.startsWith(owned) && !owned.equals(geo)
@@ -211,6 +254,19 @@ public final class AcademyDiscoveryProbe072
 			spec.family(), state, spec.model(), spec.members());
 	}
 
+	private static Specification reservationSpecification(Path plan, String planPin, Path reservation, String reservationPin) throws IOException
+	{
+		final var manifest = manifest(plan, planPin);
+		require(digest(reservation).equals(reservationPin), "reservation pin");
+		final var frames = Files.readAllLines(reservation);
+		require(frames.size() == 3, "exact two requests");
+		final var envelope = frames.getFirst().split("\t", -1);
+		require(envelope.length == 5, "reservation schema");
+		final var spec = specification(plan, manifest, envelope[3]);
+		verifyReservation(reservation, reservationPin, planPin, entry(manifest, "index"), spec);
+		return spec;
+	}
+
 	private static Observation checkBasic(Job job, AcademyCampaign.Result result, boolean dual) throws IOException
 	{
 		if (!result.outcome().equals("MEASURED") || !result.metrics().containsKey("basicAuditVersion"))
@@ -257,7 +313,7 @@ public final class AcademyDiscoveryProbe072
 		};
 	}
 
-	private static Specification specification(Path plan, List<String> manifest, String id) throws IOException
+	static Specification specification(Path plan, List<String> manifest, String id) throws IOException
 	{
 		require(id.matches("[0-9a-f]{64}"), "family identity");
 		final var families = Files.readAllLines(table(plan, manifest, "families.tsv"));
@@ -293,10 +349,10 @@ public final class AcademyDiscoveryProbe072
 			&& objective.matchesFixture(job.recipe()), "native recipe and independent BLIND protection");
 	}
 
-	private static List<String> manifest(Path path, String pin) throws IOException
+	static List<String> manifest(Path path, String pin) throws IOException
 	{ return manifest(path, pin, false); }
 
-	private static List<String> manifest(Path path, String pin, boolean archived) throws IOException
+	static List<String> manifest(Path path, String pin, boolean archived) throws IOException
 	{
 		final var summary = AcademyCampaign.plain(path.resolve("summary.tsv"));
 		require(digest(summary).equals(pin), "discovery plan pin");
@@ -306,7 +362,7 @@ public final class AcademyDiscoveryProbe072
 		return lines;
 	}
 
-	private static String entry(List<String> manifest, String name) throws IOException
+	static String entry(List<String> manifest, String name) throws IOException
 	{
 		final var values = manifest.stream().filter(s -> s.startsWith(name + "\t")).toList();
 		require(values.size() == 1, "sealed " + name);
