@@ -10,6 +10,7 @@ import java.io.OutputStreamWriter;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
 import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
@@ -156,7 +158,12 @@ public final class AcademyBasicCalibration072
 		else if (args.length == 8 && args[0].equals("--native") && Boolean.getBoolean("phantom.academy.standalone")
 			&& Boolean.getBoolean("phantom.academy.basicAudit"))
 		{
-			try { verify(args); }
+			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+			final Path output = named(root, args[7], ".tsv");
+			final Path stop = output.resolveSibling(output.getFileName() + ".stop");
+			final BooleanSupplier cancelled = () -> !Files.notExists(stop, LinkOption.NOFOLLOW_LINKS);
+			checkCancelled(cancelled);
+			try { verify(args, root, output, cancelled); }
 			finally { ThreadPool.shutdown(); }
 		}
 		else { throw new IllegalArgumentException(
@@ -355,12 +362,10 @@ public final class AcademyBasicCalibration072
 			hitCandidates, membersWithRequests, reservedUnits, reservedUnits * attempts * Stage.values().length, System.nanoTime() - start);
 	}
 
-	private static void verify(String[] args) throws Exception
+	private static void verify(String[] args, Path root, Path output, BooleanSupplier cancelled) throws Exception
 	{
-		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 		final Path plan = AcademyCampaign.plain(Path.of(args[2])), game = AcademyCampaign.plain(Path.of("."));
 		final Path programme = AcademyCampaign.plain(Path.of(args[4])), geo = AcademyCampaign.plain(Path.of(args[5]));
-		final Path output = named(root, args[7], ".tsv");
 		final var sealed = readPlan(plan, args[3]);
 		final var fields = sealed.fields();
 		final String unit = args[6];
@@ -400,6 +405,7 @@ public final class AcademyBasicCalibration072
 		try (var out = writer(output))
 		{
 			row(out, nativeSchema(sealed), sealed.pin(), sealed.index(), unit, AcademyCampaign.trainerPin());
+			out.flush();
 			Gate state = Gate.MATCHED_RESERVED_SAMPLE;
 			int criticalPhasesPassed = 0;
 			for (Stage stage : Stage.values())
@@ -411,6 +417,7 @@ public final class AcademyBasicCalibration072
 				inherited += attempted;
 				while (attempted < phaseRequests.size() && !sample.complete(sealed.sample(), wantsCritical))
 				{
+					checkCancelled(cancelled);
 					final var request = phaseRequests.get(attempted);
 					final var objective = AcademyObjectivePlan.decode(request.member().driver());
 					final var base = recipes.get(objective.id());
@@ -431,7 +438,7 @@ public final class AcademyBasicCalibration072
 						}
 						else
 						{
-							final var result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+							final var result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, cancelled);
 							frame = new Frame(result.outcome(), result.metrics(), result.elapsedMillis(), openingHit(objective, result),
 								sealed.joint() ? openingCritical(objective, result) : null);
 						}
@@ -443,6 +450,7 @@ public final class AcademyBasicCalibration072
 						final boolean preLaunch = preLaunchRefusal(sealed, frame.outcome());
 						row(out, "native", stage, attempted, objective.id(), request.member().fixture(), seed, frame.outcome(),
 							preLaunch ? "PRE_LAUNCH_REFUSAL" : "NO_APPLICABLE_FRAME");
+						out.flush();
 						if (preLaunch) { continue; }
 						state = Gate.MISSING_NATIVE_FRAME;
 						break;
@@ -467,6 +475,7 @@ public final class AcademyBasicCalibration072
 							critical == null ? "-" : critical.succeeded());
 					}
 					else { row(out, stem); }
+					out.flush();
 					sample.add(observed, sealed.sample(), request.condition());
 				}
 				final var measurement = sample.measure(sealed, attempted, state, false);
@@ -489,6 +498,11 @@ public final class AcademyBasicCalibration072
 			System.out.printf("ACADEMY_BASIC_CALIBRATION_NATIVE scope=%s state=%s jobs=%d criticalPhases=%d inherited=%d new=%d%n",
 				unit, state, seeds.size(), criticalPhasesPassed, inherited, seeds.size() - inherited);
 		}
+	}
+
+	private static void checkCancelled(BooleanSupplier cancelled) throws InterruptedException
+	{
+		if (cancelled.getAsBoolean()) { throw new InterruptedException("ACADEMY_ROLL_CALIBRATION_STOP_REQUESTED"); }
 	}
 
 	static SealedPlan readPlan(Path path, String pin) throws IOException
