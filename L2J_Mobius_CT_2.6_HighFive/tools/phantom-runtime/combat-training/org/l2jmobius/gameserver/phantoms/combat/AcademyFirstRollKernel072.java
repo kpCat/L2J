@@ -8,7 +8,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -41,6 +43,7 @@ public final class AcademyFirstRollKernel072
 	private static final String PLAN = "ACADEMY_STOCK_FIRST_ROLL_CONTROL_PLAN/1";
 	private static final String PROOF = "ACADEMY_STOCK_FIRST_ROLL_CONTROL_PROOF/1";
 	private static final String INPUTS = "controls.tsv", DRAWS = "draws.tsv";
+	private static final String PREFIX = "inherited-draws.tsv";
 	private static final int ATTEMPTS = 384, MINIMUM_CONTACT = 48;
 	private static final String[] CONTROL_COLUMNS = { "stage", "branch", "domain", "layout", "driver", "fixture" };
 	private static final String[] DRAW_COLUMNS = { "stage", "branch", "domain", "fixture", "accuracy", "evasion", "height",
@@ -53,6 +56,7 @@ public final class AcademyFirstRollKernel072
 		}
 	}
 	private record Coverage(Set<Branch> qualified, int controls) { }
+	private record Prefix(Path draws, String plan, String proof, int controls) { }
 	private record Control(Stage stage, Branch branch, char domain, boolean party, String driver, String fixture)
 	{
 		String slot() { return stage + "/" + branch + "/" + domain; }
@@ -65,9 +69,11 @@ public final class AcademyFirstRollKernel072
 		try
 		{
 			final boolean prefix = args.length == 11 && args[0].equals("--seal-prefix");
-			require(Boolean.getBoolean("phantom.academy.standalone") && (args.length == 9 || prefix) && args[2].matches("[a-z][a-z0-9-]{0,39}"),
-				"<--plan|--native|--seal-prefix> <owned run> <output> <queue or plan> <SHA> <programme> <geo> <stock launch witness> <SHA>"
-				+ " [<owned native draw prefix> <SHA>]");
+			final boolean extend = args.length == 11 && args[0].equals("--extend-plan");
+			require(Boolean.getBoolean("phantom.academy.standalone") && (args.length == 9 || prefix || extend)
+				&& args[2].matches("[a-z][a-z0-9-]{0,39}"),
+				"<--plan|--native|--seal-prefix|--extend-plan> <owned run> <output> <queue or plan> <SHA> <programme> <geo> <stock launch witness> <SHA>"
+				+ " [<owned draw prefix or previous proof> <SHA>]");
 			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 			final Path game = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[6]));
 			require(game.startsWith(root) && geo.startsWith(root) && !root.equals(game) && !root.equals(geo), "owned stock and Geo");
@@ -87,6 +93,13 @@ public final class AcademyFirstRollKernel072
 					plan(programme, input, args[4], output, index, environment, dispatch, args[8]);
 				}
 				case "--native" -> sample(root, programme, input, args[4], output, game, geo, index, environment, dispatch, args[8]);
+				case "--extend-plan" ->
+				{
+					require(extend, "exact previous partial proof");
+					AcademyCampaign.loadCatalogueStock(game, true);
+					extendPlan(programme, input, args[4], AcademyCampaign.plain(Path.of(args[9])), args[10],
+						output, index, environment, dispatch, args[8]);
+				}
 				case "--seal-prefix" ->
 				{
 					require(prefix, "owned native draw prefix and exact hash");
@@ -94,6 +107,7 @@ public final class AcademyFirstRollKernel072
 					final Path draws = AcademyCampaign.plain(Path.of(args[9]));
 					require(draws.startsWith(root) && digest(draws).equals(args[10]), "pinned native prefix");
 					final var order = controls(input, args[4], index, environment, dispatch, args[8]);
+					checkPrefix(draws, prefix(input, manifest(input, args[4], PLAN), order));
 					final var tested = checkDraws(draws, order);
 					require(!tested.qualified().isEmpty(), "at least one entire independent branch in the native prefix");
 					Files.createDirectory(output);
@@ -113,6 +127,36 @@ public final class AcademyFirstRollKernel072
 		final var agenda = manifest(queue, pin, "ACADEMY_FACTORIZED_QUEUE/1");
 		require(field(agenda, "index").equals(index) && field(agenda, "environment").equals(environment)
 			&& field(agenda, "drivers").equals(Integer.toString(AcademyProgram070.DRIVER_COUNT)), "one complete accepted queue");
+		final var controls = select(programme, index, Set.of(), Set.of());
+		final var order = controls.values().stream().sorted(Comparator.comparing(Control::stage).thenComparing(Control::slot)).toList();
+		require(order.size() == Stage.values().length * Branch.values().length * 2, "complete separate phase controls");
+		writePlan(output, index, environment, dispatch, pin, launch, order, null);
+	}
+
+	private static void extendPlan(Path programme, Path prior, String priorPin, Path result, String resultPin,
+		Path output, String index, String environment, AcademyBasicHitWork072.Dispatch dispatch, String launch) throws IOException
+	{
+		final var order = controls(prior, priorPin, index, environment, dispatch, launch);
+		final var previous = manifest(prior, priorPin, PLAN);
+		final var proof = manifest(result, resultPin, PROOF);
+		final Path draws = table(result, proof, DRAWS);
+		final var inherited = prefix(prior, previous, order);
+		checkPrefix(draws, inherited);
+		final var tested = verifyProof(proof, draws, order, priorPin, launch, index, environment, dispatch);
+		require(tested.controls() < order.size(), "only unfinished controls can be replaced");
+		final var tail = order.subList(tested.controls(), order.size());
+		final var slots = new HashSet<>(tail.stream().map(Control::slot).toList());
+		final var used = new HashSet<>(order.stream().map(Control::fixture).toList());
+		final var replacements = select(programme, index, slots, used);
+		require(replacements.keySet().equals(slots), "distinct replacements for exactly the unfinished controls");
+		final var extended = new ArrayList<>(order.subList(0, tested.controls()));
+		tail.forEach(c -> extended.add(replacements.get(c.slot())));
+		writePlan(output, index, environment, dispatch, field(previous, "sourceQueue"), launch, extended,
+			new Prefix(draws, priorPin, resultPin, tested.controls()));
+	}
+
+	private static TreeMap<String, Control> select(Path programme, String index, Set<String> slots, Set<String> used) throws IOException
+	{
 		final var controls = new TreeMap<String, Control>();
 		final var holdouts = new HashSet<String>();
 		final var accepted = AcademyProgram070.visitDriverRecipes(programme, o -> candidate(o) || !o.blindFixturePin().isEmpty(), (objective, recipe) ->
@@ -120,25 +164,38 @@ public final class AcademyFirstRollKernel072
 			if (!objective.blindFixturePin().isEmpty()) { holdouts.add(objective.blindFixturePin()); return; }
 			if (recipe == null || recipe.holdout() || !objective.matchesFixture(recipe) || !ordinary(recipe)) { return; }
 			final var branch = branch(objective.weaponFamily());
-			final String fixture = Job.fixturePin(controlRecipe(recipe));
+			final var model = controlRecipe(recipe);
+			final var launch = AcademyBasicAttackModel.plan(objective, model);
+			if (launch.scope() != AcademyBasicAttackModel.Scope.LAUNCH_MODEL || branch(launch.family()) != branch) { return; }
+			final String fixture = Job.fixturePin(model);
+			if (used.contains(fixture)) { return; }
 			final Stage stage = stage(fixture);
 			final boolean party = objective.leftSize() != 1 || objective.rightSize() != 1;
 			if (party != party(stage, branch, objective.domain())) { return; }
 			final var control = new Control(stage, branch, objective.domain(), party, objective.id(), fixture);
+			if (!slots.isEmpty() && !slots.contains(control.slot())) { return; }
 			controls.merge(control.slot(), control, (a, b) -> a.fixture().compareTo(b.fixture()) <= 0 ? a : b);
 		});
-		require(index.equals(accepted.index()) && controls.size() == Stage.values().length * Branch.values().length * 2
-			&& holdouts.size() == AcademyProgram070.HOLDOUT_COUNT && controls.values().stream().noneMatch(c -> holdouts.contains(c.fixture()))
+		require(index.equals(accepted.index()) && holdouts.size() == AcademyProgram070.HOLDOUT_COUNT
+			&& controls.values().stream().noneMatch(c -> holdouts.contains(c.fixture()))
 			&& new HashSet<>(controls.values().stream().map(Control::fixture).toList()).size() == controls.size(), "complete separate phase controls");
+		return controls;
+	}
+
+	private static void writePlan(Path output, String index, String environment, AcademyBasicHitWork072.Dispatch dispatch,
+		String pin, String launch, List<Control> order, Prefix prefix) throws IOException
+	{
 		Files.createDirectory(output);
 		try (var out = writer(output.resolve(INPUTS)))
 		{
 			row(out, (Object[]) CONTROL_COLUMNS);
-			for (var c : controls.values().stream().sorted(Comparator.comparing(Control::stage).thenComparing(Control::slot)).toList())
+			for (var c : order)
 			{ row(out, c.stage(), c.branch(), c.domain(), c.party() ? "PARTY" : "SOLO", c.driver(), c.fixture()); }
 		}
-		summary(output, PLAN, index, environment, dispatch, INPUTS, "sourceQueue", pin, launch, null);
-		System.out.printf("ACADEMY_FIRST_ROLL_CONTROLS independentFixtures=%d drawsPerFixture=%d%n", controls.size(), ATTEMPTS);
+		if (prefix != null) { Files.copy(prefix.draws(), output.resolve(PREFIX)); }
+		summary(output, PLAN, index, environment, dispatch, INPUTS, "sourceQueue", pin, launch, null, prefix);
+		System.out.printf("ACADEMY_FIRST_ROLL_CONTROLS independentFixtures=%d inherited=%d drawsPerFixture=%d%n",
+			order.size(), prefix == null ? 0 : prefix.controls(), ATTEMPTS);
 	}
 
 	private static boolean candidate(Objective o)
@@ -176,11 +233,14 @@ public final class AcademyFirstRollKernel072
 		String environment, AcademyBasicHitWork072.Dispatch dispatch, String launch) throws Exception
 	{
 		final var order = controls(plan, pin, index, environment, dispatch, launch);
-		require(field(Files.readAllLines(plan.resolve("summary.tsv")), "trainer").equals(AcademyCampaign.trainerPin()), "exact reserved control trainer");
+		final var fields = manifest(plan, pin, PLAN);
+		require(field(fields, "trainer").equals(AcademyCampaign.trainerPin()), "exact reserved control trainer");
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
+		final var prefix = prefix(plan, fields, order);
+		final var work = order.subList(prefix == null ? 0 : prefix.controls(), order.size());
 		final var requested = new TreeMap<String, Control>();
-		for (var c : order) { require(requested.putIfAbsent(c.driver(), c) == null, "distinct source control"); }
+		for (var c : work) { require(requested.putIfAbsent(c.driver(), c) == null, "distinct source control"); }
 		final var recipes = new TreeMap<String, Recipe>();
 		final var accepted = AcademyProgram070.visitDriverRecipes(programme, o -> requested.containsKey(o.id()), (o, recipe) ->
 		{
@@ -193,10 +253,12 @@ public final class AcademyFirstRollKernel072
 		require(accepted.index().equals(index) && recipes.keySet().equals(requested.keySet()), "complete pinned controls");
 		final var idle = AcademyActors.idleBaseline();
 		Files.createDirectory(output);
-		try (var out = writer(output.resolve(DRAWS)))
+		final Path draws = output.resolve(DRAWS);
+		if (prefix != null) { Files.copy(prefix.draws(), draws); }
+		try (var out = prefix == null ? writer(draws) : Files.newBufferedWriter(draws, StandardOpenOption.APPEND))
 		{
-			row(out, (Object[]) DRAW_COLUMNS);
-			for (var c : order)
+			if (prefix == null) { row(out, (Object[]) DRAW_COLUMNS); }
+			for (var c : work)
 			{
 				require(!Files.exists(output.resolve("stop")), "stock roll controls stopped");
 				final var objective = AcademyObjectivePlan.decode(c.driver());
@@ -230,14 +292,17 @@ public final class AcademyFirstRollKernel072
 			}
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
-		seal(output, index, environment, dispatch, pin, launch, checkDraws(output.resolve(DRAWS), order));
+		checkPrefix(draws, prefix);
+		seal(output, index, environment, dispatch, pin, launch, checkDraws(draws, order));
+		System.out.printf("ACADEMY_FIRST_ROLL_NEW_NATIVE controls=%d newHitCalls=%d inherited=%d%n",
+			work.size(), ATTEMPTS * work.size(), order.size() - work.size());
 	}
 
 	private static void seal(Path output, String index, String environment, AcademyBasicHitWork072.Dispatch dispatch,
 		String pin, String launch, Coverage tested) throws IOException
 	{
 		require(!tested.qualified().isEmpty(), "at least one entire independent branch");
-		summary(output, PROOF, index, environment, dispatch, DRAWS, "controlPlan", pin, launch, tested);
+		summary(output, PROOF, index, environment, dispatch, DRAWS, "controlPlan", pin, launch, tested, null);
 		System.out.printf("ACADEMY_FIRST_ROLL_KERNEL controls=%d nativeHitCalls=%d qualified=%s qualifyingCourseRows=0%n",
 			tested.controls(), ATTEMPTS * tested.controls(), branches(tested.qualified()));
 	}
@@ -249,12 +314,43 @@ public final class AcademyFirstRollKernel072
 		checkLaunch(launch, launchPin, index, environment, dispatch);
 		final var order = controls(plan, planPin, index, environment, dispatch, launchPin);
 		final var fields = manifest(proof, proofPin, PROOF);
+		final Path draws = table(proof, fields, DRAWS);
+		checkPrefix(draws, prefix(plan, manifest(plan, planPin, PLAN), order));
+		final var tested = verifyProof(fields, draws, order, planPin, launchPin, index, environment, dispatch);
+		return new Qualified(planPin, proofPin, launchPin, tested.qualified());
+	}
+
+	private static Coverage verifyProof(List<String> fields, Path draws, List<Control> order, String planPin, String launchPin, String index,
+		String environment, AcademyBasicHitWork072.Dispatch dispatch) throws IOException
+	{
 		pins(fields, index, environment, dispatch);
 		require(field(fields, "controlPlan").equals(planPin) && field(fields, "launchProof").equals(launchPin), "pinned reserved native controls");
-		final var tested = checkDraws(table(proof, fields, DRAWS), order);
+		final var tested = checkDraws(draws, order);
 		require(!tested.qualified().isEmpty() && field(fields, "qualifiedBranches").equals(branches(tested.qualified()))
 			&& field(fields, "observedControls").equals(Integer.toString(tested.controls())), "verified independent branch coverage");
-		return new Qualified(planPin, proofPin, launchPin, tested.qualified());
+		return tested;
+	}
+
+	private static Prefix prefix(Path plan, List<String> fields, List<Control> order) throws IOException
+	{
+		final var declarations = fields.stream().filter(line -> line.startsWith("inheritedNativePrefix\t")).toList();
+		if (declarations.isEmpty()) { return null; }
+		require(declarations.size() == 1, "unique frozen native prefix");
+		final var f = declarations.getFirst().split("\t", -1);
+		require(f.length == 4 && f[1].matches("[a-f0-9]{64}") && f[2].matches("[a-f0-9]{64}"), "previous control and proof pins");
+		final Path file = table(plan, fields, PREFIX);
+		final var original = checkDraws(file, order);
+		require(original.controls() > 0 && original.controls() < order.size() && f[3].equals(Integer.toString(original.controls()))
+			&& !original.qualified().isEmpty(), "complete accepted prefix and untouched tail");
+		return new Prefix(file, f[1], f[2], original.controls());
+	}
+
+	private static void checkPrefix(Path draws, Prefix prefix) throws IOException
+	{
+		if (prefix == null) { return; }
+		require(Files.size(draws) <= 65536 && Files.size(prefix.draws()) <= Files.size(draws), "bounded immutable native prefix");
+		final byte[] expected = Files.readAllBytes(prefix.draws()), actual = Files.readAllBytes(draws);
+		require(Arrays.equals(expected, 0, expected.length, actual, 0, expected.length), "inherited native results were changed");
 	}
 
 	private static void checkLaunch(Path launch, String pin, String index, String environment,
@@ -349,7 +445,7 @@ public final class AcademyFirstRollKernel072
 	}
 
 	private static void summary(Path output, String schema, String index, String environment, AcademyBasicHitWork072.Dispatch dispatch,
-		String table, String sourceType, String source, String launch, Coverage tested) throws IOException
+		String table, String sourceType, String source, String launch, Coverage tested, Prefix prefix) throws IOException
 	{
 		final Path pending = output.resolve("summary.pending.tsv");
 		try (var out = writer(pending))
@@ -368,6 +464,11 @@ public final class AcademyFirstRollKernel072
 			{
 				row(out, "observedControls", tested.controls());
 				row(out, "qualifiedBranches", branches(tested.qualified()));
+			}
+			if (prefix != null)
+			{
+				row(out, "inheritedNativePrefix", prefix.plan(), prefix.proof(), prefix.controls());
+				row(out, "fileSha256", PREFIX, digest(output.resolve(PREFIX)));
 			}
 			row(out, "fileSha256", table, digest(output.resolve(table)));
 		}
