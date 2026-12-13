@@ -30,7 +30,7 @@ public final class AcademyNativeWorkWave072
 	private static final int CAPACITY = 4;
 
 	private record Frontier(List<List<String>> nativeIds, List<Set<String>> stockIds) { }
-	record RankOrder(String fixture, String inputs, List<String> laws) { }
+	record RankOrder(String fixture, String inputs, List<String> laws, double successUpperBound) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -340,8 +340,10 @@ public final class AcademyNativeWorkWave072
 				require(f.length == 8 && f[7].equals("NONE") && AcademyObjectivePlan.decode(f[0]).fixturePin().equals(f[1]),
 					"exact conditioned route without receipt credit");
 				final var laws = List.of(f[4].split(",", -1));
+				final double successUpperBound = Double.parseDouble(f[5]);
 				require(laws.stream().allMatch(law -> law.matches("[a-f0-9]{64}"))
-					&& orders.putIfAbsent(f[0], new RankOrder(f[1], f[3], laws)) == null, "one sealed rank order per fixture");
+					&& successUpperBound > 0 && successUpperBound <= 1
+					&& orders.putIfAbsent(f[0], new RankOrder(f[1], f[3], laws, successUpperBound)) == null, "one sealed rank order per fixture");
 			}
 		}
 		require(orders.size() == Integer.parseInt(field(fields, "sameCombatRowsWithPreparedRank")), "all qualified prepared routes");

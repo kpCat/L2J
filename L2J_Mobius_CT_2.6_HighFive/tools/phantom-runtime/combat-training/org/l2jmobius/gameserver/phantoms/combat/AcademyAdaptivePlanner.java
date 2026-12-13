@@ -30,6 +30,7 @@ final class AcademyAdaptivePlanner
 	private static boolean paired(Product product) { return product != Product.EFFECT; }
 
 	static int eligibleJobsPerStage(Product product) { return paired(product) ? 2 * SAMPLE : SAMPLE; }
+	static int discoveryAttemptLimit() { return ATTEMPTS; }
 
 	private final Limits limits;
 	private final List<String> frontier;

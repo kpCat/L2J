@@ -39,6 +39,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.stats.TraitType;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.CubicMode;
 
@@ -103,13 +104,38 @@ public final class AcademyScenario066
 		return observeWithInitialRanks(recipe, objective, ranks, laws);
 	}
 
+	/** A prepared book is a common input for exact component jobs with independent combat seeds. */
+	static ConditionedObservation observePhaseWithSealedRanks(Job job, AcademyObjectivePlan.Objective objective,
+		AcademyNativeWorkWave072.RankOrder order, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
+	{
+		final var phase = job.phase();
+		if (phase == null || job.baseline() || !job.objectiveId().equals(objective.id()) || !objective.component()
+			|| !objective.blindFixturePin().isEmpty() || objective.fixturePin().isEmpty()
+			|| !objective.matchesFixture(job.recipe()) || !objective.fixturePin().equals(Job.fixturePin(job.recipe()))
+			|| !objective.fixturePin().equals(order.fixture())
+			|| job.recipe().holdout() != (phase != AcademyObjectivePlan.Phase.FIT)
+			|| phase != AcademyObjectivePlan.Phase.FIT && (objective.selector().isEmpty() || objective.transfersMp()
+				|| phase != AcademyObjectivePlan.Phase.QUALIFICATION && phase != AcademyObjectivePlan.Phase.BLIND_EFFECT))
+		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_EXACT_COMBAT_PHASE_REQUIRED"); }
+		final var ranks = AcademyEnchantWork072.initialRanks(objective, job.recipe(), order.inputs());
+		if (ranks.size() != order.laws().size() || order.laws().stream().anyMatch(pin -> !pin.matches("[0-9a-f]{64}")))
+		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_RANK_LAW_BINDING"); }
+		return observePreparedBook(job.recipe(), objective, ranks, order.laws(), knowledge, cancelled);
+	}
+
 	private static ConditionedObservation observeWithInitialRanks(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
 		List<InitialRank> ranks, List<String> laws) throws Exception
 	{
 		if (ranks.isEmpty() || !objective.blindFixturePin().isEmpty() || recipe.holdout() || !objective.matchesFixture(recipe))
 		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_PRIMARY_FIXTURE_REQUIRED"); }
+		return observePreparedBook(recipe, objective, ranks, laws, AcademyKnowledge.empty(), () -> false);
+	}
+
+	private static ConditionedObservation observePreparedBook(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		List<InitialRank> ranks, List<String> laws, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
+	{
 		final int[] initialized = { 0 };
-		final AcademyCampaign.Result result = runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, false, arena ->
+		final AcademyCampaign.Result result = runBootstrapped(recipe, objective, 0, knowledge, cancelled, false, arena ->
 		{
 			final var actors = new java.util.ArrayList<>(arena.left());
 			actors.addAll(arena.right());
