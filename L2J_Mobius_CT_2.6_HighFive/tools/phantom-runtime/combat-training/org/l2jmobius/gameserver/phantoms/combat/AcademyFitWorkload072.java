@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -226,9 +227,10 @@ public final class AcademyFitWorkload072
 	private static void run(String[] args) throws Exception
 	{
 		final boolean withCost = args.length == 13 && args[8].equals("--opening-cost");
-		require((args.length == 8 || withCost) && Boolean.getBoolean("phantom.academy.standalone"),
+		final boolean settlementOnly = args.length == 9 && args[8].equals("--settlement-fit");
+		require((args.length == 8 || withCost || settlementOnly) && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <programme> <index SHA> <engine SHA> <stock SHA> <source filename> <source SHA> <output name>"
-				+ " [--opening-cost <plan owner> <plan name> <plan SHA> <model engine owner>]");
+				+ " [--opening-cost <plan owner> <plan name> <plan SHA> <model engine owner> | --settlement-fit]");
 		final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[1]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
@@ -258,17 +260,20 @@ public final class AcademyFitWorkload072
 		final var candidate = AcademyStockDebit071.auditedRules072(stock, course069);
 		final long started = System.nanoTime();
 		final Map<String, List<Block>> cohorts = new TreeMap<>();
+		final Set<String> replayedMarkers = settlementOnly ? new HashSet<>() : null;
 		int boundFit = 0;
 		for (var request : fit)
 		{
 			if (!original.contains(request.driver())) { continue; }
-			final var block = observations(courses, request, legacy, candidate);
+			final var block = observations(courses, request, legacy, candidate, replayedMarkers);
 			cohorts.computeIfAbsent(request.driver(), unused -> new ArrayList<>()).add(block);
 			boundFit++;
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
+		require(replayedMarkers == null || replayedMarkers.equals(Set.of("BasicAttack:HIT:MISS", "BasicAttack:HIT:CONTACT")),
+			"both settlement markers replayed from an authentic first FIT");
 		require(PhantomSimCompatibility052.fileFingerprint(index).equals(args[2]), "accepted index changed during replay");
-		write(Files.createDirectory(owner.resolve(args[7])), args, totalFit, boundFit, cohorts, System.nanoTime() - started, projection);
+		write(Files.createDirectory(owner.resolve(args[7])), args, totalFit, boundFit, cohorts, System.nanoTime() - started, projection, settlementOnly);
 	}
 
 	private static Projection projection(String[] args) throws IOException
@@ -336,7 +341,7 @@ public final class AcademyFitWorkload072
 	}
 
 	private static Block observations(Path courses, Request request, AcademyStockDebit071.Rules legacy,
-		AcademyStockDebit071.Rules candidate) throws IOException
+		AcademyStockDebit071.Rules candidate, Set<String> replayedMarkers) throws IOException
 	{
 		final String jobFile = String.format(Locale.ROOT, "%05d", request.job().index());
 		final Path receipts = AcademyCampaign.plain(courses.resolve(request.source().course()).resolve("receipts"));
@@ -349,24 +354,96 @@ public final class AcademyFitWorkload072
 		{ return new Block(request, Map.of(), result.elapsedMillis(), ""); }
 		final var objective = AcademyObjectivePlan.decode(request.job().objectiveId());
 		final var resultValues = new TreeMap<String, Observation>();
-		for (var entry : AcademyAdaptivePlanner.componentValues(objective, result).entrySet())
+		final var amounts = AcademyAdaptivePlanner.componentValues(objective, result);
+		for (var entry : amounts.entrySet())
 		{
 			final String component = entry.getKey();
 			if (!AcademyObjectivePlan.supported(AcademyAdaptivePlanner.discoveredComponent(objective, component), true)) { continue; }
 			final double value = entry.getValue();
-			resultValues.put(component, new Observation(value, legacy.proof(objective, result, component, value),
-				candidate.proof(objective, result, component, value)));
+			final String proof = candidate.proof(objective, result, component, value);
+			final boolean marker = !proof.isEmpty() && AcademyStockDebit071.settlementState(objective, component, value);
+			final String previous = replayedMarkers == null ? legacy.proof(objective, result, component, value) : marker ? "" : proof;
+			resultValues.put(component, new Observation(value, previous, proof));
+			if (replayedMarkers != null && marker && request.job().round() == 0 && objective.id().equals(request.driver())
+				&& amounts.keySet().stream().anyMatch(key -> key.endsWith("!" + AcademyHitFamilyFit072.COMPONENT))
+				&& replayedMarkers.add(operation(component)))
+			{
+				checkSettlementReplay(courses, request, result, candidate, component, proof, amounts);
+			}
 		}
 		return new Block(request, Map.copyOf(resultValues), result.elapsedMillis(), result.opening().relation());
 	}
 
+	private static void checkSettlementReplay(Path courses, Request request, AcademyCampaign.Result result, AcademyStockDebit071.Rules rules,
+		String component, String proof, Map<String, Double> amounts) throws IOException
+	{
+		final var original = request.job();
+		final var objective = AcademyObjectivePlan.decode(original.objectiveId());
+		final Path course = AcademyCampaign.plain(courses.resolve(request.source().course()));
+		final String raw = read(AcademyCampaign.plain(course.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT);
+		require(digest(raw).equals(request.source().manifest()), "same sealed source for first FIT replay");
+		final var manifest = AcademyCampaign.Manifest.parse(raw);
+		final var subjects = List.of(objective.id());
+		final var fixtures = Map.of(objective.fixturePin(), original.recipe());
+		final var historical = manifest.limits();
+		final var limits = new AcademyCampaignPlan.Limits(historical.episodes(), historical.workers(), historical.seconds(),
+			historical.deadlineSeconds(), historical.storageMiB(), historical.heapMiB(), historical.strata(), historical.seed(),
+			historical.arenas(), historical.loadouts(), subjects, historical.curriculum(), historical.adaptive(), historical.coverage());
+		final var candidate = new AcademyCampaignPlan(limits, subjects, null, Set.of(), fixtures).objectives();
+		final var control = new AcademyCampaignPlan(limits, subjects, null, Set.of(), fixtures).objectives();
+		candidate.bindExactDebit(rules);
+		final String baseline = manifest.generation() == null ? "-" : manifest.generation().getFileName().toString();
+		for (var planner : List.of(candidate, control))
+		{
+			planner.enableFitDiscovery();
+			planner.restoreContinuation(Map.of(), request.source().manifest(), baseline);
+			final var replay = planner.next(original.index(), 1).getFirst();
+			final var bound = new Job(replay.index(), original.stratum(), replay.round(), replay.baseline(), replay.recipe(),
+				replay.phase(), replay.objectiveId());
+			require(bound.encode().equals(original.encode()), "exact archived FIT scene, seed and original job address");
+			planner.accept(replay, result, request.receipt());
+		}
+		final String id = AcademyAdaptivePlanner.discoveredComponent(objective, component);
+		final var accepted = candidate.checkpoint().get(id);
+		final var retained = control.checkpoint().get(id);
+		require(accepted != null && retained != null && accepted.terminal() && !retained.terminal(), "only stock payload is terminal");
+		final var trial = AcademyProgram070.mergeTrial(null, id, accepted, Map.of(), Set.of());
+		require(trial.settlementValue() && !trial.resolved() && accepted.data().lines().anyMatch(row -> row.equals("stock-exact\t" + proof)),
+			"durable model value uses the real FIT witness without claiming a verified product");
+		for (String key : amounts.keySet())
+		{
+			if (!AcademyKnowledge.probabilityFeature(key)) { continue; }
+			final String stochastic = AcademyAdaptivePlanner.discoveredComponent(objective, key);
+			require(candidate.checkpoint().get(stochastic).equals(control.checkpoint().get(stochastic))
+				&& !candidate.checkpoint().get(stochastic).terminal(), "stock payload never changes a stochastic FIT state");
+		}
+		final var changed = new ArrayList<>(accepted.data().lines().toList());
+		final String[] header = changed.getFirst().split("\t", -1);
+		header[5] = Double.toHexString(0);
+		changed.set(0, String.join("\t", header));
+		try
+		{
+			AcademyProgram070.mergeTrial(null, id, new AcademyContinuation.State(accepted.parent(), accepted.binding(),
+				String.join("\n", changed) + "\n", accepted.baseline()), Map.of(), Set.of());
+			throw new AssertionError("ACADEMY_SETTLEMENT_VALUE_MUST_BE_ONE");
+		}
+		catch (IOException unavailable)
+		{
+			require(unavailable.getMessage().startsWith("ACADEMY_071_STOCK_EXACT_STATE"), "wrong settlement payload rejected by state validation");
+		}
+		require(candidate.witnesses().isEmpty(), "archived replay does not yield verified rows");
+		System.out.printf("ACADEMY_SETTLEMENT_REPLAY operation=%s source=%s terminal=%s stochastic=ORIGINAL verifiedRows=0%n",
+			operation(component), request.provenance(), trial.state());
+	}
+
 	private static void write(Path out, String[] args, int totalFit, int boundFit, Map<String, List<Block>> cohorts, long buildNs,
-		Projection projection) throws IOException
+		Projection projection, boolean settlementOnly) throws IOException
 	{
 		final String workload = "cohorts.tsv", obligationMap = "observed-fit.tsv", selected = "selected-receipts.tsv";
 		final String membership = "fit-membership.tsv", blockers = "blocking-families.tsv";
 		final Map<String, Forcing> blocking = new TreeMap<>();
 		long legacyLower = 0, legacyUpper = 0, candidateLower = 0, candidateUpper = 0, savings = 0, regressions = 0;
+		long legacyMillisLower = 0, legacyMillisUpper = 0, candidateMillisLower = 0, candidateMillisUpper = 0;
 		int exactLegacy = 0, exactCandidate = 0, duplicatedSeeds = 0, noObservation = 0, components = 0, shortage = 0;
 		int minAdditional = 0, cohortsWithDeficits = 0, noUsableProduct = 0, forcedInCandidate = 0;
 		final long started = System.nanoTime();
@@ -452,6 +529,16 @@ public final class AcademyFitWorkload072
 					costs.record(costsByCohort, costsByReceipt, entry.getKey(), entry.getValue(), valid, observed, legacy, candidate, hypothetical,
 						control, next, projectedDice);
 				}
+				if (settlementOnly)
+				{
+					final long[] elapsed = valid.stream().mapToLong(Block::sceneMillis).toArray();
+					final var earlier = price(observed, legacy, elapsed, control);
+					final var updated = price(observed, candidate, elapsed, next);
+					legacyMillisLower += earlier.lower();
+					legacyMillisUpper += earlier.upper();
+					candidateMillisLower += updated.lower();
+					candidateMillisUpper += updated.upper();
+				}
 				final int saved = Math.max(0, control.lower() - next.upper());
 				legacyLower += control.lower();
 				legacyUpper += control.upper();
@@ -518,6 +605,13 @@ public final class AcademyFitWorkload072
 			row(summary, "projectionScope", "RETROSPECTIVE_EXACT_FIT_ONLY");
 			row(summary, "nativeCourseSavings", "UNPROVEN");
 			row(summary, "qualificationAndBlindCredit", 0);
+			if (settlementOnly)
+			{
+				row(summary, "difference", "SETTLEMENT_PAYLOAD_ONLY_SAME_OTHER_STOCK_RULES");
+				row(summary, "validatedFirstFitMarkers", "MISS", "CONTACT");
+				row(summary, "controlSceneMillisBounds", legacyMillisLower, legacyMillisUpper);
+				row(summary, "candidateSceneMillisBounds", candidateMillisLower, candidateMillisUpper);
+			}
 			if (costs != null) { costs.summary(out, summary); }
 			row(summary, "buildNanos", buildNs);
 			row(summary, "solveNanos", solveNs);

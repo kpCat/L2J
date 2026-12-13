@@ -50,6 +50,7 @@ public final class AcademyStockDebit071
 	private static final String PROJECTILE_SCHEMA = "ACADEMY_072_OWNER_PROJECTILE_DEBIT/1";
 	private static final String PROJECTILE_COMPONENT = "!-1:INTRINSIC:BasicAttack:DEBIT:";
 	static final String SETTLEMENT_SCHEMA = "ACADEMY_072_BASIC_SETTLEMENT_VALUE/1";
+	static final String SETTLEMENT_VALUE = "STOCK_SETTLEMENT_PAYLOAD";
 	static final String SETTLEMENT_COMPONENT = "!-1:INTRINSIC:BasicAttack:HIT:";
 	private record Rank(int skill, int rank) { }
 	record Debit(int item, int count)
@@ -241,7 +242,7 @@ public final class AcademyStockDebit071
 
 		private String settlement(Objective objective, Result result, String feature, double amount)
 		{
-			if (settlement.isEmpty() || amount != 1d) { return ""; }
+			if (settlement.isEmpty() || !settlementState(objective, feature, amount)) { return ""; }
 			final String outcome = settlementOutcome(objective, result);
 			final String pin = settlement.get(outcome);
 			return pin != null && feature.equals(result.opening().relation() + SETTLEMENT_COMPONENT + outcome + ":TARGET")
@@ -250,6 +251,15 @@ public final class AcademyStockDebit071
 	}
 
 	static boolean settlementOperation(String operation) { return operation.equals("MISS") || operation.equals("CONTACT"); }
+
+	/** Only the recorded unit payload. No probability or attribution is established by this state. */
+	static boolean settlementState(Objective objective, String component, double amount)
+	{
+		return AcademyBasicAttackModel.directDriver(objective) && objective.single() && !objective.fixturePin().isEmpty()
+			&& objective.blindFixturePin().isEmpty() && amount == 1d && component.startsWith("K@0:0@")
+			&& !component.contains("@LINK:") && AcademyKnowledge.validComponent(component)
+			&& (component.endsWith(SETTLEMENT_COMPONENT + "MISS:TARGET") || component.endsWith(SETTLEMENT_COMPONENT + "CONTACT:TARGET"));
+	}
 
 	/** The payload is one after a native outcome. Its incidence belongs to a separate trial. */
 	private static String settlementOutcome(Objective objective, Result result)

@@ -114,6 +114,7 @@ final class AcademyProgram070
 		boolean exact() { return state.equals(AcademyStockDebit071.EXACT); }
 		boolean mpReused() { return state.equals(AcademyAdaptivePlanner.MP_REUSED); }
 		boolean calibratedHit() { return state.equals(AcademyHitFamilyFit072.STATE); }
+		boolean settlementValue() { return state.equals(AcademyStockDebit071.SETTLEMENT_VALUE); }
 		boolean resolved() { return state.equals("DIRECT") || state.equals("TRANSFER") || state.equals("NEUTRAL") || exact() || mpReused(); }
 		boolean open() { return state.equals("OPEN"); }
 		boolean negative() { return state.equals("BLIND_REJECTED") || state.equals("PREVIOUS_REJECTED"); }
@@ -522,7 +523,8 @@ final class AcademyProgram070
 		attempted |= Integer.parseInt(header[7]) > 0;
 		if (!state.terminal()) { return new Trial("OPEN", attempted, measured, state.pin(), state); }
 		String verdict = header[1];
-		if (verdict.equals(AcademyStockDebit071.EXACT) || verdict.equals(AcademyAdaptivePlanner.MP_REUSED) || verdict.equals(AcademyHitFamilyFit072.STATE))
+		if (verdict.equals(AcademyStockDebit071.EXACT) || verdict.equals(AcademyAdaptivePlanner.MP_REUSED)
+			|| verdict.equals(AcademyHitFamilyFit072.STATE) || verdict.equals(AcademyStockDebit071.SETTLEMENT_VALUE))
 		{ requireStockState(id, state, header, accepted); }
 		if (verdict.equals("BLIND_VERIFIED"))
 		{
@@ -552,6 +554,8 @@ final class AcademyProgram070
 		final boolean passive = AcademyPassiveExact072.state(objective, suffix, amount);
 		final boolean reused = header[1].equals(AcademyAdaptivePlanner.MP_REUSED);
 		final boolean calibratedHit = header[1].equals(AcademyHitFamilyFit072.STATE);
+		final boolean settlementValue = header[1].equals(AcademyStockDebit071.SETTLEMENT_VALUE);
+		final String componentPrefix = "COMPONENT\t";
 		final boolean mp = suffix.equals(AcademyKnowledge.MP_DEBIT) && objective.itemId() == 0 && objective.first() > 0
 			&& amount < 0
 			&& !feature.contains("@PVP:") && !feature.contains("@ITEM:") && !feature.contains("@LINK:");
@@ -561,6 +565,8 @@ final class AcademyProgram070
 			|| !objective.component() || !objective.single() || !objective.linkedSource().isEmpty() || !objective.blindFixturePin().isEmpty()
 			|| !Double.isFinite(amount) || (reused ? !mp || state.baseline().equals(AcademyContinuation.EMPTY)
 				: calibratedHit ? !AcademyHitFamilyFit072.state(objective, suffix, amount)
+				: settlementValue ? !feature.startsWith(componentPrefix)
+					|| !AcademyStockDebit071.settlementState(objective, feature.substring(componentPrefix.length()), amount)
 				: !(passive || Math.floor(amount) == amount && (debit || clock || souls || projectile || ownerMp)))
 			|| !header[3].isEmpty() || !header[4].isEmpty() || !header[6].equals("1") || !header[7].equals("1") || !header[8].equals("1")
 			|| !feature.startsWith("COMPONENT\t") || !AcademyKnowledge.validComponent(feature.substring("COMPONENT\t".length()))
@@ -598,7 +604,7 @@ final class AcademyProgram070
 			if (discovery(id)) { return; }
 			values[8]++;
 			if (trial.exact()) { values[EXACT_PRODUCTS]++; }
-			else if (trial.mpReused() || trial.calibratedHit()) { return; }
+			else if (trial.mpReused() || trial.calibratedHit() || trial.settlementValue()) { return; }
 			else if (trial.resolved()) { values[12]++; }
 			else if (trial.negative()) { values[13]++; }
 			if (trial.open())

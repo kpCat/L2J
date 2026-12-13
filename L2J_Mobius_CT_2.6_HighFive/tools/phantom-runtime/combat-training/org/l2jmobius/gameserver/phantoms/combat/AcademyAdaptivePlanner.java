@@ -632,7 +632,10 @@ final class AcademyAdaptivePlanner
 								trial.key = feature;
 								trial.estimate = entry.getValue();
 								trial.creditedFeature = PhantomCombatScenarioGenerator.digest(feature);
-								trial.terminal = reused.isEmpty() ? AcademyStockDebit071.EXACT : MP_REUSED;
+								if (!reused.isEmpty()) { trial.terminal = MP_REUSED; }
+								else if (AcademyStockDebit071.settlementState(trial.objective, component, entry.getValue()))
+								{ trial.terminal = AcademyStockDebit071.SETTLEMENT_VALUE; }
+								else { trial.terminal = AcademyStockDebit071.EXACT; }
 								measured = true;
 								break;
 							}
