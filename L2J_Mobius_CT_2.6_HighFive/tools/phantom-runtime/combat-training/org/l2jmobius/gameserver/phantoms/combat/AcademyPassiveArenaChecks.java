@@ -62,11 +62,15 @@ public final class AcademyPassiveArenaChecks
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length >= 10 && args.length <= 25 && Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <plan run> <summary SHA> <programme> <index SHA> <stock SHA> <geo SHA> <probe ID> [--geometry-only] <driver IDs...>");
+		require(args.length >= 10 && args.length <= 26 && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <plan run> <summary SHA> <programme> <index SHA> <stock SHA> <geo SHA> <probe ID> "
+				+ "[--geometry-only | --passive-plan=<name>] <driver IDs...>");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path planRoot = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
-		final Path plan = AcademyCampaign.plain(planRoot.resolve("plan-evaluated"));
+		final boolean alternate = args[8].startsWith("--passive-plan=");
+		final String planName = alternate ? args[8].substring("--passive-plan=".length()) : "plan-evaluated";
+		require(planName.matches("[a-z][a-z0-9-]{0,31}"), "plan directory name");
+		final Path plan = AcademyCampaign.plain(planRoot.resolve(planName));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(root.resolve("geo"));
 		require(stock.startsWith(root) && !stock.equals(root) && !root.equals(planRoot) && args[7].matches("[a-z0-9-]{1,24}")
@@ -78,7 +82,7 @@ public final class AcademyPassiveArenaChecks
 		require(contract.engine().equals(AcademyKnowledge.enginePin())
 			&& (geometryOnly || summary.lines().anyMatch(line -> line.equals("passiveStatModel\t" + AcademyPassiveStats.SCHEMA))),
 			"exact model engine and passive schema");
-		final var wanted = Set.of(Arrays.copyOfRange(args, geometryOnly ? 9 : 8, args.length));
+		final var wanted = Set.of(Arrays.copyOfRange(args, geometryOnly || alternate ? 9 : 8, args.length));
 		final var formations = formations(plan, summary, contract, args[6]);
 		final var recipes = new TreeMap<String, Recipe>();
 		final var baseline = AcademyProgram070.visitDriverRecipes(Path.of(args[3]), o -> wanted.contains(o.id()), (objective, recipe) ->

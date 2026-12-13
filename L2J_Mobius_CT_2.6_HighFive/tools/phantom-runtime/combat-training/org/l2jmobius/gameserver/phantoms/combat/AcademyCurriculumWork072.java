@@ -32,7 +32,11 @@ public final class AcademyCurriculumWork072
 	private static final String MODEL_MATCH = "NUMERIC_APPLICABILITY_CONFIRMED";
 	private static final String[] FAMILY_COLUMNS = { "family", "model", "bindingSignature", "memberCount", "representative", "independentApplicability" };
 	private static final String[] MEMBER_COLUMNS = { "driver", "fixture", "family", "model", "initialWork", "nativeResidual" };
-	private enum Work { STOCK_NUMERIC_WITH_NATIVE_RESIDUAL, EXACT_NATIVE_DISCOVERY, APPLICABILITY_PAIR, NATIVE_CHECK_ROUTE_REQUIRED, NATIVE_STAGE_CYCLE }
+	private enum Work
+	{
+		STOCK_NUMERIC_WITH_NATIVE_RESIDUAL, STOCK_PASSIVE_WITH_ADMISSION_GUARD, EXACT_NATIVE_DISCOVERY,
+		APPLICABILITY_PAIR, NATIVE_CHECK_ROUTE_REQUIRED, NATIVE_STAGE_CYCLE
+	}
 	private record Family(String id, Model model, String binding, int size) { }
 	private record Evidence(Family target, String sourcePlan, String sourceFamily, String result, String reservation,
 		String scope, boolean confirmed, Set<String> members) { }
@@ -45,10 +49,12 @@ public final class AcademyCurriculumWork072
 			next(args);
 			return;
 		}
-		if (args.length < 8 || (args.length - 8) % 8 != 0)
+		final boolean passive = args.length >= 11 && args[args.length - 3].equals("--passive");
+		final int evidenceEnd = args.length - (passive ? 3 : 0);
+		if (evidenceEnd < 8 || (evidenceEnd - 8) % 8 != 0)
 		{ throw new IllegalArgumentException("AcademyCurriculumWork072 <owned run> <output> <catalogue> <catalogue SHA> <plan name> <plan SHA>"
 			+ " <programme> <owned plan run> [<source plan> <plan SHA> <family> <reservation> <reservation SHA> <result> <result SHA> <owned native run>]..."
-			+ " | --next <owned run> <work name> <work SHA> <programme> <owned evidence run>"); }
+			+ " [--passive <stock passive work> <work SHA>] | --next <owned run> <work name> <work SHA> <programme> <owned evidence run>"); }
 		final long started = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path out = named(root, args[1], "");
@@ -68,11 +74,16 @@ public final class AcademyCurriculumWork072
 		for (var family : families.values())
 		{ require(byBinding.putIfAbsent(key(family.model(), family.binding()), family) == null, "unique model and guard"); }
 		final var evidence = new TreeMap<String, Evidence>();
-		for (int i = 8; i < args.length; i += 8)
+		for (int i = 8; i < evidenceEnd; i += 8)
 		{
 			final var attestation = readEvidence(evidenceRoot, planRows, index, args, i, byBinding);
 			require(evidence.putIfAbsent(attestation.target().id(), attestation) == null, "one accepted conclusion for family");
 		}
+		final String passivePin = passive ? args[evidenceEnd + 2] : "-";
+		final var passives = new HashMap<>(passive
+			? AcademyPassiveWork072.ready(Path.of(args[evidenceEnd + 1]), passivePin, args[3], index)
+			: Map.<String, AcademyPassiveWork072.Ready>of());
+		final int passiveUnits = passives.size();
 		final Path drivers = table(catalogue, catalogueRows, "drivers.tsv.gz");
 		final Set<String> holdouts = holdouts(table(catalogue, catalogueRows, "holdout-references.tsv"));
 		final var original = new HashMap<String, String[]>(368640);
@@ -99,7 +110,7 @@ public final class AcademyCurriculumWork072
 		final var disposition = new TreeMap<String, Work>();
 		final var simpleCounts = new EnumMap<Work, Integer>(Work.class);
 		final var memberCounts = new HashMap<String, Integer>();
-		int exact = 0;
+		int reopened = 0;
 		Files.createDirectory(out);
 		try (var in = reader(table(plan, planRows, "members.tsv.gz"));
 			var map = new java.io.BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(out.resolve("work-by-driver.tsv.gz"),
@@ -115,12 +126,18 @@ public final class AcademyCurriculumWork072
 				require(before != null && before[0].equals(f[1]) && before[1].equals(NATIVE + NativeWork.DISCOVER_AND_QUALIFY), "exact original discovery work");
 				final var family = families.get(f[2]);
 				final var attestation = evidence.get(f[2]);
+				final var preparedPassive = passives.remove(f[0]);
 				final Work work;
-				if (family == null)
+				if (preparedPassive != null)
+				{
+					require(family == null && f[4].equals("EXACT_NATIVE_FALLBACK") && preparedPassive.fixture().equals(f[1]),
+						"passive model replaces the exact numeric discovery of the same fixture");
+					work = Work.STOCK_PASSIVE_WITH_ADMISSION_GUARD;
+				}
+				else if (family == null)
 				{
 					require(f[2].equals("-") && f[4].equals("EXACT_NATIVE_FALLBACK"), "native fallback source");
 					work = Work.EXACT_NATIVE_DISCOVERY;
-					exact++;
 				}
 				else
 				{
@@ -130,6 +147,7 @@ public final class AcademyCurriculumWork072
 					{
 						require(attestation.members().contains(f[0] + "\t" + f[1]), "same exact members under earlier evidence");
 						work = attestation.confirmed() ? Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL : Work.EXACT_NATIVE_DISCOVERY;
+						if (work == Work.EXACT_NATIVE_DISCOVERY) { reopened++; }
 					}
 					else
 					{
@@ -139,10 +157,12 @@ public final class AcademyCurriculumWork072
 					disposition.put(f[2], work);
 				}
 				simpleCounts.merge(work, 1, Integer::sum);
-				row(map, f[0], f[1], before[1], false, f[2], work, attestation != null && attestation.confirmed() ? attestation.scope() : "-",
-					f[5], attestation == null ? "-" : attestation.result());
+				final String scope = preparedPassive != null ? preparedPassive.scope().name() : attestation != null && attestation.confirmed() ? attestation.scope() : "-";
+				final String residual = preparedPassive == null ? f[5] : "ACTUAL_ACQUIRED_RANK_AND_ORDINARY_ACTOR_INPUT_GUARD_OR_ORIGINAL_NATIVE";
+				final String proof = preparedPassive != null ? passivePin : attestation == null ? "-" : attestation.result();
+				row(map, f[0], f[1], before[1], false, f[2], work, scope, residual, proof);
 			}
-			require(original.size() == 8711, "full decision and effect residual");
+			require(passives.isEmpty() && original.size() == 8711, "complete passive integration and full decision and effect residual");
 			for (var item : new TreeMap<>(original).entrySet())
 			{
 				require(!item.getValue()[1].equals(NATIVE + NativeWork.DISCOVER_AND_QUALIFY), "every discovery driver mapped");
@@ -182,8 +202,10 @@ public final class AcademyCurriculumWork072
 			row(report, "actuallyClosedAtAcceptedBoundary", AcademyDiscoveryProbe072.entry(workload, "acceptedDriverClosures"));
 			row(report, "discoveryNativeProbeRequestsAlreadyExecuted", evidence.size() * 2);
 			row(report, "modelWorkConditionalOnLiveGuard", simpleCounts.getOrDefault(Work.STOCK_NUMERIC_WITH_NATIVE_RESIDUAL, 0));
+			row(report, "stockPassiveModelWorkConditionalOnAdmissionGuard", passiveUnits);
+			row(report, "passiveEvidenceSha", passivePin);
 			row(report, "exactDiscoveryStartsRemaining", exactRemaining);
-			row(report, "exactStartsReopenedByEvidence", exactRemaining - exact);
+			row(report, "exactStartsReopenedByEvidence", reopened);
 			row(report, "executableApplicabilityProbeRequestsRemaining", candidatePairs.size() * 2);
 			row(report, "applicabilityRequestsWithoutExecutor", blocked * 2);
 			row(report, "discoveryStartsAndProbesRemaining", firstWave);
