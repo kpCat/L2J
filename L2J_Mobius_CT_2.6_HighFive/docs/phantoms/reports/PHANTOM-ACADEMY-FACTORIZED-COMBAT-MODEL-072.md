@@ -3151,3 +3151,46 @@ Task 072 разрешает адресную публикацию `AcademyCondit
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
+
+### Первичный удар пикой и оружием ETC
+
+Штатный `Creature.doAttackHitByPole` сначала вызывает обычный расчёт для выбранной цели со 100% силы. Обход дополнительных целей идёт после него. Для ETC действует штатный одиночный путь. `AcademyBasicAttackModel.primaryLaunch` повторно использует существующие штатные расчёты попадания, крита, щита и поддержки распределения урона. Для пики результат помечен как первичная часть и отвергается функцией расчёта полного взмаха. Формулы `Creature` и действующие правила боя не менялись.
+
+| Раздел | Результат |
+| --- | --- |
+| D1 | В исходном остатке найдено 2 708 обычных целей с этими типами оружия, включая 2 503 POLE и 205 ETC. |
+| D2 | Для 788 исходных PvE 1×1 сцен построены реальные начальные численные входы из штатной подготовки без размещения актёра. У них шесть разных профилей точности и уклонения и четыре профиля крита. Подтверждённая область охватывает три профессии 85-го уровня. |
+| D3 | Нативно подтверждены две независимые сцены POLE и две ETC с различной экипировкой. В каждой зарегистрировано первичное попадание, совпали штатный порог и проверка записи HP. В карте 601 POLE и 187 ETC получили модельное численное открытие, сохраняя нативные условия допуска и результата. Из 23 921 свежих точных стартов осталось 23 133. Цена проверки составила четыре сцены, разница по отдельным первым численным запросам — 784. |
+| D4 | У 1 920 исходных целей, включая неподготовленные раскладки и остальные варианты экипировки, сохраняется исходный маршрут. Сверка всей карты 319 108 ID обнаружила изменения только маршрута первого открытия у 788 ID. Прежние два файла нативного резерва совпали побайтно. Все 26 исходных BLIND и нативные этапы боевой квалификации сохранены. |
+| D5 | 071 остаётся выбранной на границе `COURSE_NATIVE_QUARANTINE_LIMIT`. Приняты 40 закрытий, 424 строки baseline, 14 конфликтов. До переключения новых классов исполнителя не применялось. |
+| D6 | JDK25/Ant055 и `jar --validate` прошли. Подготовка и модельные расчёты заняли 21,632 с, а четыре реальные нативные сцены — 3,514 с wall. Полная проверка заняла 83,082 с wall и 71,328 с sampled CPU. Сборка полной очереди заняла 18,238 с wall и 16,734 с sampled CPU. Смета тактики пересобрана за 1,868 с wall одним logical CPU BelowNormal. |
+
+| Gate | Результат |
+| --- | --- |
+| K0 | Закреплены принятый индекс, исходные ID, stock, engine, Geo и точный бинарник нативного контраста. |
+| K1–K2 | Переиспользован общий численный путь обычного удара. Разделены первичная цель, действительный допуск, дальнейшие попадания и полная траектория. |
+| K3 | В полной карте 23 133 свежих точных старта, 18 продолжений и 8 010 модельных открытий. |
+| K4 | 0 новых проверенных строк и 0 зачтённых FIT, QUAL, BLIND для случайных свойств и решений. Прежние 43 ожидающие HIT/CRIT семейства сохраняют лимит 8 256 попыток. |
+| K5 | Изолированная работа сохраняет ту же принятую историю и частичный checkpoint 071. |
+| K6 | Раздельный сценарий снижен до 90 309–92 373 боевых заданий. При условном переносе тактики остаётся 72 453–74 517 заданий при 14-дневной вместимости 55 372. Разрыв составляет 17 081–19 145 заданий. Все пять прежних таблиц тактических назначений совпали побайтно. Полное последующее discovery и перенос тактического результата остаются открытыми. ETA полного курса неизвестен. |
+| K7 | NO_DEPLOY, Academy OFF. 071 сохраняется, переключение закрыто. GS, LS и SQL не запускались. 073 не начата. |
+
+| Файл в `primary-attack-program-proof` | SHA-256 |
+| --- | --- |
+| `PrimaryProofTrainer.jar` | `5ad83d52f17dd82f73c79b7afcba6168ac3fc7ad3e24e85e40590f7a2473dbf6` |
+| `PhantomCombatTrainer.jar` | `4d26c055a65a0e4a7affc851190ac208fe4414b25ae61bf88c7b43b3c500fe9e` |
+| `primary-program/summary.tsv` | `c4e0b37771c7c23a9f8d952ec350ccc4a472fc783562618a163fbec9dcafb6c8` |
+| `primary-program/primary-members.tsv` | `86ab176c4898395a683021832e86bf0001ec566d1a0a0ff17b44b0c716407e0b` |
+| `primary-program/primary-native.tsv` | `dc99c3c883b112a20ac5371957523524b077010ffc5e306a92d15d7ccfe8cc17` |
+| `queue-after-primary-program/summary.tsv` | `d4fcb0bb5a7b1f441409708e981fe1037c0a2f8c7da5cf0334069ca8e058ff4b` |
+| `queue-after-primary-program/driver-agenda.tsv.gz` | `1320594d405e5f1b55001b7f43b52b96186b38ea9e575ee70a010158c1392714` |
+| `panel-repriced/summary.tsv` | `45b9a77750e0c0ff21dcc5e329c9e875d7309be6f2dacd3062c25209f38b1968` |
+
+В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/primary-attack-program-proof` было 262 932 289 байт. После проверки владельца, канонических путей, reparse points, процессов и файловых блокировок удалено 3 066 промежуточных файлов на 237 232 970 байт. Оставлены 19 файлов на 25 699 319 байт с двумя точными trainer, картами, нативными наблюдениями, журналами и маркером. Активных тестовых процессов, backup и блокеров уборки нет.
+
+Выполнены `ant -f <run>/Academy070Build.xml -Dacademy.run=<run> -Dacademy.oldTrainer=<run>/previous.jar compile`, `jar --validate --file <run>/PhantomCombatTrainer.jar`, `AcademyPrimaryAttackWork072 <run> primary-program <queue> <queue SHA> <catalogue> <catalogue SHA> <programme> <geo>`, `AcademyFactorizedQueue072 --primary-frame <work> <SHA>` с прежними закреплёнными входами и `AcademyTacticalCurriculum072 <run> <catalogue> <catalogue SHA> <index SHA> <new queue summary> <new queue SHA> panel-repriced`.
+
+Публикация Task 072 охватывает `AcademyBasicAttackModel.java`, `AcademyOpeningHitPlan.java`, `AcademyPrimaryAttackWork072.java`, `AcademyFactorizedQueue072.java`, `PHANTOM_CURRENT_STATUS.md` и этот отчёт. Сверка использует `git symbolic-ref --short HEAD`, `git rev-parse HEAD FETCH_HEAD`, `git fetch origin feature/phantom-world`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>` и `git diff --no-renames --cached --name-only`. Запись использует `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Factor stock primary attack openings for pole and ETC weapons" -- <paths>`, `git push origin HEAD:feature/phantom-world` и независимую сверку `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.

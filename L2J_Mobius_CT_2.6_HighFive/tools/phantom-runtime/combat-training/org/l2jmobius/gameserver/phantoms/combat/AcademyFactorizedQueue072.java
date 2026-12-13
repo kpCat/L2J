@@ -85,7 +85,8 @@ public final class AcademyFactorizedQueue072
 			"<run> <output> <programme> <catalogue> <SHA> <passive work> <SHA> <proc work> <SHA> "
 			+ "<comparison work> <SHA> <plain joint plan> <SHA> <prepared joint plan> <SHA> <geo> "
 			+ "[<plan SHA> <joint result> <SHA> | --law <law plan> <SHA> <joint law result> <SHA> "
-			+ "| --passive-paperdoll <work> <SHA> | --passive-program <work> <SHA> | --passive-prepared-program <work> <SHA>]...");
+			+ "| --passive-paperdoll <work> <SHA> | --passive-program <work> <SHA> | --passive-prepared-program <work> <SHA>"
+			+ " | --primary-frame <work> <SHA>]...");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path game = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[15]));
 		require(game.startsWith(root) && !root.equals(game) && geo.startsWith(root) && !root.equals(geo), "owned game and geodata");
@@ -125,8 +126,18 @@ public final class AcademyFactorizedQueue072
 		final var laws = new ArrayList<SealedPlan>();
 		final Map<String, AcademyPassivePaperdoll072.Opening> passiveOpenings = new HashMap<>();
 		final var passivePins = new EnumMap<AcademyPassivePaperdoll072.Mode, String>(AcademyPassivePaperdoll072.Mode.class);
+		final Map<String, String> primaryOpenings = new HashMap<>();
+		String primaryPin = "-";
 		for (int i = 16; i < args.length;)
 		{
+			if (args[i].equals("--primary-frame"))
+			{
+				require(i + 2 < args.length && primaryPin.equals("-"), "one complete primary frame attachment");
+				primaryPin = args[i + 2];
+				primaryOpenings.putAll(AcademyPrimaryAttackWork072.read(Path.of(args[i + 1]), primaryPin, index, args[4], environment));
+				i += 3;
+				continue;
+			}
 			final var passiveMode = switch (args[i])
 			{
 				case "--passive-paperdoll" -> AcademyPassivePaperdoll072.Mode.EQUIPMENT;
@@ -183,8 +194,9 @@ public final class AcademyFactorizedQueue072
 		}
 		require(holdouts.size() == AcademyProgram070.HOLDOUT_COUNT && original.keySet().containsAll(measured), "complete accepted course scope");
 		final var procWork = procWork(table(proc, received, "received-proc-by-driver.tsv"), original);
-		final var previouslyObserved = passiveOpenings.isEmpty() ? Set.<String>of() : AcademyProgram070.observedDriversAt(Path.of(args[2]), index);
-		final int attachedOpenings = passiveOpenings.size();
+		final var previouslyObserved = passiveOpenings.isEmpty() && primaryOpenings.isEmpty()
+			? Set.<String>of() : AcademyProgram070.observedDriversAt(Path.of(args[2]), index);
+		final int primaryCount = primaryOpenings.size(), attachedOpenings = passiveOpenings.size() + primaryCount;
 		final var openingsByWork = passiveOpenings.values().stream().collect(java.util.stream.Collectors.groupingBy(
 			AcademyPassivePaperdoll072.Opening::work, java.util.stream.Collectors.counting()));
 		final var members = new HashMap<String, RollUnit>();
@@ -248,13 +260,21 @@ public final class AcademyFactorizedQueue072
 				}
 				final String procRule = procWork.remove(f[0]);
 				final var passiveOpening = passiveOpenings.remove(f[0]);
+				final String primary = primaryOpenings.remove(f[0]);
 				final boolean observed = measured.contains(f[0]);
 				final String planned;
 				if (!f[2].equals(DISCOVERY))
 				{
-					require(procRule == null && unit == null && f[5].equals("NATIVE_STAGE_CYCLE"), "original independent comparison work");
+					require(procRule == null && unit == null && primary == null && f[5].equals("NATIVE_STAGE_CYCLE"), "original independent comparison work");
 					phases.merge(Product.valueOf(f[2].substring("NATIVE_".length())), 1, Integer::sum);
 					planned = "NATIVE_STAGE_CYCLE";
+				}
+				else if (primary != null)
+				{
+					require(!alreadyClosed && !blind && !observed && !previouslyObserved.contains(f[0]) && procRule == null && unit == null
+						&& passiveOpening == null && f[5].equals(EXACT) && f[18].equals(KEEP)
+						&& f[1].equals(primary) && f[13].equals("-") && f[14].equals(KEEP), "replace only an untouched stock primary opening");
+					planned = AcademyPrimaryAttackWork072.WORK;
 				}
 				else if (procRule != null && procRule.equals("STOCK_EXACT_TYPE_EXCLUDED"))
 				{
@@ -300,6 +320,7 @@ public final class AcademyFactorizedQueue072
 			}
 		}
 		require(original.isEmpty() && holdouts.isEmpty() && members.isEmpty() && procWork.isEmpty() && closed.isEmpty() && passiveOpenings.isEmpty()
+			&& primaryOpenings.isEmpty()
 			&& total == AcademyProgram070.DRIVER_COUNT && readHoldouts == AcademyProgram070.HOLDOUT_COUNT
 			&& routes.keySet().containsAll(retainedLaws.keySet())
 			&& evidence.keySet().stream().allMatch(u -> routes.containsKey(u) || !u.plan().conditions().isEmpty())
@@ -367,6 +388,7 @@ public final class AcademyFactorizedQueue072
 				};
 				row(out, key, attachment.getValue(), openingsByWork.getOrDefault(attachment.getKey().work, 0L));
 			}
+			if (!primaryPin.equals("-")) { row(out, "primaryAttackFrameWork", primaryPin, primaryCount); }
 			row(out, "modelOpeningsOnProvenInputs", keeps.entrySet().stream().filter(e -> e.getKey().startsWith("MODEL_ON_"))
 				.mapToInt(Map.Entry::getValue).sum());
 			row(out, "pendingJointFamilies", pending.size());

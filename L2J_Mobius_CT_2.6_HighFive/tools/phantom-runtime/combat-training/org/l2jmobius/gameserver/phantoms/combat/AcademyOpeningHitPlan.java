@@ -279,7 +279,7 @@ public final class AcademyOpeningHitPlan
 			total[0], openings.size(), computed, thresholds.size(), byStatus, elapsed);
 	}
 
-	private static Opening prepare(Recipe recipe, Objective objective, Creature target) throws IOException
+	static Opening prepare(Recipe recipe, Objective objective, Creature target) throws IOException
 	{
 		try
 		{
@@ -586,7 +586,7 @@ public final class AcademyOpeningHitPlan
 		System.out.printf("ACADEMY_OPENING_HIT_PARITY cases=%d nativeCombatJobs=0 verifiedClosures=0%n", fixtures.size());
 	}
 
-	private static void checkPlacement(Player owner, Creature target, Opening opening, boolean night) throws Exception
+	static void checkPlacement(Player owner, Creature target, Opening opening, boolean night) throws Exception
 	{
 		ConditionGameTime.withStockCaptureNight(night, () ->
 		{

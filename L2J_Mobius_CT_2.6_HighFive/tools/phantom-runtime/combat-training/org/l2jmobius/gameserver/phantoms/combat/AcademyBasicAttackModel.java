@@ -25,9 +25,10 @@ final class AcademyBasicAttackModel
 {
 	static final String SCHEMA = "ACADEMY_BASIC_ATTACK/4";
 	static final String FIXED_SWING_SCHEMA = "ACADEMY_BASIC_FIXED_SWING/2";
+	static final String PRIMARY_SCHEMA = "ACADEMY_BASIC_PRIMARY_ATTACK/1";
 	private static final int BINS = 8;
 
-	enum Route { SINGLE, DUAL, RANGED, NATIVE_ONLY }
+	enum Route { SINGLE, DUAL, RANGED, NATIVE_ONLY, POLE_PRIMARY }
 	enum Scope { LAUNCH_MODEL, UNSUPPORTED_WEAPON, SPECIAL_SETUP, UNKNOWN_FIXTURE, INDEPENDENT_BLIND }
 	record Work(Scope scope, Route route, WeaponType family, String encounter, String equipment) { }
 	record Cost(int ammo, int ordinaryMp, int discountedMp, double discountChance, boolean affordableOnEveryRoll) { }
@@ -126,6 +127,27 @@ final class AcademyBasicAttackModel
 		final Weapon weapon = actor.getActiveWeaponItem();
 		final WeaponType family = actor.getAttackType();
 		final Route route = weapon == null ? unarmedRoute(family) : route(family);
+		return launch(actor, target, soulshot, night, complete, weapon, family, route);
+	}
+
+	/** POLE starts with the full-strength simple hit. Additional targets retain their native obligation. */
+	static Optional<Forecast> primaryLaunch(Player actor, Creature target, boolean soulshot, boolean night)
+	{
+		final Weapon weapon = actor.getActiveWeaponItem();
+		if (weapon == null) { return Optional.empty(); }
+		final WeaponType family = actor.getAttackType();
+		final Route path = switch (family)
+		{
+			case POLE -> Route.POLE_PRIMARY;
+			case ETC -> Route.SINGLE;
+			default -> Route.NATIVE_ONLY;
+		};
+		return launch(actor, target, soulshot, night, true, weapon, family, path);
+	}
+
+	private static Optional<Forecast> launch(Player actor, Creature target, boolean soulshot, boolean night, boolean complete,
+		Weapon weapon, WeaponType family, Route route)
+	{
 		if (actor == target || actor.isTransformed() || weapon != null && weapon.getItemType() != family || route == Route.NATIVE_ONLY
 			|| !(target instanceof Player || target instanceof Monster) || target.isAlikeDead()) { return Optional.empty(); }
 		final int attackMillis = actor.calculateTimeBetweenAttacks();
@@ -237,7 +259,8 @@ final class AcademyBasicAttackModel
 	/** The two parts of a dual attack independently draw from the same frozen launch state. */
 	static Optional<FixedSwing> fixedSwing(Forecast forecast, FixedPools pools)
 	{
-		if (forecast.route() == Route.NATIVE_ONLY || !Double.isFinite(pools.hp()) || !Double.isFinite(pools.cp())
+		if (forecast.route() == Route.NATIVE_ONLY || forecast.route() == Route.POLE_PRIMARY
+			|| !Double.isFinite(pools.hp()) || !Double.isFinite(pools.cp())
 			|| pools.hp() <= 0 || pools.cp() < 0) { return Optional.empty(); }
 		final List<Part> parts = new ArrayList<>();
 		parts.add(new Part(1 - forecast.hitChance(), true, 0, 0));
