@@ -720,10 +720,11 @@ public final class AcademyActors implements AutoCloseable
 
 	/** The lead is equipped before the other seats and before the stock party is formed. */
 	public static <T> T readDetachedStockContactLead(Recipe recipe, int distance, WeaponType weapon,
+		boolean fixedEquipment,
 		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
 	{
 		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess()
-			|| active != null || distance < 1 || !stockContactFixture(recipe) || recipe.npcCount() != 1)
+			|| active != null || distance < 1 || !stockContactFixture(recipe, fixedEquipment) || recipe.npcCount() != 1)
 		{ throw new Unsupported("DETACHED_STOCK_CONTACT_SCOPE"); }
 		return readDetachedBasicOwner(recipe, recipe.setup().left().getFirst(), weapon, read);
 	}
@@ -736,10 +737,11 @@ public final class AcademyActors implements AutoCloseable
 
 	/** Reproduce the arena's shared equipment RNG in seat order, without publishing or dispatching an actor. */
 	public static <T> T readDetachedStockContactPair(Recipe recipe, int distance, WeaponType weapon,
+		boolean fixedEquipment,
 		StockContactRead<T> read) throws Exception
 	{
 		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess()
-			|| active != null || distance < 1 || !stockContactFixture(recipe) || recipe.npcCount() != 0)
+			|| active != null || distance < 1 || !stockContactFixture(recipe, fixedEquipment) || recipe.npcCount() != 0)
 		{ throw new Unsupported("DETACHED_STOCK_CONTACT_PAIR_SCOPE"); }
 		final var setup = recipe.setup();
 		final int[] left = recipe.leftClasses();
@@ -768,14 +770,14 @@ public final class AcademyActors implements AutoCloseable
 		});
 	}
 
-	public static boolean stockContactFixture(Recipe recipe)
+	public static boolean stockContactFixture(Recipe recipe, boolean fixedEquipment)
 	{
 		if (recipe == null || recipe.holdout() || recipe.npcCount() > 1 || recipe.setup() == null) { return false; }
 		final var setup = recipe.setup();
 		if (!setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))
 			|| java.util.stream.Stream.concat(setup.left().stream(), setup.right().stream())
 				.anyMatch(seat -> !List.of("budget", "ordinary", "good", "partial", "depleted").contains(seat.loadout())
-					|| seat.gear() != null || seat.beastShots() != null)
+				|| seat.beastShots() != null || seat.gear() != null && (!fixedEquipment || !fixedContactEquipment(seat.gear())))
 			|| java.util.stream.IntStream.concat(Arrays.stream(recipe.leftClasses()), Arrays.stream(recipe.rightClasses()))
 				.mapToObj(PlayerClass::getPlayerClass).anyMatch(p -> p == null || p.isSummoner()))
 		{ return false; }
@@ -784,6 +786,15 @@ public final class AcademyActors implements AutoCloseable
 		final var template = NpcData.getInstance().getTemplate(npc.id());
 		return npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level())) && ordinaryTemplateSlot(template)
 			&& !template.isAggressive() && combatNpcAvailable(npc.id()) && template.getLevel() == npc.level();
+	}
+
+	private static boolean fixedContactEquipment(AcademyScenarioSpec.Gear gear)
+	{
+		return gear.shot() == AcademyScenarioSpec.Shot.NONE && gear.supplies().isEmpty() && gear.pieces().stream().allMatch(piece ->
+		{
+			final var item = ItemData.getInstance().getTemplate(piece.id());
+			return item != null && piece.augment() == null && piece.mana() == -1 && item.getDuration() <= 0 && item.getTime() == -1;
+		});
 	}
 
 	/** The same quiet owner preparation, with the exact stock paperdoll where supplied. */

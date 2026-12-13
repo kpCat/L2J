@@ -61,7 +61,7 @@ final class AcademyBasicAttackModel
 	enum OpeningComponent
 	{
 		HIT("TRIAL:HIT"), CRITICAL("TRIAL:CRIT_GIVEN_HIT"), HP_LOSS("HIT:HP_LOSS"), CP_LOSS("HIT:CP_LOSS"),
-		CONTACT("HIT:CONTACT"), MISS("HIT:MISS");
+		CONTACT("HIT:CONTACT"), MISS("HIT:MISS"), SHIELD("HIT:SHIELD"), SOULSHOT("HIT:SOULSHOT");
 
 		final String atom;
 		OpeningComponent(String operation) { atom = "-1:INTRINSIC:BasicAttack:" + operation + ":TARGET"; }
@@ -279,6 +279,12 @@ final class AcademyBasicAttackModel
 	/** Reachable components on a fixed, unredirected primary target which survives the full opening. */
 	static Set<OpeningComponent> openingComponents(Forecast forecast, FixedPools pools, long availableMillis)
 	{
+		return openingComponents(forecast, pools, availableMillis, false, false);
+	}
+
+	static Set<OpeningComponent> openingComponents(Forecast forecast, FixedPools pools, long availableMillis, boolean settlementSignals,
+		boolean shot)
+	{
 		final var route = forecast.route();
 		if (route != Route.SINGLE && route != Route.DUAL || !Double.isFinite(pools.hp()) || pools.hp() <= 0
 			|| !Double.isFinite(pools.cp()) || pools.cp() < 0
@@ -286,6 +292,7 @@ final class AcademyBasicAttackModel
 			|| forecast.resources().ordinaryMp() != 0 || forecast.resources().discountedMp() != 0
 			|| !forecast.resources().affordableOnEveryRoll()) { return Set.of(); }
 		final var result = EnumSet.of(OpeningComponent.HIT);
+		if (settlementSignals && shot) { result.add(OpeningComponent.SOULSHOT); }
 		if (forecast.hitChance() < 1) { result.add(OpeningComponent.MISS); }
 		if (forecast.hitChance() > 0)
 		{
@@ -297,6 +304,7 @@ final class AcademyBasicAttackModel
 				if (branch.law() == null) { return Set.of(); }
 				final var impact = applyParts(pools, branch.maximum(), route == Route.DUAL ? branch.maximum() : 0);
 				if (impact.remainingHp() == 0) { return Set.of(); }
+				if (settlementSignals && branch.shield() > 0) { result.add(OpeningComponent.SHIELD); }
 				if (branch.minimum() == 0) { result.add(OpeningComponent.CONTACT); }
 				if (impact.remainingHp() < pools.hp()) { result.add(OpeningComponent.HP_LOSS); }
 				if (impact.remainingCp() < pools.cp()) { result.add(OpeningComponent.CP_LOSS); }

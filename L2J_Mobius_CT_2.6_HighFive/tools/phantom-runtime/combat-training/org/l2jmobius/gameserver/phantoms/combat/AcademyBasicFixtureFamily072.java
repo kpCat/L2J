@@ -56,6 +56,7 @@ public final class AcademyBasicFixtureFamily072
 	static final String IMPACT_COMPONENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/2";
 	static final String PVE_STOCK_CONTACT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/3";
 	static final String STOCK_CONTACT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/4";
+	static final String STOCK_SETTLEMENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/5";
 	static final String COMPONENT_MEMBERS = "components-opening-members.tsv.gz";
 	static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
 	private static final Set<Class<?>> FUNCTIONS = Set.of(FuncAdd.class, FuncSub.class, FuncMul.class, FuncDiv.class, FuncSet.class);
@@ -586,7 +587,9 @@ public final class AcademyBasicFixtureFamily072
 	{
 		if (!band.startsWith("COMPONENTS:STOCK_CONTACT:")) { return AcademyOpeningHitPlan.candidate(driver); }
 		final String rule = field(proof, "componentsRule");
-		return stockContactCandidate(driver) && (rule.equals(STOCK_CONTACT_LAW)
+		if (band.startsWith("COMPONENTS:STOCK_CONTACT:SETTLEMENT:"))
+		{ return rule.equals(STOCK_SETTLEMENT_LAW) && stockContactCandidate(driver); }
+		return stockContactCandidate(driver) && (rule.equals(STOCK_CONTACT_LAW) || rule.equals(STOCK_SETTLEMENT_LAW)
 			|| rule.equals(PVE_STOCK_CONTACT_LAW) && driver.domain() == 'o');
 	}
 
@@ -608,7 +611,8 @@ public final class AcademyBasicFixtureFamily072
 
 	private static Map<String, ComponentMember> componentMembers(Path path, List<String> proof) throws IOException
 	{
-		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW).contains(field(proof, "componentsRule")),
+		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW)
+			.contains(field(proof, "componentsRule")),
 			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();
 		try (var in = reader(table(path, proof, COMPONENT_MEMBERS)))
