@@ -40,8 +40,9 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		require(args.length == 10 && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>");
+		final boolean shared = args.length == 12;
+		require((args.length == 10 || shared) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo> [family work <SHA>]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -63,15 +64,24 @@ public final class AcademyNativeWorkWave072
 		require(source.coverage() && source.workers() <= CAPACITY, "ordinary coverage scheduler and resource bounds");
 		final var limits = new Limits(source.episodes(), source.workers(), source.seconds(), source.deadlineSeconds(), source.storageMiB(),
 			source.heapMiB(), source.strata(), source.seed(), source.arenas(), source.loadouts(), List.of(), true, true, true);
+		final Map<String, String> waiting = shared ? AcademyBasicFixtureFamily072.read(AcademyCampaign.plain(Path.of(args[10])), args[11],
+			index, environment, args[3]) : Map.of();
 		AcademyCampaign.loadCatalogueStock(game, true);
 		final var catalogue = AcademyProgram070.candidateCatalogue(programme, index);
 		final var frontier = readFrontier(frontierRoot, front, catalogue.size());
 		final var ranks = readRanks(conditioned, orders);
 		final var observed = AcademyProgram070.observedDriversAt(programme, index);
+		if (shared)
+		{
+			final Set<String> fresh = new HashSet<>();
+			frontier.nativeIds().forEach(shard -> shard.stream().filter(id -> !observed.contains(AcademyProgram070.driver(id))
+				&& AcademyProgram070.driver(id).equals(id)).forEach(fresh::add));
+			require(fresh.containsAll(waiting.keySet()) && fresh.containsAll(waiting.values()), "defer only proven fresh originals and retain their representatives");
+		}
 		final int window = Math.min(limits.strata(), limits.episodes() / 2);
 		final long started = System.nanoTime();
 		Files.createDirectory(output);
-		int control = 0, candidate = 0, preserved = 0, blind = 0, jobs = 0, prepared = 0, partial = 0;
+		int control = 0, candidate = 0, preserved = 0, blind = 0, jobs = 0, prepared = 0, partial = 0, deferred = 0;
 		try (var batch = writer(output.resolve(BATCH)); var shards = writer(output.resolve(SHARDS)))
 		{
 			row(batch, "shard", "job", "driver", "phase", "initialState", "rankInputs", "rankLaws", "nativeCourseCredit");
@@ -92,16 +102,24 @@ public final class AcademyNativeWorkWave072
 				final var compatible = new TreeMap<>(pending);
 				compatible.values().removeIf(state -> baseline == null || !state.binding().equals(AcademyContinuation.binding(seed, baseline)));
 				final var selected = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), compatible, excluded, window);
-				final var scheduler = new AcademyCampaignPlan(seed.freeze(selected.selected()), selected.eligible(), null, selected.closed(),
-					selected.fixtures());
-				scheduler.objectives().restoreContinuation(compatible, args[3], baseline == null ? "-" : baseline);
-				final var first = scheduler.next(0, limits.workers());
+				final var ready = shared ? selected.eligible().stream().filter(id -> !waiting.containsKey(id)).toList() : selected.eligible();
+				deferred += selected.eligible().size() - ready.size();
+				final List<Job> first;
+				if (ready.isEmpty()) { first = List.of(); }
+				else
+				{
+					final var scheduler = new AcademyCampaignPlan(seed.freeze(ready.stream().limit(window).toList()), ready, null,
+						selected.closed(), selected.fixtures());
+					scheduler.objectives().restoreContinuation(compatible, args[3], baseline == null ? "-" : baseline);
+					first = scheduler.next(0, limits.workers());
+				}
 				int preparedHere = 0, partialHere = 0;
 				for (var job : first)
 				{
 					final var objective = AcademyObjectivePlan.objective(seed, job);
 					final String id = job.objectiveId();
-					require(!excluded.contains(AcademyProgram070.driver(id)) && after.eligible().contains(id), "only reserved native work is issued");
+					require(!excluded.contains(AcademyProgram070.driver(id)) && !waiting.containsKey(id) && after.eligible().contains(id),
+						"only ready reserved native work is issued");
 					final var rank = ranks.get(id);
 					final boolean useRank = rank != null && !observed.contains(id) && job.phase() == Phase.FIT && job.round() == 0
 						&& !job.recipe().holdout() && objective.blindFixturePin().isEmpty() && objective.matchesFixture(job.recipe())
@@ -136,7 +154,7 @@ public final class AcademyNativeWorkWave072
 		require(blind == AcademyProgram070.HOLDOUT_COUNT && digest(indexFile).equals(index)
 			&& control == Integer.parseInt(field(front, "controlEligibleNativeObjectives"))
 			&& candidate == Integer.parseInt(field(front, "candidateEligibleNativeObjectives"))
-			&& preserved == Integer.parseInt(field(front, "retainedPendingStates")), "whole original native frontier and history");
+			&& deferred == waiting.size() && preserved == Integer.parseInt(field(front, "retainedPendingStates")), "whole original native frontier and history");
 		StockCombatTrainingCapture.requireDatabaseFree();
 		final Path summary = output.resolve("summary.pending.tsv");
 		try (var out = writer(summary))
@@ -152,6 +170,13 @@ public final class AcademyNativeWorkWave072
 			row(out, "nativeBefore", control);
 			row(out, "nativeAfter", candidate);
 			row(out, "modelStartsRemoved", control - candidate);
+			if (shared)
+			{
+				row(out, "familyWork", args[11]);
+				row(out, "waitingForSharedDiscovery", deferred);
+				row(out, "readyNativeStarts", candidate - deferred);
+				row(out, "sharedDiscoveryCourseCredit", "NONE");
+			}
 			row(out, "retainedPartial", preserved);
 			row(out, "scheduledPartial", partial);
 			row(out, "firstNativeJobOrders", jobs);
