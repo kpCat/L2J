@@ -118,22 +118,26 @@ public final class AcademyStockDebit071
 		private final SoulRule souls;
 		private final NativeCastRules nativeCast;
 		private final boolean passiveWitnesses;
+		private final boolean equipmentWitnesses;
 
 		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls, NativeCastRules nativeCast)
 		{
-			this(rules, clocks, souls, nativeCast, false);
+			this(rules, clocks, souls, nativeCast, false, false);
 		}
 
-		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls, NativeCastRules nativeCast, boolean passiveWitnesses)
+		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls, NativeCastRules nativeCast,
+			boolean passiveWitnesses, boolean equipmentWitnesses)
 		{
 			this.rules = Map.copyOf(rules);
 			this.clocks = Map.copyOf(clocks);
 			this.souls = souls;
 			this.nativeCast = nativeCast;
 			this.passiveWitnesses = passiveWitnesses;
+			this.equipmentWitnesses = equipmentWitnesses;
 		}
 
-		Rules withPassiveWitnesses() { return new Rules(rules, clocks, souls, nativeCast, true); }
+		Rules withPassiveWitnesses() { return new Rules(rules, clocks, souls, nativeCast, true, equipmentWitnesses); }
+		Rules withEquipmentWitnesses() { return new Rules(rules, clocks, souls, nativeCast, passiveWitnesses, true); }
 
 		String proof(Objective objective, Result result, String component, double amount)
 		{
@@ -149,6 +153,11 @@ public final class AcademyStockDebit071
 			{
 				final String passive = AcademyPassiveExact072.proof(objective, result, component, amount);
 				if (!passive.isEmpty()) { return passive; }
+			}
+			if (equipmentWitnesses)
+			{
+				final String equipment = AcademyStockEquipment072.proof(objective, result, component, amount);
+				if (!equipment.isEmpty()) { return equipment; }
 			}
 			final var rank = new Rank(objective.first(), objective.firstRank());
 			if (souls != null && component.equals(result.opening().relation() + "!" + SOUL_COMPONENT))
@@ -357,7 +366,7 @@ public final class AcademyStockDebit071
 
 	static Rules auditedRules072(Path stock, Path course) throws Exception
 	{
-		return rules(stock, audit(stock, course, true), true).withPassiveWitnesses();
+		return rules(stock, audit(stock, course, true), true).withPassiveWitnesses().withEquipmentWitnesses();
 	}
 
 	private static Rules rules(Path stock, Audit audit, boolean includeSouls) throws IOException

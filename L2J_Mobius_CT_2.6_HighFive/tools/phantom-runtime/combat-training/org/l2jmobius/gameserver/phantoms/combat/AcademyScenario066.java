@@ -458,6 +458,8 @@ public final class AcademyScenario066
 		{ return refused("NATIVE_EQUIPPED_SET_RANK_ABSENT"); }
 		if (itemRank != null && (provider == null || actor.getKnownSkill(skill.getId()) != skill))
 		{ return refused("NATIVE_EQUIPPED_ITEM_RANK_ABSENT"); }
+		final var equipmentBefore = option != null || equippedSet != null || itemRank != null
+			? AcademyStockEquipment072.snapshot(actor, recipe, skill) : null;
 		final Summon linked = item == null && (pinnedLink || skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill)
 			&& AcademyTactics.legalLinkedRank(actor, actor.getSummon(), skill) ? actor.getSummon() : null;
 		if (pinnedLink && linked == null) { return refused("LINKED_COMMAND_REFUSED"); }
@@ -884,6 +886,8 @@ public final class AcademyScenario066
 		recipients.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
 		if (metrics.size() + castTiming.size() <= 64) { metrics.putAll(castTiming); }
 		if (!passiveMetric.isEmpty() && metrics.size() < 64) { metrics.put(passiveMetric, 1d); }
+		final String equipmentProof = AcademyStockEquipment072.settle(equipmentBefore, actor, recipe, skill, atoms);
+		if (!equipmentProof.isEmpty() && metrics.size() < 64) { metrics.put(equipmentProof, 1d); }
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
 			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
 	}
