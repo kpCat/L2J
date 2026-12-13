@@ -28,6 +28,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyFactorizedPlan.NativeWork
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyArena;
+import org.l2jmobius.gameserver.util.LocationUtil;
 
 /** One stock formation check for each distinct ordinary PvE or PvP geometry input. */
 final class AcademyOrdinaryGeometry
@@ -37,6 +38,7 @@ final class AcademyOrdinaryGeometry
 	static final String EXACT = "GEOMETRY_AND_KNOWN_OVERLAYS";
 	static final String COLUMNS = "group\tdrivers\tgeometry\tleftPoints\trightPoints\tleftZones\trightZones";
 	private record Frame(int left, List<Location> points, List<List<ZoneType>> overlays, String disposition) { }
+	record MeleeContact(String orientation, int requiredReach, Location owner, Location target) { }
 	private final Map<String, Frame> groups = new TreeMap<>();
 	private final Map<String, Integer> references = new TreeMap<>();
 	private final Map<NativeWork, Integer> confirmedByWork = new EnumMap<>(NativeWork.class);
@@ -74,6 +76,20 @@ final class AcademyOrdinaryGeometry
 	{
 		return recipe.arena() + "/" + recipe.leftClasses().length + "x" + (recipe.rightClasses().length + recipe.npcCount())
 			+ "/" + AcademyArena.formationGap(recipe.fixtureSeed(), distance);
+	}
+
+	/** A stationary melee opening preserves direction, height and stock zone behavior across separations. */
+	static MeleeContact meleeContact(Recipe recipe, int distance)
+	{
+		final var result = formation(recipe, distance);
+		if (!result.disposition().equals(EXACT) || result.left() != 1 || result.points().size() != 2) { return null; }
+		final Location left = result.points().getFirst(), right = result.points().getLast();
+		// Do not use the collision extension of the native reach predicate. This is a sufficient
+		// contact bound, valid for the native AI without depending on any movement or chase.
+		final int required = (int) Math.ceil(Math.hypot(left.getX() - right.getX(), left.getY() - right.getY()));
+		if (required == 0 || left.getZ() != right.getZ()) { return null; }
+		return new MeleeContact(String.join("\t", Integer.toString(left.getZ()), Integer.toString(LocationUtil.calculateHeadingFrom(left, right)),
+			overlayIds(result.overlays().getFirst()), overlayIds(result.overlays().getLast())), required, left, right);
 	}
 
 	private static Frame formation(Recipe recipe, int distance)

@@ -14,14 +14,20 @@ import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.options.Options;
@@ -49,6 +55,7 @@ public final class AcademyBasicFixtureFamily072
 	private static final Set<Class<?>> FUNCTIONS = Set.of(FuncAdd.class, FuncSub.class, FuncMul.class, FuncDiv.class, FuncSet.class);
 	private record Candidate(Objective objective, Recipe recipe, Augment augment, String band) { }
 	private record Pair(String family, Candidate first, Candidate second) { }
+	private record ContactPair(AcademyOrdinaryGeometry.MeleeContact forward, AcademyOrdinaryGeometry.MeleeContact reverse) { }
 	private record State(Map<String, Double> stats, Map<Integer, Skill> skills, List<AcademyBasicAttackModel.Forecast> frame) { }
 	private record Probe(State state, String result, boolean hit) { }
 
@@ -62,9 +69,12 @@ public final class AcademyBasicFixtureFamily072
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length == 6 && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone")
+		final boolean reuse = args.length == 14 && args[10].equals("--reuse-contact");
+		final boolean contact = (args.length == 10 || reuse) && args[6].equals("--contact");
+		require((args.length == 6 || contact) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone")
 			&& Boolean.getBoolean("phantom.academy.basicAudit"),
-			"<owned run> <output> <frontier> <SHA> <programme> <owned Geo>");
+			"<owned run> <output> <frontier> <SHA> <programme> <owned Geo> [--contact <prior family proof> <proof SHA> <trainer SHA>"
+				+ " [--reuse-contact <contact evidence> <SHA> <trainer SHA>]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), game = AcademyCampaign.plain(Path.of("."));
 		final Path frontier = AcademyCampaign.plain(Path.of(args[2])), programme = AcademyCampaign.plain(Path.of(args[4]));
 		final Path geo = AcademyCampaign.plain(Path.of(args[5]));
@@ -75,10 +85,13 @@ public final class AcademyBasicFixtureFamily072
 			AcademyOrdinaryGeometry.fingerprint(geo))), "same engine, stock and Geo");
 		final var observed = AcademyProgram070.observedDriversAt(programme, index);
 		final var eligible = fresh(frontier, parent, observed);
+		final Path priorPath = contact ? AcademyCampaign.plain(Path.of(args[7])) : null;
+		final var prior = contact ? read(priorPath, args[8], index, environment, args[3], args[9]) : Map.<String, String>of();
+		require(eligible.containsAll(prior.keySet()) && eligible.containsAll(prior.values()), "preserve previously admitted fresh families");
 		final long start = System.nanoTime();
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
-		final var groups = new TreeMap<String, TreeMap<String, Candidate>>();
+		final var rawGroups = new TreeMap<String, TreeMap<String, Candidate>>();
 		final var routes = new HashMap<Integer, List<AcademyEquipment066.AugmentRoute>>();
 		final var options = new HashMap<Augment, String>();
 		final var baseline = AcademyProgram070.visitDriverRecipes(programme,
@@ -96,15 +109,17 @@ public final class AcademyBasicFixtureFamily072
 			final int gap = AcademyArena.formationGap(recipe.fixtureSeed(), objective.distance());
 			final int reverseGap = AcademyArena.formationGap(~recipe.fixtureSeed(), objective.distance());
 			final var base = new AcademyScenarioSpec.Piece(piece.id(), piece.enchant(), piece.attributes(), null, piece.mana());
-			final String key = PhantomCombatScenarioGenerator.digest(String.join("\n", SCHEMA, objective.id().split("\\^", 2)[0],
+			final String core = String.join("\n", SCHEMA, objective.id().split("\\^", 2)[0],
 				objective.selector(), recipe.arena(), Integer.toString(recipe.leftClasses()[0]), Integer.toString(recipe.level()),
 				recipe.loadout(), Integer.toString(recipe.durationSeconds()), recipe.setup().npcs().getFirst().encode(), base.encode(),
-				Integer.toString(gap), Integer.toString(reverseGap), program));
+				contact ? "stationary-melee" : Integer.toString(gap), contact ? "contact-checked" : Integer.toString(reverseGap), program);
+			final String key = PhantomCombatScenarioGenerator.digest(core);
 			final boolean skills = AcademyEquipment066.stockAugmentOptions(aug).stream().anyMatch(o -> o.hasActiveSkill() || o.hasPassiveSkill());
-			final String band = objective.weaponFamily() + ":" + (skills ? "SKILLS" : "STATS");
-			groups.computeIfAbsent(key, ignored -> new TreeMap<>()).put(objective.id(), new Candidate(objective, recipe, aug, band));
+			final String band = objective.weaponFamily() + ":" + (skills ? "SKILLS" : "STATS") + (contact ? ":CONTACT" : "");
+			rawGroups.computeIfAbsent(key, ignored -> new TreeMap<>()).put(objective.id(), new Candidate(objective, recipe, aug, band));
 		});
 		require(baseline.index().equals(index), "same whole catalogue");
+		final var groups = contact ? contactGroups(rawGroups, prior) : rawGroups;
 		final var pairs = new TreeMap<String, Pair>();
 		int candidateAliases = 0;
 		for (var group : groups.entrySet())
@@ -113,19 +128,31 @@ public final class AcademyBasicFixtureFamily072
 			if (members.size() < 2) { continue; }
 			candidateAliases += members.size() - 1;
 			final var first = members.firstEntry().getValue();
-			final var second = members.values().stream().skip(1).filter(c -> !c.augment().equals(first.augment())).findFirst();
+			final var second = members.values().stream().skip(1).filter(c -> !c.augment().equals(first.augment())
+				&& (!contact || gap(c) != gap(first))).findFirst();
 			second.ifPresent(c -> pairs.putIfAbsent(first.band(), new Pair(group.getKey(), first, c)));
 		}
 		require(!pairs.isEmpty(), "representative stock families available");
+		final Map<String, String> reused = reuse ? contactWitnesses(args, index, environment, groups) : Map.of();
 		final Path output = Files.createDirectory(root.resolve(args[1]));
 		final Set<String> qualified = new HashSet<>();
+		int newWitnessJobs = 0;
 		try (var out = writer(output.resolve(WITNESSES)))
 		{
 			row(out, "band", "family", "first", "second", "firstOutcome", "secondOutcome", "firstHit", "secondHit", "sameStockState", "finding");
+			if (contact) { copyRows(priorPath, args[8], WITNESSES, out, Set.of()); }
+			for (var certified : reused.entrySet())
+			{
+				out.write(certified.getValue());
+				out.newLine();
+				if (certified.getValue().endsWith("\tMATCHED")) { qualified.add(certified.getKey()); }
+			}
 			for (var entry : pairs.entrySet())
 			{
+				if (reuse) { continue; }
 				final var pair = entry.getValue();
 				final Probe a = observe(index, pair.first()), b = observe(index, pair.second());
+				newWitnessJobs += 2;
 				final boolean same = a.state() != null && a.state().equals(b.state());
 				final boolean proven = same && a.result().equals("MATCHED") && b.result().equals("MATCHED") && (a.hit() || b.hit());
 				if (proven) { qualified.add(entry.getKey()); }
@@ -133,7 +160,9 @@ public final class AcademyBasicFixtureFamily072
 					a.result(), b.result(), a.hit(), b.hit(), same, proven ? "MATCHED" : "KEEP_EXACT");
 			}
 		}
-		int deferred = 0, representatives = 0;
+		final var replaced = new HashSet<String>();
+		final var representativeIds = new HashSet<String>();
+		int deferred = 0;
 		try (var out = new java.io.BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(
 			Files.newOutputStream(output.resolve(ALIASES), StandardOpenOption.CREATE_NEW)), StandardCharsets.UTF_8)))
 		{
@@ -142,11 +171,22 @@ public final class AcademyBasicFixtureFamily072
 			{
 				final var first = group.getValue().firstEntry().getValue();
 				if (group.getValue().size() < 2 || !qualified.contains(first.band())) { continue; }
-				representatives++;
+				representativeIds.add(first.objective().id());
+				replaced.addAll(group.getValue().keySet());
 				for (Candidate alias : group.getValue().tailMap(first.objective().id(), false).values())
 				{
 					row(out, alias.objective().id(), first.objective().id(), group.getKey(), first.band(),
 						augmentation(alias.augment()), augmentation(first.augment()), "NONE");
+					deferred++;
+				}
+			}
+			if (contact)
+			{
+				copyRows(priorPath, args[8], ALIASES, out, replaced);
+				for (var previous : prior.entrySet())
+				{
+					if (replaced.contains(previous.getKey())) { continue; }
+					representativeIds.add(previous.getValue());
 					deferred++;
 				}
 			}
@@ -165,8 +205,8 @@ public final class AcademyBasicFixtureFamily072
 			row(out, "coveredFreshFixtures", groups.values().stream().mapToInt(Map::size).sum());
 			row(out, "candidateAliases", candidateAliases);
 			row(out, "qualifiedBands", qualified.size());
-			row(out, "nativeWitnessJobs", pairs.size() * 2);
-			row(out, "qualifiedRepresentativeStarts", representatives);
+			row(out, "nativeWitnessJobs", newWitnessJobs);
+			row(out, "qualifiedRepresentativeStarts", representativeIds.size());
 			row(out, "deferredDuplicateStarts", deferred);
 			row(out, "readyBefore", field(parent, "candidateEligibleNativeObjectives"));
 			row(out, "readyAfter", Integer.parseInt(field(parent, "candidateEligibleNativeObjectives")) - deferred);
@@ -176,15 +216,157 @@ public final class AcademyBasicFixtureFamily072
 			row(out, "qualificationAndBlindCredit", 0);
 			row(out, "verifiedRows", 0);
 			row(out, "fullCourseEta", "UNAVAILABLE");
+			if (contact)
+			{
+				row(out, "inheritedExactFamily", args[8], args[9], prior.size());
+				row(out, "additionalDeferredStarts", deferred - prior.size());
+				row(out, "openingGeometry", "SAME_STOCK_REACH_BRANCH_HEADING_HEIGHT_ZONES_AND_LAUNCH_LAW");
+				if (reuse) { row(out, "reusedContactEvidence", args[12], args[13], reused.size()); }
+			}
 			row(out, "wallNanos", System.nanoTime() - start);
 			for (String file : List.of(ALIASES, WITNESSES)) { row(out, "fileSha256", file, digest(output.resolve(file))); }
 		}
 		Files.move(pending, output.resolve("summary.tsv"), StandardCopyOption.ATOMIC_MOVE);
-		System.out.printf("ACADEMY_BASIC_FIXTURE_FAMILY aliases=%d/%d representatives=%d witnessPairs=%d qualifiedBands=%d%n",
-			deferred, candidateAliases, representatives, pairs.size(), qualified.size());
+		System.out.printf("ACADEMY_BASIC_FIXTURE_FAMILY deferred=%d additional=%d candidateAliases=%d representatives=%d nativeJobs=%d qualifiedBands=%d%n",
+			deferred, deferred - prior.size(), candidateAliases, representativeIds.size(), newWitnessJobs, qualified.size());
 	}
 
 	private static String augmentation(Augment aug) { return aug.stone() + ":" + aug.first() + ":" + aug.second(); }
+
+	private static int gap(Candidate candidate)
+	{
+		return AcademyArena.formationGap(candidate.recipe().fixtureSeed(), candidate.objective().distance());
+	}
+
+	private static Map<String, TreeMap<String, Candidate>> contactGroups(Map<String, TreeMap<String, Candidate>> groups,
+		Map<String, String> prior) throws Exception
+	{
+		final var result = new TreeMap<String, TreeMap<String, Candidate>>();
+		final var geometry = new HashMap<String, AcademyOrdinaryGeometry.MeleeContact>();
+		final var oldChildren = new HashMap<String, Set<String>>();
+		prior.forEach((alias, representative) -> oldChildren.computeIfAbsent(representative, unused -> new HashSet<>()).add(alias));
+		for (var group : groups.entrySet())
+		{
+			final var first = group.getValue().firstEntry().getValue();
+			if (group.getValue().values().stream().noneMatch(candidate -> gap(candidate) != gap(first))) { continue; }
+			final var positions = new HashMap<String, ContactPair>();
+			final var partitions = new TreeMap<String, TreeMap<String, Candidate>>();
+			for (var member : group.getValue().values())
+			{
+				final int distance = member.objective().distance();
+				final var recipe = member.recipe();
+				final var reverse = Job.schedule(recipe, recipe.seed(), recipe.durationSeconds(), false, true);
+				final var forwardFrame = geometry.computeIfAbsent(AcademyOrdinaryGeometry.key(recipe, distance),
+					unused -> AcademyOrdinaryGeometry.meleeContact(recipe, distance));
+				final var reverseFrame = geometry.computeIfAbsent(AcademyOrdinaryGeometry.key(reverse, distance),
+					unused -> AcademyOrdinaryGeometry.meleeContact(reverse, distance));
+				if (forwardFrame == null || reverseFrame == null) { continue; }
+				positions.put(member.objective().id(), new ContactPair(forwardFrame, reverseFrame));
+				final String shape = forwardFrame.orientation() + "\n" + reverseFrame.orientation();
+				partitions.computeIfAbsent(shape, unused -> new TreeMap<>()).put(member.objective().id(), member);
+			}
+			for (var partition : partitions.entrySet())
+			{
+				final var members = partition.getValue();
+				final var base = members.firstEntry().getValue();
+				if (members.values().stream().noneMatch(member -> gap(member) != gap(base))) { continue; }
+				// Retain proof history as complete groups. A partial contact group cannot replace
+				// an earlier representative or leave one of its aliases pointing at an alias.
+				if (!members.keySet().stream().allMatch(id -> members.keySet().containsAll(oldChildren.getOrDefault(id, Set.of()))
+					&& members.containsKey(prior.getOrDefault(id, id)))) { continue; }
+				if (!sameContactLaw(base, members.keySet(), positions)) { continue; }
+				final String key = PhantomCombatScenarioGenerator.digest(group.getKey() + "\n" + partition.getKey());
+				require(result.putIfAbsent(key, members) == null, "distinct contact family");
+			}
+		}
+		return result;
+	}
+
+	private static boolean sameContactLaw(Candidate base, Set<String> members, Map<String, ContactPair> positions) throws Exception
+	{
+		final var target = new Monster(NpcData.getInstance().getTemplate(base.recipe().setup().npcs().getFirst().id()));
+		final var geometry = new HashSet<AcademyOrdinaryGeometry.MeleeContact>();
+		for (String member : members)
+		{
+			geometry.add(positions.get(member).forward());
+			geometry.add(positions.get(member).reverse());
+		}
+		try
+		{
+			return AcademyActors.readDetachedAugmented(base.recipe(), base.objective().weaponFamily(), false, null, actor ->
+			{
+				final var route = AcademyBasicAttackModel.route(actor.getAttackType());
+				if (route != AcademyBasicAttackModel.Route.SINGLE && route != AcademyBasicAttackModel.Route.DUAL) { return false; }
+				List<AcademyBasicAttackModel.Forecast> reference = null;
+				for (var frame : geometry)
+				{
+					actor.setXYZ(frame.owner());
+					target.setXYZ(frame.target());
+					actor.setHeading(actor.calculateHeadingTo(target));
+					target.setHeading(frame.target().getHeading());
+					if (frame.requiredReach() > actor.getPhysicalAttackRange()) { return false; }
+					final var day = contactLaunch(actor, target, false);
+					final var night = contactLaunch(actor, target, true);
+					if (day.isEmpty() || night.isEmpty()) { return false; }
+					final var current = List.of(day.get(), night.get());
+					if (reference != null && !reference.equals(current)) { return false; }
+					reference = current;
+				}
+				return true;
+			});
+		}
+		catch (AcademyActors.Unsupported unsupported)
+		{
+			if (unsupported.getSuppressed().length > 0) { throw unsupported; }
+			return false;
+		}
+	}
+
+	private static Optional<AcademyBasicAttackModel.Forecast> contactLaunch(Player actor, Monster target, boolean night) throws Exception
+	{
+		return ConditionGameTime.withStockCaptureNight(night, () -> AcademyBasicAttackModel.launch(actor, target, false, night, true));
+	}
+
+	private static Map<String, String> contactWitnesses(String[] args, String index, String environment,
+		Map<String, TreeMap<String, Candidate>> groups) throws IOException
+	{
+		final Path path = AcademyCampaign.plain(Path.of(args[11]));
+		read(path, args[12], index, environment, args[3], args[13]);
+		final var proof = manifest(path, args[12], SCHEMA);
+		require(field(proof, "inheritedExactFamily").equals(args[8] + "\t" + args[9] + "\t"
+			+ field(manifest(Path.of(args[7]), args[8], SCHEMA), "deferredDuplicateStarts")), "same inherited native evidence");
+		final var groupByMember = new HashMap<String, String>();
+		groups.forEach((key, members) -> members.keySet().forEach(id -> groupByMember.put(id, key)));
+		final var result = new LinkedHashMap<String, String>();
+		try (var in = reader(table(path, proof, WITNESSES)))
+		{
+			in.readLine();
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				if (!f[0].endsWith(":CONTACT")) { continue; }
+				final var members = groups.get(groupByMember.get(f[2]));
+				if (f[9].equals("MATCHED") && (members == null || !members.containsKey(f[3]) || !members.get(f[2]).band().equals(f[0])
+					|| gap(members.get(f[2])) == gap(members.get(f[3])))) { continue; }
+				require(result.putIfAbsent(f[0], line) == null, "one sealed contact witness per band");
+			}
+		}
+		return result;
+	}
+
+	private static void copyRows(Path prior, String pin, String name, java.io.BufferedWriter out, Set<String> replaced) throws IOException
+	{
+		try (var in = reader(table(prior, manifest(prior, pin, SCHEMA), name)))
+		{
+			in.readLine();
+			for (String line; (line = in.readLine()) != null;)
+			{
+				if (replaced.contains(line.substring(0, line.indexOf('\t')))) { continue; }
+				out.write(line);
+				out.newLine();
+			}
+		}
+	}
 
 	private static String program(Augment aug)
 	{
@@ -235,8 +417,14 @@ public final class AcademyBasicFixtureFamily072
 				: actor.getAttackType() == driver.weaponFamily();
 			if (!weaponMatches || dayFrame.isEmpty() || nightFrame.isEmpty())
 			{ return new Probe(null, "LAUNCH_UNSUPPORTED", false); }
+			final boolean contact = candidate.band().endsWith(":CONTACT");
+			final var initial = actor.getLocation();
+			if (contact && !actor.isInsideRadius2D(target, actor.getPhysicalAttackRange()))
+			{ return new Probe(null, "NATIVE_APPROACH_REQUIRED", false); }
 			final State state = new State(AcademyEquipment066.measure(actor), Map.copyOf(actor.getSkills()), List.of(dayFrame.get(), nightFrame.get()));
 			final var result = AcademyScenario066.measure(scene, recipe, null, AcademyScenario066.target(null), AcademyKnowledge.empty(), () -> false);
+			if (contact && (actor.getX() != initial.getX() || actor.getY() != initial.getY() || actor.getZ() != initial.getZ()))
+			{ return new Probe(state, "NATIVE_APPROACH_OCCURRED", false); }
 			if (!result.outcome().equals("MEASURED") || !result.metrics().containsKey("basicAuditVersion"))
 			{ return new Probe(state, result.outcome() + "_NO_FRAME", false); }
 			final var trace = AcademyBasicAudit072.read(result.metrics());
@@ -266,9 +454,15 @@ public final class AcademyBasicFixtureFamily072
 
 	static Map<String, String> read(Path path, String pin, String index, String environment, String frontier) throws IOException
 	{
+		return read(path, pin, index, environment, frontier, AcademyCampaign.trainerPin());
+	}
+
+	private static Map<String, String> read(Path path, String pin, String index, String environment, String frontier,
+		String trainer) throws IOException
+	{
 		final var proof = manifest(path, pin, SCHEMA);
 		require(field(proof, "index").equals(index) && field(proof, "environment").equals(environment)
-			&& field(proof, "sourceNativeFrontier").equals(frontier) && field(proof, "trainer").equals(AcademyCampaign.trainerPin())
+			&& field(proof, "sourceNativeFrontier").equals(frontier) && trainer.matches("[a-f0-9]{64}") && field(proof, "trainer").equals(trainer)
 			&& field(proof, "scope").equals("INITIAL_BASIC_ATTACK_DISCOVERY")
 			&& field(proof, "qualificationAndBlindCredit").equals("0") && field(proof, "verifiedRows").equals("0"), "same native discovery frontier");
 		final var qualified = new HashSet<String>();
