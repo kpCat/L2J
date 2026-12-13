@@ -44,7 +44,7 @@ public final class AcademyPassivePaperdoll072
 	private record Member(Objective objective, Recipe recipe, AcademyPassiveExact072.Projection projection, PassiveEntry acquisition) { }
 	private record EquipmentInput(int profession, AcademyScenarioSpec.Actor owner, WeaponType weapon,
 		boolean playerOpponent, int skill, int rank, long presetSeed) { }
-	record Opening(String fixture, String family, String paperdoll, String work) { }
+	record Opening(String fixture, String family, String paperdoll, String work, String values, String acquisitionLaw) { }
 	enum Mode
 	{
 		EQUIPMENT(SCHEMA, WORK, MAX_NATIVE_CHECKS),
@@ -424,7 +424,7 @@ public final class AcademyPassivePaperdoll072
 				final var f = line.split("\t", -1);
 				require(f.length == (prepared ? 6 : 5) && confirmed.getOrDefault(f[2], Set.of()).size() == 2 && !f[4].equals("-")
 					&& (!prepared || f[5].matches("[0-9a-f]{64}") && witnessLaws.getOrDefault(f[0], f[5]).equals(f[5]))
-					&& result.putIfAbsent(f[0], new Opening(f[1], f[2], f[3], mode.work)) == null,
+					&& result.putIfAbsent(f[0], new Opening(f[1], f[2], f[3], mode.work, f[4], prepared ? f[5] : "-")) == null,
 					"only witnessed passive calculations");
 			}
 		}

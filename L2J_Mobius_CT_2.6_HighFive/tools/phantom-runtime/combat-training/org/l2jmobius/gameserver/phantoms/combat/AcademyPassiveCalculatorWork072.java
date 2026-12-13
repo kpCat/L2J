@@ -224,6 +224,15 @@ public final class AcademyPassiveCalculatorWork072
 		final boolean pvp = expanded && recipe.rightClasses().length > 0;
 		final String route = expanded ? pvp ? "EQUIPMENT_PVP" : "EQUIPMENT_PVE"
 			: option != null ? "AUGMENT" : gear != null ? "PAPERDOLL" : "CLASS_BOOK";
+		final boolean traits = AcademyPassiveStats.traitDefinition(rank);
+		return new Observer(route + (traits ? "/TRAIT_STATE" : AcademyPassiveStats.stockDefinition(rank) ? "/LEGACY_STATS" : "/EXTRA_STATS"),
+			AcademyMechanics.equipmentFingerprint(actor), () -> AcademyScenario066.passiveStats(actor, option != null, expanded, pvp, traits),
+			option != null, expanded, pvp, providers(option, set, item));
+	}
+
+	static List<Provider> providers(AcademyEquipment066.EquippedOption option, AcademyEquipment066.EquippedSet set,
+		AcademyEquipment066.EquippedItemRank item)
+	{
 		final var providers = new ArrayList<Provider>();
 		if (option != null)
 		{
@@ -236,10 +245,7 @@ public final class AcademyPassiveCalculatorWork072
 			providers.add(new Provider("ITEM", "Item" + item.piece().id(),
 				item.rank().minimumEnchant() == 0 ? "RANK_EQUIPPED" : "RANK_ENCHANT_4"));
 		}
-		final boolean traits = AcademyPassiveStats.traitDefinition(rank);
-		return new Observer(route + (traits ? "/TRAIT_STATE" : AcademyPassiveStats.stockDefinition(rank) ? "/LEGACY_STATS" : "/EXTRA_STATS"),
-			AcademyMechanics.equipmentFingerprint(actor), () -> AcademyScenario066.passiveStats(actor, option != null, expanded, pvp, traits),
-			option != null, expanded, pvp, List.copyOf(providers));
+		return List.copyOf(providers);
 	}
 
 	private static boolean parity(Player actor, Skill rank, Supplier<Map<String, Double>> snapshot, String equipment,
