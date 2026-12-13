@@ -3252,3 +3252,43 @@ Task 072 разрешает адресную публикацию `AcademyCondit
 В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/equipment-reaction-proof` было 243 587 187 байт. После проверки владельца, путей, reparse points, процессов и блокировок удалены 3 032 файла на 236 976 199 байт. Оставлены 7 файлов на 6 610 988 байт с двумя закреплёнными trainer, журналами, таблицами и маркером. Активных тестовых процессов, backup и блокеров уборки нет.
 
 Для двух изменённых Java-файлов и отчёта использован тот же адресный набор команд Git. Сообщение commit `Keep missing equipment reactions in native FIT`. Mojibake-маркеры и escaped Cyrillic проверены двумя отдельными проверками.
+
+### Завершённое детерминированное discovery по семействам пассивов
+
+| Раздел | Доказательство |
+| --- | --- |
+| D1 | В закреплённой очереди 319 108 исходных ID, 26 независимых BLIND, 40 принятых закрытий. Среди открытых ID у 859 книжных и 2 733 экипированных пассивов были рассчитаны штатные значения и оставался отдельный нативный запрос подтверждения. |
+| D2 | Компилятор `AcademyFactorizedQueue072 --complete-passive` читает контрасты штатных калькуляторов, исходный рецепт и ранг, фактический отпечаток экипировки, провайдеры и нативные границы. Сумма изменившихся параметров и источников должна совпасть с полным числом нативных компонентов на обеих границах. У границ разные профессии и навыки, а также уровни для книжного или экипировка для экипированного пассива. Закреплены актуальный принятый индекс, engine, stock, Geo, исходный каталог и исторические trainer. |
+| D3 | Пять семейств удовлетворяют 10 670 детерминированным обязательствам **3 592 исходных ID** без отдельного нативного запуска для каждого из них. Использованы десять ранее выполненных независимых нативных наблюдений. С расчётом и проверками семейства 3 592 индивидуальных первичных запуска заменяются десятью семейными наблюдениями, коэффициент 359,2 на этой конкретной работе. Дополнительных нативных сцен в этом срезе нет. Остальные 315 516 маршрутов остались прежними. |
+| D4 | Компилятор сохраняет исходный запрос при неполной границе, вероятностном получении ранга, прежней частичной истории или несовпадении рецепта. Уменьшение зафиксированного числа компонентов в одной контрольной копии вернуло все 2 626 ID её семейства в исходный маршрут. Остальные 966 сохранили модельное покрытие. Нативные ворота для случайных эффектов и тактики сохранены. Новых verified rows нет. |
+| D5 | 071 выбрана на `COURSE_NATIVE_QUARANTINE_LIMIT`, 3 069 durable jobs, 2 702 MEASURED, 0 in flight. Тот же индекс, checkpoint, 424 baseline rows и 14 конфликтов. Кандидатная карта опубликована отдельно от принятой истории курса. |
+| D6 | Изолированный JDK25/Ant055, `jar --validate` и обе компиляции очереди завершились с кодом 0. Основная компиляция заняла 6,971 с wall и 6,219 с sampled CPU. Контрпример занял 6,921 с wall и 5,984 с sampled CPU. Независимая проверка всех строк заняла 3,694 с wall. Использован один logical CPU BelowNormal. |
+
+| Gate | Результат |
+| --- | --- |
+| K0 | Пины всех исходных таблиц, принятый индекс и различимость независимых наблюдений проверены. |
+| K1–K2 | Применимость опирается на тот же штатный калькулятор и приобретённый ранг. Проверка полноты сверяет все численные изменения и провайдеры с двумя нативными границами каждого типа. |
+| K3 | `driver-agenda.tsv.gz` хранит исходные 319 108 ID и заменённый маршрут с предыдущим маршрутом и SHA доказательства. `stock-passive-obligations.tsv.gz` хранит фактические пары значений и точный источник. На 3 592 ID остаётся модельная работа и ноль индивидуальных первых нативных запусков в этой ветви. |
+| K4 | 26 исходных BLIND и все прежние нативные резервы сохранены. 40 принятых закрытий продолжают учитываться отдельно. Компилятор кандидатной очереди не создаёт нативные квитанции и не даёт статистического зачёта. |
+| K5 | Действующие индекс, learned и релиз не менялись. Активация в штатном расписании 071 не выполнялась. |
+| K6 | В сравнительной смете раньше отсутствовали индивидуальные запросы этой ветви. Из 23 133 точных стартов и сценария 72 453–74 517 их повторно не вычитали. Оставшиеся 18 продолжений, 43 семейства HIT/CRIT, независимая тактика и остальное последующее discovery требуют своих доказательств. Вместимость 14 суток составляет 55 372 задания. Полный ETA неизвестен. |
+| K7 | Переключение закрыто. Academy OFF, NO_DEPLOY, GS/LS/SQL не запускались. 073 не начата. |
+
+| Доказательство в `passive-completion-proof` | SHA-256 |
+| --- | --- |
+| `PhantomCombatTrainer.jar` | `cc9f78c06eba655a9d4a1965747fcd13d45e6cf8aae2593bf237e08fe38d9bb0` |
+| `compile-complete-passive.log` | `e72a18680512e373c69f7959195a309e0e4c14d876091f59b61e8eac144650d6` |
+| `reject-incomplete-anchor.log` | `3b26363ed3b102a73bef7dde379fed6252fd67ade93c187be5b24b4d4e1a297a` |
+| `candidate-passives/summary.tsv` | `4f07ff59c9c12c2ce5b8d2e4b19e10dc2b6fcdaee4dabcd4aca146b4aace4f08` |
+| `candidate-passives/driver-agenda.tsv.gz` | `eb9fd664276f1b6aa98e38d975a04b833725334dd0cce878451b1089d4b5b00f` |
+| `candidate-passives/stock-passive-obligations.tsv.gz` | `c4deaf17c2fdd13fb5901bc805e1fbe313e439299ab7f617041334af75945be1` |
+| `counterexample-queue/summary.tsv` | `3302c4d7b39e6db6f1614c8d8c7b4c839a36ed5ccd2c6980444d2a810e36a103` |
+
+Команды сборки и проверки `ant -f <run>/Academy070Build.xml -Dacademy.run=<run> -Dacademy.oldTrainer=<pinned trainer> compile`, `jar --validate --file <run>/PhantomCombatTrainer.jar` и `AcademyFactorizedQueue072 --complete-passive <owned run> <output> <queue> <queue SHA> <programme> <book work> <SHA> <equipped work> <SHA>`. Для воспроизведения отрицательной проверки используются сохранённые `counterexample-gear/native.tsv` и `counterexample-gear/summary.tsv` с неизменными `reserved.tsv` и `work-by-driver.tsv.gz` из исходного доказательства экипировки.
+
+Scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/passive-completion-proof` содержал 84 517 130 байт. После проверки маркера, канонических путей, ссылок, процессов и файловых блокировок удалены 26 временных файлов на 64 921 624 байта. Сохранены 10 файлов на 19 595 506 байт с модельной картой, trainer, журналами, контрпримером и маркером. Активных тестовых процессов, backup и блокеров уборки нет.
+
+Git использован по разрешённому scope задачи. Для двух Java-файлов и двух документов выполнены `git fetch origin feature/phantom-world`, `git symbolic-ref --short HEAD`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>` и `git diff --no-renames --cached --name-only`. Публикация через `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Satisfy complete passive discovery from stock family proof" -- <paths>`, `git push origin HEAD:feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.

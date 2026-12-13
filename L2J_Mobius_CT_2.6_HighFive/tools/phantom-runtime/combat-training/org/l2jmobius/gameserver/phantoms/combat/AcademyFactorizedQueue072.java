@@ -62,19 +62,21 @@ public final class AcademyFactorizedQueue072
 		final boolean lawReservation = (args.length == 9 || args.length == 10) && args[0].equals("--reserve-law");
 		final boolean fresh = args.length == 10 && (args[0].equals("--reserve-fresh-law") || args[0].equals("--price-fresh-laws"));
 		final boolean lawPricing = args.length == 10 && (args[0].equals("--price-laws") || args[0].equals("--price-fresh-laws"));
+		final boolean completePassive = args.length > 0 && args[0].equals("--complete-passive");
 		try
 		{
 			require(Boolean.getBoolean("phantom.academy.standalone"), "standalone queue");
 			DatabaseFactory.disableForProcess();
 			if (reservation) { reserve(args); }
 			else if (lawReservation || lawPricing || fresh) { reserveLaw(args, lawPricing, fresh); }
+			else if (completePassive) { AcademyPassiveDiscovery072.compile(args); }
 			else { compile(args); }
 			exit = 0;
 		}
 		catch (Exception | LinkageError failure) { failure.printStackTrace(System.err); }
 		finally
 		{
-			if (!reservation && (!lawReservation || args.length == 10)) { ThreadPool.shutdown(); }
+			if (!completePassive && !reservation && (!lawReservation || args.length == 10)) { ThreadPool.shutdown(); }
 			System.exit(exit);
 		}
 	}
@@ -727,7 +729,7 @@ public final class AcademyFactorizedQueue072
 		}
 	}
 
-	private static BufferedWriter compressed(Path destination) throws IOException
+	static BufferedWriter compressed(Path destination) throws IOException
 	{
 		return new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(
 			Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)), StandardCharsets.UTF_8));
