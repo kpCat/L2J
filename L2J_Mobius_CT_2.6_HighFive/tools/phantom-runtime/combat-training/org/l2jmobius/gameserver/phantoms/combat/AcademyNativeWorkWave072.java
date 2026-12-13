@@ -40,14 +40,15 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		final boolean passive = args.length == 20;
+		final boolean discoveryCohorts = args.length == 22 && args[20].equals("--discovery-cohorts") && args[21].matches("[a-f0-9]{64}");
+		final boolean passive = args.length == 20 || discoveryCohorts;
 		final boolean contact = args.length == 17 || passive;
 		final boolean casts = args.length == 14 || contact;
 		final boolean shared = args.length == 12 || casts;
 		require((args.length == 10 || shared) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>"
 				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>"
-				+ " [complete passive families <SHA> <historical contact trainer SHA>]]]]");
+				+ " [complete passive families <SHA> <historical contact trainer SHA> [--discovery-cohorts <passive trainer SHA>]]]]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -109,8 +110,9 @@ public final class AcademyNativeWorkWave072
 		final var frontier = readFrontier(frontierRoot, front, catalogue.size());
 		final var ranks = readRanks(conditioned, orders);
 		final var observed = AcademyProgram070.observedDriversAt(programme, index);
+		final String passiveTrainer = discoveryCohorts ? args[21] : passive ? AcademyCampaign.trainerPin() : "-";
 		final var completePassives = passive ? passiveSupplement(Path.of(args[17]), args[18], args[3], field(front, "stockCataloguePin"),
-			index, environment) : new HashMap<String, AcademyPassivePaperdoll072.Opening>();
+			index, environment, passiveTrainer) : new HashMap<String, AcademyPassivePaperdoll072.Opening>();
 		final int passiveCount = completePassives.size();
 		if (shared)
 		{
@@ -122,6 +124,7 @@ public final class AcademyNativeWorkWave072
 		final int window = Math.min(limits.strata(), limits.episodes() / 2);
 		final long started = System.nanoTime();
 		Files.createDirectory(output);
+		final var discovery = discoveryCohorts ? new AcademyDiscoveryCohorts072(index, output) : null;
 		int control = 0, candidate = 0, preserved = 0, blind = 0, jobs = 0, prepared = 0, partial = 0, deferred = 0;
 		try (var batch = writer(output.resolve(BATCH)); var shards = writer(output.resolve(SHARDS)))
 		{
@@ -146,6 +149,7 @@ public final class AcademyNativeWorkWave072
 				final var selected = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), compatible, excluded, window);
 				final int afterModel = after.eligible().size() - (excluded.size() - sealed.size());
 				final var ready = shared ? selected.eligible().stream().filter(id -> !waiting.containsKey(id)).toList() : selected.eligible();
+				if (discovery != null) { discovery.collect(slice.target(), ready, excluded, waiting, observed); }
 				deferred += selected.eligible().size() - ready.size();
 				final List<Job> first;
 				if (ready.isEmpty()) { first = List.of(); }
@@ -199,6 +203,7 @@ public final class AcademyNativeWorkWave072
 			&& candidate == Integer.parseInt(field(front, "candidateEligibleNativeObjectives"))
 			&& deferred == waiting.size() && preserved == Integer.parseInt(field(front, "retainedPendingStates")), "whole original native frontier and history");
 		StockCombatTrainingCapture.requireDatabaseFree();
+		if (discovery != null) { discovery.seal(control, candidate - passiveCount - deferred); }
 		final Path summary = output.resolve("summary.pending.tsv");
 		try (var out = writer(summary))
 		{
@@ -241,6 +246,12 @@ public final class AcademyNativeWorkWave072
 			row(out, "firstNativeJobOrders", jobs);
 			row(out, "preparedRankOrders", prepared);
 			row(out, "nativeReceipts", 0);
+			if (discovery != null)
+			{
+				row(out, "discoveryCohorts", digest(output.resolve(AcademyDiscoveryCohorts072.SUMMARY)));
+				row(out, "discoveryEvaluator", AcademyCampaign.trainerPin());
+				row(out, "historicalPassiveTrainer", passiveTrainer);
+			}
 			row(out, "qualifiedFullCourseEta", "UNAVAILABLE");
 			row(out, "plannerNanos", System.nanoTime() - started);
 			for (String file : List.of(BATCH, SHARDS)) { row(out, "fileSha256", file, digest(output.resolve(file))); }
@@ -251,11 +262,11 @@ public final class AcademyNativeWorkWave072
 	}
 
 	private static HashMap<String, AcademyPassivePaperdoll072.Opening> passiveSupplement(Path path, String pin, String frontier,
-		String catalogue, String index, String environment) throws IOException
+		String catalogue, String index, String environment, String trainer) throws IOException
 	{
 		final var mode = AcademyPassivePaperdoll072.Mode.REMAINING;
 		final var proof = manifest(path, pin, mode.schema);
-		require(field(proof, "inputQueue").equals(frontier) && field(proof, "trainer").equals(AcademyCampaign.trainerPin()),
+		require(field(proof, "inputQueue").equals(frontier) && field(proof, "trainer").equals(trainer),
 			"same pinned frontier and trainer for complete passive work");
 		return new HashMap<>(AcademyPassivePaperdoll072.read(path, pin, index, catalogue, environment, mode));
 	}
