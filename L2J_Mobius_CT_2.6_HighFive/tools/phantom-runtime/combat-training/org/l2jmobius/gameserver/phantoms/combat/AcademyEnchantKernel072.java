@@ -22,6 +22,7 @@ import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicCalibration072.Gate;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicCalibration072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -50,12 +51,17 @@ public final class AcademyEnchantKernel072
 			final String[] f = value.split(":");
 			return new Input(Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3]), Integer.parseInt(f[4]));
 		}
+
+		String profile(boolean subclass) { return subclass ? skill + ":" + level : Integer.toString(profession); }
 	}
 	private record Probe(int stratum, String driver, String fixture, String input, String law, int failure, Step step) { }
-	private record Reservation(String pin, String index, String environment, String enchant, Set<String> laws, Map<Stage, List<Probe>> stages) { }
-	record Qualified(String enchant, Set<String> laws, String proof, int attempts)
+	private record Reservation(String pin, String index, String environment, String enchant, Set<String> laws,
+		Map<Stage, List<Probe>> stages, boolean subclass)
 	{
-		static final Qualified NONE = new Qualified("-", Set.of(), "-", 0);
+	}
+	record Qualified(String enchant, Set<String> laws, String proof, int attempts, boolean subclass)
+	{
+		static final Qualified NONE = new Qualified("-", Set.of(), "-", 0, false);
 	}
 	private record Draw(double probability, boolean succeeded) implements AcademyBasicCalibration072.Roll { }
 
@@ -66,7 +72,7 @@ public final class AcademyEnchantKernel072
 		{
 			require(Boolean.getBoolean("phantom.academy.standalone"), "standalone enchant kernel");
 			DatabaseFactory.disableForProcess();
-			if (args.length == 7 && args[0].equals("--plan")) { plan(args); }
+			if (args.length == 7 && (args[0].equals("--plan") || args[0].equals("--plan-subclass"))) { plan(args, args[0].equals("--plan-subclass")); }
 			else if (args.length == 7 && args[0].equals("--native")) { probe(args); }
 			else if (args.length == 5 && args[0].equals("--inspect"))
 			{
@@ -76,7 +82,7 @@ public final class AcademyEnchantKernel072
 			}
 			else
 			{
-				throw new IOException("--plan <run> <output> <enchant work> <SHA> <conditioned work> <SHA>"
+				throw new IOException("--plan|--plan-subclass <run> <output> <enchant work> <SHA> <conditioned work> <SHA>"
 					+ " | --native <run> <plan> <SHA> <programme> <geo> <output>"
 					+ " | --inspect <plan> <SHA> <receipt> <SHA>");
 			}
@@ -90,7 +96,13 @@ public final class AcademyEnchantKernel072
 		}
 	}
 
-	private static void plan(String[] args) throws IOException
+	static boolean subclassBook(int profession)
+	{
+		final var clazz = PlayerClass.getPlayerClass(profession);
+		return clazz != null && clazz.equalsOrChildOf(PlayerClass.INSPECTOR);
+	}
+
+	private static void plan(String[] args, boolean subclass) throws IOException
 	{
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 		final Path enchant = AcademyCampaign.plain(Path.of(args[3])), conditioned = AcademyCampaign.plain(Path.of(args[5]));
@@ -102,9 +114,10 @@ public final class AcademyEnchantKernel072
 		require(field(ranked, "index").equals(index) && field(ranked, "sourceEnchant").equals(args[4])
 			&& environment.startsWith(field(source, "engine") + "\t" + field(source, "stock") + "\t"), "same stock path and index");
 		final var laws = laws(table(enchant, source, AcademyEnchantWork072.LAWS));
+		final var scopedLaws = new HashSet<String>();
 		final var sample = new ArrayList<Map<String, Probe>>(STRATA);
 		for (int i = 0; i < STRATA; i++) { sample.add(new HashMap<>()); }
-		int drivers = 0, stepsCovered = 0;
+		int drivers = 0, members = 0, stepsCovered = 0;
 		try (var in = reader(table(conditioned, ranked, "conditioned-discovery.tsv.gz")))
 		{
 			header(in, "driver", "fixture", "priorOpeningWork", "acquisitionInputs", "orderedLaws",
@@ -114,11 +127,24 @@ public final class AcademyEnchantKernel072
 				final var f = line.split("\t", -1);
 				require(f.length == 8 && f[7].equals("NONE"), "original conditioned work without course credit");
 				drivers++;
+				{
+					final String[] inputs = f[3].split(",", -1), paths = f[4].split(",", -1);
+					require(inputs.length == paths.length, "one stock path per rank provider");
+					boolean relevant = false;
+					for (int i = 0; i < paths.length; i++)
+					{
+						final String[] values = inputs[i].split(":", -1);
+						require(values.length == 5 && laws.containsKey(paths[i]), "complete subclass dependency source");
+						if (subclassBook(Integer.parseInt(values[1])) == subclass) { scopedLaws.add(paths[i]); relevant = true; }
+					}
+					if (relevant) { members++; }
+				}
 				if (!f[3].matches("0:[0-9]+:[0-9]+:[0-9]+:[0-9]+")) { continue; }
 				final var objective = AcademyObjectivePlan.decode(f[0]);
 				if (objective.domain() != 'o' || objective.leftSize() != 1 || objective.rightSize() != 1
 					|| objective.itemId() != 0 || !objective.linkedSource().isEmpty()) { continue; }
 				final var input = Input.read(f[3]);
+				if (subclassBook(input.profession()) != subclass) { continue; }
 				final var law = laws.get(f[4]);
 				require(law != null && input.finish() == law.steps().getLast().rank() && objective.blindFixturePin().isEmpty()
 					&& objective.fixturePin().equals(f[1]), "original non-holdout rank context");
@@ -131,6 +157,11 @@ public final class AcademyEnchantKernel072
 			}
 		}
 		require(drivers == Integer.parseInt(field(ranked, "reachableConditionedWorkOrders")), "all conditioned combat dependencies");
+		laws.keySet().retainAll(scopedLaws);
+		final var strata = strata(laws, subclass);
+		// Keep the original phase sample threshold even for a book with only one occupied band.
+		require(strata.size() * TRIALS >= AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT),
+			"complete phase sample from occupied stock bands");
 		final Path out = Files.createDirectory(root.resolve(args[2]));
 		final var used = new HashSet<String>();
 		final var profiles = new ArrayList<Set<String>>(STRATA);
@@ -140,17 +171,17 @@ public final class AcademyEnchantKernel072
 			row(requests, (Object[]) COLUMNS);
 			for (var stage : Stage.values())
 			{
-				for (int group = 0; group < STRATA; group++)
+				for (int group : strata)
 				{
 					final var pool = sample.get(group);
 					final var usedProfiles = profiles.get(group);
 					final var byRate = Comparator.comparingInt((Probe p) -> p.step().winningRolls());
 					final var order = stage == Stage.FIT ? byRate : byRate.reversed();
 					final var selected = pool.values().stream()
-						.filter(p -> !used.contains(p.fixture()) && !usedProfiles.contains(p.input().split(":")[1]))
+						.filter(p -> !used.contains(p.fixture()) && !usedProfiles.contains(probeProfile(p, subclass)))
 						.min(order.thenComparing(Probe::fixture).thenComparing(Probe::input)).orElseThrow();
 					used.add(selected.fixture());
-					usedProfiles.add(selected.input().split(":")[1]);
+					usedProfiles.add(probeProfile(selected, subclass));
 					row(requests, stage, group, selected.driver(), selected.fixture(), selected.input(), selected.law(), encode(selected.step()), TRIALS);
 				}
 			}
@@ -168,7 +199,8 @@ public final class AcademyEnchantKernel072
 			row(summary, "environment", environment);
 			row(summary, "sourceEnchant", args[4]);
 			row(summary, "sourceConditioned", args[6]);
-			row(summary, "conditionedConsumers", drivers);
+			row(summary, "conditionedConsumers", subclass ? members : drivers);
+			if (subclass) { row(summary, "subclassOnly", true); }
 			row(summary, "stockPaths", laws.size());
 			row(summary, "composedStepObligations", stepsCovered);
 			row(summary, "independentFixtureReservations", used.size());
@@ -177,6 +209,18 @@ public final class AcademyEnchantKernel072
 			row(summary, "originalBlindCredit", 0);
 			for (String name : List.of(REQUESTS, LAWS)) { row(summary, "fileSha256", name, digest(out.resolve(name))); }
 		}
+	}
+
+	private static String probeProfile(Probe probe, boolean subclass)
+	{
+		final String[] f = probe.input().split(":");
+		return new Input(Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3]), Integer.parseInt(f[4])).profile(subclass);
+	}
+
+	private static List<Integer> strata(Map<String, Law> laws, boolean subclass)
+	{
+		return subclass ? laws.values().stream().flatMap(law -> law.steps().stream()).map(AcademyEnchantKernel072::stratum).distinct().sorted().toList()
+			: java.util.stream.IntStream.range(0, STRATA).boxed().toList();
 	}
 
 	private static Map<String, Law> laws(Path file) throws IOException
@@ -238,16 +282,21 @@ public final class AcademyEnchantKernel072
 		final Path root = AcademyCampaign.plain(source);
 		final var rows = manifest(root, pin, SCHEMA);
 		final var laws = laws(table(root, rows, LAWS));
+		final boolean subclass = rows.contains("subclassOnly\ttrue");
+		final var strata = strata(laws, subclass);
 		require(laws.size() == Integer.parseInt(field(rows, "stockPaths")), "complete kernel scope");
+		require(strata.size() * TRIALS >= AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT),
+			"complete occupied phase sample");
 		final var stages = new EnumMap<Stage, List<Probe>>(Stage.class);
 		final var fixtures = new HashSet<String>();
+		final var usedProfiles = new HashSet<String>();
 		try (var in = reader(table(root, rows, REQUESTS)))
 		{
 			header(in, COLUMNS);
 			for (Stage stage : Stage.values())
 			{
 				final var order = new ArrayList<Probe>(STRATA);
-				for (int s = 0; s < STRATA; s++)
+				for (int s : strata)
 				{
 					final var line = in.readLine();
 					require(line != null, "complete reserved strata");
@@ -257,8 +306,10 @@ public final class AcademyEnchantKernel072
 					final var objective = AcademyObjectivePlan.decode(f[2]);
 					final var transition = step(f[6]);
 					final var law = laws.get(f[5]);
+					final var input = Input.read(f[4]);
 					require(objective.fixturePin().equals(f[3]) && objective.blindFixturePin().isEmpty()
-						&& stratum(transition) == s && law.steps().contains(transition) && law.steps().getLast().rank() == Input.read(f[4]).finish(),
+						&& subclassBook(input.profession()) == subclass && (!subclass || usedProfiles.add(s + ":" + input.profile(true)))
+						&& stratum(transition) == s && law.steps().contains(transition) && law.steps().getLast().rank() == input.finish(),
 						"pinned phase boundary");
 					order.add(new Probe(s, f[2], f[3], f[4], f[5], law.failure(), transition));
 				}
@@ -266,7 +317,8 @@ public final class AcademyEnchantKernel072
 			}
 			require(in.readLine() == null, "exact fixed reservation");
 		}
-		return new Reservation(pin, field(rows, "index"), field(rows, "environment"), field(rows, "sourceEnchant"), Set.copyOf(laws.keySet()), Map.copyOf(stages));
+		return new Reservation(pin, field(rows, "index"), field(rows, "environment"), field(rows, "sourceEnchant"), Set.copyOf(laws.keySet()),
+			Map.copyOf(stages), subclass);
 	}
 
 	private static void probe(String[] args) throws Exception
@@ -398,7 +450,7 @@ public final class AcademyEnchantKernel072
 			}
 			require("verifiedRows\t0".equals(in.readLine()) && in.readLine() == null, "evidence carries no course rows");
 		}
-		return new Qualified(plan.enchant(), plan.laws(), pin, total);
+		return new Qualified(plan.enchant(), plan.laws(), pin, total, plan.subclass());
 	}
 
 	private AcademyEnchantKernel072() { }

@@ -70,7 +70,7 @@ public final class AcademyNativeFrontier072
 			&& field(summary, "verifiedRows").equals("0") && field(summary, "fitQualBlindGateCredit").equals("0"), "active index and exact model inputs");
 		final var kernel = ranked ? AcademyEnchantKernel072.read(Path.of(args[11]), args[12], Path.of(args[13]), args[14], index, environment)
 			: AcademyEnchantKernel072.Qualified.NONE;
-		require(!ranked || kernel.enchant().equals(field(summary, "rankAcquisitionWork")), "same composed acquisition law source");
+		require(!ranked || !kernel.subclass() && kernel.enchant().equals(field(summary, "rankAcquisitionWork")), "same composed acquisition law source");
 		final var base = coverage(model, summary, kernel);
 		final var classBook = book ? classBook(base, Path.of(args[16]), args[17], index, args[7], environment) : base;
 		final var coverage = inactive ? inactivePrepared(classBook, Path.of(args[19]), args[20], index, args[7], environment) : classBook;

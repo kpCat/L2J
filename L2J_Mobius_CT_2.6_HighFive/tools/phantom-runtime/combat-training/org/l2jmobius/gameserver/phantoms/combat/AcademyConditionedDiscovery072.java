@@ -158,8 +158,10 @@ public final class AcademyConditionedDiscovery072
 
 	private static void bind(String[] args) throws IOException
 	{
-		require(args.length == 12,
-			"--bind <owned run> <output> <native frontier> <SHA> <conditioned plan> <SHA> <kernel> <SHA> <kernel receipt> <SHA> <programme>");
+		final boolean withSubclass = args.length == 16;
+		require(args.length == 12 || withSubclass,
+			"--bind <owned run> <output> <native frontier> <SHA> <conditioned plan> <SHA> <kernel> <SHA> <kernel receipt> <SHA> <programme>"
+				+ " [<subclass kernel> <SHA> <subclass receipt> <SHA>]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1])), out = named(root, args[2]);
 		final Path frontier = AcademyCampaign.plain(Path.of(args[3])), source = AcademyCampaign.plain(Path.of(args[5]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[11]));
@@ -170,7 +172,11 @@ public final class AcademyConditionedDiscovery072
 			&& field(conditionedPlan, "environment").equals(environment) && field(nativePlan, "acquisitionNativeProof").equals(args[10]),
 			"same accepted index, acquisition evidence and native environment");
 		final var kernel = AcademyEnchantKernel072.read(Path.of(args[7]), args[8], Path.of(args[9]), args[10], index, environment);
-		require(kernel.enchant().equals(field(conditionedPlan, "sourceEnchant")), "same qualified stock acquisition definitions");
+		final var subclass = withSubclass ? AcademyEnchantKernel072.read(Path.of(args[12]), args[13], Path.of(args[14]), args[15], index, environment)
+			: AcademyEnchantKernel072.Qualified.NONE;
+		final String stockPaths = field(conditionedPlan, "sourceEnchant");
+		require(!kernel.subclass() && (withSubclass ? subclass.subclass() && subclass.enchant().equals(stockPaths) : kernel.enchant().equals(stockPaths)),
+			"qualified stock definitions for each recipe's book");
 		final var observed = AcademyProgram070.observedDriversAt(programme, index);
 		final var orders = new HashMap<String, String[]>();
 		try (var in = reader(table(source, conditionedPlan, ORDERS)))
@@ -184,7 +190,7 @@ public final class AcademyConditionedDiscovery072
 			}
 		}
 		require(orders.size() == Integer.parseInt(field(conditionedPlan, "reachableConditionedWorkOrders")), "all prior conditioned candidates");
-		int total = 0, pending = 0, blind = 0, dispatched = 0, exact = 0, rare = 0, retained = 0;
+		int total = 0, pending = 0, blind = 0, dispatched = 0, exact = 0, rare = 0, retained = 0, subclassOrders = 0;
 		double acquisitionStartsLower = 0;
 		final var usedLaws = new HashSet<String>();
 		final var domains = new TreeMap<Character, Integer>();
@@ -207,11 +213,22 @@ public final class AcademyConditionedDiscovery072
 				if (order == null) { continue; }
 				require(!holdout && objective.fixturePin().equals(order[1]) && objective.component(), "same independent original discovery address");
 				final var laws = List.of(order[4].split(",", -1));
+				final String[] uses = order[3].split(",", -1);
 				final double chance = Double.parseDouble(order[5]);
-				require(laws.size() == order[3].split(",", -1).length && chance > 0 && chance <= 1, "positive reachable stock path");
-				if (!fresh || observed.contains(f[1]) || !kernel.laws().containsAll(laws)) { retained++; continue; }
-				final long seed = probeSeed(index, kernel.enchant(), f[1]);
+				require(laws.size() == uses.length && chance > 0 && chance <= 1, "positive reachable stock path");
+				boolean covered = true, hasSubclass = false;
+				for (int i = 0; i < uses.length; i++)
+				{
+					final boolean subBook = subclassProvider(uses[i]);
+					covered &= (subBook ? subclass : kernel).laws().contains(laws.get(i));
+					hasSubclass |= subBook;
+				}
+				if (!fresh || observed.contains(f[1]) || !covered) { retained++; continue; }
+				final long seed = probeSeed(index, stockPaths, f[1]);
 				require(Long.toString(seed).equals(order[6]), "original sealed work seed");
+				if (hasSubclass) { subclassOrders++; }
+				// Keep the already reserved diagnostic seed for ordinary inputs with the same canonical laws.
+				else if (withSubclass) { order[6] = Long.toString(probeSeed(index, kernel.enchant(), f[1])); }
 				row(ordersOut, (Object[]) order);
 				dispatched++;
 				if (f[3].equals(EXACT)) { exact++; }
@@ -229,11 +246,18 @@ public final class AcademyConditionedDiscovery072
 			row(summary, QUALIFIED);
 			row(summary, "index", index);
 			row(summary, "environment", environment);
-			row(summary, "sourceEnchant", kernel.enchant());
+			row(summary, "sourceEnchant", stockPaths);
 			row(summary, "sourceConditioned", args[6]);
 			row(summary, "sourceNativeFrontier", args[4]);
 			row(summary, "qualifiedAcquisitionPlan", args[8]);
 			row(summary, "qualifiedAcquisitionReceipt", kernel.proof());
+			if (withSubclass)
+			{
+				row(summary, "qualifiedSubclassPlan", args[13]);
+				row(summary, "qualifiedSubclassReceipt", subclass.proof());
+				row(summary, "ordinarySeedSource", kernel.enchant());
+				row(summary, "sameCombatRowsWithPreparedSubclassRank", subclassOrders);
+			}
 			row(summary, "physicalFrontierRows", total);
 			row(summary, "sameCombatRowsWithPreparedRank", dispatched);
 			row(summary, "nativeRowsRetainingOriginalRoute", total - dispatched);
@@ -255,6 +279,24 @@ public final class AcademyConditionedDiscovery072
 		}
 		System.out.printf("ACADEMY_QUALIFIED_CONDITIONED_FRONTIER native=%d prepared=%d exact=%d pending=%d blind=%d%n",
 			total, dispatched, exact, pending, blind);
+	}
+
+	private static boolean subclassProvider(String use) throws IOException
+	{
+		final var columns = use.split(":", -1);
+		require(columns.length == 5, "exact rank provider");
+		return AcademyEnchantKernel072.subclassBook(Integer.parseInt(columns[1]));
+	}
+
+	private static String seedSource(List<String> manifest, String providers) throws IOException
+	{
+		final String current = field(manifest, "sourceEnchant");
+		if (manifest.stream().noneMatch(line -> line.startsWith("ordinarySeedSource\t"))) { return current; }
+		for (String use : providers.split(",", -1))
+		{
+			if (subclassProvider(use)) { return current; }
+		}
+		return field(manifest, "ordinarySeedSource");
 	}
 
 	private static BufferedWriter compressed(Path file) throws IOException
@@ -289,8 +331,9 @@ public final class AcademyConditionedDiscovery072
 			{
 				final var f = line.split("\t", -1);
 				if (!wanted.contains(f[0])) { continue; }
-				final long seed = probeSeed(field(report, "index"), field(report, "sourceEnchant"), f[0]);
-				require(f.length == COLUMNS.length && f[6].equals(Long.toString(seed)) && f[7].equals("NONE")
+				require(f.length == COLUMNS.length, "sealed native work envelope");
+				final long seed = probeSeed(field(report, "index"), seedSource(report, f[3]), f[0]);
+				require(f[6].equals(Long.toString(seed)) && f[7].equals("NONE")
 					&& probes.putIfAbsent(f[0], new Probe(f[1], f[3], List.of(f[4].split(",")), seed)) == null, "sealed native work order");
 			}
 		}

@@ -105,13 +105,13 @@ public final class AcademyEnchantWork072
 		{
 			final var profile = group.getKey();
 			final var profession = PlayerClass.getPlayerClass(profile.profession());
-			if (profession == null || profession.equalsOrChildOf(PlayerClass.INSPECTOR))
+			if (profession == null)
 			{
 				for (var rank : group.getValue())
-				{ laws.put(new Use(0, profile, rank).key(), new Forecast("SUBCLASS_OR_UNKNOWN_BOOK", 0, 0, List.of())); }
+				{ laws.put(new Use(0, profile, rank).key(), new Forecast("UNKNOWN_BOOK", 0, 0, List.of())); }
 				continue;
 			}
-			StockCombatTrainingCapture.auditBook058(profile.profession(), profile.level(), owner ->
+			AcademyActors.readAcquisitionBook(profile.profession(), profile.level(), owner ->
 			{
 				for (var rank : group.getValue())
 				{

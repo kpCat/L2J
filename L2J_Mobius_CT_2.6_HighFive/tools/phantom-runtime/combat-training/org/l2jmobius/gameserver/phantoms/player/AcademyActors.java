@@ -756,6 +756,24 @@ public final class AcademyActors implements AutoCloseable
 
 	private record PassiveBookRank(Skill initial, Skill reached) { }
 
+	/** Read the same legal class book used by the native scene, including its active subclass seat. */
+	public static <T> T readAcquisitionBook(int classId, int level, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		final var profession = PlayerClass.getPlayerClass(classId);
+		if (!profession.equalsOrChildOf(PlayerClass.INSPECTOR))
+		{ return StockCombatTrainingCapture.auditBook058(classId, level, read); }
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess() || active != null)
+		{ throw new Unsupported("DETACHED_ACQUISITION_BOOK_SCOPE"); }
+		return StockCombatTrainingCapture.readUnpublished(profession, player ->
+		{
+			setInitialOwnerStats(player, profession, level);
+			availableOwnerRanks(player, profession, level).stream()
+				.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel))
+				.forEach(skill -> player.addSkill(skill, false));
+			return read.capture(player);
+		});
+	}
+
 	/** Open the unpublished stock book at an already-reached passive rank. */
 	public static <T> T readDetachedPreparedPassive(Recipe recipe, int openingDistance, WeaponType openingWeapon, Skill initial, Skill reached,
 		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
@@ -970,8 +988,7 @@ public final class AcademyActors implements AutoCloseable
 	{
 		final int level = setup.level();
 		final String loadout = setup.loadout();
-		if (profession.equalsOrChildOf(PlayerClass.INSPECTOR)) { setupInspector(player, profession, level); }
-		final var ranks = SkillTreeData.getInstance().getAllAvailableSkills(player, profession, false, true, false);
+		final var ranks = availableOwnerRanks(player, profession, level);
 		final int replacement = passive == null ? 0 : passive.initial().getId();
 		if (passive != null && ranks.stream().filter(skill -> skill.getId() == replacement).max(Comparator.comparingInt(Skill::getLevel))
 			.orElse(null) != passive.initial())
@@ -999,6 +1016,13 @@ public final class AcademyActors implements AutoCloseable
 			if (loadout.equals("depleted")) { player.setCurrentMp(player.getMaxMp() * 0.12); }
 		});
 		if (refused[0] != null) { throw refused[0]; }
+	}
+
+	private static java.util.Collection<Skill> availableOwnerRanks(Player player, PlayerClass profession, int level)
+		throws ReflectiveOperationException
+	{
+		if (profession.equalsOrChildOf(PlayerClass.INSPECTOR)) { setupInspector(player, profession, level); }
+		return SkillTreeData.getInstance().getAllAvailableSkills(player, profession, false, true, false);
 	}
 
 	/** Stock VillageMaster admits Inspector after a second level-75 subclass. These rows exist only in memory. */
