@@ -1,0 +1,144 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.digest;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.require;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.row;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.stream.Collectors;
+
+import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+
+/** Run one prospective FIT pair per selected policy type. Never read QUAL or BLIND orders. */
+public final class AcademyTacticalCurriculum072Checks
+{
+	private record Slot(String unit, String layout, Objective objective, long seed) { }
+
+	public static void main(String[] args)
+	{
+		int exit = 1;
+		try
+		{
+			run(args);
+			exit = 0;
+		}
+		catch (Exception | LinkageError | AssertionError failure) { failure.printStackTrace(System.err); }
+		finally
+		{
+			ThreadPool.shutdown();
+			System.exit(exit);
+		}
+	}
+
+	private static void run(String[] args) throws Exception
+	{
+		require(args.length == 7 && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <panel> <panel SHA> <programme> <geo> <trainer SHA> <new result name>");
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
+		final Path panel = AcademyCampaign.plain(Path.of(args[1]));
+		final Path geo = AcademyCampaign.plain(Path.of(args[4]));
+		final Path game = AcademyCampaign.plain(Path.of("."));
+		require(!Boolean.getBoolean("phantom.academy.live") && panel.startsWith(root) && !panel.equals(root)
+			&& geo.startsWith(root) && !geo.equals(root) && game.startsWith(root) && !game.equals(root)
+			&& args[6].matches("[a-z0-9-]{1,64}") && AcademyCampaign.trainerPin().equals(args[5]), "isolated tactical FIT");
+		final Path result = root.resolve(args[6] + ".tsv");
+		require(!Files.exists(result), "new tactical FIT result");
+		final Path summary = AcademyCampaign.plain(panel.resolve("summary.tsv"));
+		require(digest(summary).equals(args[2]), "tactical panel pin");
+		final var manifest = Files.readAllLines(summary);
+		require(manifest.getFirst().equals(AcademyTacticalCurriculum072.SCHEMA)
+			&& AcademyKnowledge.enginePin().equals(AcademyDiscoveryProbe072.entry(manifest, "evaluationEngine"))
+			&& AcademyKnowledge.stockPin(game, true).equals(AcademyDiscoveryProbe072.entry(manifest, "evaluationStock"))
+			&& AcademyOrdinaryGeometry.fingerprint(geo).equals(AcademyDiscoveryProbe072.entry(manifest, "evaluationGeo")),
+			"same FIT engine, stock and Geo");
+		final var slots = new HashMap<String, Slot>();
+		try (var in = Files.newBufferedReader(AcademyDiscoveryPlan072.table(panel, manifest, "FIT.tsv")))
+		{
+			require(AcademyTacticalCurriculum072.ORDERS.equals(in.readLine()), "FIT order columns");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var fields = line.split("\t", -1);
+				require(fields.length == 5, "FIT work order");
+				final var objective = AcademyObjectivePlan.decode(fields[2]);
+				require(objective.domain() == 'o' && objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(fields[3]),
+					"FIT preserves original holdouts");
+				final String role;
+				if (objective.support() && objective.product() == Product.GROUP && objective.effect().equals("HEAL")) { role = "GROUP_HEAL"; }
+				else if (objective.first() == 0 && fields[0].endsWith("ONE:PHYSICAL_DAMAGE,THREAT"))
+				{
+					role = objective.product() == Product.GROUP ? "GROUP_OFFENSE" : "CHOICE_OFFENSE";
+				}
+				else { continue; }
+				// Select one higher-pressure contrast per role from the sealed FIT panel.
+				final var slot = new Slot(fields[0], fields[1], objective, Long.parseLong(fields[4]));
+				slots.merge(role, slot, (a, b) -> slotOrder().compare(a, b) >= 0 ? a : b);
+			}
+		}
+		require(slots.size() == 3, "all three prospective FIT roles");
+		final var selected = slots.values().stream().collect(Collectors.toMap(s -> s.objective().id(), s -> s));
+		final var recipes = new HashMap<String, Recipe>();
+		final var index = AcademyProgram070.visitDriverRecipes(Path.of(args[3]), o -> selected.containsKey(o.id()), (objective, recipe) ->
+		{
+			if (recipe != null) { recipes.put(objective.id(), recipe); }
+		});
+		require(index.index().equals(AcademyDiscoveryProbe072.entry(manifest, "index")) && recipes.keySet().equals(selected.keySet()),
+			"accepted index and original recipes for FIT panel");
+		System.setProperty("phantom.academy.root", root.toString());
+		AcademyActors.bootstrap(game, geo);
+		final var idle = AcademyActors.idleBaseline();
+		int attempts = 0, exactPairs = 0;
+		try (var out = AcademyDiscoveryPlan072.writer(result))
+		{
+			row(out, "ACADEMY_TACTICAL_PANEL_FIT_PROBE/1", args[2], index.index(), args[5]);
+			row(out, "scope", "FIT_PROBE_ONLY", "NO_RECEIPT_CREDIT");
+			row(out, "role", "unit", "layout", "driver", "fixture", "seed", "firstGate", "secondGate", "nativePair", "nativeDelta",
+				"numericProjection", "numericDelta", "physicalAttempts", "nativeWallMs");
+			for (var entry : new java.util.TreeMap<>(slots).entrySet())
+			{
+				final var slot = entry.getValue();
+				final var objective = slot.objective();
+				final var original = recipes.get(objective.id());
+				require(objective.matchesFixture(original) && original.durationSeconds() <= 15, "bounded ordinary arena FIT");
+				final var recipe = Job.schedule(original, slot.seed(), original.durationSeconds(), false, false);
+				final var a = AcademyTacticalModelChecks.arm(objective, recipe, true);
+				final String firstGate = AcademyAdaptivePlanner.firstArmRefusal(objective, true, a.nativeResult());
+				final var b = firstGate.isEmpty() ? AcademyTacticalModelChecks.arm(objective, recipe, false) : null;
+				final String secondGate = b == null ? "SKIPPED_BY_FIRST_ARM_GATE" : AcademyAdaptivePlanner.firstArmRefusal(objective, false, b.nativeResult());
+				final boolean pair = b != null && secondGate.isEmpty() && a.nativeResult().opening().initial().equals(b.nativeResult().opening().initial())
+					&& a.nativeResult().opening().relation().equals(b.nativeResult().opening().relation());
+				final double delta = pair ? AcademyAdaptivePlanner.utility(objective, b.nativeResult())
+					- AcademyAdaptivePlanner.utility(objective, a.nativeResult()) : Double.NaN;
+				final var model = AcademyTacticalProjection.evaluate(objective, a.input());
+				attempts += b == null ? 1 : 2;
+				if (pair) { exactPairs++; }
+				row(out, entry.getKey(), slot.unit(), slot.layout(), objective.id(), objective.fixturePin(), slot.seed(),
+					gate(firstGate), gate(secondGate), pair, delta, model.status(), model.difference(), b == null ? 1 : 2,
+					(a.wallNanos() + (b == null ? 0 : b.wallNanos())) / 1_000_000d);
+			}
+			row(out, "summary", "physicalAttempts", attempts, "completePairs", exactPairs, "credited", 0);
+		}
+		AcademyActors.requireIdle(idle);
+		StockCombatTrainingCapture.requireDatabaseFree();
+		System.out.printf("ACADEMY_TACTICAL_PANEL_FIT_PROBE physicalAttempts=%d completePairs=%d nativeCredit=0%n", attempts, exactPairs);
+	}
+
+	private static Comparator<Slot> slotOrder()
+	{
+		return Comparator.<Slot>comparingInt(s -> s.objective().rightSize()).thenComparingInt(s -> s.objective().leftSize())
+			.thenComparing(s -> s.objective().id());
+	}
+
+	private static String gate(String refusal) { return refusal.isEmpty() ? "NATIVE_ARM_ADMITTED" : refusal; }
+
+	private AcademyTacticalCurriculum072Checks() { }
+}
