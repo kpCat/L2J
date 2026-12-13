@@ -40,11 +40,12 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		final boolean casts = args.length == 14;
+		final boolean contact = args.length == 17;
+		final boolean casts = args.length == 14 || contact;
 		final boolean shared = args.length == 12 || casts;
 		require((args.length == 10 || shared) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>"
-				+ " [basic families <SHA> [cast families <SHA>]]");
+				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>]]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -68,14 +69,31 @@ public final class AcademyNativeWorkWave072
 			source.heapMiB(), source.strata(), source.seed(), source.arenas(), source.loadouts(), List.of(), true, true, true);
 		final Map<String, String> waiting = new HashMap<>();
 		int castWaiting = 0;
+		int contactWaiting = 0;
 		if (shared)
 		{
 			final Path basic = AcademyCampaign.plain(Path.of(args[10]));
 			if (casts)
 			{
 				final var cast = AcademyCastComponentFamily072.read(AcademyCampaign.plain(Path.of(args[12])), args[13],
-					index, environment, args[3], args[5], args[11]);
+					index, environment, args[3], args[5], args[11], contact ? args[16] : AcademyCampaign.trainerPin());
 				waiting.putAll(AcademyBasicFixtureFamily072.read(basic, args[11], index, environment, args[3], cast.basicTrainer()));
+				if (contact)
+				{
+					final var cumulative = AcademyCampaign.plain(Path.of(args[14]));
+					final var proof = AcademyBasicFixtureFamily072.summary(cumulative, args[15]);
+					final String rule = field(proof, "componentsRule");
+					final String directParent = field(proof, "priorFamilyWork");
+					final String rootFamily = proof.stream().filter(line -> line.startsWith("rootAttackFamilyWork\t"))
+						.map(line -> line.substring("rootAttackFamilyWork\t".length())).findFirst().orElse(directParent);
+					require(List.of(AcademyBasicFixtureFamily072.STOCK_CONTACT_LAW, AcademyBasicFixtureFamily072.PVE_STOCK_CONTACT_LAW).contains(rule)
+						&& rootFamily.equals(args[11] + "\t" + cast.basicTrainer()),
+						"stock contact must extend the same historical attack families");
+					final var extended = AcademyBasicFixtureFamily072.read(cumulative, proof, index, environment, args[3], AcademyCampaign.trainerPin());
+					require(extended.entrySet().containsAll(waiting.entrySet()), "unchanged historical attack representatives");
+					contactWaiting = extended.size() - waiting.size();
+					waiting.putAll(extended);
+				}
 				for (var link : cast.aliases().entrySet())
 				{ require(waiting.putIfAbsent(link.getKey(), link.getValue()) == null, "disjoint launch and cast discovery"); }
 				castWaiting = cast.aliases().size();
@@ -198,6 +216,11 @@ public final class AcademyNativeWorkWave072
 				row(out, "waitingForSharedDiscovery", deferred);
 				row(out, "readyNativeStarts", candidate - deferred);
 				row(out, "sharedDiscoveryCourseCredit", "NONE");
+			}
+			if (contact)
+			{
+				row(out, "stockContactFamilyWork", args[15]);
+				row(out, "waitingForSharedStockContact", contactWaiting);
 			}
 			row(out, "retainedPartial", preserved);
 			row(out, "scheduledPartial", partial);

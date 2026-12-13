@@ -54,6 +54,8 @@ public final class AcademyBasicFixtureFamily072
 	static final String COMPONENT_SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/3";
 	static final String COMPONENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/1";
 	static final String IMPACT_COMPONENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/2";
+	static final String PVE_STOCK_CONTACT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/3";
+	static final String STOCK_CONTACT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/4";
 	static final String COMPONENT_MEMBERS = "components-opening-members.tsv.gz";
 	static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
 	private static final Set<Class<?>> FUNCTIONS = Set.of(FuncAdd.class, FuncSub.class, FuncMul.class, FuncDiv.class, FuncSet.class);
@@ -533,8 +535,8 @@ public final class AcademyBasicFixtureFamily072
 						"sealed first-discovery support for both fixtures");
 				}
 				require(f[6].equals("NONE") && f[2].matches("[a-f0-9]{64}") && qualified.contains(f[3])
-					&& f[0].compareTo(f[1]) > 0 && AcademyOpeningHitPlan.candidate(alias)
-					&& AcademyOpeningHitPlan.candidate(representative)
+					&& f[0].compareTo(f[1]) > 0 && approvedCandidate(proof, f[3], alias)
+					&& approvedCandidate(proof, f[3], representative)
 					&& (!typedPreparation || samePreparationType(f, alias, representative)) && aliases.putIfAbsent(f[0], f[1]) == null,
 					"one exact fresh representative per deferred original");
 				final var representatives = componentFamily ? componentReps : reps;
@@ -569,6 +571,25 @@ public final class AcademyBasicFixtureFamily072
 		return Map.copyOf(aliases);
 	}
 
+	static boolean stockContactCandidate(Objective driver)
+	{
+		return (driver.domain() == 'p' || driver.domain() == 'o' && driver.rightSize() == 1) && driver.distance() > 0
+			&& !driver.fixturePin().isEmpty() && driver.blindFixturePin().isEmpty() && AcademyBasicAttackModel.directDriver(driver)
+			&& switch (AcademyBasicAttackModel.route(driver.weaponFamily()))
+			{
+				case SINGLE, DUAL -> true;
+				default -> false;
+			};
+	}
+
+	private static boolean approvedCandidate(List<String> proof, String band, Objective driver) throws IOException
+	{
+		if (!band.startsWith("COMPONENTS:STOCK_CONTACT:")) { return AcademyOpeningHitPlan.candidate(driver); }
+		final String rule = field(proof, "componentsRule");
+		return stockContactCandidate(driver) && (rule.equals(STOCK_CONTACT_LAW)
+			|| rule.equals(PVE_STOCK_CONTACT_LAW) && driver.domain() == 'o');
+	}
+
 	private static boolean samePreparationType(String[] fields, Objective alias, Objective representative)
 	{
 		if (fields[3].startsWith("COMPONENTS:"))
@@ -587,7 +608,7 @@ public final class AcademyBasicFixtureFamily072
 
 	private static Map<String, ComponentMember> componentMembers(Path path, List<String> proof) throws IOException
 	{
-		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW).contains(field(proof, "componentsRule")),
+		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW).contains(field(proof, "componentsRule")),
 			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();
 		try (var in = reader(table(path, proof, COMPONENT_MEMBERS)))

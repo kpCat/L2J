@@ -718,6 +718,74 @@ public final class AcademyActors implements AutoCloseable
 		return readDetachedPassiveOwner(recipe, openingDistance, openingWeapon, false, false, null, read);
 	}
 
+	/** The lead is equipped before the other seats and before the stock party is formed. */
+	public static <T> T readDetachedStockContactLead(Recipe recipe, int distance, WeaponType weapon,
+		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess()
+			|| active != null || distance < 1 || !stockContactFixture(recipe) || recipe.npcCount() != 1)
+		{ throw new Unsupported("DETACHED_STOCK_CONTACT_SCOPE"); }
+		return readDetachedBasicOwner(recipe, recipe.setup().left().getFirst(), weapon, read);
+	}
+
+	@FunctionalInterface
+	public interface StockContactRead<T>
+	{
+		T capture(Player attacker, Player defender) throws Exception;
+	}
+
+	/** Reproduce the arena's shared equipment RNG in seat order, without publishing or dispatching an actor. */
+	public static <T> T readDetachedStockContactPair(Recipe recipe, int distance, WeaponType weapon,
+		StockContactRead<T> read) throws Exception
+	{
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess()
+			|| active != null || distance < 1 || !stockContactFixture(recipe) || recipe.npcCount() != 0)
+		{ throw new Unsupported("DETACHED_STOCK_CONTACT_PAIR_SCOPE"); }
+		final var setup = recipe.setup();
+		final int[] left = recipe.leftClasses();
+		final var equipment = new SplittableRandom(recipe.fixtureSeed());
+		return readDetachedContactSeat(left[0], setup.left().getFirst(), weapon, true, equipment, attacker ->
+		{
+			for (int i = 1; i < left.length; i++)
+			{
+				readDetachedContactSeat(left[i], setup.left().get(i), null, false, equipment, unused -> null);
+			}
+			return readDetachedContactSeat(recipe.rightClasses()[0], setup.right().getFirst(), null, false, equipment,
+				defender -> read.capture(attacker, defender));
+		});
+	}
+
+	private static <T> T readDetachedContactSeat(int classId, AcademyScenarioSpec.Actor seat, WeaponType weapon, boolean lead,
+		SplittableRandom equipment, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		final var profession = PlayerClass.getPlayerClass(classId);
+		return StockCombatTrainingCapture.readUnpublished(profession, actor ->
+		{
+			setInitialOwnerStats(actor, profession, seat.level());
+			prepareOwner(actor, profession, seat, equipment, lead, weapon, 0, 0, null);
+			actor.setInsideZone(ZoneId.PVP, true);
+			return read.capture(actor);
+		});
+	}
+
+	public static boolean stockContactFixture(Recipe recipe)
+	{
+		if (recipe == null || recipe.holdout() || recipe.npcCount() > 1 || recipe.setup() == null) { return false; }
+		final var setup = recipe.setup();
+		if (!setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))
+			|| java.util.stream.Stream.concat(setup.left().stream(), setup.right().stream())
+				.anyMatch(seat -> !List.of("budget", "ordinary", "good", "partial", "depleted").contains(seat.loadout())
+					|| seat.gear() != null || seat.beastShots() != null)
+			|| java.util.stream.IntStream.concat(Arrays.stream(recipe.leftClasses()), Arrays.stream(recipe.rightClasses()))
+				.mapToObj(PlayerClass::getPlayerClass).anyMatch(p -> p == null || p.isSummoner()))
+		{ return false; }
+		if (recipe.npcCount() == 0) { return true; }
+		final var npc = setup.npcs().getFirst();
+		final var template = NpcData.getInstance().getTemplate(npc.id());
+		return npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level())) && ordinaryTemplateSlot(template)
+			&& !template.isAggressive() && combatNpcAvailable(npc.id()) && template.getLevel() == npc.level();
+	}
+
 	/** The same quiet owner preparation, with the exact stock paperdoll where supplied. */
 	public static <T> T readDetachedPassiveOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon, AcademyEquipment066.AugmentRoutes routes,
 		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception

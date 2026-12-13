@@ -81,15 +81,25 @@ final class AcademyOrdinaryGeometry
 	/** A stationary melee opening preserves direction, height and stock zone behavior across separations. */
 	static MeleeContact meleeContact(Recipe recipe, int distance)
 	{
+		return contact(recipe, distance, true);
+	}
+
+	static MeleeContact leadContact(Recipe recipe, int distance)
+	{
+		return contact(recipe, distance, false);
+	}
+
+	private static MeleeContact contact(Recipe recipe, int distance, boolean solo)
+	{
 		final var result = formation(recipe, distance);
-		if (!result.disposition().equals(EXACT) || result.left() != 1 || result.points().size() != 2) { return null; }
-		final Location left = result.points().getFirst(), right = result.points().getLast();
+		if (!result.disposition().equals(EXACT) || solo && (result.left() != 1 || result.points().size() != 2)) { return null; }
+		final Location left = result.points().getFirst(), right = result.points().get(result.left());
 		// Do not use the collision extension of the native reach predicate. This is a sufficient
 		// contact bound, valid for the native AI without depending on any movement or chase.
 		final int required = (int) Math.ceil(Math.hypot(left.getX() - right.getX(), left.getY() - right.getY()));
 		if (required == 0 || left.getZ() != right.getZ()) { return null; }
 		return new MeleeContact(String.join("\t", Integer.toString(left.getZ()), Integer.toString(LocationUtil.calculateHeadingFrom(left, right)),
-			overlayIds(result.overlays().getFirst()), overlayIds(result.overlays().getLast())), required, left, right);
+			overlayIds(result.overlays().getFirst()), overlayIds(result.overlays().get(result.left()))), required, left, right);
 	}
 
 	private static Frame formation(Recipe recipe, int distance)

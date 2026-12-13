@@ -60,7 +60,8 @@ final class AcademyBasicAttackModel
 	}
 	enum OpeningComponent
 	{
-		HIT("TRIAL:HIT"), CRITICAL("TRIAL:CRIT_GIVEN_HIT"), HP_LOSS("HIT:HP_LOSS"), CONTACT("HIT:CONTACT"), MISS("HIT:MISS");
+		HIT("TRIAL:HIT"), CRITICAL("TRIAL:CRIT_GIVEN_HIT"), HP_LOSS("HIT:HP_LOSS"), CP_LOSS("HIT:CP_LOSS"),
+		CONTACT("HIT:CONTACT"), MISS("HIT:MISS");
 
 		final String atom;
 		OpeningComponent(String operation) { atom = "-1:INTRINSIC:BasicAttack:" + operation + ":TARGET"; }
@@ -272,8 +273,15 @@ final class AcademyBasicAttackModel
 	/** Component reachability of the stock melee settlement against an ordinary, unredirected and surviving NPC. */
 	static Set<OpeningComponent> openingComponents(Forecast forecast, double targetHp, long availableMillis)
 	{
+		return openingComponents(forecast, new FixedPools(targetHp, 0, false), availableMillis);
+	}
+
+	/** Reachable components on a fixed, unredirected primary target which survives the full opening. */
+	static Set<OpeningComponent> openingComponents(Forecast forecast, FixedPools pools, long availableMillis)
+	{
 		final var route = forecast.route();
-		if (route != Route.SINGLE && route != Route.DUAL || !Double.isFinite(targetHp) || targetHp <= 0
+		if (route != Route.SINGLE && route != Route.DUAL || !Double.isFinite(pools.hp()) || pools.hp() <= 0
+			|| !Double.isFinite(pools.cp()) || pools.cp() < 0
 			|| forecast.attackMillis() >= availableMillis || forecast.resources().ammo() != 0
 			|| forecast.resources().ordinaryMp() != 0 || forecast.resources().discountedMp() != 0
 			|| !forecast.resources().affordableOnEveryRoll()) { return Set.of(); }
@@ -286,9 +294,12 @@ final class AcademyBasicAttackModel
 			for (Branch branch : forecast.hitBranches())
 			{
 				if (branch.probability() <= 0) { continue; }
-				if (branch.law() == null || (route == Route.DUAL ? 2L : 1L) * branch.maximum() >= targetHp) { return Set.of(); }
+				if (branch.law() == null) { return Set.of(); }
+				final var impact = applyParts(pools, branch.maximum(), route == Route.DUAL ? branch.maximum() : 0);
+				if (impact.remainingHp() == 0) { return Set.of(); }
 				if (branch.minimum() == 0) { result.add(OpeningComponent.CONTACT); }
-				if (branch.maximum() > 0) { result.add(OpeningComponent.HP_LOSS); }
+				if (impact.remainingHp() < pools.hp()) { result.add(OpeningComponent.HP_LOSS); }
+				if (impact.remainingCp() < pools.cp()) { result.add(OpeningComponent.CP_LOSS); }
 			}
 		}
 		return Collections.unmodifiableSet(result);

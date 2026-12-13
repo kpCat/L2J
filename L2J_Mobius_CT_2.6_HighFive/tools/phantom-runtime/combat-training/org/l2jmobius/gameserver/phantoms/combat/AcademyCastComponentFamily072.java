@@ -534,14 +534,15 @@ public final class AcademyCastComponentFamily072
 		return new Probe(observed == 0 ? "NATIVE_PRIMARY_PAYLOAD_MISSING" : "MATCHED", observed);
 	}
 
-	static Work read(Path path, String pin, String index, String environment, String frontier, String conditioned, String basic) throws IOException
+	static Work read(Path path, String pin, String index, String environment, String frontier, String conditioned, String basic,
+		String trainer) throws IOException
 	{
 		final var proof = manifest(path, pin, SCHEMA);
 		final String basicTrainer = field(proof, "basicTrainer");
 		require(field(proof, "index").equals(index) && field(proof, "environment").equals(environment)
 			&& field(proof, "sourceNativeFrontier").equals(frontier) && field(proof, "conditioned").equals(conditioned)
 			&& field(proof, "basicFamily").equals(basic) && basicTrainer.matches("[a-f0-9]{64}")
-			&& field(proof, "trainer").equals(AcademyCampaign.trainerPin()) && field(proof, "qualificationCredit").equals("NONE")
+			&& trainer.matches("[a-f0-9]{64}") && field(proof, "trainer").equals(trainer) && field(proof, "qualificationCredit").equals("NONE")
 			&& field(proof, "verifiedRows").equals("0"), "same native cast and basic work boundary");
 		final var witnesses = new HashMap<String, Witness>();
 		try (var rows = reader(table(path, proof, PAIRS)))
