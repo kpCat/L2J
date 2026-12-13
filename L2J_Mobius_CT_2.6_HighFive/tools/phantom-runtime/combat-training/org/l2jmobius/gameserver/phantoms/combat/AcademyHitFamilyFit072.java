@@ -20,13 +20,14 @@ final class AcademyHitFamilyFit072
 {
 	static final String STATE = "STOCK_HIT_FAMILY";
 	static final String COMPONENT = "-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET";
+	static final String CRITICAL = "-1:INTRINSIC:BasicAttack:TRIAL:CRIT_GIVEN_HIT:TARGET";
 	static final AcademyHitFamilyFit072 NONE = new AcademyHitFamilyFit072(null, Map.of());
 	private static final String SCHEMA = "ACADEMY_072_STOCK_HIT_FAMILY/1";
 	private final AcademyBasicCalibration072.SealedPlan plan;
 	private final Map<String, Member> admitted;
 	record Source(Path result, String pin) { }
 	record Match(double probability, String proof) { }
-	private record Member(String fixture, String unit, Branch branch, String resultPin) { }
+	private record Member(String fixture, String unit, Branch branch, String resultPin, boolean criticalCalibrated) { }
 
 	private AcademyHitFamilyFit072(AcademyBasicCalibration072.SealedPlan plan, Map<String, Member> admitted)
 	{
@@ -63,7 +64,8 @@ final class AcademyHitFamilyFit072
 					&& objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(f[2]) && !f[2].isEmpty(),
 					"exact non-holdout launch member");
 				final var branch = Branch.valueOf(f[0].split("/", -1)[0]);
-				require(admitted.putIfAbsent(f[1], new Member(f[2], f[0], branch, proof.pin())) == null, "unique calibrated launch member");
+				require(admitted.putIfAbsent(f[1], new Member(f[2], f[0], branch, proof.pin(), proof.criticalCalibrated())) == null,
+					"unique calibrated launch member");
 			}
 		}
 		return new AcademyHitFamilyFit072(sealed, admitted);
@@ -81,17 +83,23 @@ final class AcademyHitFamilyFit072
 
 	Match match(Job job, Objective objective, Result result, String component, double observed)
 	{
-		if (result.opening() == null || result.opening().skillId() != 0 || !result.outcome().equals("MEASURED")
-			|| !component.equals(result.opening().relation() + "!" + COMPONENT) || !eligible(job, objective)) { return null; }
+		if (result.opening() == null || result.opening().skillId() != 0 || !result.outcome().equals("MEASURED")) { return null; }
+		final String relation = result.opening().relation() + "!";
+		final boolean critical = component.equals(relation + CRITICAL);
+		if ((!critical && !component.equals(relation + COMPONENT)) || !eligible(job, objective)) { return null; }
 		final var member = admitted.get(AcademyProgram070.driver(objective.id()));
+		if (critical && !member.criticalCalibrated()) { return null; }
 		try
 		{
-			final var hit = AcademyBasicCalibration072.hit(member.branch(), objective, result);
-			if (observed != (hit.landed() ? 1d : 0d)) { return null; }
-			final double probability = hit.probability();
+			final AcademyBasicCalibration072.Roll nativeRoll = critical
+				? AcademyBasicCalibration072.critical(member.branch(), objective, result)
+				: AcademyBasicCalibration072.hit(member.branch(), objective, result);
+			if (nativeRoll == null || observed != (nativeRoll.succeeded() ? 1d : 0d)) { return null; }
+			final double probability = nativeRoll.probability();
 			final String observation = PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + plan.pin() + "\n" + member.resultPin() + "\n"
-				+ member.fixture() + "\n" + objective.id() + "\n" + component + "\n" + Double.toHexString(probability) + "\n" + hit + "\n");
-			return new Match(probability, String.join("\t", plan.pin(), member.resultPin(), observation));
+				+ member.fixture() + "\n" + objective.id() + "\n" + component + "\n" + Double.toHexString(probability) + "\n" + nativeRoll + "\n");
+			final String proof = String.join("\t", plan.pin(), member.resultPin(), observation);
+			return new Match(probability, critical ? "CRITICAL\t" + proof : proof);
 		}
 		catch (IOException unavailable) { return null; }
 	}
@@ -100,9 +108,19 @@ final class AcademyHitFamilyFit072
 	{
 		final long numerator = Math.round(1000d * probability);
 		return AcademyBasicAttackModel.directDriver(objective) && objective.single() && !objective.fixturePin().isEmpty()
-			&& objective.blindFixturePin().isEmpty() && suffix.equals(COMPONENT)
-			&& numerator > 0 && numerator <= 1000 && probability == numerator / 1000d;
+			&& objective.blindFixturePin().isEmpty()
+			&& (suffix.equals(COMPONENT) && numerator > 0 || suffix.equals(CRITICAL) && numerator >= 0)
+			&& numerator <= 1000 && probability == numerator / 1000d;
 	}
 
-	static boolean validProof(String proof) { return proof.matches("[a-f0-9]{64}(\t[a-f0-9]{64}){2}"); }
+	static boolean validProof(String proof, String feature)
+	{
+		if (feature.endsWith("!" + CRITICAL))
+		{
+			if (!proof.startsWith("CRITICAL\t")) { return false; }
+			proof = proof.substring("CRITICAL\t".length());
+		}
+		else if (!feature.endsWith("!" + COMPONENT)) { return false; }
+		return proof.matches("[a-f0-9]{64}(\t[a-f0-9]{64}){2}");
+	}
 }

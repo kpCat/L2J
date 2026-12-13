@@ -589,7 +589,7 @@ final class AcademyProgram070
 			|| !(reused ? proof.get(2).startsWith("stock-mp-reused\t")
 				&& AcademyAdaptivePlanner.validMpReuseProof(proof.get(2).substring("stock-mp-reused\t".length()))
 				: calibratedHit ? proof.get(2).startsWith("stock-hit-family\t")
-					&& AcademyHitFamilyFit072.validProof(proof.get(2).substring("stock-hit-family\t".length()))
+					&& AcademyHitFamilyFit072.validProof(proof.get(2).substring("stock-hit-family\t".length()), feature)
 				: proof.get(2).matches("stock-exact\t[a-f0-9]{64}")))
 		{ throw new IOException(reused ? "ACADEMY_072_STOCK_MP_STATE " + id : "ACADEMY_071_STOCK_EXACT_STATE " + id); }
 	}

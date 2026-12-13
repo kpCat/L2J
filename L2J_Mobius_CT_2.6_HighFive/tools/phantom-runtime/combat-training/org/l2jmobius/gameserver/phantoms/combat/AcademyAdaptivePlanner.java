@@ -345,7 +345,7 @@ final class AcademyAdaptivePlanner
 			|| MP_REUSED.equals(trial.terminal) != !trial.mpReuseProof.isEmpty()
 			|| !trial.mpReuseProof.isEmpty() && !validMpReuseProof(trial.mpReuseProof)
 			|| AcademyHitFamilyFit072.STATE.equals(trial.terminal) != !trial.hitFamilyProof.isEmpty()
-			|| !trial.hitFamilyProof.isEmpty() && !AcademyHitFamilyFit072.validProof(trial.hitFamilyProof)
+			|| !trial.hitFamilyProof.isEmpty() && !AcademyHitFamilyFit072.validProof(trial.hitFamilyProof, trial.key)
 			|| trial.observations.values().stream().anyMatch(samples -> samples.size() >= SAMPLE || samples.stream().anyMatch(v -> !Double.isFinite(v)))
 			|| !trial.membership.keySet().containsAll(trial.blind.keySet()) || !trial.membership.keySet().containsAll(trial.previousBlind.keySet()))
 		{ throw new IllegalArgumentException("ACADEMY_CONTINUATION_MEMBERSHIP"); }

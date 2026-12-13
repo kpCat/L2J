@@ -39,8 +39,9 @@ public final class AcademyHitFamilyFit072Checks
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length == 10 && Boolean.getBoolean("phantom.academy.standalone") && Boolean.getBoolean("phantom.academy.basicAudit"),
-			"<run> <geo> <programme> <index SHA> <plan> <plan SHA> <native result> <result SHA> <driver> <driver>");
+		final boolean joint = args.length == 11 && args[10].equals("--joint");
+		require((args.length == 10 || joint) && Boolean.getBoolean("phantom.academy.standalone") && Boolean.getBoolean("phantom.academy.basicAudit"),
+			"<run> <geo> <programme> <index SHA> <plan> <plan SHA> <native result> <result SHA> <driver> <driver> [--joint]");
 		DatabaseFactory.disableForProcess();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -58,15 +59,17 @@ public final class AcademyHitFamilyFit072Checks
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
 		final var world = AcademyActors.idleBaseline();
+		int qualifiedCritical = 0;
 		for (var entry : recipes.entrySet())
 		{
-			probe(AcademyObjectivePlan.decode(entry.getKey()), entry.getValue(), evidence);
+			qualifiedCritical += probe(AcademyObjectivePlan.decode(entry.getKey()), entry.getValue(), evidence, joint) ? 1 : 0;
 			AcademyActors.requireIdle(world);
 		}
+		require(!joint || qualifiedCritical > 0, "at least one actual native critical-given-hit component consumed the joint law");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
-	private static void probe(Objective driver, Recipe recipe, AcademyHitFamilyFit072 evidence) throws Exception
+	private static boolean probe(Objective driver, Recipe recipe, AcademyHitFamilyFit072 evidence, boolean joint) throws Exception
 	{
 		final var candidate = planner(driver, recipe, evidence);
 		final var control = planner(driver, recipe, AcademyHitFamilyFit072.NONE);
@@ -104,15 +107,32 @@ public final class AcademyHitFamilyFit072Checks
 			&& Double.valueOf(state.data().lines().findFirst().orElseThrow().split("\t", -1)[5]) == probability
 			&& !control.checkpoint().get(hitId).terminal() && !missing.checkpoint().get(hitId).terminal(),
 			"model probability with audited native receipt, or ordinary native FIT");
+		final String criticalFeature = result.opening().relation() + "!" + AcademyHitFamilyFit072.CRITICAL;
+		final boolean hasCritical = joint && amounts.containsKey(criticalFeature);
+		if (hasCritical)
+		{
+			final String id = AcademyAdaptivePlanner.discoveredComponent(driver, criticalFeature);
+			final var criticalState = candidate.checkpoint().get(id);
+			final var critical = AcademyProgram070.mergeTrial(null, id, criticalState, Map.of(), Set.of());
+			require(critical.calibratedHit() && !critical.resolved()
+				&& Double.valueOf(criticalState.data().lines().findFirst().orElseThrow().split("\t", -1)[5])
+					== trace.parts().getFirst().criticalSuccesses() / 1000d
+				&& !control.checkpoint().get(id).terminal() && !missing.checkpoint().get(id).terminal()
+				&& !AcademyHitFamilyFit072.validProof(
+					state.data().lines().filter(line -> line.startsWith("stock-hit-family\t")).findFirst().orElseThrow()
+						.substring("stock-hit-family\t".length()), criticalFeature), "critical obligation needs its own proven joint lane");
+		}
 		for (String component : amounts.keySet())
 		{
-			if (component.equals(feature)) { continue; }
+			if (component.equals(feature) || hasCritical && component.equals(criticalFeature)) { continue; }
 			final String id = AcademyAdaptivePlanner.discoveredComponent(driver, component);
 			require(candidate.checkpoint().get(id).equals(control.checkpoint().get(id)), "other native products keep their state and membership");
 		}
 		require(candidate.hasOpenAdaptiveProducts() && candidate.witnesses().isEmpty(), "native work and learned row separation");
-		System.out.printf("ACADEMY_HIT_FAMILY_FIT driver=%s p=%.3f outcome=%.0f model=1 nativeComponents=%d "
-			+ "nativeSceneNs=%d verifiedRows=0%n", driver.id(), probability, amounts.get(feature), amounts.size() - 1, elapsed);
+		final int models = hasCritical ? 2 : 1;
+		System.out.printf("ACADEMY_HIT_FAMILY_FIT driver=%s p=%.3f outcome=%.0f model=%d nativeComponents=%d "
+			+ "nativeSceneNs=%d verifiedRows=0%n", driver.id(), probability, amounts.get(feature), models, amounts.size() - models, elapsed);
+		return hasCritical;
 	}
 
 	private static AcademyObjectivePlan planner(Objective driver, Recipe recipe, AcademyHitFamilyFit072 evidence) throws Exception
