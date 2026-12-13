@@ -416,6 +416,7 @@ final class AcademyObjectivePlan
 	int objectiveCount() { return adaptive == null ? progress.size() : adaptive.objectiveCount(); }
 	boolean hasOpenAdaptiveProducts() { return adaptive != null && adaptive.hasOpen(); }
 	void bindExactDebit(AcademyStockDebit071.Rules rules) { adaptive.bindExactDebit(rules); }
+	void bindHitFamilies(AcademyHitFamilyFit072 families) { adaptive.bindHitFamilies(families); }
 	void bindFamilyTransfer() { adaptive.bindFamilyTransfer(); }
 	void enableQualificationFutility() { adaptive.enableQualificationFutility(); }
 	void enableStageBounds() { adaptive.enableStageBounds(); }

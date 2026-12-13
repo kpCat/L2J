@@ -51,7 +51,7 @@ public final class AcademyBasicCalibration072
 	record Evidence(String unit, String pin, Gate gate, int attempts, int phasesPassed) { }
 	private record Member(String driver, String fixture, int level, int distance) { }
 	private record Request(int attempt, Member member) { }
-	private record Hit(int threshold, int roll, int accuracy, int evasion, int height, boolean night, String side, boolean landed)
+	record Hit(int threshold, int roll, int accuracy, int evasion, int height, boolean night, String side, boolean landed)
 	{
 		double probability() { return (threshold + 1) / 1000d; }
 	}
@@ -253,10 +253,7 @@ public final class AcademyBasicCalibration072
 					final long seed = seed(sealed, unit, stage, request);
 					require(seeds.add(seed), "independent native replicates");
 					final var recipe = Job.schedule(base, seed, base.durationSeconds(), stage != Stage.FIT, false);
-					final var route = AcademyBasicAttackModel.plan(objective, recipe);
-					require(route.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL
-						&& unit.equals(scope(objective.domain() + "/" + objective.leftSize() + "x" + objective.rightSize() + "/"
-							+ route.route() + "/" + route.family() + "/" + route.encounter() + "/" + route.equipment())), "actual launch scope");
+					require(unit.equals(launchScope(objective, recipe)), "actual launch scope");
 					final AcademyCampaign.Result result;
 					try (var audit = AcademyImpact.requestBasicAudit())
 					{ result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false); }
@@ -439,13 +436,13 @@ public final class AcademyBasicCalibration072
 			|| outcome.equals("UNSUPPORTED_PRIMITIVE_CONTEXT_UNAVAILABLE") || outcome.equals("UNSUPPORTED_NATIVE_ATTACK_TARGET");
 	}
 
-	private static boolean calibrationSetup(Recipe recipe)
+	static boolean calibrationSetup(Recipe recipe)
 	{
 		final var setup = recipe.setup();
 		return setup != null && setup.linkedActors().isEmpty() && setup.statuses().isEmpty();
 	}
 
-	private static Hit hit(Branch branch, Objective objective, AcademyCampaign.Result result) throws IOException
+	static Hit hit(Branch branch, Objective objective, AcademyCampaign.Result result) throws IOException
 	{
 		final var trace = AcademyBasicAudit072.read(result.metrics());
 		require(trace.parts().size() == branch.rolls && trace.parts().stream().allMatch(AcademyBasicAudit072::stockConditionMatches),
@@ -456,6 +453,14 @@ public final class AcademyBasicCalibration072
 		require(values.size() == 1 && values.getFirst().getValue() == (part.hit() ? 1d : 0d), "actual owner hit trial agrees with captured roll");
 		return new Hit(part.hitThreshold(), part.hitRoll(), part.accuracy(), part.evasion(), part.height(), part.night(),
 			part.side().name(), part.hit());
+	}
+
+	static String launchScope(Objective objective, Recipe recipe) throws IOException
+	{
+		final var route = AcademyBasicAttackModel.plan(objective, recipe);
+		if (route.scope() != AcademyBasicAttackModel.Scope.LAUNCH_MODEL || !calibrationSetup(recipe)) { return ""; }
+		return scope(objective.domain() + "/" + objective.leftSize() + "x" + objective.rightSize() + "/"
+			+ route.route() + "/" + route.family() + "/" + route.encounter() + "/" + route.equipment());
 	}
 
 	/** Inverts the Chernoff bound for the mean of independent Bernoulli draws with unequal probabilities. */

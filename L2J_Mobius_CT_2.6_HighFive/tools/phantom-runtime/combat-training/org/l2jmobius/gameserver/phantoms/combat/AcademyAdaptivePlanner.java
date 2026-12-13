@@ -43,6 +43,7 @@ final class AcademyAdaptivePlanner
 	private int frontierCursor;
 	private int usefulScenes, reusedScenes, assignedBlocks;
 	private AcademyStockDebit071.Rules exactDebit = AcademyStockDebit071.Rules.NONE;
+	private AcademyHitFamilyFit072 hitFamilies = AcademyHitFamilyFit072.NONE;
 	private AcademyFamilyTransfer071 familyTransfer;
 	private boolean qualificationFutility;
 	private boolean stageBounds;
@@ -75,6 +76,7 @@ final class AcademyAdaptivePlanner
 		String creditedFeature = "";
 		String exactStockRule = "";
 		String mpReuseProof = "";
+		String hitFamilyProof = "";
 		double estimate;
 		Result pending;
 		boolean pendingBaseline;
@@ -133,6 +135,7 @@ final class AcademyAdaptivePlanner
 	}
 
 	void bindExactDebit(AcademyStockDebit071.Rules rules) { exactDebit = rules; }
+	void bindHitFamilies(AcademyHitFamilyFit072 families) { hitFamilies = families; }
 	void bindFamilyTransfer() { familyTransfer = new AcademyFamilyTransfer071(previous, AcademyFamilyTransfer071::stock); }
 	void enableQualificationFutility() { qualificationFutility = true; }
 	void enableStageBounds() { stageBounds = true; }
@@ -330,6 +333,7 @@ final class AcademyAdaptivePlanner
 				case "refusal" -> trial.refusals.put(row[1], Integer.valueOf(row[2]));
 				case "stock-exact" -> trial.exactStockRule = row[1];
 				case "stock-mp-reused" -> trial.mpReuseProof = row[1] + "\t" + row[2];
+				case "stock-hit-family" -> trial.hitFamilyProof = String.join("\t", java.util.Arrays.copyOfRange(row, 1, row.length));
 				case "family-rule" -> trial.familyRule = row[1];
 				default -> throw new IllegalArgumentException("ACADEMY_CONTINUATION_ROW");
 			}
@@ -340,6 +344,8 @@ final class AcademyAdaptivePlanner
 			|| !trial.familyRule.isEmpty() && (trial.phase == Phase.FIT || trial.transferSource == null || !trial.familyRule.matches("[a-f0-9]{64}"))
 			|| MP_REUSED.equals(trial.terminal) != !trial.mpReuseProof.isEmpty()
 			|| !trial.mpReuseProof.isEmpty() && !validMpReuseProof(trial.mpReuseProof)
+			|| AcademyHitFamilyFit072.STATE.equals(trial.terminal) != !trial.hitFamilyProof.isEmpty()
+			|| !trial.hitFamilyProof.isEmpty() && !AcademyHitFamilyFit072.validProof(trial.hitFamilyProof)
 			|| trial.observations.values().stream().anyMatch(samples -> samples.size() >= SAMPLE || samples.stream().anyMatch(v -> !Double.isFinite(v)))
 			|| !trial.membership.keySet().containsAll(trial.blind.keySet()) || !trial.membership.keySet().containsAll(trial.previousBlind.keySet()))
 		{ throw new IllegalArgumentException("ACADEMY_CONTINUATION_MEMBERSHIP"); }
@@ -362,6 +368,7 @@ final class AcademyAdaptivePlanner
 		trial.refusals.forEach((reason, count) -> out.append("refusal\t").append(reason).append('\t').append(count).append('\n'));
 		if (!trial.exactStockRule.isEmpty()) { out.append("stock-exact\t").append(trial.exactStockRule).append('\n'); }
 		if (!trial.mpReuseProof.isEmpty()) { out.append("stock-mp-reused\t").append(trial.mpReuseProof).append('\n'); }
+		if (!trial.hitFamilyProof.isEmpty()) { out.append("stock-hit-family\t").append(trial.hitFamilyProof).append('\n'); }
 		if (!trial.familyRule.isEmpty()) { out.append("family-rule\t").append(trial.familyRule).append('\n'); }
 		return out.toString();
 	}
@@ -605,6 +612,17 @@ final class AcademyAdaptivePlanner
 						if (trial.phase == Phase.FIT && trial.totalBlocks == 0 && trial.parent.equals(AcademyContinuation.EMPTY)
 							&& !submitted.recipe().holdout())
 						{
+							final var calibrated = hitFamilies.match(submitted, trial.objective, result, component, entry.getValue());
+							if (calibrated != null)
+							{
+								trial.hitFamilyProof = calibrated.proof();
+								trial.key = feature;
+								trial.estimate = calibrated.probability();
+								trial.creditedFeature = PhantomCombatScenarioGenerator.digest(feature);
+								trial.terminal = AcademyHitFamilyFit072.STATE;
+								measured = true;
+								break;
+							}
 							final String rule = exactDebit.proof(trial.objective, result, component, entry.getValue());
 							final String reused = reuseQualifiedMp ? qualifiedMpProof(trial.objective, result, component, values) : "";
 							if (!rule.isEmpty() || !reused.isEmpty())
