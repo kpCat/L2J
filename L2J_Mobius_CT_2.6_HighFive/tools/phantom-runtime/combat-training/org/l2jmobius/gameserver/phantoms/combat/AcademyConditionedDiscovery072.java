@@ -36,6 +36,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyConditionedDiscovery072
 {
 	private static final String SCHEMA = "ACADEMY_CONDITIONED_DISCOVERY/1";
+	private static final String QUALIFIED = "ACADEMY_QUALIFIED_CONDITIONED_DISCOVERY/1";
 	private static final String ORDERS = "conditioned-discovery.tsv.gz";
 	private static final String DISCOVERY = "NATIVE_DISCOVER_AND_QUALIFY";
 	private static final String EXACT = "EXACT_NATIVE_DISCOVERY";
@@ -56,15 +57,18 @@ public final class AcademyConditionedDiscovery072
 			switch (args[0])
 			{
 				case "--plan" -> plan(args);
-				case "--probe" -> probe(args);
-				default -> throw new IOException("Expected --plan or --probe");
+				case "--bind" -> bind(args);
+				case "--probe" -> probe(args, false, false);
+				case "--dispatch" -> probe(args, true, false);
+				case "--compare" -> probe(args, true, true);
+				default -> throw new IOException("Expected --plan, --bind, --probe, --dispatch or --compare");
 			}
 			exit = 0;
 		}
 		catch (Exception | LinkageError | AssertionError failure) { failure.printStackTrace(System.err); }
 		finally
 		{
-			if (args.length > 0 && args[0].equals("--probe")) { ThreadPool.shutdown(); }
+			if (args.length > 0 && Set.of("--probe", "--dispatch", "--compare").contains(args[0])) { ThreadPool.shutdown(); }
 			System.exit(exit);
 		}
 	}
@@ -86,8 +90,7 @@ public final class AcademyConditionedDiscovery072
 		int conditioned = 0, refused = 0, tooRare = 0, exactRare = 0;
 		Files.createDirectory(out);
 		try (var in = reader(table(enchant, ranks, AcademyEnchantWork072.FRONTIER));
-			var orders = new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(
-				Files.newOutputStream(out.resolve(ORDERS), StandardOpenOption.CREATE_NEW)), StandardCharsets.UTF_8)))
+			var orders = compressed(out.resolve(ORDERS)))
 		{
 			require(in.readLine().endsWith("\tacquisitionInputs\tacquisitionWork\tcombatAfterRank"), "original frontier columns");
 			row(orders, (Object[]) COLUMNS);
@@ -153,14 +156,121 @@ public final class AcademyConditionedDiscovery072
 			conditioned, usedLaws.size(), tooRare, work.getOrDefault(EXACT, 0));
 	}
 
-	private static void probe(String[] args) throws Exception
+	private static void bind(String[] args) throws IOException
+	{
+		require(args.length == 12,
+			"--bind <owned run> <output> <native frontier> <SHA> <conditioned plan> <SHA> <kernel> <SHA> <kernel receipt> <SHA> <programme>");
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1])), out = named(root, args[2]);
+		final Path frontier = AcademyCampaign.plain(Path.of(args[3])), source = AcademyCampaign.plain(Path.of(args[5]));
+		final Path programme = AcademyCampaign.plain(Path.of(args[11]));
+		final var nativePlan = manifest(frontier, args[4], "ACADEMY_CANDIDATE_NATIVE_FRONTIER_FULL/2");
+		final var conditionedPlan = manifest(source, args[6], SCHEMA);
+		final String index = field(nativePlan, "index"), environment = field(nativePlan, "environment");
+		require(digest(programme.resolve("index.tsv")).equals(index) && field(conditionedPlan, "index").equals(index)
+			&& field(conditionedPlan, "environment").equals(environment) && field(nativePlan, "acquisitionNativeProof").equals(args[10]),
+			"same accepted index, acquisition evidence and native environment");
+		final var kernel = AcademyEnchantKernel072.read(Path.of(args[7]), args[8], Path.of(args[9]), args[10], index, environment);
+		require(kernel.enchant().equals(field(conditionedPlan, "sourceEnchant")), "same qualified stock acquisition definitions");
+		final var observed = AcademyProgram070.observedDriversAt(programme, index);
+		final var orders = new HashMap<String, String[]>();
+		try (var in = reader(table(source, conditionedPlan, ORDERS)))
+		{
+			header(in, COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == COLUMNS.length && f[7].equals("NONE") && orders.putIfAbsent(f[0], f) == null,
+					"one source order per original driver without course credit");
+			}
+		}
+		require(orders.size() == Integer.parseInt(field(conditionedPlan, "reachableConditionedWorkOrders")), "all prior conditioned candidates");
+		int total = 0, pending = 0, blind = 0, dispatched = 0, exact = 0, rare = 0, retained = 0;
+		double acquisitionStartsLower = 0;
+		final var usedLaws = new HashSet<String>();
+		final var domains = new TreeMap<Character, Integer>();
+		Files.createDirectory(out);
+		try (var in = reader(table(frontier, nativePlan, "native-work.tsv.gz")); var ordersOut = compressed(out.resolve(ORDERS)))
+		{
+			header(in, "shard", "objective", "phase", "openingWork");
+			row(ordersOut, (Object[]) COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 4, "physical candidate work row");
+				total++;
+				final boolean fresh = f[2].equals("NATIVE");
+				if (!fresh) { pending++; }
+				final var objective = AcademyObjectivePlan.decode(f[1]);
+				final boolean holdout = !objective.blindFixturePin().isEmpty();
+				if (holdout) { blind++; }
+				final var order = orders.remove(f[1]);
+				if (order == null) { continue; }
+				require(!holdout && objective.fixturePin().equals(order[1]) && objective.component(), "same independent original discovery address");
+				final var laws = List.of(order[4].split(",", -1));
+				final double chance = Double.parseDouble(order[5]);
+				require(laws.size() == order[3].split(",", -1).length && chance > 0 && chance <= 1, "positive reachable stock path");
+				if (!fresh || observed.contains(f[1]) || !kernel.laws().containsAll(laws)) { retained++; continue; }
+				final long seed = probeSeed(index, kernel.enchant(), f[1]);
+				require(Long.toString(seed).equals(order[6]), "original sealed work seed");
+				row(ordersOut, (Object[]) order);
+				dispatched++;
+				if (f[3].equals(EXACT)) { exact++; }
+				if (chance < 1d / AcademyEnchantWork072.NATIVE_BUDGET_14D) { rare++; }
+				acquisitionStartsLower += 1d / chance;
+				domains.merge(objective.domain(), 1, Integer::sum);
+				usedLaws.addAll(laws);
+			}
+		}
+		require(total == Integer.parseInt(field(nativePlan, "candidateEligibleNativeObjectives"))
+			&& blind == AcademyProgram070.HOLDOUT_COUNT && pending == Integer.parseInt(field(nativePlan, "retainedPendingStates"))
+			&& digest(programme.resolve("index.tsv")).equals(index), "same complete physical frontier and pending boundary");
+		try (var summary = writer(out.resolve("summary.tsv")))
+		{
+			row(summary, QUALIFIED);
+			row(summary, "index", index);
+			row(summary, "environment", environment);
+			row(summary, "sourceEnchant", kernel.enchant());
+			row(summary, "sourceConditioned", args[6]);
+			row(summary, "sourceNativeFrontier", args[4]);
+			row(summary, "qualifiedAcquisitionPlan", args[8]);
+			row(summary, "qualifiedAcquisitionReceipt", kernel.proof());
+			row(summary, "physicalFrontierRows", total);
+			row(summary, "sameCombatRowsWithPreparedRank", dispatched);
+			row(summary, "nativeRowsRetainingOriginalRoute", total - dispatched);
+			row(summary, "nativeCombatJobsRemoved", 0);
+			row(summary, "exactStartsWithPreparedRank", exact);
+			row(summary, "rankExpectedStartsExceed14DayCapacity", rare);
+			row(summary, "retainedCandidatesWithHistoryOrUnqualifiedLaw", retained);
+			row(summary, "priorConditionedCasesOutsideNativeFrontier", orders.size());
+			row(summary, "acceptedHistoryKept", pending);
+			row(summary, "originalBlindKept", blind);
+			row(summary, "distinctQualifiedStockLawsUsed", usedLaws.size());
+			row(summary, "originalRankStartsExpectedLowerForOneSuccessPerDispatchedDriver", acquisitionStartsLower);
+			row(summary, "rankAcquisitionStartsInPreparedCombatOrders", 0);
+			row(summary, "costAssumption", "PER_FIXTURE_FRESH_BOOK_AND_STOP_AT_FIRST_FAILURE_FOR_RANK_ONLY_LOWER_BOUND");
+			row(summary, "qualifiedFullCourseEta", "UNAVAILABLE");
+			row(summary, "verifiedRows", 0);
+			for (var domain : domains.entrySet()) { row(summary, "conditionedDomain", domain.getKey(), domain.getValue()); }
+			row(summary, "fileSha256", ORDERS, digest(out.resolve(ORDERS)));
+		}
+		System.out.printf("ACADEMY_QUALIFIED_CONDITIONED_FRONTIER native=%d prepared=%d exact=%d pending=%d blind=%d%n",
+			total, dispatched, exact, pending, blind);
+	}
+
+	private static BufferedWriter compressed(Path file) throws IOException
+	{
+		return new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(
+			Files.newOutputStream(file, StandardOpenOption.CREATE_NEW)), StandardCharsets.UTF_8));
+	}
+
+	private static void probe(String[] args, boolean qualified, boolean compare) throws Exception
 	{
 		require(args.length >= 9 && args.length < 8 + MAX_PROBES,
-			"--probe <owned run> <plan> <plan SHA> <programme> <owned geo> <trainer SHA> <output name> <driver> [<driver>...]");
+			"--probe|--dispatch|--compare <owned run> <plan> <plan SHA> <programme> <owned geo> <trainer SHA> <output name> <driver> [<driver>...]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1])), out = named(root, args[7] + "-result.tsv");
 		final Path plan = AcademyCampaign.plain(Path.of(args[2])), geo = AcademyCampaign.plain(Path.of(args[5])),
 			game = AcademyCampaign.plain(Path.of("."));
-		final var report = manifest(plan, args[3], SCHEMA);
+		final var report = manifest(plan, args[3], qualified ? QUALIFIED : SCHEMA);
 		require(game.startsWith(root) && !game.equals(root) && geo.startsWith(root) && !geo.equals(root)
 			&& !Files.exists(out), "isolated stock, owned Geo and new output");
 		final String environment = String.join("\t", AcademyKnowledge.enginePin(), AcademyKnowledge.stockPin(game, true),
@@ -182,19 +292,24 @@ public final class AcademyConditionedDiscovery072
 			}
 		}
 		require(probes.keySet().equals(wanted), "selected orders are available");
+		System.setProperty("phantom.academy.root", root.toString());
+		AcademyActors.bootstrap(game, geo);
 		final var recipes = new HashMap<String, Recipe>();
 		final var baseline = AcademyProgram070.visitDriverRecipes(Path.of(args[4]), objective -> wanted.contains(objective.id()), (objective, recipe) ->
 		{
 			if (recipe != null) { recipes.put(objective.id(), recipe); }
 		});
 		require(recipes.keySet().equals(wanted) && baseline.index().equals(field(report, "index")), "original recipes and accepted index");
-		System.setProperty("phantom.academy.root", root.toString());
-		AcademyActors.bootstrap(game, geo);
 		final var idle = AcademyActors.idleBaseline();
 		int measured = 0;
 		try (var log = writer(out))
 		{
-			row(log, "ACADEMY_CONDITIONED_DISCOVERY_PROBE/1", args[3], args[6], baseline.index());
+			if (qualified)
+			{
+				row(log, "ACADEMY_QUALIFIED_CONDITIONED_OBSERVATION/1", args[3], args[6], baseline.index(),
+					field(report, "qualifiedAcquisitionReceipt"));
+			}
+			else { row(log, "ACADEMY_CONDITIONED_DISCOVERY_PROBE/1", args[3], args[6], baseline.index()); }
 			row(log, "driver", "fixture", "seed", "initializedRanks", "opening", "outcome", "nativeWallMs", "courseCredit");
 			for (var entry : probes.entrySet())
 			{
@@ -205,7 +320,7 @@ public final class AcademyConditionedDiscovery072
 					&& objective.matchesFixture(original), "non-holdout combat at its original fixture");
 				final var ranks = AcademyEnchantWork072.initialRanks(objective, original, order.inputs());
 				final var recipe = Job.schedule(original, order.seed(), original.durationSeconds(), false, false);
-				if (entry.getKey().equals(probes.firstKey()))
+				if ((!qualified || compare) && entry.getKey().equals(probes.firstKey()))
 				{
 					final var wrong = new ArrayList<>(order.laws());
 					wrong.set(0, "0".repeat(64));
@@ -222,6 +337,14 @@ public final class AcademyConditionedDiscovery072
 				row(log, objective.id(), order.fixture(), order.seed(), observation.initializedRanks(), observation.opening(),
 					observation.outcome(), (System.nanoTime() - start) / 1_000_000d, "NONE");
 				AcademyActors.requireIdle(idle);
+				if (compare)
+				{
+					final long controlStart = System.nanoTime();
+					final var control = AcademyScenario066.runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false);
+					row(log, "nativeAcquisitionControl", objective.id(), order.fixture(), order.seed(), control.outcome(),
+						control.opening() != null, (System.nanoTime() - controlStart) / 1_000_000d);
+					AcademyActors.requireIdle(idle);
+				}
 			}
 			row(log, "summary", "nativeProbes", probes.size(), "measuredAtConditionedRank", measured, "verifiedRows", 0);
 		}
