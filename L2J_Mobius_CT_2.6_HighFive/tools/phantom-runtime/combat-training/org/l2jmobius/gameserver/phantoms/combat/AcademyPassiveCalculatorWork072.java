@@ -39,6 +39,7 @@ public final class AcademyPassiveCalculatorWork072
 	private record Inputs(String fixture, String rank) { }
 	private record Read(String observer, String equipment, String values, boolean parity) { }
 	private record Sample(String observer, String driver, String rank, int profession, String fixture, boolean matched) { }
+	record Observer(String route, String equipment, Supplier<Map<String, Double>> snapshot) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -194,27 +195,32 @@ public final class AcademyPassiveCalculatorWork072
 		return ConditionGameTime.withStockCaptureNight(night, () ->
 			AcademyActors.readDetachedPassiveOwner(recipe, objective.distance(), objective.weaponFamily(), routes, actor ->
 			{
-				final var gear = recipe.setup().left().getFirst().gear();
-				final var option = AcademyEquipment066.optionGrant(gear, rank);
-				final var set = AcademyEquipment066.setGrant(gear, rank);
-				final var item = AcademyEquipment066.itemGrant(gear, rank);
-				if (actor.getKnownSkill(rank.getId()) != rank || option != null && option.item(actor) == null
-					|| set != null && !set.active(actor) || item != null && item.item(actor) == null) { return null; }
-				final boolean expanded = set != null || item != null;
-				final boolean pvp = expanded && recipe.rightClasses().length > 0;
-				final String route = expanded ? pvp ? "EQUIPMENT_PVP" : "EQUIPMENT_PVE"
-					: option != null ? "AUGMENT" : gear != null ? "PAPERDOLL" : "CLASS_BOOK";
-				final String observer = route + (AcademyPassiveStats.stockDefinition(rank) ? "/LEGACY_STATS" : "/EXTRA_STATS");
-				final String equipment = AcademyMechanics.equipmentFingerprint(actor);
-				final Supplier<Map<String, Double>> snapshot = () -> AcademyScenario066.passiveStats(actor, option != null, expanded, pvp);
-				final var estimate = AcademyPassiveStats.calculatorContrast(actor, rank, snapshot);
+				final var observer = observer(actor, recipe, rank);
+				if (observer == null) { return null; }
+				final var estimate = AcademyPassiveStats.calculatorContrast(actor, rank, observer.snapshot());
 				if (estimate.isEmpty()) { return null; }
 				final var result = estimate.orElseThrow();
-				final boolean matched = !parity || parity(actor, rank, snapshot, equipment, result);
+				final boolean matched = !parity || parity(actor, rank, observer.snapshot(), observer.equipment(), result);
 				final var weapon = actor.getActiveWeaponItem();
-				return new Read(observer, equipment, new AcademyPassiveStats.FixtureResult("MODEL", equipment,
+				return new Read(observer.route(), observer.equipment(), new AcademyPassiveStats.FixtureResult("MODEL", observer.equipment(),
 					weapon == null ? 0 : weapon.getId(), result).values(), matched);
 			}));
+	}
+
+	static Observer observer(Player actor, Recipe recipe, Skill rank)
+	{
+		final var gear = recipe.setup().left().getFirst().gear();
+		final var option = AcademyEquipment066.optionGrant(gear, rank);
+		final var set = AcademyEquipment066.setGrant(gear, rank);
+		final var item = AcademyEquipment066.itemGrant(gear, rank);
+		if (actor.getKnownSkill(rank.getId()) != rank || option != null && option.item(actor) == null
+			|| set != null && !set.active(actor) || item != null && item.item(actor) == null) { return null; }
+		final boolean expanded = set != null || item != null;
+		final boolean pvp = expanded && recipe.rightClasses().length > 0;
+		final String route = expanded ? pvp ? "EQUIPMENT_PVP" : "EQUIPMENT_PVE"
+			: option != null ? "AUGMENT" : gear != null ? "PAPERDOLL" : "CLASS_BOOK";
+		return new Observer(route + (AcademyPassiveStats.stockDefinition(rank) ? "/LEGACY_STATS" : "/EXTRA_STATS"),
+			AcademyMechanics.equipmentFingerprint(actor), () -> AcademyScenario066.passiveStats(actor, option != null, expanded, pvp));
 	}
 
 	private static boolean parity(Player actor, Skill rank, Supplier<Map<String, Double>> snapshot, String equipment,
@@ -225,7 +231,9 @@ public final class AcademyPassiveCalculatorWork072
 			&& equipment.equals(AcademyMechanics.equipmentFingerprint(actor)) && estimate.with().equals(snapshot.get());
 	}
 
-	static Map<String, String> ready(Path root, String pin, String catalogue, String index, String stockLaws) throws IOException
+	record Ready(String fixture, String observer, boolean changed) { }
+
+	static Map<String, Ready> ready(Path root, String pin, String catalogue, String index, String stockLaws) throws IOException
 	{
 		final var rows = manifest(root, pin);
 		require(rows.getFirst().equals(SCHEMA) && field(rows, "catalogue").equals(catalogue) && field(rows, "index").equals(index)
@@ -242,20 +250,41 @@ public final class AcademyPassiveCalculatorWork072
 			witnessed.computeIfAbsent(f[1], unused -> new ArrayList<>())
 				.add(new Sample(f[1], f[2], f[3], Integer.parseInt(f[4]), f[5], Boolean.parseBoolean(f[6])));
 		}
-		final var result = new HashMap<String, String>();
+		final var result = new HashMap<String, Ready>();
 		try (var in = reader(table(AcademyCampaign.plain(root), rows, WORK)))
 		{
 			header(in, COLUMNS);
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
-				require(f.length == COLUMNS.length && f[1].matches("[0-9a-f]{64}") && f[4].matches("[0-9a-f]{64}") && !f[5].equals("-")
-					&& corroborated(witnessed.getOrDefault(f[3], List.of())) && result.putIfAbsent(f[0], f[1]) == null,
+				require(f.length == COLUMNS.length && f[1].matches("[0-9a-f]{64}") && f[4].matches("[0-9a-f]{64}")
+					&& corroborated(witnessed.getOrDefault(f[3], List.of()))
+					&& result.putIfAbsent(f[0], new Ready(f[1], f[3], changed(f[5]))) == null,
 					"model row with matched observer");
 			}
 		}
 		require(result.size() == Integer.parseInt(field(rows, "ready")), "passive calculator work count");
 		return result;
+	}
+
+	private static boolean changed(String values) throws IOException
+	{
+		boolean changed = false;
+		final var names = new java.util.HashSet<String>();
+		for (String entry : values.split(";", -1))
+		{
+			final String[] fields = entry.split(":", -1);
+			require(fields.length == 3 && fields[0].matches("[A-Z][A-Z0-9_]*") && names.add(fields[0]), "stock contrast stat");
+			try
+			{
+				final double before = Double.valueOf(fields[1]), after = Double.valueOf(fields[2]);
+				require(Double.toHexString(before).equals(fields[1]) && Double.toHexString(after).equals(fields[2])
+					&& Double.isFinite(before) && Double.isFinite(after), "canonical finite stock contrast");
+				changed |= before != after;
+			}
+			catch (NumberFormatException invalid) { throw new IOException("Invalid passive calculator stat", invalid); }
+		}
+		return changed;
 	}
 
 	private static List<String> manifest(Path root, String pin) throws IOException

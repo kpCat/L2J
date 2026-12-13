@@ -69,6 +69,12 @@ public final class AcademyScenario066
 	static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
 		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
 	{
+		return runBootstrapped(recipe, objective, petControl, knowledge, cancelled, false);
+	}
+
+	static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive) throws Exception
+	{
 		checkStop(cancelled);
 		final int skillId = objective.first(), rank = objective.firstRank(), itemId = objective.itemId();
 		if (!AcademyEquipment066.unavailableStockItemSource(itemId).isEmpty()) { return refused("EXACT_STOCK_ITEM_SOURCE_UNAVAILABLE"); }
@@ -147,6 +153,8 @@ public final class AcademyScenario066
 		}
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
+		final var passiveForecast = stockPassive && skill != null && skill.isPassive() && petControl == 0
+			? AcademyPassiveExact072.predict(recipe, objective, skill) : null;
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
 			flight == null && !seedExercise && !pailakaExercise && !beastExercise && !chestExercise && !doorExercise && paganGate == null
 				&& !treykan && !gustav && !pailakaDragon && !pailakaKeg && chamber == null && silenosSpear == 0
@@ -221,7 +229,7 @@ public final class AcademyScenario066
 			if (pinnedPet > 0 && (summoned == null || !summoned.isPet() || summoned.asPet().getControlItem().getId() != pinnedPet)
 				|| summoning != null && (!(summoned instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor servitor)
 					|| servitor.getReferenceSkill() != summoning.getId() || servitor.getReferenceSkillRank() != summoning.getLevel())) { return refused("LINKED_SOURCE_UNAVAILABLE"); }
-			return measure(scene, recipe, skill, target(skill), itemId, !link.isEmpty(), knowledge, cancelled);
+			return measure(scene, recipe, skill, target(skill), itemId, !link.isEmpty(), knowledge, cancelled, null, passiveForecast);
 		}
 		catch (AcademyActors.Unsupported refusal)
 		{
@@ -316,6 +324,13 @@ public final class AcademyScenario066
 
 	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
 		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Creature preparedTarget) throws InterruptedException
+	{
+		return measure(scene, recipe, skill, selector, itemId, pinnedLink, knowledge, cancelled, preparedTarget, null);
+	}
+
+	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
+		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Creature preparedTarget,
+		AcademyPassiveExact072.Prediction passiveForecast) throws InterruptedException
 	{
 		checkStop(cancelled);
 		final Trap counterTarget = preparedTarget instanceof Trap trap ? trap : null;
@@ -515,6 +530,7 @@ public final class AcademyScenario066
 		metrics.put("nativePetLinked", actor.hasSummon() && scene.contains(actor.getSummon()) ? 1d : 0d);
 		List<AcademyEffectTrace.Atom> atoms;
 		Map<String, Double> castTiming = Map.of();
+		String passiveMetric = "";
 		final var recipients = new TreeMap<Integer, AcademyCampaign.Recipient>();
 		final var roster = new HashSet<Creature>();
 		roster.addAll(scene.left()); roster.addAll(enemies);
@@ -539,7 +555,12 @@ public final class AcademyScenario066
 			final boolean reactive = absorb || bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
 				|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE);
 			final Creature setOpponent = equippedSet == null && itemRank == null ? null : enemy;
-			if (!reactive) { atoms = passive(actor, skill, null, option != null, setOpponent); }
+			if (!reactive)
+			{
+				final var observation = passive(actor, recipe, skill, null, option != null, setOpponent, passiveForecast);
+				atoms = observation.atoms();
+				passiveMetric = observation.stockMetric();
+			}
 			else
 			{
 				for (var b : bindings)
@@ -552,7 +573,7 @@ public final class AcademyScenario066
 				try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), actor, actor, skill, roster,
 					org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
 				{
-					final var values = new ArrayList<>(passive(actor, skill, trace, option != null, setOpponent));
+					final var values = new ArrayList<>(passive(actor, recipe, skill, trace, option != null, setOpponent, null).atoms());
 					pressure(actor, enemy, skill, bindings, roster);
 					final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 					while (System.nanoTime() < until && !enemy.isDead() && !actor.isDead() && !reactionObserved(trace.atoms(), absorb))
@@ -756,6 +777,7 @@ public final class AcademyScenario066
 		}
 		recipients.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
 		if (metrics.size() + castTiming.size() <= 64) { metrics.putAll(castTiming); }
+		if (!passiveMetric.isEmpty() && metrics.size() < 64) { metrics.put(passiveMetric, 1d); }
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
 			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
 	}
@@ -952,15 +974,20 @@ public final class AcademyScenario066
 		else { enemy.getAI().setIntention(Intention.ATTACK, defender); }
 	}
 
-	private static List<AcademyEffectTrace.Atom> passive(Player actor, Skill skill, AcademyEffectTrace trace, boolean equippedOption, Creature setOpponent)
+	private record PassiveObservation(List<AcademyEffectTrace.Atom> atoms, String stockMetric) { }
+
+	private static PassiveObservation passive(Player actor, AcademyCampaign.Recipe recipe, Skill skill, AcademyEffectTrace trace,
+		boolean equippedOption, Creature setOpponent, AcademyPassiveExact072.Prediction prediction)
 	{
+		final boolean beforeNight = prediction != null && AcademyPassiveExact072.night();
+		final String beforeEquipment = prediction == null ? "" : AcademyMechanics.equipmentFingerprint(actor);
 		final var contrast = AcademyPassiveStats.compare(actor, skill, () -> passiveStats(actor, equippedOption, setOpponent),
 			rank ->
 			{
 				if (trace == null) { actor.addSkill(rank, false); }
 				else { trace.reacquirePassive(actor, rank); }
 			});
-		if (contrast == null) { return List.of(); }
+		if (contrast == null) { return new PassiveObservation(List.of(), ""); }
 		final var out = new ArrayList<AcademyEffectTrace.Atom>();
 		final var bindings = AcademyMechanics.bindings(skill);
 		contrast.with().forEach((name, value) ->
@@ -988,7 +1015,8 @@ public final class AcademyScenario066
 			}
 			else { out.add(intrinsic(actor, actor, skill, "AcquiredPassive", "PAIRED", name, absent, value)); }
 		});
-		return List.copyOf(out);
+		return new PassiveObservation(List.copyOf(out), AcademyPassiveExact072.settle(prediction, actor, recipe, skill, beforeNight,
+			beforeEquipment, contrast, out));
 	}
 
 	private static boolean prepareStatus(AcademyActors scene, Creature supplier, Creature patient, boolean negative,

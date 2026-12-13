@@ -120,7 +120,8 @@ public final class AcademyCurriculumWork072
 		final var calculated = new HashMap<>(calculator
 			? AcademyPassiveCalculatorWork072.ready(Path.of(args[calculatorStart + 1]), calculatorPin, args[3], index,
 				AcademyDiscoveryProbe072.entry(planRows, "laws"))
-			: Map.<String, String>of());
+			: Map.<String, AcademyPassiveCalculatorWork072.Ready>of());
+		final var passiveFollowupCandidates = new TreeMap<String, Integer>();
 		final var damageLaw = damage ? AcademyDamageLawWork072.read(Path.of(args[damageStart + 1]), args[damageStart + 2], args[5], index,
 			AcademyDiscoveryProbe072.entry(planRows, "laws"), AcademyDiscoveryProbe072.entry(catalogueRows, "ordinaryGeometryGeo"))
 			: AcademyDamageLawWork072.Work.NONE;
@@ -195,7 +196,8 @@ public final class AcademyCurriculumWork072
 				if (calculatedPassive != null)
 				{
 					require(preparedPassive == null && family == null && f[4].equals("EXACT_NATIVE_FALLBACK")
-						&& calculatedPassive.equals(f[1]), "calculator changes only the exact numerical observation in the same fixture");
+						&& calculatedPassive.fixture().equals(f[1]), "calculator changes only the exact numerical observation in the same fixture");
+					if (calculatedPassive.changed()) { passiveFollowupCandidates.merge(calculatedPassive.observer(), 1, Integer::sum); }
 					work = Work.PASSIVE_CALCULATOR_WITH_NATIVE_RESIDUAL;
 				}
 				else if (preparedPassive != null)
@@ -322,6 +324,12 @@ public final class AcademyCurriculumWork072
 			row(report, "passiveEvidenceSha", passivePin);
 			row(report, "stockPassiveCalculatorWorkConditionalOnAdmissionGuard", simpleCounts.getOrDefault(Work.PASSIVE_CALCULATOR_WITH_NATIVE_RESIDUAL, 0));
 			row(report, "passiveCalculatorEvidenceSha", calculatorPin);
+			for (var route : passiveFollowupCandidates.entrySet())
+			{ row(report, "passiveNonzeroDayFollowupCandidates", route.getKey(), route.getValue()); }
+			final long passiveBookCandidates = passiveFollowupCandidates.entrySet().stream().filter(e -> e.getKey().startsWith("CLASS_BOOK/"))
+				.mapToLong(Map.Entry::getValue).sum();
+			row(report, "passiveBookFollowupSuccessfulCycleScenarioJobs", passiveBookCandidates
+				* (3 * AcademyAdaptivePlanner.eligibleJobsPerStage(Product.EFFECT) - 1));
 			row(report, "stockDamageLawEvidenceSha", damageLaw.pin());
 			row(report, "stockDamagePrimaryWorkConditionalOnAdmittedImpact", primaryDamageCount);
 			row(report, "stockDamageAdditionalWorkConditionalOnAdmittedImpact", extraDamageCount);

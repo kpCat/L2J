@@ -316,8 +316,10 @@ final class AcademyCampaignWorker
 				try (var profile = AcademyProfile071.span(Stage.SCENE, index);
 					var audit = basicAudit ? AcademyImpact.requestBasicAudit() : null)
 				{
+					final boolean stockPassive = job.phase() == AcademyObjectivePlan.Phase.FIT && m.limits().coverage()
+						&& AcademyProgram070.authorizedRoot(dir.getParent());
 					result = objective != null && objective.component()
-						? AcademyScenario066.runBootstrapped(job.recipe(), objective, m.petControl(), model, () -> cancellation.get() != null)
+						? AcademyScenario066.runBootstrapped(job.recipe(), objective, m.petControl(), model, () -> cancellation.get() != null, stockPassive)
 						: AcademyNativeEpisode.runBootstrapped(job.recipe(), job.baseline(), model, () -> cancellation.get() != null, objective, forced);
 					session.requireRestored();
 				}

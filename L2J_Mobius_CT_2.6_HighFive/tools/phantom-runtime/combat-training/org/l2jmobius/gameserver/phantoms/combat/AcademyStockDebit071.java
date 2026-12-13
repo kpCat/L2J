@@ -116,14 +116,23 @@ public final class AcademyStockDebit071
 		private final Map<Rank, ClockRule> clocks;
 		private final SoulRule souls;
 		private final NativeCastRules nativeCast;
+		private final boolean passiveWitnesses;
 
 		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls, NativeCastRules nativeCast)
+		{
+			this(rules, clocks, souls, nativeCast, false);
+		}
+
+		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls, NativeCastRules nativeCast, boolean passiveWitnesses)
 		{
 			this.rules = Map.copyOf(rules);
 			this.clocks = Map.copyOf(clocks);
 			this.souls = souls;
 			this.nativeCast = nativeCast;
+			this.passiveWitnesses = passiveWitnesses;
 		}
+
+		Rules withPassiveWitnesses() { return new Rules(rules, clocks, souls, nativeCast, true); }
 
 		String proof(Objective objective, Result result, String component, double amount)
 		{
@@ -134,6 +143,11 @@ public final class AcademyStockDebit071
 				if (nativeCast == null) { return ""; }
 				final String marker = nativeCast.settlement(objective, result, component, amount);
 				return marker.isEmpty() ? nativeCast.projectile(objective, result, component, amount) : marker;
+			}
+			if (passiveWitnesses)
+			{
+				final String passive = AcademyPassiveExact072.proof(objective, result, component, amount);
+				if (!passive.isEmpty()) { return passive; }
 			}
 			final var rank = new Rank(objective.first(), objective.firstRank());
 			if (souls != null && component.equals(result.opening().relation() + "!" + SOUL_COMPONENT))
@@ -333,7 +347,7 @@ public final class AcademyStockDebit071
 
 	static Rules auditedRules072(Path stock, Path course) throws Exception
 	{
-		return rules(stock, audit(stock, course, true), true);
+		return rules(stock, audit(stock, course, true), true).withPassiveWitnesses();
 	}
 
 	private static Rules rules(Path stock, Audit audit, boolean includeSouls) throws IOException
