@@ -121,6 +121,7 @@ final class AcademyProgram070
 		boolean negative() { return state.equals("BLIND_REJECTED") || state.equals("PREVIOUS_REJECTED"); }
 	}
 	record Target(List<String> drivers, Map<String, Recipe> fixtures) { }
+	record CandidateSlice(Target target, Map<String, Trial> trials, String catalogue) { }
 	record Slot(String catalogue, String head, long[] counts)
 	{
 		String encode(int width) { return catalogue + "\t" + head + "\t" + metrics(counts.length == width ? counts : Arrays.copyOf(counts, width)); }
@@ -1745,6 +1746,39 @@ final class AcademyProgram070
 		return recipes;
 	}
 
+	static CandidateSlice candidateSlice(Path directory, String acceptedIndex, int shard) throws IOException
+	{
+		final Path program = AcademyCampaign.plain(directory);
+		final var retained = pinnedIndex(program, acceptedIndex);
+		if (shard < 0 || shard >= retained.slots().size()) { throw new IOException("ACADEMY_072_CANDIDATE_SHARD"); }
+		final var slot = retained.slots().get(shard);
+		return new CandidateSlice(target(program, slot), head(program, slot), slot.catalogue());
+	}
+
+	static AcademyCurriculumObjectives.Plan nativeFrontier(Target target, Map<String, Trial> trials,
+		Map<String, AcademyContinuation.State> pending, Set<String> stockSatisfied, int window)
+	{
+		final Set<String> withHistory = stockSatisfied.isEmpty() ? Set.of()
+			: trials.keySet().stream().map(AcademyProgram070::driver).collect(java.util.stream.Collectors.toUnmodifiableSet());
+		final var eligible = new ArrayList<>(pending.keySet());
+		eligible.sort(Comparator.<String>comparingInt(id -> pending.get(id).phase().ordinal()).reversed().thenComparing(Comparator.naturalOrder()));
+		final Set<String> excluded = new TreeSet<>();
+		for (String id : target.drivers())
+		{
+			if (stockSatisfied.contains(id) && !withHistory.contains(id) && !pending.containsKey(id)
+				|| trials.containsKey(id) && !trials.get(id).open()) { excluded.add(id); }
+			else if (!pending.containsKey(id) && (trials.get(id) == null || trials.get(id).active() == null)) { eligible.add(id); }
+			else if (!pending.containsKey(id)) { excluded.add(id); }
+		}
+		for (var entry : trials.entrySet())
+		{
+			if (entry.getKey().equals(driver(entry.getKey())) || pending.containsKey(entry.getKey())) { continue; }
+			if (entry.getValue().open() && entry.getValue().active() == null) { eligible.add(entry.getKey()); }
+			else { excluded.add(entry.getKey()); }
+		}
+		return new AcademyCurriculumObjectives.Plan(eligible, eligible.stream().limit(window).toList(), true, excluded, target.fixtures());
+	}
+
 	static Prepared prepareSegment(Path root, Path course, Limits limits, ReleaseExecution release) throws Exception
 	{
 		final Path program = programme(root);
@@ -1768,24 +1802,8 @@ final class AcademyProgram070
 			: AcademyBaseline070.summary(bank, index.baseline(), BASELINE_SCOPE, STOCK).rows() == 0 ? "-" : index.baseline();
 		final String binding = AcademyContinuation.binding(limits, baseline);
 		pending.values().removeIf(state -> !state.binding().equals(binding));
-		final var eligible = new ArrayList<>(pending.keySet());
-		eligible.sort(Comparator.<String>comparingInt(id -> pending.get(id).phase().ordinal()).reversed().thenComparing(Comparator.naturalOrder()));
-		final Set<String> excluded = new TreeSet<>();
-		for (String id : target.drivers())
-		{
-			if (trials.containsKey(id) && !trials.get(id).open()) { excluded.add(id); }
-			else if (!pending.containsKey(id) && (trials.get(id) == null || trials.get(id).active() == null)) { eligible.add(id); }
-			else if (!pending.containsKey(id)) { excluded.add(id); }
-		}
-		for (var entry : trials.entrySet())
-		{
-			if (entry.getKey().equals(driver(entry.getKey())) || pending.containsKey(entry.getKey())) { continue; }
-			if (entry.getValue().open() && entry.getValue().active() == null) { eligible.add(entry.getKey()); }
-			else { excluded.add(entry.getKey()); }
-		}
-		if (eligible.isEmpty()) { throw new IOException("ACADEMY_070_NO_OPEN_CANDIDATES"); }
-		final var selected = eligible.stream().limit(Math.min(limits.strata(), limits.episodes() / 2)).toList();
-		final var plan = new AcademyCurriculumObjectives.Plan(eligible, selected, true, excluded, target.fixtures());
+		final var plan = nativeFrontier(target, trials, pending, Set.of(), Math.min(limits.strata(), limits.episodes() / 2));
+		if (plan.eligible().isEmpty()) { throw new IOException("ACADEMY_070_NO_OPEN_CANDIDATES"); }
 		final Path staging = Files.createTempDirectory(course, ".preparing-");
 		try
 		{
@@ -1808,7 +1826,7 @@ final class AcademyProgram070
 			else if (!cataloguePin(destination).equals(sha)) { throw new IOException("ACADEMY_070_CATALOGUE_CONFLICT"); }
 			final Path generation = baseline.equals("-") ? null : retainBaseline(directory(root, "accepted"), bank.resolve(baseline), baseline);
 			System.out.printf("ACADEMY_070_OPEN shard=%d drivers=%d pending=%d baseline=%s%n", shard, target.drivers().size(), pending.size(), baseline);
-			return new Prepared(limits.freeze(selected), generation, sha);
+			return new Prepared(limits.freeze(plan.selected()), generation, sha);
 		}
 		finally
 		{
