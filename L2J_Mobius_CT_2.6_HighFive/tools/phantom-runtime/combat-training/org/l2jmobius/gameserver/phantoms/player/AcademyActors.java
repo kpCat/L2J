@@ -745,7 +745,8 @@ public final class AcademyActors implements AutoCloseable
 	public static <T> T readDetachedStockParties(Recipe recipe, int distance, WeaponType weapon, StockPartiesRead<T> read) throws Exception
 	{
 		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess()
-			|| active != null || distance < 1 || !stockContactFixture(recipe, true) || recipe.setup().left().size() < 2)
+			|| active != null || distance < 1 || !stockContactFixture(recipe, true)
+			|| recipe.setup().left().size() < 2 && recipe.setup().right().size() < 2)
 		{ throw new Unsupported("DETACHED_STOCK_PARTY_SCOPE"); }
 		final var setup = recipe.setup();
 		final var equipment = new SplittableRandom(recipe.fixtureSeed());

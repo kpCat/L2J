@@ -29,12 +29,24 @@ final class AcademyMagicDamageLaw
 
 	static boolean supports(Skill skill)
 	{
+		return supports(skill, false);
+	}
+
+	static boolean supportsFirstImpact(Skill skill)
+	{
+		return supports(skill, true);
+	}
+
+	private static boolean supports(Skill skill, boolean followedByDebuff)
+	{
 		if (skill == null || !skill.isActive() || skill.isToggle() || skill.isChanneling()
 			|| skill.isSuicideAttack() || skill.getId() == 4049 || skill.getTrapCounter() != null) { return false; }
 		final var effects = skill.getEffects(EffectScope.GENERAL);
-		if (effects == null || effects.size() != 1) { return false; }
+		if (effects == null || effects.isEmpty() || !followedByDebuff && effects.size() != 1) { return false; }
 		final var effect = effects.getFirst();
 		if (!effect.isInstant() || effect.hasAttachCondition() || !effect.getClass().getName().equals("handlers.skill.effects.MagicalDamage"))
+		{ return false; }
+		if (effects.stream().skip(1).anyMatch(later -> later.isInstant() || !later.getClass().getName().equals("handlers.skill.effects.Debuff")))
 		{ return false; }
 		for (var scope : EffectScope.values())
 		{
@@ -45,7 +57,17 @@ final class AcademyMagicDamageLaw
 
 	static Optional<Forecast> forecast(Creature caster, Creature target, Skill skill)
 	{
-		if (!supports(skill) || caster == target || caster.isAlikeDead() || target.isAlikeDead()
+		return forecast(caster, target, skill, false);
+	}
+
+	static Optional<Forecast> firstImpact(Creature caster, Creature target, Skill skill)
+	{
+		return forecast(caster, target, skill, true);
+	}
+
+	private static Optional<Forecast> forecast(Creature caster, Creature target, Skill skill, boolean followedByDebuff)
+	{
+		if (!supports(skill, followedByDebuff) || caster == target || caster.isAlikeDead() || target.isAlikeDead()
 			|| caster.getInstanceId() != target.getInstanceId()
 			|| !(caster.isPlayer() || caster instanceof Monster) || !(target.isPlayer() || target instanceof Monster))
 		{ return Optional.empty(); }

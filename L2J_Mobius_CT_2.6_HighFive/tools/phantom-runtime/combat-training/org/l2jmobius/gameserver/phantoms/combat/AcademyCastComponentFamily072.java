@@ -58,6 +58,8 @@ public final class AcademyCastComponentFamily072
 	private static final String SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/1";
 	private static final String SETTLEMENT_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/2";
 	private static final String STATUS_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/3";
+	private static final String POOL_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/4";
+	private static final String POOL_RULE = "STOCK_FIRST_DAMAGE_WITH_DEPLETION/1";
 	private static final String MEMBERS = "cast-members.tsv.gz", PAIRS = "native-cast-pairs.tsv";
 	private static final String RESIDUAL = "KEEP_ADMISSION_COMPLETION_AND_NATIVE_QUALIFICATION";
 	private static final List<ShotType> SHOTS = List.of(ShotType.SOULSHOTS, ShotType.SPIRITSHOTS, ShotType.BLESSED_SPIRITSHOTS);
@@ -69,7 +71,14 @@ public final class AcademyCastComponentFamily072
 	}
 
 	private record Forecast(String family, Set<Stat> stats, int damageMaximum, int requestedMaximum, boolean zeroDamage,
-		BitSet offeredDamage, String pin, AcademyStatusCastProgram072.Forecast status) { }
+		BitSet offeredDamage, String pin, AcademyStatusCastProgram072.Forecast status, ImpactPools pools, Map<Integer, BitSet> scheduledLoss) { }
+	private record ImpactPools(int hp, int cp, int enemies)
+	{
+		int capacity() { return Math.addExact(hp, cp); }
+
+		AcademyMechanisticModel.DamagePools after(int damage)
+		{ return AcademyMechanisticModel.damagePools(hp, cp, damage, cp > 0).orElseThrow(); }
+	}
 	private record Projected(Candidate candidate, Forecast forecast) { }
 	private record Probe(String outcome, int observed) { }
 	private record Witness(String first, String second) { }
@@ -85,10 +94,13 @@ public final class AcademyCastComponentFamily072
 	private static void compile(String[] args) throws Exception
 	{
 		final boolean status = args.length == 15 && args[14].equals("--status-program");
-		final boolean settlement = args.length == 14 || status;
+		final boolean pool = args.length == 15 && args[14].equals("--pool-projection");
+		final boolean settlement = args.length == 14 || status || pool;
+		final boolean qualifiedProgram = status || pool;
+		final String schema = pool ? POOL_SCHEMA : status ? STATUS_SCHEMA : settlement ? SETTLEMENT_SCHEMA : SCHEMA;
 		require((args.length == 11 || settlement) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <output> <frontier> <SHA> <conditioned ranks> <SHA> <programme> <owned geo> <basic family> <SHA> <basic trainer>"
-				+ " [<prior cast family> <SHA> <cast trainer> [--status-program]]");
+				+ " [<prior cast family> <SHA> <cast trainer> [--status-program|--pool-projection]]");
 		final long started = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), stock = AcademyCampaign.plain(Path.of("."));
 		final Path frontier = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
@@ -106,7 +118,7 @@ public final class AcademyCastComponentFamily072
 		require(fresh.containsAll(basic.keySet()) && fresh.containsAll(basic.values()), "preserve original shared attack work");
 		final Path prior = settlement ? AcademyCampaign.plain(Path.of(args[11])) : null;
 		final var inherited = settlement ? readVersion(prior, args[12], index, environment, args[3], args[5], args[9], args[13],
-			status ? SETTLEMENT_SCHEMA : SCHEMA).aliases() : Map.<String, String>of();
+			parentSchema(schema)).aliases() : Map.<String, String>of();
 		require(fresh.containsAll(inherited.keySet()) && fresh.containsAll(inherited.values()), "preserve original shared cast work");
 		final var retained = new HashSet<>(inherited.values());
 		final var orders = AcademyNativeWorkWave072.readRanks(conditioned, rankManifest);
@@ -124,24 +136,26 @@ public final class AcademyCastComponentFamily072
 		try
 		{
 			final var accepted = AcademyProgram070.visitDriverRecipes(programme,
-				o -> fresh.contains(o.id()) && candidate(o, settlement, status) && !basic.containsKey(o.id())
+				o -> fresh.contains(o.id()) && candidate(o, settlement, qualifiedProgram) && !basic.containsKey(o.id())
 					&& !inherited.containsKey(o.id()) && !retained.contains(o.id()), (objective, recipe) ->
 			{
-				if (status && !objective.blindFixturePin().isEmpty())
+				if (qualifiedProgram && !objective.blindFixturePin().isEmpty())
 				{
 					protectedFixtures.add(objective.fixturePin());
 					protectedFixtures.add(objective.blindFixturePin());
 					holdouts.add(objective.id());
 				}
-				if (recipe == null || !(status ? statusFixture(objective, recipe, npcIds) : fixture(objective, recipe, npcIds, settlement))) { return; }
+				if (recipe == null || pool && (recipe.npcCount() > 1 || recipe.npcCount() == 1
+					&& !quietPoolFixture(recipe))
+					|| !(status ? statusFixture(objective, recipe, npcIds) : fixture(objective, recipe, npcIds, settlement))) { return; }
 				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
-				final var payload = status ? AcademyStatusCastProgram072.supports(rank) ? Payload.BUFF : null : payload(rank, objective, settlement);
+				final var payload = status ? AcademyStatusCastProgram072.supports(rank) ? Payload.BUFF : null : payload(rank, objective, settlement, pool);
 				if (payload == null) { return; }
 				final var member = new Candidate(objective, recipe, rank, payload, orders.get(objective.id()));
 				require(candidates.putIfAbsent(member.id(), member) == null, "unique original cast fixture");
 			});
 			require(accepted.index().equals(index), "same original discovery recipes");
-			if (status)
+			if (qualifiedProgram)
 			{
 				require(holdouts.size() == AcademyProgram070.HOLDOUT_COUNT, "all independent selectors protected");
 				candidates.values().removeIf(member -> protectedFixtures.contains(member.objective().fixturePin()));
@@ -152,7 +166,8 @@ public final class AcademyCastComponentFamily072
 				{
 					final AcademyActors.StockContactRead<Void> capture = (owner, defender) ->
 					{
-						final var projected = project(member, owner, defender, targets, geometry, refused, settlement);
+						final var projected = project(member, List.of(owner), defender == null ? List.of() : List.of(defender),
+							targets, geometry, refused, settlement, pool);
 						if (projected != null) { groups.computeIfAbsent(projected.family(), unused -> new ArrayList<>()).add(new Projected(member, projected)); }
 						return null;
 					};
@@ -170,6 +185,15 @@ public final class AcademyCastComponentFamily072
 							: AcademyActors.readDetachedStockParties(recipe, objective.distance(), objective.weaponFamily(), calculate);
 						if (projected == null) { refused.put(member.id(), "STATUS_PROGRAM_OR_EXACT_SEAT_UNAVAILABLE"); }
 						else { groups.computeIfAbsent(projected.family(), unused -> new ArrayList<>()).add(new Projected(member, projected)); }
+					}
+					else if (pool && (objective.leftSize() > 1 || objective.rightSize() > 1))
+					{
+						AcademyActors.readDetachedStockParties(recipe, objective.distance(), objective.weaponFamily(), (left, right) ->
+						{
+							final var projected = project(member, left, right, targets, geometry, refused, true, true);
+							if (projected != null) { groups.computeIfAbsent(projected.family(), unused -> new ArrayList<>()).add(new Projected(member, projected)); }
+							return null;
+						});
 					}
 					else if (settlement && objective.domain() == 'p')
 					{
@@ -198,17 +222,16 @@ public final class AcademyCastComponentFamily072
 		final Path out = Files.createDirectory(root.resolve(args[1]));
 		if (settlement)
 		{
-			final Path history = Files.createDirectory(out.resolve("prior"));
-			for (String file : List.of("summary.tsv", MEMBERS, PAIRS))
-			{ Files.copy(AcademyCampaign.plain(prior.resolve(file)), history.resolve(file)); }
-			if (status)
+			Path source = prior, destination = out;
+			for (String ancestor = parentSchema(schema); !ancestor.isEmpty(); ancestor = parentSchema(ancestor))
 			{
-				final var ancestor = Files.createDirectory(history.resolve("prior"));
+				destination = Files.createDirectory(destination.resolve("prior"));
 				for (String file : List.of("summary.tsv", MEMBERS, PAIRS))
-				{ Files.copy(AcademyCampaign.plain(prior.resolve("prior").resolve(file)), ancestor.resolve(file)); }
+				{ Files.copy(AcademyCampaign.plain(source.resolve(file)), destination.resolve(file)); }
+				source = source.resolve("prior");
 			}
-			require(readVersion(history, args[12], index, environment, args[3], args[5], args[9], args[13], status ? SETTLEMENT_SCHEMA : SCHEMA).aliases().equals(inherited),
-				"sealed historical cast proof");
+			require(readVersion(out.resolve("prior"), args[12], index, environment, args[3], args[5], args[9], args[13], parentSchema(schema))
+				.aliases().equals(inherited), "sealed historical cast proof");
 		}
 		final var qualified = new HashSet<String>();
 		int witnessJobs = 0;
@@ -223,15 +246,15 @@ public final class AcademyCastComponentFamily072
 			for (var entry : scheduled)
 			{
 				final var members = entry.getValue();
-				final var first = members.stream().filter(m -> !status || !witnessed.contains(m.candidate().objective().fixturePin()))
+				final var first = members.stream().filter(m -> !qualifiedProgram || !witnessed.contains(m.candidate().objective().fixturePin()))
 					.min(boundaryOrder()).orElse(null);
 				if (first == null) { continue; }
 				final var second = members.stream().filter(m -> !m.candidate().id().equals(first.candidate().id())
-					&& (!status || !witnessed.contains(m.candidate().objective().fixturePin()))
+					&& (!qualifiedProgram || !witnessed.contains(m.candidate().objective().fixturePin()))
 					&& (!settlement || !m.candidate().objective().fixturePin().equals(first.candidate().objective().fixturePin())))
 					.max(boundaryOrder()).orElse(null);
 				if (second == null) { continue; }
-				if (status)
+				if (qualifiedProgram)
 				{
 					witnessed.add(first.candidate().objective().fixturePin());
 					witnessed.add(second.candidate().objective().fixturePin());
@@ -241,7 +264,8 @@ public final class AcademyCastComponentFamily072
 				final var b = observe(index, second, settlement);
 				AcademyActors.requireIdle(idle);
 				witnessJobs += 2;
-				final boolean pass = a.outcome().equals("MATCHED") && b.outcome().equals("MATCHED") && a.observed() > 0 && b.observed() > 0;
+				final boolean pass = a.outcome().equals("MATCHED") && b.outcome().equals("MATCHED") && a.observed() > 0 && b.observed() > 0
+					&& (!pool || !depletionFamily(entry.getKey()) || Math.max(a.observed(), b.observed()) == 2);
 				if (pass) { qualified.add(entry.getKey()); }
 				row(rows, entry.getKey(), first.candidate().id(), second.candidate().id(), a.outcome(), b.outcome(), a.observed(), b.observed(),
 					pass ? "MATCHED" : "KEEP_ORIGINAL");
@@ -274,7 +298,7 @@ public final class AcademyCastComponentFamily072
 		final Path pending = out.resolve("summary.pending.tsv");
 		try (var rows = writer(pending))
 		{
-			row(rows, status ? STATUS_SCHEMA : settlement ? SETTLEMENT_SCHEMA : SCHEMA);
+			row(rows, schema);
 			row(rows, "index", index);
 			row(rows, "environment", environment);
 			row(rows, "trainer", AcademyCampaign.trainerPin());
@@ -287,7 +311,7 @@ public final class AcademyCastComponentFamily072
 				row(rows, "priorCastFamily", args[12]);
 				row(rows, "priorCastTrainer", args[13]);
 				row(rows, "inheritedDuplicateStarts", inherited.size());
-				row(rows, "newRule", status ? AcademyStatusCastProgram072.VERSION : "STOCK_FIRST_DAMAGE_AND_POOL_SETTLEMENT");
+				row(rows, "newRule", pool ? POOL_RULE : status ? AcademyStatusCastProgram072.VERSION : "STOCK_FIRST_DAMAGE_AND_POOL_SETTLEMENT");
 			}
 			row(rows, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
 			row(rows, "independentBlind", AcademyProgram070.HOLDOUT_COUNT);
@@ -311,8 +335,25 @@ public final class AcademyCastComponentFamily072
 
 	private static Comparator<Projected> boundaryOrder()
 	{
-		return Comparator.<Projected>comparingInt(item -> item.forecast().damageMaximum())
+		return Comparator.<Projected>comparingDouble(item -> item.forecast().pools() == null ? item.forecast().damageMaximum()
+			: (double) item.forecast().damageMaximum() / item.forecast().pools().capacity())
 			.thenComparingInt(item -> item.forecast().requestedMaximum()).thenComparing(item -> item.candidate().id());
+	}
+
+	private static String parentSchema(String schema)
+	{
+		return switch (schema)
+		{
+			case POOL_SCHEMA -> STATUS_SCHEMA;
+			case STATUS_SCHEMA -> SETTLEMENT_SCHEMA;
+			case SETTLEMENT_SCHEMA -> SCHEMA;
+			default -> "";
+		};
+	}
+
+	private static boolean depletionFamily(String family)
+	{
+		return family.endsWith(":MAY_DEPLETE") || family.endsWith(":ALWAYS_DEPLETES");
 	}
 
 	private static void writeMember(java.io.BufferedWriter rows, Candidate candidate, String family, String forecast, String representative,
@@ -347,7 +388,8 @@ public final class AcademyCastComponentFamily072
 		final String family = "BUFF:" + member.objective().domain() + ":" + (member.preparation() == null ? "OWNED" : "PREPARED")
 			+ "_RANK:" + (team.size() == 1 ? "SOLO" : "PARTY") + ":" + member.rank().getTargetType() + ":" + projected.footprint().route();
 		return new Forecast(family, projected.affected(), projected.footprint().size(),
-			projected.requested().stream().mapToInt(Integer::intValue).max().orElseThrow(), false, new BitSet(), projected.pin(), projected);
+			projected.requested().stream().mapToInt(Integer::intValue).max().orElseThrow(), false, new BitSet(), projected.pin(), projected, null,
+			Map.of());
 	}
 
 	private static boolean fixture(Objective objective, Recipe recipe, Set<Integer> ordinaryNpcs, boolean settlement)
@@ -366,7 +408,15 @@ public final class AcademyCastComponentFamily072
 			&& NpcData.getInstance().getTemplate(npc.id()).getLevel() == npc.level();
 	}
 
-	private static Payload payload(Skill rank, Objective objective, boolean settlement)
+	private static boolean quietPoolFixture(Recipe recipe)
+	{
+		if (recipe.setup() == null || recipe.setup().npcs().size() != 1) { return false; }
+		final var npc = recipe.setup().npcs().getFirst();
+		final var template = NpcData.getInstance().getTemplate(npc.id());
+		return npc.hpPermille() == 1000 && template != null && !template.isAggressive();
+	}
+
+	private static Payload payload(Skill rank, Objective objective, boolean settlement, boolean pool)
 	{
 		if (!AcademyCastTiming072.stockDefinition(rank) || rank.isTransformation() || rank.isSuicideAttack()
 			|| rank.getItemConsumeId() != 0 || rank.getItemConsumeCount() != 0 || rank.getChargeConsumeCount() != 0
@@ -375,10 +425,10 @@ public final class AcademyCastComponentFamily072
 		{ return !settlement && numericBuff(rank) ? Payload.BUFF : null; }
 		if (rank.getTargetType() != TargetType.ONE || !rank.hasEffects(EffectScope.GENERAL)
 			|| !settlement && (objective.domain() != 'o' || rank.getEffects(EffectScope.GENERAL).size() != 1)
-			|| settlement && objective.domain() == 'o' && objective.leftSize() == 1 && rank.getEffects(EffectScope.GENERAL).size() == 1)
+			|| settlement && !pool && objective.domain() == 'o' && objective.leftSize() == 1 && rank.getEffects(EffectScope.GENERAL).size() == 1)
 		{ return null; }
 		if (AcademyPhysicalDamageLaw.supports(rank)) { return Payload.PHYSICAL_DAMAGE; }
-		return AcademyMagicDamageLaw.supports(rank) ? Payload.MAGICAL_DAMAGE : null;
+		return (pool ? AcademyMagicDamageLaw.supportsFirstImpact(rank) : AcademyMagicDamageLaw.supports(rank)) ? Payload.MAGICAL_DAMAGE : null;
 	}
 
 	/** Inspect the pinned effect's stat program, without attaching an active effect or casting. */
@@ -406,9 +456,11 @@ public final class AcademyCastComponentFamily072
 				});
 	}
 
-	private static Forecast project(Candidate member, Player owner, Player defender, Map<Integer, Monster> targets,
-		Map<String, AcademyOrdinaryGeometry.MeleeContact> geometry, Map<String, String> refused, boolean settlement) throws Exception
+	private static Forecast project(Candidate member, List<Player> left, List<Player> right, Map<Integer, Monster> targets,
+		Map<String, AcademyOrdinaryGeometry.MeleeContact> geometry, Map<String, String> refused, boolean settlement, boolean pool) throws Exception
 	{
+		final var owner = left.getFirst();
+		final var defender = right.isEmpty() ? null : right.getFirst();
 		final var skill = member.rank();
 		if (!rankInputAvailable(member, owner))
 		{
@@ -435,6 +487,11 @@ public final class AcademyCastComponentFamily072
 			return null;
 		}
 		owner.setXYZ(frame.owner());
+		if (pool)
+		{
+			for (int i = 0; i < left.size(); i++) { place(left.get(i), frame.positions().get(i)); }
+			for (int i = 0; i < right.size(); i++) { place(right.get(i), frame.positions().get(left.size() + i)); }
+		}
 		final Creature target;
 		if (member.payload() == Payload.BUFF) { target = null; }
 		else
@@ -463,12 +520,22 @@ public final class AcademyCastComponentFamily072
 		final var forecast = new TreeMap<String, String>();
 		final var stats = new HashSet<Stat>();
 		final var offered = new BitSet();
+		final var scheduledLoss = new TreeMap<Integer, BitSet>();
+		final ImpactPools pools;
+		if (pool)
+		{
+			final int hp = target.getMaxHp();
+			final int cp = target instanceof Player player ? player.getMaxCp() : 0;
+			if (hp <= 0 || cp < 0 || (long) hp + cp >= Integer.MAX_VALUE) { refused.put(member.id(), "INVALID_DIRECT_POOLS"); return null; }
+			pools = new ImpactPools(hp, cp, Math.max(recipe.npcCount(), recipe.rightClasses().length));
+		}
+		else { pools = null; }
 		int maximumDamage = 0, maximumRequested = 0;
 		boolean zeroDamage = false;
 		for (boolean night : List.of(false, true))
 		{
 			final var pair = ConditionGameTime.withStockCaptureNight(night,
-				() -> projectPhase(member, owner, target, forecast, stats, offered, night, settlement));
+				() -> projectPhase(member, owner, target, forecast, stats, offered, night, settlement, pools, scheduledLoss));
 			if (pair == null)
 			{
 				refused.put(member.id(), "STOCK_CONDITION_OR_MODEL_UNAVAILABLE");
@@ -479,7 +546,7 @@ public final class AcademyCastComponentFamily072
 			zeroDamage |= pair.zeroDamage();
 		}
 		if (maximumRequested >= TimeUnit.SECONDS.toMillis(recipe.durationSeconds())
-			|| target != null && (maximumDamage == 0 || maximumDamage >= target.getMaxHp() + (target instanceof Player p ? p.getMaxCp() : 0)))
+			|| target != null && (maximumDamage == 0 || !pool && maximumDamage >= target.getMaxHp() + (target instanceof Player p ? p.getMaxCp() : 0)))
 		{
 			refused.put(member.id(), "OUTSIDE_FIXED_FIRST_PAYLOAD");
 			return null;
@@ -488,22 +555,33 @@ public final class AcademyCastComponentFamily072
 		final String family = member.payload() + ":" + member.objective().domain() + ":" + route
 			+ (settlement ? ":" + (member.objective().leftSize() == 1 ? "SOLO" : "PARTY")
 				+ ":" + (skill.getEffects(EffectScope.GENERAL).size() == 1 ? "DIRECT" : "WITH_DEBUFF") : "")
-			+ (target == null ? "" : zeroDamage ? ":ZERO_ALLOWED" : ":POSITIVE_DAMAGE");
+			+ (target == null ? "" : zeroDamage ? ":ZERO_ALLOWED" : ":POSITIVE_DAMAGE")
+			+ (pools == null ? "" : maximumDamage < pools.capacity() ? ":SURVIVES"
+				: offered.nextSetBit(0) >= pools.capacity() ? ":ALWAYS_DEPLETES" : ":MAY_DEPLETE");
 		return new Forecast(family, Set.copyOf(stats), maximumDamage, maximumRequested, zeroDamage, offered,
-			PhantomCombatScenarioGenerator.digest((settlement ? SETTLEMENT_SCHEMA : SCHEMA) + "\n" + family + "\n" + forecast), null);
+			PhantomCombatScenarioGenerator.digest((pool ? POOL_SCHEMA : settlement ? SETTLEMENT_SCHEMA : SCHEMA) + "\n" + family + "\n" + forecast),
+			null, pools, Map.copyOf(scheduledLoss));
+	}
+
+	private static void place(Player actor, org.l2jmobius.gameserver.model.Location location)
+	{
+		actor.setXYZ(location);
+		actor.setHeading(location.getHeading());
 	}
 
 	private record PhaseForecast(int damage, int requested, boolean zeroDamage) { }
 
 	private static PhaseForecast projectPhase(Candidate member, Player owner, Creature target, Map<String, String> values,
-		Set<Stat> stats, BitSet offered, boolean night, boolean settlement) throws IOException
+		Set<Stat> stats, BitSet offered, boolean night, boolean settlement, ImpactPools pools, Map<Integer, BitSet> scheduledLoss) throws IOException
 	{
 		final var skill = member.rank();
 		final var recipient = target == null ? owner : target;
+		if (pools != null && (target.getMaxHp() != pools.hp() || (target.isPlayer() ? target.getMaxCp() : 0) != pools.cp()))
+		{ return null; }
 		if (settlement && (target.isChampion() || target.calcStat(Stat.VENGEANCE_SKILL_MAGIC_DAMAGE, 0, target, skill) != 0
 			|| target.calcStat(Stat.VENGEANCE_SKILL_PHYSICAL_DAMAGE, 0, target, skill) != 0
 			|| target.calcStat(Stat.MANA_SHIELD_PERCENT, 0, null, null) != 0
-			|| target instanceof Player p && (p.hasSummon() || p.isInDuel())))
+			|| target instanceof Player p && (p.hasSummon() || p.isInDuel() || pools != null && p.getTransferingDamageTo() != null)))
 		{ return null; }
 		if (!owner.checkDoCastConditions(skill) || !skill.checkCondition(owner, recipient, false, false)
 			|| !skill.checkCondition(owner, recipient, true, false)) { return null; }
@@ -528,6 +606,7 @@ public final class AcademyCastComponentFamily072
 				final var clock = AcademyCastTiming072.forecastProjectedRank(owner, skill);
 				if (clock.isEmpty()) { return null; }
 				time = Math.max(time, clock.get().requestedMillis());
+				final BitSet conditional = pools == null ? null : scheduledLoss.computeIfAbsent(clock.get().requestedMillis(), unused -> new BitSet());
 				final String state = (night ? "night:" : "day:") + charge;
 				if (member.payload() == Payload.BUFF)
 				{
@@ -541,16 +620,17 @@ public final class AcademyCastComponentFamily072
 					if (payload.isEmpty()) { return null; }
 					damage = Math.max(damage, payload.get().maximum());
 					zeroDamage |= payload.get().minimum() == 0;
-					if (settlement) { payload.get().mass().keySet().forEach(offered::set); }
+					if (settlement) { addImpactSupport(offered, payload.get().mass().keySet(), pools, conditional); }
 					values.put(state, clock.get() + ":" + payload.get());
 				}
 				else
 				{
-					final var payload = AcademyMagicDamageLaw.forecast(owner, target, skill);
+					final var payload = pools == null ? AcademyMagicDamageLaw.forecast(owner, target, skill)
+						: AcademyMagicDamageLaw.firstImpact(owner, target, skill);
 					if (payload.isEmpty()) { return null; }
 					damage = Math.max(damage, payload.get().maximum());
 					zeroDamage |= payload.get().minimum() == 0;
-					if (settlement) { payload.get().mass().keySet().forEach(offered::set); }
+					if (settlement) { addImpactSupport(offered, payload.get().mass().keySet(), pools, conditional); }
 					values.put(state, clock.get() + ":" + payload.get());
 				}
 			}
@@ -562,11 +642,23 @@ public final class AcademyCastComponentFamily072
 		if (settlement)
 		{
 			final double cp = target instanceof Player player ? player.getMaxCp() : 0;
-			final var pools = AcademyMechanisticModel.damagePools(target.getMaxHp(), cp, damage, target.isPlayer());
-			if (pools.isEmpty()) { return null; }
-			values.put(night ? "night:pools" : "day:pools", target.getMaxHp() + ":" + cp + ":" + pools.get());
+			final var after = AcademyMechanisticModel.damagePools(target.getMaxHp(), cp, damage, target.isPlayer());
+			if (after.isEmpty()) { return null; }
+			values.put(night ? "night:pools" : "day:pools", target.getMaxHp() + ":" + cp + ":" + after.get());
 		}
 		return new PhaseForecast(damage, time, zeroDamage);
+	}
+
+	private static void addImpactSupport(BitSet support, Set<Integer> offered, ImpactPools pools, BitSet conditional)
+	{
+		if (pools == null) { offered.forEach(support::set); return; }
+		for (int amount : offered)
+		{
+			final var impact = pools.after(amount);
+			final int loss = (int) (pools.capacity() - impact.remainingHp() - impact.remainingCp());
+			support.set(loss);
+			conditional.set(loss);
+		}
 	}
 
 	private static String projectBuffProgram(Player owner, Skill skill, Set<Stat> stats) throws IOException
@@ -652,7 +744,8 @@ public final class AcademyCastComponentFamily072
 		final var member = item.candidate();
 		final var forecast = item.forecast();
 		final var original = member.recipe();
-		final long seed = Long.parseUnsignedLong(PhantomCombatScenarioGenerator.digest((forecast.status() != null ? STATUS_SCHEMA : settlement ? SETTLEMENT_SCHEMA : SCHEMA) + "\n" + index + "\n" + member.id())
+		final String schema = forecast.pools() != null ? POOL_SCHEMA : forecast.status() != null ? STATUS_SCHEMA : settlement ? SETTLEMENT_SCHEMA : SCHEMA;
+		final long seed = Long.parseUnsignedLong(PhantomCombatScenarioGenerator.digest(schema + "\n" + index + "\n" + member.id())
 			.substring(0, 16), 16);
 		final var recipe = Job.schedule(original, seed, original.durationSeconds(), false, false);
 		final var entry = member.preparation();
@@ -667,8 +760,7 @@ public final class AcademyCastComponentFamily072
 			nativeResult = prepared.nativeResult();
 		}
 		if (!nativeResult.outcome().equals("MEASURED") || nativeResult.opening() == null
-			|| nativeResult.opening().skillId() != member.rank().getId() || !AcademyCastTiming072.matchesRequestedDelay(nativeResult.metrics())
-			|| nativeResult.metrics().get(AcademyCastTiming072.PROGRAMMED) > forecast.requestedMaximum())
+			|| nativeResult.opening().skillId() != member.rank().getId() || !matchesSchedule(nativeResult, forecast))
 		{ return new Probe(nativeResult.outcome().equals("MEASURED") ? "NATIVE_CAST_CLOCK_OR_SOURCE_CHANGED" : nativeResult.outcome(), 0); }
 		if (forecast.status() != null)
 		{
@@ -691,10 +783,21 @@ public final class AcademyCastComponentFamily072
 			}
 			final double loss = hp + cp;
 			final int damage = (int) Math.round(loss);
+			final var allowed = forecast.pools() == null ? forecast.offeredDamage() : forecast.scheduledLoss().get(nativeDelay(nativeResult));
 			if (hp < 0 || cp < 0 || member.objective().domain() != 'p' && cp != 0 || Math.abs(loss - damage) > 1e-6
-				|| !forecast.offeredDamage().get(damage))
+				|| !allowed.get(damage))
 			{ return new Probe("NATIVE_FIRST_POOL_LOSS_OUTSIDE_STOCK_OFFER", 0); }
 			if (damage == 0 && !evaded) { return new Probe("NATIVE_PRIMARY_PAYLOAD_MISSING", 0); }
+			if (forecast.pools() != null)
+			{
+				final var pools = forecast.pools();
+				final var after = pools.after(damage);
+				final boolean depleted = after.remainingHp() == 0;
+				if (pools.hp() - after.remainingHp() != hp || pools.cp() - after.remainingCp() != cp
+					|| nativeResult.rightSurvivors() != pools.enemies() - (depleted ? 1 : 0))
+				{ return new Probe("NATIVE_POOL_ORDER_OR_DEPLETION_CHANGED", 0); }
+				return new Probe("MATCHED", depleted ? 2 : 1);
+			}
 			return new Probe("MATCHED", 1);
 		}
 		int observed = 0;
@@ -730,20 +833,42 @@ public final class AcademyCastComponentFamily072
 		return new Probe(observed == 0 ? "NATIVE_PRIMARY_PAYLOAD_MISSING" : "MATCHED", observed);
 	}
 
+	private static boolean matchesSchedule(Result result, Forecast forecast)
+	{
+		final var metrics = result.metrics();
+		if (forecast.pools() == null)
+		{
+			return AcademyCastTiming072.matchesRequestedDelay(metrics)
+				&& metrics.get(AcademyCastTiming072.PROGRAMMED) <= forecast.requestedMaximum();
+		}
+		return forecast.scheduledLoss().containsKey(nativeDelay(result));
+	}
+
+	private static int nativeDelay(Result result)
+	{
+		// Shot charge may change between the pre-cast projection in the native log and actual admission.
+		final var metrics = result.metrics();
+		final double launch = metrics.getOrDefault(AcademyCastTiming072.LAUNCH, -1d);
+		final double impact = metrics.getOrDefault(AcademyCastTiming072.IMPACT, -1d);
+		return launch >= 0 && impact >= 0 && launch == Math.rint(launch) && impact == Math.rint(impact)
+			&& launch + impact <= Integer.MAX_VALUE ? (int) (launch + impact) : -1;
+	}
+
 	static Work read(Path path, String pin, String index, String environment, String frontier, String conditioned, String basic,
 		String trainer) throws IOException
 	{
 		final String schema;
 		try (var summary = reader(AcademyCampaign.plain(path.resolve("summary.tsv"))))
 		{ schema = summary.readLine(); }
-		require(schema != null && List.of(SCHEMA, SETTLEMENT_SCHEMA, STATUS_SCHEMA).contains(schema), "cast discovery schema");
+		require(schema != null && List.of(SCHEMA, SETTLEMENT_SCHEMA, STATUS_SCHEMA, POOL_SCHEMA).contains(schema), "cast discovery schema");
 		return readVersion(path, pin, index, environment, frontier, conditioned, basic, trainer, schema);
 	}
 
 	private static Work readVersion(Path path, String pin, String index, String environment, String frontier, String conditioned,
 		String basic, String trainer, String schema) throws IOException
 	{
-		final boolean status = STATUS_SCHEMA.equals(schema), settlement = !SCHEMA.equals(schema);
+		final boolean status = STATUS_SCHEMA.equals(schema), pool = POOL_SCHEMA.equals(schema), settlement = !SCHEMA.equals(schema);
+		final boolean qualifiedProgram = status || pool;
 		final var proof = manifest(path, pin, schema);
 		final String basicTrainer = field(proof, "basicTrainer");
 		require(field(proof, "index").equals(index) && field(proof, "environment").equals(environment)
@@ -755,10 +880,10 @@ public final class AcademyCastComponentFamily072
 		if (settlement)
 		{
 			final var prior = readVersion(AcademyCampaign.plain(path.resolve("prior")), field(proof, "priorCastFamily"), index, environment,
-				frontier, conditioned, basic, field(proof, "priorCastTrainer"), status ? SETTLEMENT_SCHEMA : SCHEMA);
+				frontier, conditioned, basic, field(proof, "priorCastTrainer"), parentSchema(schema));
 			inherited = prior.aliases();
 			require(prior.basicTrainer().equals(basicTrainer) && inherited.size() == Integer.parseInt(field(proof, "inheritedDuplicateStarts"))
-				&& field(proof, "newRule").equals(status ? AcademyStatusCastProgram072.VERSION : "STOCK_FIRST_DAMAGE_AND_POOL_SETTLEMENT"),
+				&& field(proof, "newRule").equals(pool ? POOL_RULE : status ? AcademyStatusCastProgram072.VERSION : "STOCK_FIRST_DAMAGE_AND_POOL_SETTLEMENT"),
 				"same historical cast aliases and stock inputs");
 		}
 		else { inherited = Map.of(); }
@@ -771,7 +896,7 @@ public final class AcademyCastComponentFamily072
 			{
 				final String[] f = line.split("\t", -1);
 				require(f.length == 8 && !f[1].equals(f[2]), "independent cast fixtures");
-				if (status)
+				if (qualifiedProgram)
 				{
 					for (String id : List.of(f[1], f[2]))
 					{
@@ -786,6 +911,11 @@ public final class AcademyCastComponentFamily072
 						"native cast settlement witnesses use different fixtures");
 					require(f[3].equals("MATCHED") && f[4].equals("MATCHED") && Integer.parseInt(f[5]) > 0 && Integer.parseInt(f[6]) > 0
 						&& witnesses.putIfAbsent(f[0], new Witness(f[1], f[2])) == null, "native cast boundary payload present");
+					if (pool)
+					{
+						final int greatest = Math.max(Integer.parseInt(f[5]), Integer.parseInt(f[6]));
+						require(greatest == (depletionFamily(f[0]) ? 2 : 1), "observed defeat required for a depletion family");
+					}
 				}
 				else { require(f[7].equals("KEEP_ORIGINAL"), "cast witness disposition"); }
 			}
@@ -802,17 +932,18 @@ public final class AcademyCastComponentFamily072
 				require(f.length == 11 && RESIDUAL.equals(f[8]) && f[10].equals("NONE") && unique.add(f[0]), "unique first cast discovery scope");
 				final var driver = AcademyObjectivePlan.decode(f[0]);
 				final boolean deferred = f[7].equals("WAIT_FOR_SHARED_CAST_DISCOVERY");
-				require(candidate(driver, settlement, status) && f[1].equals(driver.fixturePin()) && f[2].equals(driver.first() + ":" + driver.firstRank())
+				require(candidate(driver, settlement, qualifiedProgram) && f[1].equals(driver.fixturePin()) && f[2].equals(driver.first() + ":" + driver.firstRank())
 					&& (deferred || f[7].equals("KEEP_ORIGINAL") && f[6].equals("-")), "keep non-qualified original cast work");
 				if (!f[4].equals("-"))
 				{
 					final var payload = Payload.valueOf(f[3]);
 					final String outcomes = payload == Payload.BUFF ? "" : ":(ZERO_ALLOWED|POSITIVE_DAMAGE)";
 					final String route = settlement ? ":" + (driver.leftSize() == 1 ? "SOLO" : "PARTY")
-						+ (payload == Payload.PHYSICAL_DAMAGE ? ":(DIRECT|WITH_DEBUFF)" : ":DIRECT") : "";
+						+ (pool || payload == Payload.PHYSICAL_DAMAGE ? ":(DIRECT|WITH_DEBUFF)" : ":DIRECT") : "";
 					final boolean family = status ? payload == Payload.BUFF && f[4].matches("BUFF:" + driver.domain() + ":(OWNED|PREPARED)_RANK:"
 						+ (driver.leftSize() == 1 ? "SOLO" : "PARTY") + ":(SELF|ONE|PARTY|PARTY_MEMBER|PARTY_NOTME|PARTY_OTHER):(CASTER|NO_CASTER)(_SELECTED)?(_OTHERS)?")
-						: (!settlement || payload != Payload.BUFF) && f[4].matches(payload + ":" + driver.domain() + ":(OWNED|PREPARED)_RANK" + route + outcomes);
+						: (!settlement || payload != Payload.BUFF) && f[4].matches(payload + ":" + driver.domain() + ":(OWNED|PREPARED)_RANK" + route + outcomes
+							+ (pool ? ":(SURVIVES|MAY_DEPLETE|ALWAYS_DEPLETES)" : ""));
 					require(family
 						&& f[5].matches("[a-f0-9]{64}"), "exact parameterized stock cast forecast");
 					members.put(f[0], new Link(f[4], f[6], deferred));
