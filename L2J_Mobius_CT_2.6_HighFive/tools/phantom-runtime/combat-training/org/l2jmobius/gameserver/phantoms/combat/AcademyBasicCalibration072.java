@@ -49,6 +49,7 @@ public final class AcademyBasicCalibration072
 	private static final String JOINT = "HIT_AND_CRITICAL_GIVEN_HIT/1";
 	private static final String JOINT_NATIVE = "ACADEMY_JOINT_BASIC_ROLL_NATIVE/1";
 	private static final String CONTINUED_NATIVE = "ACADEMY_JOINT_BASIC_ROLL_CONTINUATION/1";
+	private static final String STRATIFIED_NATIVE = "ACADEMY_STRATIFIED_BASIC_ROLL_NATIVE/1";
 	static final String HIT = "CONDITIONAL_HIT_THRESHOLD";
 	static final String REQUESTS = "native-requests.tsv";
 	private static final String NATIVE = "ACADEMY_BASIC_CALIBRATION_NATIVE/1";
@@ -70,6 +71,8 @@ public final class AcademyBasicCalibration072
 		boolean conditionalStatus() { return fields.getFirst().equals(SCHEMA); }
 		boolean prepared() { return fields.getFirst().equals(PREPARED_SCHEMA); }
 		boolean joint() { return fields.contains("rollCalibration\t" + JOINT); }
+		boolean stratified() { return fields.contains(AcademyRollLawPlan072.STRATIFIED_POLICY); }
+		boolean stopImpossible() { return fields.contains(AcademyRollLawPlan072.STOP_POLICY); }
 		String unit(String condition) { return conditions.contains(condition) ? law : condition; }
 	}
 	record Evidence(String unit, String pin, Gate gate, int attempts, int phasesPassed, int criticalPhasesPassed)
@@ -100,41 +103,89 @@ public final class AcademyBasicCalibration072
 		@Override public boolean succeeded() { return roll < threshold; }
 	}
 	private record Observation(Hit hit, Critical critical) { }
+	private static final class Lane<T extends Roll>
+	{
+		private final List<T> rolls = new ArrayList<>();
+		private final Map<String, Integer> conditions = new HashMap<>();
+		private final int size;
+		private final int reserved;
+		private int open;
+
+		Lane(int size, int strata, boolean stratified)
+		{
+			this.size = size;
+			reserved = stratified ? AcademyRollLawPlan072.floor(size, strata) : 0;
+			open = size - reserved * strata;
+		}
+
+		boolean accepts(String condition)
+		{
+			return open > 0 || conditions.getOrDefault(condition, 0) < reserved;
+		}
+
+		void add(T roll, String condition)
+		{
+			if (roll == null || !accepts(condition)) { return; }
+			if (conditions.merge(condition, 1, Integer::sum) > reserved) { open--; }
+			rolls.add(roll);
+		}
+
+		boolean complete() { return rolls.size() == size; }
+	}
+
 	private static final class Sample
 	{
-		private final List<Hit> hits = new ArrayList<>();
-		private final List<Critical> criticals = new ArrayList<>();
-		private final Map<String, Integer> hitConditions = new HashMap<>();
-		private final Map<String, Integer> criticalConditions = new HashMap<>();
+		private final Lane<Hit> hit;
+		private final Lane<Critical> critical;
 
-		void add(Observation observed, int size, String condition)
+		Sample(SealedPlan plan)
 		{
-			if (hits.size() < size)
-			{
-				hits.add(observed.hit());
-				hitConditions.merge(condition, 1, Integer::sum);
-			}
-			if (observed.critical() != null && criticals.size() < size)
-			{
-				criticals.add(observed.critical());
-				criticalConditions.merge(condition, 1, Integer::sum);
-			}
+			this(plan.sample(), plan.conditions().size(), plan.stratified());
 		}
 
-		boolean complete(int size, boolean wantsCritical)
+		private Sample(int size, int strata, boolean stratified)
 		{
-			return hits.size() == size && (!wantsCritical || criticals.size() == size);
+			hit = new Lane<>(size, strata, stratified);
+			critical = new Lane<>(size, strata, stratified);
 		}
 
-		Measurement measure(SealedPlan plan, int attempts, Gate gate, boolean critical)
+		void add(Observation observed, String condition)
 		{
-			final var counts = critical ? criticalConditions : hitConditions;
-			final var rolls = critical ? criticals : hits;
+			hit.add(observed.hit(), condition);
+			critical.add(observed.critical(), condition);
+		}
+
+		boolean complete(boolean wantsCritical)
+		{
+			return hit.complete() && (!wantsCritical || critical.complete());
+		}
+
+		boolean impossible(int remaining, boolean wantsCritical)
+		{
+			if (!hit.complete()) { return hit.size - hit.rolls.size() > remaining; }
+			return wantsCritical && critical.size - critical.rolls.size() > remaining;
+		}
+
+		Request next(List<Request> available, boolean stratified)
+		{
+			// HIT selection never reads any roll outcome. Only after HIT fills do we use
+			// the conditional lane, whose admission depends on contact, never on critical success.
+			final var lane = hit.complete() ? critical : hit;
+			for (int i = 0; i < available.size(); i++)
+			{
+				if (!stratified || lane.accepts(available.get(i).condition())) { return available.remove(i); }
+			}
+			return null;
+		}
+
+		Measurement measure(SealedPlan plan, int attempts, Gate gate, boolean isCritical)
+		{
+			final var lane = isCritical ? critical : hit;
 			final int floor = AcademyRollLawPlan072.floor(plan.sample(), Math.max(1, plan.conditions().size()));
-			if (gate == Gate.MATCHED_RESERVED_SAMPLE && rolls.size() == plan.sample()
-				&& plan.conditions().stream().anyMatch(condition -> counts.getOrDefault(condition, 0) < floor))
+			if (gate == Gate.MATCHED_RESERVED_SAMPLE && lane.complete()
+				&& plan.conditions().stream().anyMatch(condition -> lane.conditions.getOrDefault(condition, 0) < floor))
 			{ gate = Gate.INSUFFICIENT_CONDITION_COVERAGE; }
-			return AcademyBasicCalibration072.measure(rolls, attempts, plan.sample(), gate);
+			return AcademyBasicCalibration072.measure(lane.rolls, attempts, plan.sample(), gate);
 		}
 	}
 	private record Measurement(int attempted, int size, long landed, double predicted, double lower, double upper, Gate gate)
@@ -149,6 +200,11 @@ public final class AcademyBasicCalibration072
 	public static void main(String[] args) throws Exception
 	{
 		DatabaseFactory.disableForProcess();
+		if (args.length == 1 && args[0].equals("--check-stratification"))
+		{
+			checkStratification();
+			return;
+		}
 		if ((args.length == 8 || args.length == 9) && args[0].equals("--plan") && Boolean.getBoolean("phantom.academy.standalone"))
 		{
 			try { plan(args); }
@@ -173,6 +229,44 @@ public final class AcademyBasicCalibration072
 			"--plan <run> <output> <curriculum work> <work SHA> <discovery plan> <discovery SHA> <programme> [sample per phase] | "
 			+ "--joint-plan <run> <output> <sealed hit plan> <plan SHA> | "
 			+ "--native <run> <plan> <plan SHA> <programme> <geo> <scope> <output>"); }
+	}
+
+	private static void checkStratification() throws IOException
+	{
+		final var conditions = List.of("ordinary", "prepared", "scarce");
+		for (int refused : List.of(14, 64))
+		{
+			for (boolean stratified : List.of(false, true))
+			{
+				final var sample = new Sample(48, conditions.size(), stratified);
+				final var available = new ArrayList<Request>();
+				final int slots = stratified ? 64 * conditions.size() : 64;
+				for (int i = 0; i < slots; i++)
+				{
+					available.add(new Request(i + 1, null, conditions.get(i % conditions.size())));
+				}
+				int attempts = 0;
+				int scarce = 0;
+				while (attempts < 64 && !sample.complete(true) && (!stratified || !sample.impossible(64 - attempts, true)))
+				{
+					final var request = sample.next(available, stratified);
+					require(request != null, "sealed admission fixture");
+					attempts++;
+					if (request.condition().equals("scarce") && ++scarce <= refused) { continue; }
+					sample.add(new Observation(new Hit(980, 0, 0, 0, 0, false, "BACK", true), new Critical(250, 0)),
+						request.condition());
+				}
+				final boolean covered = sample.hit.conditions.getOrDefault("scarce", 0) >= 8
+					&& sample.critical.conditions.getOrDefault("scarce", 0) >= 8;
+				require((sample.complete(true) && covered) == (stratified && refused == 14),
+					"fixed total and reserved minimum cannot be exhausted by an easier condition");
+				require(refused != 64 || !stratified || attempts < 64 && sample.impossible(64 - attempts, true),
+					"stop once the fixed sample is mathematically unreachable");
+				System.out.printf("sampling=%s refusals=%d attempts=%d hit=%d critical=%d scarce=%d covered=%b%n",
+					stratified, refused, attempts, sample.hit.rolls.size(), sample.critical.rolls.size(),
+					sample.hit.conditions.getOrDefault("scarce", 0), covered);
+			}
+		}
 	}
 
 	private static void jointPlan(String[] args) throws IOException
@@ -414,14 +508,17 @@ public final class AcademyBasicCalibration072
 			for (Stage stage : Stage.values())
 			{
 				final boolean wantsCritical = sealed.joint() && criticalPhasesPassed == stage.ordinal();
-				final var sample = new Sample();
+				final var sample = new Sample(sealed);
 				final var phaseRequests = requests.get(stage);
 				int attempted = continuePhase(previous, stage, phaseRequests, sample, seeds);
 				inherited += attempted;
-				while (attempted < phaseRequests.size() && !sample.complete(sealed.sample(), wantsCritical))
+				final var available = new ArrayList<>(phaseRequests.subList(attempted, phaseRequests.size()));
+				while (attempted < sealed.attempts() && !sample.complete(wantsCritical)
+					&& (!sealed.stopImpossible() || !sample.impossible(sealed.attempts() - attempted, wantsCritical)))
 				{
 					checkCancelled(cancelled);
-					final var request = phaseRequests.get(attempted);
+					final var request = sample.next(available, sealed.stratified());
+					if (request == null) { break; }
 					final var objective = AcademyObjectivePlan.decode(request.member().driver());
 					final var base = recipes.get(objective.id());
 					final long seed = seed(sealed, unit, stage, request);
@@ -479,7 +576,7 @@ public final class AcademyBasicCalibration072
 					}
 					else { row(out, stem); }
 					out.flush();
-					sample.add(observed, sealed.sample(), request.condition());
+					sample.add(observed, request.condition());
 				}
 				final var measurement = sample.measure(sealed, attempted, state, false);
 				row(out, measurement.line(stage));
@@ -550,12 +647,24 @@ public final class AcademyBasicCalibration072
 				"same threshold law, explicit conditions, and independent phase bounds");
 		}
 		require(extension == null || !conditions.isEmpty() && joint, "continuation of a stratified joint law");
+		final var samplingPolicies = fields.stream().filter(line -> line.startsWith("samplingPolicy\t")).toList();
+		require(samplingPolicies.isEmpty() || samplingPolicies.equals(List.of(AcademyRollLawPlan072.STRATIFIED_POLICY))
+			&& !conditions.isEmpty() && joint && extension == null, "one versioned independent sampling policy");
+		if (!samplingPolicies.isEmpty())
+		{
+			require(entry(fields, "sealedCandidatePoolPerStage").equals(Integer.toString(attempts * conditions.size())),
+				"physical attempt cap separate from candidate pool");
+		}
+		final var stopPolicies = fields.stream().filter(line -> line.startsWith("physicalStopPolicy\t")).toList();
+		require(stopPolicies.isEmpty() || stopPolicies.equals(List.of(AcademyRollLawPlan072.STOP_POLICY))
+			&& !samplingPolicies.isEmpty(), "early stop must be sealed with the sample policy");
 		return new SealedPlan(path, pin, fields, index, sample, attempts, seedDomain, conditions, law, extension);
 	}
 
 	private static String nativeSchema(SealedPlan plan)
 	{
 		if (plan.extension() != null) { return CONTINUED_NATIVE; }
+		if (plan.stratified()) { return STRATIFIED_NATIVE; }
 		return plan.joint() ? JOINT_NATIVE : plan.prepared() ? PREPARED_NATIVE : NATIVE;
 	}
 
@@ -586,13 +695,15 @@ public final class AcademyBasicCalibration072
 				list.add(new Request(list.size() + 1, new Member(f[3], f[4], objective.level(), objective.distance()), condition));
 			}
 		}
-		require(requests.size() == Stage.values().length && requests.values().stream().allMatch(list -> list.size() == plan.attempts()),
+		final int reservedPerCondition = plan.stratified() ? plan.attempts() : plan.attempts() / Math.max(1, plan.conditions().size());
+		final int poolSize = plan.stratified() ? plan.attempts() * plan.conditions().size() : plan.attempts();
+		require(requests.size() == Stage.values().length && requests.values().stream().allMatch(list -> list.size() == poolSize),
 			"complete predeclared phases");
 		for (var list : requests.values())
 		{
 			for (String condition : plan.conditions())
 			{
-				require(list.stream().filter(request -> request.condition().equals(condition)).count() >= plan.attempts() / plan.conditions().size(),
+				require(list.stream().filter(request -> request.condition().equals(condition)).count() >= reservedPerCondition,
 					"balanced independent condition reservations");
 			}
 		}
@@ -673,7 +784,7 @@ public final class AcademyBasicCalibration072
 			if (row.length == 18)
 			{
 				final var hit = readHit(row);
-				sample.add(new Observation(hit, readCritical(row, hit.landed())), prefix.plan().sample(), request.condition());
+				sample.add(new Observation(hit, readCritical(row, hit.landed())), request.condition());
 			}
 		}
 		return index;
@@ -704,15 +815,20 @@ public final class AcademyBasicCalibration072
 			Gate gate = Gate.MATCHED_RESERVED_SAMPLE;
 			for (Stage stage : Stage.values())
 			{
-				final var sample = new Sample();
+				final var sample = new Sample(plan);
 				final boolean wantsCritical = plan.joint() && criticalPhasesPassed == stage.ordinal();
-				int attempted = continuePhase(previous, stage, reservations.get(stage), sample, seeds);
+				final var phaseRequests = reservations.get(stage);
+				int attempted = continuePhase(previous, stage, phaseRequests, sample, seeds);
+				final var available = new ArrayList<>(phaseRequests.subList(attempted, phaseRequests.size()));
 				String line = in.readLine();
 				while (line != null && line.startsWith("native\t"))
 				{
-					require(attempted < plan.attempts() && !sample.complete(plan.sample(), wantsCritical)
+					require(attempted < plan.attempts() && !sample.complete(wantsCritical)
+						&& (!plan.stopImpossible() || !sample.impossible(plan.attempts() - attempted, wantsCritical))
 						&& gate == Gate.MATCHED_RESERVED_SAMPLE, "native stage stop");
-					final var request = reservations.get(stage).get(attempted++);
+					final var request = sample.next(available, plan.stratified());
+					require(request != null, "next eligible sealed request");
+					attempted++;
 					final long seed = seed(plan, unit, stage, request);
 					final String[] f = fields(line);
 					require(f.length >= 7 && f[1].equals(stage.name()) && f[2].equals(Integer.toString(attempted))
@@ -721,7 +837,7 @@ public final class AcademyBasicCalibration072
 					if (plan.joint() && f.length == 18 || !plan.joint() && f.length == 15)
 					{
 						final var hit = readHit(f);
-						sample.add(new Observation(hit, plan.joint() ? readCritical(f, hit.landed()) : null), plan.sample(), request.condition());
+						sample.add(new Observation(hit, plan.joint() ? readCritical(f, hit.landed()) : null), request.condition());
 					}
 					else if (f.length == 7 && f[6].equals(Gate.NATIVE_FRAME_DIVERGED.name())) { gate = Gate.NATIVE_FRAME_DIVERGED; }
 					else if (f.length == 8 && preLaunchRefusal(plan, f[6]) && f[7].equals("PRE_LAUNCH_REFUSAL")) { /* consumes only an attempt */ }
@@ -729,8 +845,9 @@ public final class AcademyBasicCalibration072
 					else { throw new IOException("ACADEMY_072_HIT_NATIVE_FRAME"); }
 					line = in.readLine();
 				}
-				require(gate != Gate.MATCHED_RESERVED_SAMPLE || sample.complete(plan.sample(), wantsCritical)
-					|| attempted == plan.attempts(), "complete native phase boundary");
+				require(gate != Gate.MATCHED_RESERVED_SAMPLE || sample.complete(wantsCritical)
+					|| attempted == plan.attempts() || plan.stopImpossible() && sample.impossible(plan.attempts() - attempted, wantsCritical)
+					|| sample.next(available, plan.stratified()) == null, "complete native phase boundary");
 				final var measurement = sample.measure(plan, attempted, gate, false);
 				require(measurement.line(stage).equals(line), "independently recomputed phase result");
 				if (plan.joint())

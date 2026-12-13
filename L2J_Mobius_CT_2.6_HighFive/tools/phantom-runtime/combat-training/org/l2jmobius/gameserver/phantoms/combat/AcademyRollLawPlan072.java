@@ -24,6 +24,8 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.zip.GZIPOutputStream;
 
+import org.l2jmobius.commons.database.DatabaseFactory;
+import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicCalibration072.SealedPlan;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicCalibration072.Stage;
@@ -35,21 +37,49 @@ public final class AcademyRollLawPlan072
 	static final String SCOPES = "launchLawCondition";
 	static final String PREFIX = "law-prefix";
 	static final String PREFIX_RESULT = "native.tsv";
+	static final String STRATIFIED_POLICY = "samplingPolicy\tFIXED_STAGE_TOTAL_WITH_RESERVED_CONDITION_SAMPLES/1";
+	static final String STOP_POLICY = "physicalStopPolicy\tFIXED_CARDINALITY_UPPER_BOUND/1";
 	static final String[] REQUEST_COLUMNS = { "scope", "phase", "attempt", "driver", "fixture", "condition" };
 	private static final String[] MEMBER_COLUMNS = { "scope", "driver", "fixture", "hitCalibration", "otherNativeObligations" };
 	private static final String PENDING = "PENDING_INDEPENDENT_PHASES";
 	static final String PREPARED = "prepared-ranks.tsv.gz";
 	private static final String FRESH_PHASE = "ACADEMY_FRESH_ROLL_PHASE/1";
 	private record Preparation(int statuses, int casters, int left, int right, int level, int grade) { }
+	private record Exclusion(String plan, String receipt, Set<String> fixtures)
+	{
+		static final Exclusion NONE = new Exclusion("-", "-", Set.of());
+	}
 	record PreparationWork(long separate, long original, long selected, boolean fresh) { }
 	record LawRequest(SealedPlan source, Set<String> conditions) { }
 
-	public static void main(String[] args) throws IOException
+	public static void main(String[] args) throws Exception
 	{
 		require(Boolean.getBoolean("phantom.academy.standalone"), "standalone stock roll law plan");
 		if (args.length == 9 && args[0].equals("--continue"))
 		{
 			continueLaw(args);
+			return;
+		}
+		if (args.length >= 8 && args[0].equals("--stratified"))
+		{
+			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+			final var source = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[3])), args[4]);
+			final boolean excludes = args[6].equals("--exclude-native");
+			final int firstCondition = excludes ? 11 : 6;
+			require(args.length >= firstCondition + 2 && args.length <= firstCondition + 4, "two to four exact conditions");
+			final var conditions = new TreeSet<>(Arrays.asList(args).subList(firstCondition, args.length));
+			final Path game = AcademyCampaign.plain(Path.of("."));
+			require(conditions.size() == args.length - firstCondition && game.startsWith(root) && !game.equals(root), "owned stock and distinct conditions");
+			DatabaseFactory.disableForProcess();
+			try
+			{
+				require(entry(source.fields(), "nativeEnvironment").startsWith(AcademyKnowledge.enginePin() + "\t"
+					+ AcademyKnowledge.stockPin(game, true) + "\t"), "same native stock and engine");
+				AcademyCampaign.loadCatalogueStock(game, true);
+				final var exclude = excludes ? exclusion(source, conditions, args) : Exclusion.NONE;
+				reserve(root, args[2], source, conditions, Path.of(args[5]), true, true, exclude);
+			}
+			finally { ThreadPool.shutdown(); }
 			return;
 		}
 		require(args.length >= 6 && args.length <= 8
@@ -61,17 +91,44 @@ public final class AcademyRollLawPlan072
 		reserve(root, args[1], source, conditions, null, false);
 	}
 
+	private static Exclusion exclusion(SealedPlan source, Set<String> conditions, String[] args) throws IOException
+	{
+		final var parent = AcademyBasicCalibration072.readPlan(Path.of(args[7]), args[8]);
+		require(!source.prepared() && parent.stratified() && entry(parent.fields(), "inheritedHitPlanSha").equals(source.pin())
+			&& parent.index().equals(source.index()) && parent.conditions().containsAll(conditions)
+			&& parent.conditions().size() > conditions.size(), "narrower study on the same original reservation and catalogue");
+		final Path receipt = AcademyCampaign.plain(Path.of(args[9]));
+		final var verified = AcademyBasicCalibration072.readEvidence(parent, receipt, args[10]);
+		require(verified.gate() == AcademyBasicCalibration072.Gate.INSUFFICIENT_NATIVE_SAMPLE
+			|| verified.gate() == AcademyBasicCalibration072.Gate.INSUFFICIENT_CONDITION_COVERAGE, "prior admission shortage");
+		final String transcript = PhantomCombatTrainingCampaign.read(receipt, 256 * 1024);
+		require(PhantomCombatScenarioGenerator.digest(transcript).equals(verified.pin()), "same rejected observations");
+		final var fixtures = new HashSet<String>();
+		for (String line : transcript.lines().toList())
+		{
+			if (line.startsWith("native\t")) { require(fixtures.add(line.split("\t", 7)[4]), "unique used fixture"); }
+		}
+		require(!fixtures.isEmpty() && fixtures.size() == verified.attempts(), "exact used fixture set");
+		return new Exclusion(parent.pin(), verified.pin(), Set.copyOf(fixtures));
+	}
+
 	static void reserve(Path root, String output, SealedPlan source, Set<String> conditions, Path programme, boolean fresh) throws IOException
+	{
+		reserve(root, output, source, conditions, programme, fresh, false, Exclusion.NONE);
+	}
+
+	private static void reserve(Path root, String output, SealedPlan source, Set<String> conditions, Path programme, boolean fresh,
+		boolean stratified, Exclusion previous) throws IOException
 	{
 		require(source.joint() && source.conditions().isEmpty() && output.matches("[a-z][a-z0-9-]{0,39}"), "original joint source and output name");
 		final String law = law(conditions);
 		final var original = schedules(source, conditions);
-		final var candidates = fresh ? freshSchedules(source, conditions, original) : original;
+		final var candidates = fresh ? freshSchedules(source, conditions, original, stratified, previous.fixtures()) : original;
 		final var cost = programme == null ? null : selectPreparations(source, original, candidates,
-			preparations(source.index(), candidates == original ? List.of(original) : List.of(original, candidates), programme));
+			preparations(source.index(), candidates == original ? List.of(original) : List.of(original, candidates), programme), stratified);
 		final Path out = root.resolve(output);
 		Files.createDirectory(out);
-		writeRequests(out, candidates, law, source.attempts());
+		writeRequests(out, candidates, law, source.attempts() * (stratified ? conditions.size() : 1));
 		final int members = writeMembers(out, source, conditions);
 		final var files = new ArrayList<>(List.of(AcademyBasicCalibration072.REQUESTS, AcademyBasicCalibration072.MEMBERS));
 		if (source.prepared())
@@ -97,10 +154,21 @@ public final class AcademyRollLawPlan072
 			row(summary, "independentCourseHoldoutsUnchanged", AcademyProgram070.HOLDOUT_COUNT);
 			row(summary, "verifiedRows", 0);
 			row(summary, "qualifiedDriverClosures", 0);
+			if (stratified)
+			{
+				row(summary, STRATIFIED_POLICY);
+				row(summary, STOP_POLICY);
+				row(summary, "sealedCandidatePoolPerStage", source.attempts() * conditions.size());
+			}
+			if (!previous.fixtures().isEmpty())
+			{
+				row(summary, "excludedNativeStudy", previous.plan(), previous.receipt(), previous.fixtures().size());
+			}
 			if (cost != null)
 			{
 				row(summary, "selection", "STATUS_STEPS_WITH_LEVEL_GRADE_AND_ROSTER_BOUNDARIES");
-				if (cost.fresh()) { row(summary, "candidatePool", FRESH_PHASE, "EXCLUDES_ALL_SOURCE_RESERVATIONS"); }
+				if (!previous.fixtures().isEmpty()) { row(summary, "candidatePool", "FRESH_OR_UNUSED_SOURCE", "EXCLUDES_ALL_PRIOR_NATIVE_FIXTURES"); }
+				else if (cost.fresh()) { row(summary, "candidatePool", FRESH_PHASE, "EXCLUDES_ALL_SOURCE_RESERVATIONS"); }
 				else if (fresh)
 				{
 					row(summary, "candidatePool", "SOURCE_RESERVATIONS",
@@ -127,7 +195,7 @@ public final class AcademyRollLawPlan072
 			require(law.source().index().equals(index), "same programme boundary for every priced law");
 			final var original = schedules(law.source(), law.conditions());
 			originals.add(original);
-			candidates.add(fresh ? freshSchedules(law.source(), law.conditions(), original) : original);
+			candidates.add(fresh ? freshSchedules(law.source(), law.conditions(), original, false, Set.of()) : original);
 		}
 		final var inputs = new ArrayList<>(originals);
 		for (int i = 0; i < laws.size(); i++)
@@ -137,16 +205,16 @@ public final class AcademyRollLawPlan072
 		final var profiles = preparations(index, inputs, programme);
 		final var costs = new ArrayList<PreparationWork>(laws.size());
 		for (int i = 0; i < laws.size(); i++)
-		{ costs.add(selectPreparations(laws.get(i).source(), originals.get(i), candidates.get(i), profiles)); }
+		{ costs.add(selectPreparations(laws.get(i).source(), originals.get(i), candidates.get(i), profiles, false)); }
 		return List.copyOf(costs);
 	}
 
 	private static Map<String, Map<Stage, List<String[]>>> freshSchedules(SealedPlan source, Set<String> conditions,
-		Map<String, Map<Stage, List<String[]>>> original) throws IOException
+		Map<String, Map<Stage, List<String[]>>> original, boolean fullPool, Set<String> excluded) throws IOException
 	{
 		// The prepared source pins initial ranks only for its original requests.
 		if (source.prepared()) { return original; }
-		final var unavailable = new HashSet<String>();
+		final var unavailable = new HashSet<>(excluded);
 		try (var in = reader(table(source.path(), source.fields(), AcademyBasicCalibration072.REQUESTS)))
 		{
 			header(in, AcademyBasicCalibration072.REQUEST_COLUMNS);
@@ -182,8 +250,19 @@ public final class AcademyRollLawPlan072
 			final int[] quota = quota(ordered.size(), source.attempts(), stage);
 			for (int i = 0; i < ordered.size(); i++)
 			{
-				final var available = result.getOrDefault(ordered.get(i), Map.of()).getOrDefault(stage, List.of());
-				if (available.size() < quota[i]) { return original; }
+				final String condition = ordered.get(i);
+				final var available = result.computeIfAbsent(condition, unused -> new EnumMap<>(Stage.class))
+					.computeIfAbsent(stage, unused -> new ArrayList<>());
+				final int count = fullPool ? source.attempts() : quota[i];
+				if (!excluded.isEmpty() && available.size() < count)
+				{
+					for (var row : original.get(condition).get(stage))
+					{
+						if (!excluded.contains(row[4])) { available.add(row); }
+					}
+					require(available.size() >= count, "enough unused exact fixtures in " + condition + "/" + stage);
+				}
+				if (available.size() < count) { return original; }
 			}
 		}
 		return result;
@@ -198,7 +277,11 @@ public final class AcademyRollLawPlan072
 			{
 				for (var phase : stages.values())
 				{
-					for (String[] row : phase) { require(requested.putIfAbsent(row[3], row[4]) == null, "one exact recipe per candidate"); }
+					for (String[] row : phase)
+					{
+						final String prior = requested.putIfAbsent(row[3], row[4]);
+						require(prior == null || prior.equals(row[4]), "one exact recipe per candidate");
+					}
 				}
 			}
 		}
@@ -219,7 +302,7 @@ public final class AcademyRollLawPlan072
 	}
 
 	private static PreparationWork selectPreparations(SealedPlan source, Map<String, Map<Stage, List<String[]>>> original,
-		Map<String, Map<Stage, List<String[]>>> candidates, Map<String, Preparation> profiles) throws IOException
+		Map<String, Map<Stage, List<String[]>>> candidates, Map<String, Preparation> profiles, boolean fullPool) throws IOException
 	{
 		long separate = 0, before = 0, after = 0;
 		final var conditions = new ArrayList<>(original.keySet());
@@ -233,9 +316,10 @@ public final class AcademyRollLawPlan072
 				final var stages = original.get(condition);
 				final var prior = stages.get(stage);
 				final var pool = candidates.get(condition).get(stage);
-				require(pool != null && pool.size() >= slots[i], "enough independent candidates for " + condition + " in " + stage);
-				final var previous = prior.subList(0, slots[i]);
-				final var selected = boundarySample(pool, profiles, slots[i]);
+				final int count = fullPool ? source.attempts() : slots[i];
+				require(pool != null && pool.size() >= count, "enough independent candidates for " + condition + " in " + stage);
+				final var previous = prior.subList(0, count);
+				final var selected = boundarySample(pool, profiles, count);
 				separate += prior.stream().mapToLong(row -> profiles.get(row[3]).statuses()).sum();
 				final long oldSteps = previous.stream().mapToLong(row -> profiles.get(row[3]).statuses()).sum();
 				final long newSteps = selected.stream().mapToLong(row -> profiles.get(row[3]).statuses()).sum();
@@ -326,7 +410,7 @@ public final class AcademyRollLawPlan072
 		final Path result = AcademyCampaign.plain(Path.of(args[5]));
 		final var source = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[7])), args[8]);
 		require(source.pin().equals(entry(previous.fields(), "inheritedHitPlanSha")) && source.joint() && source.conditions().isEmpty()
-			&& previous.extension() == null && !previous.conditions().isEmpty(), "extend the original condition reservations only once");
+			&& previous.extension() == null && !previous.stratified() && !previous.conditions().isEmpty(), "extend the original condition reservations only once");
 		final var inherited = AcademyBasicCalibration072.shortPrefix(previous, result, args[6]);
 		final var schedules = schedules(source, previous.conditions());
 		final Path out = root.resolve(args[2]);
