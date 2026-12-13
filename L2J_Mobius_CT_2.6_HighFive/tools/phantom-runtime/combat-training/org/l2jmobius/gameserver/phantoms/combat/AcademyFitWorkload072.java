@@ -39,7 +39,7 @@ public final class AcademyFitWorkload072
 	private record Observation(double value, String legacy, String candidate) { }
 	private record Block(Request request, Map<String, Observation> values, long sceneMillis, String openingContext) { }
 	private record Projection(String plan, AcademyOpeningWork.Loaded opening) { }
-	private record Bounds(int lower, BitSet selected)
+	record Bounds(int lower, BitSet selected)
 	{
 		int upper() { return selected.cardinality(); }
 	}
@@ -48,7 +48,7 @@ public final class AcademyFitWorkload072
 		int receipts, exclusive;
 	}
 
-	private record Price(long lower, long upper, BitSet selected) { }
+	record Price(long lower, long upper, BitSet selected) { }
 
 	private static final class CostTotals
 	{
@@ -151,7 +151,7 @@ public final class AcademyFitWorkload072
 	}
 
 	/** Cost bounds at the same feasible number of native observations. */
-	private static Price price(List<BitSet> evidence, List<Integer> demand, long[] costs, Bounds fallback) throws IOException
+	static Price price(List<BitSet> evidence, List<Integer> demand, long[] costs, Bounds fallback) throws IOException
 	{
 		final var forced = new BitSet(costs.length);
 		for (int i = 0; i < evidence.size(); i++)
@@ -528,7 +528,7 @@ public final class AcademyFitWorkload072
 			totalFit, boundFit, cohorts.size(), components, exactLegacy, exactCandidate, legacyLower, legacyUpper, candidateLower, candidateUpper, savings);
 	}
 
-	private static String operation(String component)
+	static String operation(String component)
 	{
 		final String[] fields = component.substring(component.indexOf('!') + 1).split(":", 6);
 		return String.join(":", fields[2], fields[3], fields[4]);
@@ -553,7 +553,7 @@ public final class AcademyFitWorkload072
 		return plan(evidence, demands, blocks, null);
 	}
 
-	private static Bounds plan(List<BitSet> evidence, List<Integer> demands, int blocks, long[] costs) throws IOException
+	static Bounds plan(List<BitSet> evidence, List<Integer> demands, int blocks, long[] costs) throws IOException
 	{
 		final var selected = new BitSet(blocks);
 		final int[] left = demands.stream().mapToInt(Integer::intValue).toArray();

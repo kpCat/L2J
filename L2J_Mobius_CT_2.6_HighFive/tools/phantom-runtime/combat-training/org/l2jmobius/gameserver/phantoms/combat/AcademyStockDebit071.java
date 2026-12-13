@@ -49,6 +49,8 @@ public final class AcademyStockDebit071
 	private static final String NATIVE_SOUL = "\tINTRINSIC\tCast\tDEBIT\tSOUL_COST\t";
 	private static final String PROJECTILE_SCHEMA = "ACADEMY_072_OWNER_PROJECTILE_DEBIT/1";
 	private static final String PROJECTILE_COMPONENT = "!-1:INTRINSIC:BasicAttack:DEBIT:";
+	static final String SETTLEMENT_SCHEMA = "ACADEMY_072_BASIC_SETTLEMENT_VALUE/1";
+	static final String SETTLEMENT_COMPONENT = "!-1:INTRINSIC:BasicAttack:HIT:";
 	private record Rank(int skill, int rank) { }
 	record Debit(int item, int count)
 	{
@@ -66,9 +68,10 @@ public final class AcademyStockDebit071
 		ClockProof additionalObservation() { return new ClockProof(rank, millis, receipt, observations + 1); }
 	}
 	private record SoulProof(Rank rank, int limit, int paid, String receipt) { }
+	private record SettlementWitness(Objective objective, Result result) { }
 	private record Audit(AcademyCampaign.Manifest source, Map<String, Proof> proofs, int fit, int attested, int ranks,
 		Map<String, ClockProof> clocks, int rejectedClocks, Map<Rank, SoulProof> souls, List<String> projectileProofs,
-		Map<Rank, String> ownerMpWitnesses) { }
+		Map<Rank, String> ownerMpWitnesses, Map<String, Map<Long, String>> settlementProofs, Map<String, SettlementWitness> settlementExamples) { }
 
 	private static final class SoulRule
 	{
@@ -127,7 +130,11 @@ public final class AcademyStockDebit071
 			if (!objective.component() || !objective.single() || !objective.linkedSource().isEmpty()
 				|| !objective.blindFixturePin().isEmpty() || !result.outcome().equals("MEASURED") || result.opening() == null) { return ""; }
 			if (AcademyBasicAttackModel.directDriver(objective))
-			{ return nativeCast == null ? "" : nativeCast.projectile(objective, result, component, amount); }
+			{
+				if (nativeCast == null) { return ""; }
+				final String marker = nativeCast.settlement(objective, result, component, amount);
+				return marker.isEmpty() ? nativeCast.projectile(objective, result, component, amount) : marker;
+			}
 			final var rank = new Rank(objective.first(), objective.firstRank());
 			if (souls != null && component.equals(result.opening().relation() + "!" + SOUL_COMPONENT))
 			{ return souls.proof(objective, result, rank, amount); }
@@ -163,6 +170,7 @@ public final class AcademyStockDebit071
 	private static final class NativeCastRules
 	{
 		private final String debits, clocks, projectiles, ownerMp;
+		private final Map<String, String> settlement;
 		private final boolean defaultReuse;
 
 		private NativeCastRules(Audit audit)
@@ -172,6 +180,13 @@ public final class AcademyStockDebit071
 			clocks = ruleFamily(LOADED_CLOCK, pins, audit.clocks().values().stream().map(ClockProof::receipt).toList());
 			projectiles = ruleFamily(PROJECTILE_SCHEMA, pins, audit.projectileProofs());
 			ownerMp = ruleFamily(AcademyOwnerMp072.SCHEMA, pins, List.copyOf(audit.ownerMpWitnesses().values()));
+			final var markers = new HashMap<String, String>();
+			audit.settlementProofs().forEach((operation, witnesses) ->
+			{
+				final String pin = ruleFamily(SETTLEMENT_SCHEMA + "\n" + operation, pins, List.copyOf(witnesses.values()));
+				if (!pin.isEmpty()) { markers.put(operation, pin); }
+			});
+			settlement = Map.copyOf(markers);
 			defaultReuse = defaultClassReuse();
 		}
 
@@ -209,6 +224,37 @@ public final class AcademyStockDebit071
 			return component.equals(projectileComponent(objective, result))
 				? digest(projectiles + "\n" + objective.weaponFamily() + "\n" + component + "\n") : "";
 		}
+
+		private String settlement(Objective objective, Result result, String feature, double amount)
+		{
+			if (settlement.isEmpty() || amount != 1d) { return ""; }
+			final String outcome = settlementOutcome(objective, result);
+			final String pin = settlement.get(outcome);
+			return pin != null && feature.equals(result.opening().relation() + SETTLEMENT_COMPONENT + outcome + ":TARGET")
+				? digest(pin + "\n" + feature + "\n1\n") : "";
+		}
+	}
+
+	static boolean settlementOperation(String operation) { return operation.equals("MISS") || operation.equals("CONTACT"); }
+
+	/** The payload is one after a native outcome. Its incidence belongs to a separate trial. */
+	private static String settlementOutcome(Objective objective, Result result)
+	{
+		if (!AcademyBasicAttackModel.directDriver(objective) || !objective.single() || !objective.blindFixturePin().isEmpty()
+			|| !result.outcome().equals("MEASURED") || result.opening() == null || result.opening().skillId() != 0
+			|| !AcademyKnowledge.validComponentContext(result.opening().relation()) || !result.opening().relation().startsWith("K@0:0@")
+			|| result.opening().relation().contains("@LINK:")) { return ""; }
+		final var metrics = result.metrics();
+		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d), target = metrics.getOrDefault("primitiveTargetId", -1d);
+		final double epoch = metrics.getOrDefault("primitiveOwnerEpoch", -1d), instance = metrics.getOrDefault("primitiveInstanceId", -1d);
+		if (owner <= 0 || target <= 0 || epoch <= 0 || instance < 0 || owner == target
+			|| owner != metrics.getOrDefault("primitiveSourceId", -1d)) { return ""; }
+		final var markers = result.atoms().stream().filter(atom -> atom.ordinal() == -1 && atom.scope().equals("INTRINSIC")
+			&& atom.skillId() == 0 && atom.rank() == 0 && atom.handler().equals("BasicAttack") && atom.phase().equals("HIT")
+			&& settlementOperation(atom.operation()) && atom.sourceId() == owner && atom.ownerId() == owner && atom.targetId() == target
+			&& atom.ownerEpoch() == epoch && atom.instanceId() == instance).toList();
+		return markers.size() == 1 && markers.getFirst().before() == 0d && markers.getFirst().after() == 1d
+			? markers.getFirst().operation() : "";
 	}
 
 	static String projectileComponent(Objective objective, Result result)
@@ -326,9 +372,32 @@ public final class AcademyStockDebit071
 
 	public static void main(String[] args) throws Exception
 	{
-		if (args.length != 2) { throw new IllegalArgumentException("Usage: AcademyStockDebit071 <pinned stock> <course069>"); }
+		final boolean markers = args.length == 3 && args[2].equals("--settlement-markers");
+		if (args.length != 2 && !markers) { throw new IllegalArgumentException("Usage: AcademyStockDebit071 <pinned stock> <course069> [--settlement-markers]"); }
+		if (markers) { org.l2jmobius.commons.database.DatabaseFactory.disableForProcess(); }
 		final Path stock = AcademyCampaign.plain(Path.of(args[0]));
 		final var audit = audit(stock, Path.of(args[1]), false);
+		if (markers)
+		{
+			final var rules = new Rules(Map.of(), Map.of(), null, new NativeCastRules(audit));
+			for (String outcome : List.of("MISS", "CONTACT"))
+			{
+				final SettlementWitness witness = audit.settlementExamples().get(outcome);
+				if (witness == null) { throw new IOException("ACADEMY_072_SETTLEMENT_NO_WITNESS " + outcome); }
+				final var result = witness.result();
+				final var objective = witness.objective();
+				final String context = result.opening().relation();
+				final String marker = context + SETTLEMENT_COMPONENT + outcome + ":TARGET";
+				final String pin = rules.proof(objective, result, marker, 1);
+				if (pin.isEmpty() || !rules.proof(objective, result, marker, 0).isEmpty()
+					|| !rules.proof(objective, result, context + "!-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET", 1).isEmpty()
+					|| !rules.proof(objective, result, context + SETTLEMENT_COMPONENT + "HP_LOSS:TARGET", 1).isEmpty())
+				{ throw new IOException("ACADEMY_072_SETTLEMENT_PROOF_SCOPE " + outcome); }
+				System.out.printf("%s outcome=%s independentFitSeeds=%d proof=%s engine=%s stock=%s terminal=%s%n", SETTLEMENT_SCHEMA, outcome,
+					audit.settlementProofs().get(outcome).size(), pin, audit.source().engine(), audit.source().stockPin(), TERMINAL_069);
+			}
+			return;
+		}
 		new TreeMap<>(audit.proofs()).forEach((driver, proof) -> System.out.printf("%s driver=%s skill=%d:%d item=%d count=%d receipt=%s observations=%d engine=%s stock=%s%n",
 			SCHEMA, driver, proof.rank().skill(), proof.rank().rank(), proof.debit().item(), proof.debit().count(), proof.receipt(),
 			proof.observations(), audit.source().engine(), audit.source().stockPin()));
@@ -365,6 +434,8 @@ public final class AcademyStockDebit071
 		final var soulLimits = new HashMap<Rank, Integer>();
 		final var projectileProofs = new java.util.ArrayList<String>();
 		final var ownerMpWitnesses = new HashMap<Rank, String>();
+		final var settlementProofs = new HashMap<String, Map<Long, String>>();
+		final var settlementExamples = new HashMap<String, SettlementWitness>();
 		int fit = 0, attested = 0;
 		for (int index = 0; index < ledger.cursor(); index++)
 		{
@@ -383,7 +454,9 @@ public final class AcademyStockDebit071
 				|| result.contains("\tBasicAttack\tDEBIT\tBOLT_COST_"));
 			final boolean hasOwnerMp = includeSouls && result.contains("\tINTRINSIC\tCast\tDEBIT\tMP_COST\t")
 				&& result.contains("\nmetric\tprimitiveStockCastMp\t");
-			if (!hasDebit && !hasClock && !hasSoul && !hasProjectile && !hasOwnerMp) { continue; }
+			final boolean hasSettlement = result.contains("\tINTRINSIC\tBasicAttack\tHIT\tMISS\t")
+				|| result.contains("\tINTRINSIC\tBasicAttack\tHIT\tCONTACT\t");
+			if (!hasDebit && !hasClock && !hasSoul && !hasProjectile && !hasOwnerMp && !hasSettlement) { continue; }
 			final String resultPin = digest(result);
 			final String request = read(course.resolve("receipts").resolve(number + ".request"), Job.REQUEST_LIMIT);
 			final var job = Job.decode(frame[0]);
@@ -393,6 +466,15 @@ public final class AcademyStockDebit071
 			final var witness = AcademyCampaignWorker.decode(result, MANIFEST_069, job);
 			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
 			if (!objective.component() || !objective.linkedSource().isEmpty() || !witness.outcome().equals("MEASURED")) { continue; }
+			if (hasSettlement)
+			{
+				final String outcome = settlementOutcome(objective, witness);
+				if (!outcome.isEmpty())
+				{
+					settlementProofs.computeIfAbsent(outcome, unused -> new HashMap<>()).putIfAbsent(job.recipe().seed(), resultPin);
+					settlementExamples.putIfAbsent(outcome, new SettlementWitness(objective, witness));
+				}
+			}
 			if (hasProjectile && !projectileComponent(objective, witness).isEmpty()) { projectileProofs.add(resultPin); }
 			final var rank = new Rank(objective.first(), objective.firstRank());
 			if (hasOwnerMp && !ownerMpWitnesses.containsKey(rank) && AcademyOwnerMp072.archivedParity(objective, witness))
@@ -436,7 +518,8 @@ public final class AcademyStockDebit071
 		if (proofs.isEmpty()) { throw new IOException("ACADEMY_071_DEBIT_NO_EVIDENCE"); }
 		clockProofs.values().removeIf(proof -> rejectedClocks.contains(proof.rank()));
 		return new Audit(source, Map.copyOf(proofs), fit, attested, dependencies.size(),
-			Map.copyOf(clockProofs), rejectedClocks.size(), Map.copyOf(soulProofs), List.copyOf(projectileProofs), Map.copyOf(ownerMpWitnesses));
+			Map.copyOf(clockProofs), rejectedClocks.size(), Map.copyOf(soulProofs), List.copyOf(projectileProofs), Map.copyOf(ownerMpWitnesses),
+			Map.copyOf(settlementProofs), Map.copyOf(settlementExamples));
 	}
 
 	private static Atom ownerClock(Objective objective, Result result, Rank rank)
