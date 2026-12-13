@@ -50,8 +50,8 @@ import org.l2jmobius.gameserver.taskmanagers.GameTimeTaskManager;
 /** Ordered stock augmentation program on the same admitted ordinary basic-attack fixture. */
 public final class AcademyBasicFixtureFamily072
 {
-	private static final String SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/1";
-	private static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
+	static final String SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/1", MIXED_SCHEMA = "ACADEMY_BASIC_FIXTURE_FAMILY/2";
+	static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
 	private static final Set<Class<?>> FUNCTIONS = Set.of(FuncAdd.class, FuncSub.class, FuncMul.class, FuncDiv.class, FuncSet.class);
 	private record Candidate(Objective objective, Recipe recipe, Augment augment, String band) { }
 	private record Pair(String family, Candidate first, Candidate second) { }
@@ -435,7 +435,7 @@ public final class AcademyBasicFixtureFamily072
 		catch (AcademyActors.Unsupported unsupported) { return new Probe(null, "NATIVE_PREPARATION_UNSUPPORTED", false); }
 	}
 
-	private static Set<String> fresh(Path frontier, List<String> parent, Set<String> observed) throws IOException
+	static Set<String> fresh(Path frontier, List<String> parent, Set<String> observed) throws IOException
 	{
 		final var result = new HashSet<String>();
 		try (var in = reader(table(frontier, parent, "native-work.tsv.gz")))
@@ -457,10 +457,14 @@ public final class AcademyBasicFixtureFamily072
 		return read(path, pin, index, environment, frontier, AcademyCampaign.trainerPin());
 	}
 
-	private static Map<String, String> read(Path path, String pin, String index, String environment, String frontier,
+	static Map<String, String> read(Path path, String pin, String index, String environment, String frontier,
 		String trainer) throws IOException
 	{
-		final var proof = manifest(path, pin, SCHEMA);
+		final Path summary = AcademyCampaign.plain(path.resolve("summary.tsv"));
+		require(digest(summary).equals(pin), "exact basic fixture family input");
+		final var proof = Files.readAllLines(summary);
+		require(!proof.isEmpty() && List.of(SCHEMA, MIXED_SCHEMA).contains(proof.getFirst()), "basic fixture family schema");
+		final boolean typedPreparation = proof.getFirst().equals(MIXED_SCHEMA);
 		require(field(proof, "index").equals(index) && field(proof, "environment").equals(environment)
 			&& field(proof, "sourceNativeFrontier").equals(frontier) && trainer.matches("[a-f0-9]{64}") && field(proof, "trainer").equals(trainer)
 			&& field(proof, "scope").equals("INITIAL_BASIC_ATTACK_DISCOVERY")
@@ -482,13 +486,18 @@ public final class AcademyBasicFixtureFamily072
 		final var reps = new HashMap<String, String>();
 		try (var in = reader(table(path, proof, ALIASES)))
 		{
-			header(in, "alias", "representative", "family", "band", "aliasStoneAndOptions", "representativeStoneAndOptions", "nativeCredit");
+			header(in, "alias", "representative", "family", "band", typedPreparation ? "aliasPreparation" : "aliasStoneAndOptions",
+				typedPreparation ? "representativePreparation" : "representativeStoneAndOptions", "nativeCredit");
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
-				require(f.length == 7 && f[6].equals("NONE") && f[2].matches("[a-f0-9]{64}") && qualified.contains(f[3])
-					&& f[0].compareTo(f[1]) > 0 && AcademyOpeningHitPlan.candidate(AcademyObjectivePlan.decode(f[0]))
-					&& AcademyOpeningHitPlan.candidate(AcademyObjectivePlan.decode(f[1])) && aliases.putIfAbsent(f[0], f[1]) == null,
+				require(f.length == 7, "seven basic family fields");
+				final var alias = AcademyObjectivePlan.decode(f[0]);
+				final var representative = AcademyObjectivePlan.decode(f[1]);
+				require(f[6].equals("NONE") && f[2].matches("[a-f0-9]{64}") && qualified.contains(f[3])
+					&& f[0].compareTo(f[1]) > 0 && AcademyOpeningHitPlan.candidate(alias)
+					&& AcademyOpeningHitPlan.candidate(representative)
+					&& (!typedPreparation || samePreparationType(f, alias, representative)) && aliases.putIfAbsent(f[0], f[1]) == null,
 					"one exact fresh representative per deferred original");
 				final String family = reps.putIfAbsent(f[1], f[2]);
 				require(family == null || family.equals(f[2]), "unambiguous representative");
@@ -498,6 +507,18 @@ public final class AcademyBasicFixtureFamily072
 			&& reps.size() == Integer.parseInt(field(proof, "qualifiedRepresentativeStarts"))
 			&& java.util.Collections.disjoint(aliases.keySet(), reps.keySet()), "all originals and independent representatives");
 		return Map.copyOf(aliases);
+	}
+
+	private static boolean samePreparationType(String[] fields, Objective alias, Objective representative)
+	{
+		if (fields[3].startsWith("HENNA:"))
+		{
+			final String pattern = "henna:[1-9][0-9]*(?:,[1-9][0-9]*){0,2}";
+			return alias.weaponFamily() == WeaponType.NONE && representative.weaponFamily() == WeaponType.NONE
+				&& fields[4].matches(pattern) && fields[5].matches(pattern);
+		}
+		final String pattern = "augment:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*";
+		return fields[4].matches(pattern) && fields[5].matches(pattern);
 	}
 
 	private AcademyBasicFixtureFamily072() { }
