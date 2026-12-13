@@ -60,12 +60,13 @@ public final class AcademyFactorizedQueue072
 		int exit = 1;
 		final boolean reservation = args.length == 5 && args[0].equals("--reserve");
 		final boolean lawReservation = (args.length == 9 || args.length == 10) && args[0].equals("--reserve-law");
+		final boolean lawPricing = args.length == 10 && args[0].equals("--price-laws");
 		try
 		{
 			require(Boolean.getBoolean("phantom.academy.standalone"), "standalone queue");
 			DatabaseFactory.disableForProcess();
 			if (reservation) { reserve(args); }
-			else if (lawReservation) { reserveLaw(args); }
+			else if (lawReservation || lawPricing) { reserveLaw(args, lawPricing); }
 			else { compile(args); }
 			exit = 0;
 		}
@@ -530,7 +531,7 @@ public final class AcademyFactorizedQueue072
 	}
 
 	/** Select one promising untested law from the same queue that prices the original reservations. */
-	private static void reserveLaw(String[] args) throws Exception
+	private static void reserveLaw(String[] args, boolean priceOnly) throws Exception
 	{
 		final Path agenda = AcademyCampaign.plain(Path.of(args[3]));
 		final var rows = manifest(agenda, args[4], SCHEMA);
@@ -582,9 +583,6 @@ public final class AcademyFactorizedQueue072
 				candidates.add(new LawCandidate(source, f[1], count, cap * conditions.size(), cap, f[5]));
 			}
 		}
-		final var candidate = candidates.stream().min(Comparator.<LawCandidate>comparingDouble(item -> (double) item.members() / item.joint()).reversed()
-			.thenComparing(Comparator.comparingInt(LawCandidate::savings).reversed()).thenComparing(LawCandidate::conditions))
-			.orElseThrow(() -> new IOException("ACADEMY_FACTORIZED_QUEUE_NO_UNTESTED_LAW"));
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 		final Path programme = args.length == 10 ? AcademyCampaign.plain(Path.of(args[9])) : null;
 		if (programme != null)
@@ -595,9 +593,43 @@ public final class AcademyFactorizedQueue072
 				"owned exact stock for preparing representative conditions");
 			AcademyCampaign.loadCatalogueStock(stock, true);
 		}
+		if (priceOnly)
+		{
+			require(args[2].matches("[a-z][a-z0-9-]{0,39}\\.tsv"), "owned budget file name");
+			writeLawBudget(root.resolve(args[2]), args[4], field(rows, "index"), candidates, programme);
+			return;
+		}
+		final var candidate = candidates.stream().min(Comparator.<LawCandidate>comparingDouble(item -> (double) item.members() / item.joint()).reversed()
+			.thenComparing(Comparator.comparingInt(LawCandidate::savings).reversed()).thenComparing(LawCandidate::conditions))
+			.orElseThrow(() -> new IOException("ACADEMY_FACTORIZED_QUEUE_NO_UNTESTED_LAW"));
 		AcademyRollLawPlan072.reserve(root, args[2], candidate.source(), Set.of(candidate.conditions().split(",", -1)), programme);
 		System.out.printf("ACADEMY_FACTORIZED_LAW_RESERVATION index=%s source=%s law=%s members=%d separateCap=%d sharedCap=%d conditions=%s%n",
 			field(rows, "index"), candidate.source().pin(), candidate.law(), candidate.members(), candidate.separate(), candidate.joint(), candidate.conditions());
+	}
+
+	private static void writeLawBudget(Path report, String queue, String index, List<LawCandidate> candidates, Path programme) throws IOException
+	{
+		final var requests = candidates.stream().map(c -> new AcademyRollLawPlan072.LawRequest(c.source(),
+			Set.of(c.conditions().split(",", -1)))).toList();
+		final var costs = AcademyRollLawPlan072.price(requests, index, programme);
+		try (var out = writer(report))
+		{
+			row(out, "ACADEMY_ROLL_PREPARATION_BUDGET/1", queue, index);
+			row(out, "scope", "PREDECLARED_STATUS_STEPS_ONLY", "NOT_WALL_TIME_OR_ADMITTED_NATIVE_SAVINGS");
+			row(out, "totals", candidates.size(), candidates.stream().mapToInt(LawCandidate::members).sum(),
+				candidates.stream().mapToInt(LawCandidate::separate).sum(), candidates.stream().mapToInt(LawCandidate::joint).sum(),
+				costs.stream().mapToLong(AcademyRollLawPlan072.PreparationWork::separate).sum(),
+				costs.stream().mapToLong(AcademyRollLawPlan072.PreparationWork::original).sum(),
+				costs.stream().mapToLong(AcademyRollLawPlan072.PreparationWork::selected).sum());
+			row(out, "sourcePlan", "law", "members", "separateAttemptCap", "jointAttemptCap", "separateStatusSteps",
+				"interleavedStatusSteps", "selectedStatusSteps", "conditions");
+			for (int i = 0; i < candidates.size(); i++)
+			{
+				final var c = candidates.get(i);
+				final var work = costs.get(i);
+				row(out, c.source().pin(), c.law(), c.members(), c.separate(), c.joint(), work.separate(), work.original(), work.selected(), c.conditions());
+			}
+		}
 	}
 
 	private static BufferedWriter compressed(Path destination) throws IOException
