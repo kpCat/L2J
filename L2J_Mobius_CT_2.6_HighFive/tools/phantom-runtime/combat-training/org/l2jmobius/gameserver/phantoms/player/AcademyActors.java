@@ -715,20 +715,33 @@ public final class AcademyActors implements AutoCloseable
 	public static <T> T readDetachedOrdinaryOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon,
 		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
 	{
+		return readDetachedPassiveOwner(recipe, openingDistance, openingWeapon, false, null, read);
+	}
+
+	/** The same quiet owner preparation, with the exact stock paperdoll where supplied. */
+	public static <T> T readDetachedPassiveOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon, AcademyEquipment066.AugmentRoutes routes,
+		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		return readDetachedPassiveOwner(recipe, openingDistance, openingWeapon, true, routes, read);
+	}
+
+	private static <T> T readDetachedPassiveOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon, boolean exactGear,
+		AcademyEquipment066.AugmentRoutes routes, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
 		final var setup = recipe.setup();
 		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess() || active != null
 			|| recipe.holdout() || setup == null || setup.left().size() != 1
 			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))
 			|| !setup.encounter().equals("ordinary") || openingDistance < 1 || recipe.loadout().equals("form")
-			|| setup.left().getFirst().gear() != null || setup.left().getFirst().beastShots() != null)
+			|| setup.left().getFirst().beastShots() != null)
 		{ throw new Unsupported("DETACHED_ORDINARY_OWNER_SCOPE"); }
-		final var profession = PlayerClass.getPlayerClass(recipe.leftClasses()[0]);
-		return StockCombatTrainingCapture.readUnpublished(profession, actor ->
+		final var owner = setup.left().getFirst();
+		final var gear = owner.gear();
+		if (gear != null && (!exactGear || gear.shot() != AcademyScenarioSpec.Shot.NONE || gear.pieces().stream().anyMatch(piece -> piece.mana() != -1)))
 		{
-			setInitialOwnerStats(actor, profession, recipe.level());
-			prepareOwner(actor, profession, setup.left().getFirst(), new SplittableRandom(recipe.fixtureSeed()), true, openingWeapon, 0, 0);
-			return read.capture(actor);
-		});
+			throw new Unsupported("DETACHED_ORDINARY_OWNER_GEAR");
+		}
+		return readDetachedBasicOwner(recipe, owner, openingWeapon, routes, read);
 	}
 
 	/** Read the untouched opening book and paperdoll of an ordinary exact solo recipe. */

@@ -35,7 +35,7 @@ public final class AcademyCurriculumWork072
 	private enum Work
 	{
 		STOCK_NUMERIC_WITH_NATIVE_RESIDUAL, STOCK_PASSIVE_WITH_ADMISSION_GUARD, EXACT_NATIVE_DISCOVERY,
-		APPLICABILITY_PAIR, NATIVE_CHECK_ROUTE_REQUIRED, NATIVE_STAGE_CYCLE
+		PASSIVE_CALCULATOR_WITH_NATIVE_RESIDUAL, APPLICABILITY_PAIR, NATIVE_CHECK_ROUTE_REQUIRED, NATIVE_STAGE_CYCLE
 	}
 	private record Family(String id, Model model, String binding, int size) { }
 	private record Evidence(Family target, String sourcePlan, String sourceFamily, String result, String reservation,
@@ -57,8 +57,10 @@ public final class AcademyCurriculumWork072
 			next(args);
 			return;
 		}
-		final boolean sharedCast = args.length >= 11 && args[args.length - 3].equals("--cast-law");
-		final int castStart = args.length - (sharedCast ? 3 : 0);
+		final boolean calculator = args.length >= 11 && args[args.length - 3].equals("--passive-calculator");
+		final int calculatorStart = args.length - (calculator ? 3 : 0);
+		final boolean sharedCast = calculatorStart >= 11 && args[calculatorStart - 3].equals("--cast-law");
+		final int castStart = calculatorStart - (sharedCast ? 3 : 0);
 		final boolean sharedHit = castStart >= 11 && args[castStart - 3].equals("--hit-law");
 		final int hitStart = castStart - (sharedHit ? 3 : 0);
 		final boolean passive = hitStart >= 11 && args[hitStart - 3].equals("--passive");
@@ -68,6 +70,7 @@ public final class AcademyCurriculumWork072
 			+ " <programme> <owned plan run> [<source plan> <plan SHA> <family> <reservation> <reservation SHA> <result> <result SHA> <owned native run>]..."
 			+ " [--passive <stock passive work> <work SHA>] [--hit-law <shared stock hit work> <work SHA>]"
 			+ " [--cast-law <shared stock cast work> <work SHA>]"
+			+ " [--passive-calculator <acquired passive calculator work> <work SHA>]"
 			+ " | --next <owned run> <work name> <work SHA> <programme> <owned evidence run>"); }
 		final long started = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -108,6 +111,11 @@ public final class AcademyCurriculumWork072
 		final var castLaw = sharedCast ? AcademyCastWork072.read(Path.of(args[castStart + 1]), args[castStart + 2], index,
 			AcademyDiscoveryProbe072.entry(planRows, "laws"), AcademyDiscoveryProbe072.entry(catalogueRows, "ordinaryGeometryGeo"), holdouts)
 			: AcademyCastWork072.Work.NONE;
+		final String calculatorPin = calculator ? args[calculatorStart + 2] : "-";
+		final var calculated = new HashMap<>(calculator
+			? AcademyPassiveCalculatorWork072.ready(Path.of(args[calculatorStart + 1]), calculatorPin, args[3], index,
+				AcademyDiscoveryProbe072.entry(planRows, "laws"))
+			: Map.<String, String>of());
 		final var original = new HashMap<String, String[]>(368640);
 		final var comparisons = new EnumMap<NativeWork, Integer>(NativeWork.class);
 		final var comparisonFamilies = new EnumMap<NativeWork, Set<String>>(NativeWork.class);
@@ -153,12 +161,19 @@ public final class AcademyCurriculumWork072
 				final var family = families.get(f[2]);
 				final var attestation = evidence.get(f[2]);
 				final var preparedPassive = passives.remove(f[0]);
+				final var calculatedPassive = calculated.remove(f[0]);
 				final String sharedThreshold = family != null && family.model() == Model.BASIC_LAUNCH && attestation == null
 					&& !hitLaw.confirmed().isEmpty() ? hitLaw.confirmed().get(AcademyBasicHitWork072.branch(family.binding())) : null;
 				final boolean sharedSchedule = sharedCast && family != null && family.model() == Model.OWNER_CAST_SCHEDULE
 					&& (attestation == null || attestation.allowsSharedCast(f[0]));
 				final Work work;
-				if (preparedPassive != null)
+				if (calculatedPassive != null)
+				{
+					require(preparedPassive == null && family == null && f[4].equals("EXACT_NATIVE_FALLBACK")
+						&& calculatedPassive.equals(f[1]), "calculator changes only the exact numerical observation in the same fixture");
+					work = Work.PASSIVE_CALCULATOR_WITH_NATIVE_RESIDUAL;
+				}
+				else if (preparedPassive != null)
 				{
 					require(family == null && f[4].equals("EXACT_NATIVE_FALLBACK") && preparedPassive.fixture().equals(f[1]),
 						"passive model replaces the exact numeric discovery of the same fixture");
@@ -203,15 +218,18 @@ public final class AcademyCurriculumWork072
 				}
 				simpleCounts.merge(work, 1, Integer::sum);
 				final String scope = preparedPassive != null ? preparedPassive.scope().name()
+					: calculatedPassive != null ? AcademyPassiveCalculatorWork072.SCOPE
 					: attestation != null && attestation.confirmed() ? attestation.scope()
 						: sharedSchedule ? AcademyCastWork072.SCOPE
 						: sharedThreshold != null ? AcademyBasicHitWork072.SCOPE : "-";
-				final String residual = preparedPassive == null ? f[5] : "ACTUAL_ACQUIRED_RANK_AND_ORDINARY_ACTOR_INPUT_GUARD_OR_ORIGINAL_NATIVE";
-				final String proof = preparedPassive != null ? passivePin : sharedSchedule ? castLaw.pin() : attestation != null ? attestation.result()
+				final String residual = calculatedPassive != null ? "RANK_ACQUISITION/PAPERDOLL_AND_PROVIDER_PROVENANCE/ADMITTED_SCENE_PARITY/" + f[5]
+					: preparedPassive == null ? f[5] : "ACTUAL_ACQUIRED_RANK_AND_ORDINARY_ACTOR_INPUT_GUARD_OR_ORIGINAL_NATIVE";
+				final String proof = calculatedPassive != null ? calculatorPin : preparedPassive != null ? passivePin : sharedSchedule ? castLaw.pin()
+					: attestation != null ? attestation.result()
 					: sharedThreshold != null ? sharedThreshold : "-";
 				row(map, f[0], f[1], before[1], false, f[2], work, scope, residual, proof);
 			}
-			require(passives.isEmpty() && original.size() == 8711, "complete passive integration and full decision and effect residual");
+			require(calculated.isEmpty() && passives.isEmpty() && original.size() == 8711, "complete passive integration and full decision and effect residual");
 			for (var item : new TreeMap<>(original).entrySet())
 			{
 				require(!item.getValue()[1].equals(NATIVE + NativeWork.DISCOVER_AND_QUALIFY), "every discovery driver mapped");
@@ -262,6 +280,8 @@ public final class AcademyCurriculumWork072
 			row(report, "sharedStockCastMembersReusingSchedule", sharedCastMembers);
 			row(report, "stockPassiveModelWorkConditionalOnAdmissionGuard", passiveUnits);
 			row(report, "passiveEvidenceSha", passivePin);
+			row(report, "stockPassiveCalculatorWorkConditionalOnAdmissionGuard", simpleCounts.getOrDefault(Work.PASSIVE_CALCULATOR_WITH_NATIVE_RESIDUAL, 0));
+			row(report, "passiveCalculatorEvidenceSha", calculatorPin);
 			row(report, "exactDiscoveryStartsRemaining", exactRemaining);
 			row(report, "exactStartsReopenedByEvidence", reopened);
 			row(report, "executableApplicabilityProbeRequestsRemaining", candidatePairs.size() * 2);

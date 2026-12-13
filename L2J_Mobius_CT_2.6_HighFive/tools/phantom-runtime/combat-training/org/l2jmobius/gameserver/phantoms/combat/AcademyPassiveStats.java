@@ -94,6 +94,18 @@ final class AcademyPassiveStats
 
 	static boolean stockDefinition(Skill skill)
 	{
+		return numericDefinition(skill, true);
+	}
+
+	static boolean calculatorDefinition(Skill skill)
+	{
+		return numericDefinition(skill, false) && AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.absorbsFromAttack()
+			|| b.mechanism() == AcademyMechanics.Mechanism.PROC || b.mechanism() == AcademyMechanics.Mechanism.REFLECT
+			|| b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE);
+	}
+
+	private static boolean numericDefinition(Skill skill, boolean legacyStats)
+	{
 		if (skill == null || !skill.isPassive() || skill.isGMSkill() || skill.isTransformation() || skill.isTriggeredSkill()
 			|| skill.hasCastPreconditions() || skill.hasItemCastPreconditions()) { return false; }
 		for (var scope : EffectScope.values())
@@ -101,20 +113,20 @@ final class AcademyPassiveStats
 			if (scope != EffectScope.PASSIVE && skill.hasEffects(scope)) { return false; }
 		}
 		final var direct = skill.getStatFunctionTemplates();
-		if (direct != null && !direct.stream().allMatch(AcademyPassiveStats::numeric)) { return false; }
+		if (direct != null && !direct.stream().allMatch(func -> numeric(func, legacyStats))) { return false; }
 		if (!skill.hasEffects(EffectScope.PASSIVE)) { return direct != null && !direct.isEmpty(); }
 		return skill.getEffects(EffectScope.PASSIVE).stream().allMatch(effect ->
 		{
 			final var functions = effect.getFuncTemplates();
 			return effect.getClass().getName().equals("handlers.skill.effects.Buff") && !effect.hasAttachCondition()
 				&& effect.getTicks() == 0 && effect.getEffectFlags() == EffectFlag.NONE.getMask()
-				&& functions != null && !functions.isEmpty() && functions.stream().allMatch(AcademyPassiveStats::numeric);
+				&& functions != null && !functions.isEmpty() && functions.stream().allMatch(func -> numeric(func, legacyStats));
 		});
 	}
 
-	private static boolean numeric(FuncTemplate func)
+	private static boolean numeric(FuncTemplate func, boolean legacyStats)
 	{
-		return STATS.contains(func.getStat()) && FUNCTIONS.contains(func.getFunctionName()) && Double.isFinite(func.getValue())
+		return (!legacyStats || STATS.contains(func.getStat())) && FUNCTIONS.contains(func.getFunctionName()) && Double.isFinite(func.getValue())
 			&& modelCondition(func.getAttachCondition(), false) && modelCondition(func.getApplyCondition(), true)
 			&& (!func.getFunctionName().equals("FuncDiv") || func.getValue() != 0);
 	}
@@ -155,7 +167,13 @@ final class AcademyPassiveStats
 
 	static Optional<Contrast> onDetachedActor(Player actor, Skill rank)
 	{
-		if (!DatabaseFactory.isDisabledForProcess() || !stockDefinition(rank) || actor.isSpawned()
+		return stockDefinition(rank) ? calculatorContrast(actor, rank, () -> AcademyScenario066.optionStats(actor)) : Optional.empty();
+	}
+
+	/** Use the actor's actual calculator owners and the requested stock observation getters. */
+	static Optional<Contrast> calculatorContrast(Player actor, Skill rank, Supplier<Map<String, Double>> snapshot)
+	{
+		if (!DatabaseFactory.isDisabledForProcess() || actor.isSpawned()
 			|| World.getInstance().findObject(actor.getObjectId()) != null
 			|| actor.getNativeWorkOwner() == null || !actor.getNativeWorkOwner().isCurrent() || actor.getNativeWorkOwner().sealed()
 			|| actor.isTransformed() || actor.isMounted() || actor.isAlikeDead() || actor.isInCombat() || actor.getParty() != null
@@ -168,11 +186,11 @@ final class AcademyPassiveStats
 			if (info.getSkill() != rank) { return Optional.empty(); }
 			owners.addAll(info.getEffects());
 		}
-		final var initial = AcademyScenario066.optionStats(actor);
+		final var initial = snapshot.get();
 		final double hp = actor.getCurrentHp(), mp = actor.getCurrentMp(), cp = actor.getCurrentCp();
-		final var without = actor.getStat().readAcademyStatsWithout(owners, () -> AcademyScenario066.optionStats(actor));
+		final var without = actor.getStat().readAcademyStatsWithout(owners, snapshot);
 		return without.filter(values -> actor.getKnownSkill(rank.getId()) == rank
-			&& initial.equals(AcademyScenario066.optionStats(actor)) && actor.getCurrentHp() == hp && actor.getCurrentMp() == mp
+			&& initial.equals(snapshot.get()) && actor.getCurrentHp() == hp && actor.getCurrentMp() == mp
 			&& actor.getCurrentCp() == cp && initial.values().stream().allMatch(Double::isFinite)
 			&& values.values().stream().allMatch(Double::isFinite)).map(values -> new Contrast(values, initial));
 	}

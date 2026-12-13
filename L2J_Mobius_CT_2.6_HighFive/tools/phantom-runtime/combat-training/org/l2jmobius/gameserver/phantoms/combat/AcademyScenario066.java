@@ -1499,7 +1499,12 @@ public final class AcademyScenario066
 
 	private static Map<String, Double> passiveStats(Player player, boolean equippedOption, Creature setOpponent)
 	{
-		if (setOpponent == null) { return equippedOption ? optionStats(player) : stats(player); }
+		return passiveStats(player, equippedOption, setOpponent != null, setOpponent != null && setOpponent.isPlayer());
+	}
+
+	static Map<String, Double> passiveStats(Player player, boolean equippedOption, boolean equipmentRank, boolean playerOpponent)
+	{
+		if (!equipmentRank) { return equippedOption ? optionStats(player) : stats(player); }
 		final var stats = optionStats(player);
 		stats.put("CLOAK_SLOT", player.getStat().canEquipCloak() ? 1d : 0d);
 		stats.put("ATTACK_COUNT_MAX", player.calcStat(Stat.ATTACK_COUNT_MAX, 1, null, null));
@@ -1511,7 +1516,7 @@ public final class AcademyScenario066
 		{
 			stats.put("DEFENCE_TRAIT_" + trait.name(), (double) player.getStat().getDefenceTrait(trait));
 		}
-		if (setOpponent.isPlayer())
+		if (playerOpponent)
 		{
 			for (var stat : List.of(Stat.PVP_PHYSICAL_DEF, Stat.PVP_PHYS_SKILL_DEF, Stat.PVP_MAGICAL_DEF,
 				Stat.PVP_PHYSICAL_DMG, Stat.PVP_PHYS_SKILL_DMG, Stat.PVP_MAGICAL_DMG))
