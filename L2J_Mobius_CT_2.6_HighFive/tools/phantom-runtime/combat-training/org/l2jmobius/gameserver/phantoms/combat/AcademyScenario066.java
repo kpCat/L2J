@@ -1201,11 +1201,13 @@ public final class AcademyScenario066
 			while (System.nanoTime() < deadline)
 			{
 				checkStop(cancelled);
+				// Observe cast finalization before reading the effect installed by the hit task.
+				final boolean casting = castingStatus(source);
 				final var observed = recipient.getEffectList().getBuffInfoBySkillId(status.id());
 				if (agathion ? source.asPlayer().getAgathionId() == status.agathionId()
 					: observed != before && statusActive(observed, source, status.id(), status.rank())
 						&& (form == null || recipient instanceof Player player && player.getTransformation() == form)) { break; }
-				if (!castingStatus(source)) { throw new AcademyActors.Unsupported("EXACT_STATUS_NOT_APPLIED:" + status.id()); }
+				if (!casting) { throw new AcademyActors.Unsupported("EXACT_STATUS_NOT_APPLIED:" + status.id()); }
 				Thread.sleep(20);
 			}
 			if (System.nanoTime() >= deadline) { throw new AcademyActors.Unsupported("EXACT_STATUS_DEADLINE:" + status.id()); }

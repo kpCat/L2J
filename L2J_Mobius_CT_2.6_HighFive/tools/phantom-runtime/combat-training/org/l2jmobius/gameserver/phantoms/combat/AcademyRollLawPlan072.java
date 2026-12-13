@@ -327,7 +327,7 @@ public final class AcademyRollLawPlan072
 		final var source = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[7])), args[8]);
 		require(source.pin().equals(entry(previous.fields(), "inheritedHitPlanSha")) && source.joint() && source.conditions().isEmpty()
 			&& previous.extension() == null && !previous.conditions().isEmpty(), "extend the original condition reservations only once");
-		AcademyBasicCalibration072.shortPrefix(previous, result, args[6]);
+		final var inherited = AcademyBasicCalibration072.shortPrefix(previous, result, args[6]);
 		final var schedules = schedules(source, previous.conditions());
 		final Path out = root.resolve(args[2]);
 		Files.createDirectory(out);
@@ -354,12 +354,14 @@ public final class AcademyRollLawPlan072
 			row(summary, "reservedNativeJobsPerStage", attempts);
 			row(summary, "jointAttemptCapPerStage", attempts);
 			row(summary, "lawPrefix", previous.pin(), args[6]);
+			row(summary, "nativeContinuationWork", inherited.attempts(), attempts * Stage.values().length - inherited.attempts());
 			for (String file : tables) { row(summary, "fileSha256", file, digest(out.resolve(file))); }
 		}
 		final var resumed = AcademyBasicCalibration072.readPlan(out, digest(out.resolve("summary.tsv")));
 		AcademyBasicCalibration072.requireReservations(resumed, resumed.law());
-		System.out.printf("ACADEMY_ROLL_LAW_CONTINUATION law=%s prior=%s additionalReserve=%d%n",
-			resumed.law(), previous.pin(), (attempts - previous.attempts()) * Stage.values().length);
+		System.out.printf("ACADEMY_ROLL_LAW_CONTINUATION law=%s prior=%s additionalReserve=%d inheritedAttempts=%d remainingAttemptCap=%d%n",
+			resumed.law(), previous.pin(), (attempts - previous.attempts()) * Stage.values().length, inherited.attempts(),
+			attempts * Stage.values().length - inherited.attempts());
 	}
 
 	private static void extendRequests(Path out, SealedPlan previous, Map<String, Map<Stage, List<String[]>>> schedules, int attempts) throws IOException

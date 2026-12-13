@@ -79,7 +79,10 @@ public final class AcademyBasicCalibration072
 	private record Member(String driver, String fixture, int level, int distance) { }
 	private record Setup(Preparation preparation, int statuses, int firstId) { }
 	private record Request(int attempt, Member member, String condition) { }
-	private record Prefix(SealedPlan plan, Map<Stage, List<String[]>> rows) { }
+	record Prefix(SealedPlan plan, Map<Stage, List<String[]>> rows)
+	{
+		int attempts() { return rows.values().stream().mapToInt(List::size).sum(); }
+	}
 	private record Frame(String outcome, Map<String, Double> metrics, long elapsedMillis, Double openingHit, Double openingCritical) { }
 	interface Roll
 	{
@@ -606,8 +609,10 @@ public final class AcademyBasicCalibration072
 	{
 		require(plan.extension() == null && !plan.conditions().isEmpty(), "no repeated continuation");
 		final var prior = readEvidence(plan, path, pin);
-		require(prior.gate() == Gate.MATCHED_RESERVED_SAMPLE && prior.phasesPassed() == Stage.values().length
-			&& prior.criticalPhasesPassed() < Stage.values().length, "independent HIT passed, conditional CRIT remains open");
+		final boolean hitShortage = prior.gate() == Gate.INSUFFICIENT_NATIVE_SAMPLE;
+		final boolean criticalShortage = prior.gate() == Gate.MATCHED_RESERVED_SAMPLE && prior.phasesPassed() == Stage.values().length
+			&& prior.criticalPhasesPassed() < Stage.values().length;
+		require(hitShortage || criticalShortage, "a fixed sample is still missing native observations");
 		final String raw = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(path), 256 * 1024);
 		require(PhantomCombatScenarioGenerator.digest(raw).equals(pin), "same certified native receipt");
 		final var stageRows = new EnumMap<Stage, List<String[]>>(Stage.class);
@@ -650,14 +655,18 @@ public final class AcademyBasicCalibration072
 		{
 			require(requested.get(stage).subList(0, prior.attempts()).equals(original.get(stage)), "unchanged original phase reservations");
 		}
-		return shortPrefix(prior, path.resolve(AcademyRollLawPlan072.PREFIX_RESULT), plan.extension().receipt());
+		final var inherited = shortPrefix(prior, path.resolve(AcademyRollLawPlan072.PREFIX_RESULT), plan.extension().receipt());
+		final var budget = plan.fields().stream().filter(line -> line.startsWith("nativeContinuationWork\t")).toList();
+		require(budget.isEmpty() || budget.equals(List.of(String.join("\t", "nativeContinuationWork", Integer.toString(inherited.attempts()),
+			Integer.toString(plan.attempts() * Stage.values().length - inherited.attempts())))), "true remaining continuation work");
+		return inherited;
 	}
 
 	private static int continuePhase(Prefix prefix, Stage stage, List<Request> requests, Sample sample, Set<Long> seeds) throws IOException
 	{
 		if (prefix == null) { return 0; }
 		int index = 0;
-		for (String[] row : prefix.rows().get(stage))
+		for (String[] row : prefix.rows().getOrDefault(stage, List.of()))
 		{
 			require(seeds.add(Long.parseLong(row[5])), "unique inherited seeds");
 			final var request = requests.get(index++);

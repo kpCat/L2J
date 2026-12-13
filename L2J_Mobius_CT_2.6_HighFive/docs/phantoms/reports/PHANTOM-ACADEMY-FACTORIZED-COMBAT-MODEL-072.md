@@ -166,6 +166,7 @@ Git scope среза — два класса штатного списания, 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
 
+
 ## Продолжение D5. Восстановление после частичного принятия
 
 `ACADEMY_RELEASE_HANDOFF/1` запечатывает ожидаемую ревизию выбора, предыдущий и принятый SHA индекса, точку checkpoint, накопленную базу, продолжения и утверждённого преемника. Журнал записывается под leases команд, супервизора, writer и индекса до вызова штатного принятия. При повторе журнал читается с диска, проверяются его каноническая запись, текущий индекс и исходный допуск. Указатель executor меняется после подтверждения принятого индекса. Незавершённый журнал закрывает запуск и возобновление до восстановления той же операции. Независимый immutable экземпляр журнала остаётся после завершения.
@@ -2785,6 +2786,41 @@ Scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/
 Scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/roll-law-priority-proof` содержал 283 546 869 байт. После ухода writers, сверки маркера владельца, путей, reparse points и блокировок удалён 3 101 промежуточный файл на 246 000 345 байт. Оставлены 34 файла на 37 546 524 байта, включая квитанцию, машинную очередь, закреплённые планы, проверочные JAR, логи и маркер владения. Активных тестовых процессов, новых backup и блокеров уборки нет.
 
 Для адресной публикации трёх Java-файлов и отчёта используются `git fetch origin feature/phantom-world`, `git symbolic-ref --short HEAD`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Preserve roll admission failures and reseal independent samples" -- <paths>`, `git rev-parse HEAD`, `git push origin HEAD:feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
+
+### Дозаполнение FIT при отказах до броска
+
+| Раздел | Результат |
+| --- | --- |
+| D1 | Исторический FIT по общему закону для 33 525 ID остановился с 45 наблюдениями HIT и 40 условными CRIT за 64 попытки. Сохранённая квитанция `cc688c4d91c5e978014442d236b343aa8cfd339b66467ee523019c1e93282c75` показывает нехватку наблюдений. |
+| D2 | Тренер сначала читает признаки завершения нативного каста, затем проверяет точный эффект. Ранее чтение эффекта могло опередить финализатор, а чтение признака каста уже увидеть завершение. Проверки ранга, источника, установленного эффекта, состава получателей и конечного срока сохранены. |
+| D3 | Из трёх повторов с исходными рецептами и seed попытка 4 после `UNSUPPORTED_EXACT_STATUS_NOT_APPLIED` дала `MEASURED` с нативным аудитом. Попытка 7 вместо прежнего отказа статуса остановилась с `UNSUPPORTED_PRIMITIVE_CONTEXT_UNAVAILABLE` до броска. Положительный контроль 64 снова дал `MEASURED` с аудитом. Доля устранённых отказов во всём семействе неизвестна. Результаты этих повторов отдельно сохранены и в выборку FIT не входят. |
+| D4 | Ограниченное продолжение теперь принимает подтверждённую нехватку допустимых наблюдений HIT. Начальный журнал сохраняет все 64 попытки, включая отказы. Проверки отбрасывают повторное продолжение, неподходящий SHA и зависимый рецепт. Квоты, статистические допуски и исходные фазы остаются прежними. При нехватке в одном этапе следующие этапы могут не иметь унаследованных строк. |
+| D5 | 071 остаётся выбранной. `seg000003` сохраняет `COURSE_NATIVE_QUARANTINE_LIMIT`, 3 069 durable jobs, 2 702 MEASURED и 0 in flight. Принятый индекс `93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f`, 40 принятых закрытий и 14 конфликтов на месте. |
+| D6 | Машинный план `nativeContinuationWork\t64\t176` задаёт максимум 16 новых FIT и 80 + 80 попыток в будущих фазах QUAL и BLIND. Все 192 исходные резерва сохранены в своих фазах. Дополнены 48 уникальных рецептов, пересечений со всеми 26 BLIND курса нет. Если общий закон пройдёт все три фазы, предел будущих попыток по этой ветке составит 176 вместо трёх отдельных резервов на 576. Исходный резерв действует до доказательства. |
+
+| Gate | Состояние |
+| --- | --- |
+| K0 | Исходные 319 108 ID, принятая граница, stock и geodata сохранены. |
+| K1–K2 | Найден и исправлен порядок наблюдения. После исправления сохраняются прочие реальные отказы допуска. |
+| K3–K4 | План сохраняет 45 HIT и 40 CRIT без повторного запуска этих сцен. Новых квалифицированных обязательств, verified rows и закрытых исходных целей ноль. |
+| K5 | Изолированная сборка, `jar --validate`, три нативных повтора, подготовка продолжения и две адресные проверки отказа выполнены. Нативные повторы заняли 213,037 с wall и 101,719 с sampled CPU на одном logical CPU BelowNormal. Подготовка продолжения заняла 1,049 с wall. Независимая сверка подтвердила 240 уникальных резервов и все три префикса по 64. |
+| K6 | До запуска продолжения остаются 26 818 свежих discovery-стартов, 24 продолжения с уже принятыми измерениями, 8 640 резерва HIT/CRIT и 60 984 заданий в условном сценарии репрезентативных сравнений. Сценарий трёх групп даёт 94 282–96 442 задания при ёмкости 55 372 за 14 суток. Из 60 984 сравнений 36 720 приходятся на GROUP, включая 24 исходных holdout-резерва. Полный ETA остаётся неизвестен. |
+| K7 | Переход пока закрыт. Academy OFF, NO_DEPLOY. GS, LS и SQL не запускались. 073 не начата. |
+
+| Артефакт в `status-admission-order-proof` | SHA-256 |
+| --- | --- |
+| `status-admission.log` | `5a172da2a2fa7182613e3abe96253ad7e2c1f78037a8307ee6673490b1da8514` |
+| `ReplayTrainer.jar` | `5e9a6761917292bc83a1dbcc0ebbaa3996ccf45537148a951cb160048d4a7b86` |
+| `status-continuation/summary.tsv` | `98e08ca8a23a731c90b8cee275ada9ba9f5b108c1fdaad66a18a7b8385113622` |
+| `status-continuation/native-requests.tsv` | `9af4d0c0c64fd30ce587a9caa1dc9f8d78a1798c4f76afa14b01a65c4add7d95` |
+| Итоговый `PhantomCombatTrainer.jar` | `316e247ef1d80c8d5821c24c6fc31a99623d53c75d74085d5db518d2845b25f7` |
+
+В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/status-admission-order-proof` создано 246 022 409 байт. После завершения writers и проверки маркера, путей, reparse points и файловых блокировок удалено 3 060 промежуточных файлов на 237 268 752 байта. Сохранены 14 файлов на 8 753 657 байт с нативным журналом, планом, точными JAR и проверками отказа. Новых backup, тестовых процессов и блокеров уборки нет. Первый запуск отрицательной проверки указал устаревший путь к архиву. Итоговая проверка использовала закреплённый архив и получила ожидаемый отказ до создания плана.
+
+Для публикации четырёх Java-файлов и отчёта используются `git fetch origin feature/phantom-world`, `git symbolic-ref --short HEAD`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Continue incomplete Academy roll samples without replay" -- <paths>`, `git rev-parse HEAD`, `git push origin HEAD:feature/phantom-world` и независимо `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
