@@ -735,14 +735,7 @@ public final class AcademyActors implements AutoCloseable
 	private static <T> T readDetachedPassiveOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon, boolean exactGear, boolean preparedCharge,
 		AcademyEquipment066.AugmentRoutes routes, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
 	{
-		final var setup = recipe.setup();
-		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess() || active != null
-			|| recipe.holdout() || setup == null || setup.left().size() != 1
-			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))
-			|| !setup.encounter().equals("ordinary") || openingDistance < 1 || recipe.loadout().equals("form")
-			|| setup.left().getFirst().beastShots() != null)
-		{ throw new Unsupported("DETACHED_ORDINARY_OWNER_SCOPE"); }
-		final var owner = setup.left().getFirst();
+		final var owner = detachedPassiveOwner(recipe, openingDistance);
 		final var gear = owner.gear();
 		if (gear != null && (!exactGear || !preparedCharge && gear.shot() != AcademyScenarioSpec.Shot.NONE
 			|| gear.pieces().stream().anyMatch(piece -> piece.mana() != -1)))
@@ -759,6 +752,31 @@ public final class AcademyActors implements AutoCloseable
 			throw new Unsupported("DETACHED_PASSIVE_OWNER_ACTIVE_SUPPLY");
 		}
 		return readDetachedBasicOwner(recipe, owner, openingWeapon, routes, read);
+	}
+
+	private record PassiveBookRank(Skill initial, Skill reached) { }
+
+	/** Open the unpublished stock book at an already-reached passive rank. */
+	public static <T> T readDetachedPreparedPassive(Recipe recipe, int openingDistance, WeaponType openingWeapon, Skill initial, Skill reached,
+		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		final var owner = detachedPassiveOwner(recipe, openingDistance);
+		if (owner.gear() != null || !owner.loadout().equals("ordinary") || !initial.isPassive() || !reached.isPassive()
+			|| initial.getId() != reached.getId() || initial.getLevel() >= reached.getLevel() || reached.getLevel() < 100)
+		{ throw new Unsupported("DETACHED_PREPARED_PASSIVE_SCOPE"); }
+		return readDetachedBasicOwner(recipe, owner, openingWeapon, null, new PassiveBookRank(initial, reached), read);
+	}
+
+	private static AcademyScenarioSpec.Actor detachedPassiveOwner(Recipe recipe, int openingDistance)
+	{
+		final var setup = recipe.setup();
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess() || active != null
+			|| recipe.holdout() || setup == null || setup.left().size() != 1
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))
+			|| !setup.encounter().equals("ordinary") || openingDistance < 1 || recipe.loadout().equals("form")
+			|| setup.left().getFirst().beastShots() != null)
+		{ throw new Unsupported("DETACHED_ORDINARY_OWNER_SCOPE"); }
+		return setup.left().getFirst();
 	}
 
 	/** Read the untouched opening book and paperdoll of an ordinary exact solo recipe. */
@@ -807,11 +825,17 @@ public final class AcademyActors implements AutoCloseable
 	private static <T> T readDetachedBasicOwner(Recipe recipe, AcademyScenarioSpec.Actor spec, WeaponType openingWeapon,
 		AcademyEquipment066.AugmentRoutes routes, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
 	{
+		return readDetachedBasicOwner(recipe, spec, openingWeapon, routes, null, read);
+	}
+
+	private static <T> T readDetachedBasicOwner(Recipe recipe, AcademyScenarioSpec.Actor spec, WeaponType openingWeapon,
+		AcademyEquipment066.AugmentRoutes routes, PassiveBookRank passive, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
 		final var profession = PlayerClass.getPlayerClass(recipe.leftClasses()[0]);
 		return StockCombatTrainingCapture.readUnpublished(profession, actor ->
 		{
 			setInitialOwnerStats(actor, profession, recipe.level());
-			prepareOwner(actor, profession, spec, new SplittableRandom(recipe.fixtureSeed()), true, openingWeapon, 0, 0, routes);
+			prepareOwner(actor, profession, spec, new SplittableRandom(recipe.fixtureSeed()), true, openingWeapon, 0, 0, routes, passive);
 			return read.capture(actor);
 		});
 	}
@@ -937,14 +961,26 @@ public final class AcademyActors implements AutoCloseable
 	private static void prepareOwner(Player player, PlayerClass profession, AcademyScenarioSpec.Actor setup, SplittableRandom random,
 		boolean lesson, WeaponType openingWeapon, int omittedReagent, int key, AcademyEquipment066.AugmentRoutes routes) throws ReflectiveOperationException
 	{
+		prepareOwner(player, profession, setup, random, lesson, openingWeapon, omittedReagent, key, routes, null);
+	}
+
+	private static void prepareOwner(Player player, PlayerClass profession, AcademyScenarioSpec.Actor setup, SplittableRandom random,
+		boolean lesson, WeaponType openingWeapon, int omittedReagent, int key, AcademyEquipment066.AugmentRoutes routes, PassiveBookRank passive)
+		throws ReflectiveOperationException
+	{
 		final int level = setup.level();
 		final String loadout = setup.loadout();
 		if (profession.equalsOrChildOf(PlayerClass.INSPECTOR)) { setupInspector(player, profession, level); }
 		final var ranks = SkillTreeData.getInstance().getAllAvailableSkills(player, profession, false, true, false);
+		final int replacement = passive == null ? 0 : passive.initial().getId();
+		if (passive != null && ranks.stream().filter(skill -> skill.getId() == replacement).max(Comparator.comparingInt(Skill::getLevel))
+			.orElse(null) != passive.initial())
+		{ throw new Unsupported("DETACHED_PREPARED_PASSIVE_BOOK"); }
 		final Unsupported[] refused = { null };
 		PlayerNativeWork.run(player, "ACADEMY_PREPARE", () ->
 		{
-			ranks.stream().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).forEach(skill -> player.addSkill(skill, false));
+			ranks.stream().filter(skill -> skill.getId() != replacement).sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel))
+				.forEach(skill -> player.addSkill(skill, false));
 			if (player.getExpertiseLevel() != PhantomCombatStockLoadout.expertiseAt(profession, level)) { throw new IllegalStateException("EXPERTISE_MISMATCH"); }
 			try
 			{
@@ -952,6 +988,11 @@ public final class AcademyActors implements AutoCloseable
 				else { AcademyEquipment066.exact(player, setup.gear(), openingWeapon, key, routes); }
 			}
 			catch (Unsupported unavailable) { refused[0] = unavailable; return; }
+			if (passive != null)
+			{
+				if (player.getKnownSkill(replacement) != null) { refused[0] = new Unsupported("DETACHED_PREPARED_PASSIVE_PROVIDER"); return; }
+				player.addSkill(passive.reached(), false);
+			}
 			player.refreshExpertisePenalty();
 			player.fullRestore();
 			if (loadout.equals("partial")) { player.setCurrentMp(player.getMaxMp() * 0.55); }

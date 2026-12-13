@@ -109,6 +109,32 @@ public final class AcademyScenario066
 		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
 		java.util.function.Consumer<AcademyActors> entryState) throws Exception
 	{
+		return runBootstrapped(recipe, objective, petControl, knowledge, cancelled, stockPassive, entryState, null);
+	}
+
+	/** Observe the native passive after a reachable, explicitly conditioned rank, without running acquisition. */
+	static AcademyCampaign.Result observePreparedPassive(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		AcademyEnchantWork072.PassiveEntry entry)
+		throws Exception
+	{
+		final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+		if (!AcademyFactorizedPlan.passiveFixture(objective, recipe) || !AcademyPassiveStats.calculatorDefinition(rank) || rank.getLevel() < 100
+			|| !entry.law().matches("[a-f0-9]{64}") || recipe.setup().left().getFirst().gear() != null)
+		{ throw new IllegalArgumentException("CONDITIONED_PASSIVE_PRIMARY_FIXTURE_REQUIRED"); }
+		return runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, true, arena ->
+		{
+			final var owner = arena.left().getFirst();
+			final var forecast = org.l2jmobius.gameserver.phantoms.player.AcademyPreparedEnchant072.condition(owner, rank);
+			if (!entry.law().equals(AcademyEnchantWork072.availableLawPin(forecast)))
+			{ throw new AcademyActors.Unsupported("CONDITIONED_PASSIVE_ENCHANT_LAW_CHANGED"); }
+			PlayerNativeWork.run(owner, "ACADEMY_PREPARED_PASSIVE_RESTORE", owner::fullRestore);
+		}, entry);
+	}
+
+	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
+		java.util.function.Consumer<AcademyActors> entryState, AcademyEnchantWork072.PassiveEntry entry) throws Exception
+	{
 		checkStop(cancelled);
 		final int skillId = objective.first(), rank = objective.firstRank(), itemId = objective.itemId();
 		if (!AcademyEquipment066.unavailableStockItemSource(itemId).isEmpty()) { return refused("EXACT_STOCK_ITEM_SOURCE_UNAVAILABLE"); }
@@ -188,7 +214,7 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		final var passiveForecast = stockPassive && skill != null && skill.isPassive() && petControl == 0
-			? AcademyPassiveExact072.predict(recipe, objective, skill) : null;
+			? AcademyPassiveExact072.predict(recipe, objective, skill, null, entry) : null;
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
 			flight == null && !seedExercise && !pailakaExercise && !beastExercise && !chestExercise && !doorExercise && paganGate == null
 				&& !treykan && !gustav && !pailakaDragon && !pailakaKeg && chamber == null && silenosSpear == 0

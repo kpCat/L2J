@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -36,12 +37,12 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 /** Keeps normal acquisition and combat at a pre-existing rank as separate work across the original catalogue. */
 public final class AcademyEnchantWork072
 {
-	private static final String SCHEMA = "ACADEMY_ENCHANT_WORK/1";
+	static final String SCHEMA = "ACADEMY_ENCHANT_WORK/1";
 	private static final String FRONTIER = "work-by-driver.tsv.gz";
-	private static final String LAWS = "enchant-laws.tsv";
-	private static final String INPUTS = "enchant-inputs.tsv";
-	private static final String CONDITIONED = "CONDITIONED_COMBAT_CANDIDATE";
-	private static final int NATIVE_BUDGET_14D = 55372;
+	static final String LAWS = "enchant-laws.tsv";
+	static final String INPUTS = "enchant-inputs.tsv";
+	static final String CONDITIONED = "CONDITIONED_COMBAT_CANDIDATE";
+	static final int NATIVE_BUDGET_14D = 55372;
 
 	private record Profile(int profession, int level) { }
 	private record Rank(int skill, int rank) { }
@@ -50,6 +51,16 @@ public final class AcademyEnchantWork072
 		String key() { return profile.profession() + ":" + profile.level() + ":" + rank.skill() + ":" + rank.rank(); }
 	}
 	private record Case(Objective objective, Recipe recipe, List<Use> uses) { }
+	record PassiveEntry(String law, int initialRank, double success) { }
+
+	static PassiveEntry passiveEntry(String[] f) throws IOException
+	{
+		require(f.length == 5 && f[0].equals(lawPin(String.join("\t", Arrays.copyOfRange(f, 1, 5)))), "canonical stock enchant law");
+		final int initial = Integer.parseInt(f[1]);
+		final double chance = Double.parseDouble(f[3]);
+		require(initial > 0 && Double.isFinite(chance) && chance >= 0 && chance <= 1, "stock enchant law domain");
+		return new PassiveEntry(f[0], initial, chance);
+	}
 
 	public static void main(String[] args) throws Exception
 	{
@@ -250,6 +261,11 @@ public final class AcademyEnchantWork072
 	private static String lawPin(String value)
 	{
 		return PhantomCombatScenarioGenerator.digest(AcademyPreparedEnchant072.SCHEMA + "\n" + value);
+	}
+
+	static String availableLawPin(Forecast forecast)
+	{
+		return forecast.available() && !forecast.steps().isEmpty() && forecast.success() > 0 ? lawPin(law(forecast)) : "";
 	}
 
 	private static void nativeChecks(String[] args) throws Exception
