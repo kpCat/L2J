@@ -75,6 +75,38 @@ public final class AcademyScenario066
 	static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
 		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive) throws Exception
 	{
+		return runBootstrapped(recipe, objective, petControl, knowledge, cancelled, stockPassive, null);
+	}
+
+	record InitialRank(int seat, Skill skill) { }
+	record ConditionedObservation(String outcome, int initializedRanks, boolean opening, java.util.Map<String, Double> metrics) { }
+
+	/** An independent contrast using the native scene after imposing an explicit private initial state. */
+	static ConditionedObservation observeWithInitialRanks(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		List<InitialRank> ranks) throws Exception
+	{
+		if (ranks.isEmpty() || !objective.blindFixturePin().isEmpty() || recipe.holdout() || !objective.matchesFixture(recipe))
+		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_PRIMARY_FIXTURE_REQUIRED"); }
+		final int[] initialized = { 0 };
+		final AcademyCampaign.Result result = runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, false, arena ->
+		{
+			final var actors = new java.util.ArrayList<>(arena.left());
+			actors.addAll(arena.right());
+			for (var rank : ranks)
+			{
+				final var prediction = org.l2jmobius.gameserver.phantoms.player.AcademyPreparedEnchant072.condition(actors.get(rank.seat()), rank.skill());
+				if (!prediction.available() || prediction.success() == 0 || prediction.steps().isEmpty())
+				{ throw new AcademyActors.Unsupported("CONDITIONED_ENCHANT_" + prediction.rejection()); }
+				initialized[0]++;
+			}
+		});
+		return new ConditionedObservation(result.outcome(), initialized[0], result.opening() != null, java.util.Map.copyOf(result.metrics()));
+	}
+
+	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
+		java.util.function.Consumer<AcademyActors> entryState) throws Exception
+	{
 		checkStop(cancelled);
 		final int skillId = objective.first(), rank = objective.firstRank(), itemId = objective.itemId();
 		if (!AcademyEquipment066.unavailableStockItemSource(itemId).isEmpty()) { return refused("EXACT_STOCK_ITEM_SOURCE_UNAVAILABLE"); }
@@ -169,6 +201,7 @@ public final class AcademyScenario066
 			if (flight != null) { return AcademyGraciaCombat068.measure(scene, recipe, flight, skill, knowledge, cancelled); }
 			if (AcademyVenomRaid068.exercise(recipe.setup())) { return AcademyVenomRaid068.measure(scene, recipe, skill, cancelled); }
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
+			if (entryState != null) { entryState.accept(scene); }
 			applyStatusProgram(scene, recipe, cancelled);
 			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }
 			if (pailakaKeg) { return AcademyPailakaPowderKeg068.measure(scene, recipe, skill, knowledge, cancelled); }
