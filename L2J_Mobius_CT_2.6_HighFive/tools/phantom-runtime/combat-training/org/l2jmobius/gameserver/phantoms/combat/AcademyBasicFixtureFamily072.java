@@ -460,10 +460,21 @@ public final class AcademyBasicFixtureFamily072
 	static Map<String, String> read(Path path, String pin, String index, String environment, String frontier,
 		String trainer) throws IOException
 	{
+		return read(path, summary(path, pin), index, environment, frontier, trainer);
+	}
+
+	static List<String> summary(Path path, String pin) throws IOException
+	{
 		final Path summary = AcademyCampaign.plain(path.resolve("summary.tsv"));
 		require(digest(summary).equals(pin), "exact basic fixture family input");
 		final var proof = Files.readAllLines(summary);
 		require(!proof.isEmpty() && List.of(SCHEMA, MIXED_SCHEMA).contains(proof.getFirst()), "basic fixture family schema");
+		return proof;
+	}
+
+	static Map<String, String> read(Path path, List<String> proof, String index, String environment, String frontier,
+		String trainer) throws IOException
+	{
 		final boolean typedPreparation = proof.getFirst().equals(MIXED_SCHEMA);
 		require(field(proof, "index").equals(index) && field(proof, "environment").equals(environment)
 			&& field(proof, "sourceNativeFrontier").equals(frontier) && trainer.matches("[a-f0-9]{64}") && field(proof, "trainer").equals(trainer)
