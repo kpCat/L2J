@@ -164,6 +164,8 @@ public final class AcademyStockDebit071
 			}
 			if (activeStatWitnesses)
 			{
+				final String mpResidual = AcademyOwnerMp072.residualProof(objective, result, component, amount);
+				if (!mpResidual.isEmpty()) { return mpResidual; }
 				final String stat = AcademyActiveStat072.proof(objective, result, component, amount);
 				if (!stat.isEmpty()) { return stat; }
 				final String gate = AcademyContinuousGate072.proof(objective, result, component, amount);

@@ -6,14 +6,18 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.m
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.zip.GZIPOutputStream;
 
 /** Join independent, stock-derived cast facts without replacing the original native effect or decision lanes. */
 final class AcademyCastDiscovery072
@@ -33,6 +37,86 @@ final class AcademyCastDiscovery072
 	private final AcademyCastWork072.Work law;
 	private final Map<String, Integer> routes = new TreeMap<>();
 	private int sharedWithDamage;
+
+	/** Partition the whole pinned owner-MP ledger by how the post-dispatch residual can be supplied. */
+	public static void main(String[] args) throws IOException
+	{
+		require(args.length == 7 && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <output> <native frontier> <SHA> <catalogue> <SHA> <programme>");
+		final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
+		final Path frontier = AcademyCampaign.plain(Path.of(args[2])), catalogue = AcademyCampaign.plain(Path.of(args[4]));
+		final Path programme = AcademyCampaign.plain(Path.of(args[6]));
+		final var front = manifest(frontier, args[3], "ACADEMY_CANDIDATE_NATIVE_FRONTIER_FULL/2");
+		final var cat = manifest(catalogue, args[5], "ACADEMY_FACTORIZED_PLAN/25");
+		final String index = field(front, "index");
+		require(field(front, "stockCataloguePin").equals(args[5])
+			&& field(front, "originalDrivers").equals(Integer.toString(AcademyProgram070.DRIVER_COUNT))
+			&& field(front, "independentBlind").equals(Integer.toString(AcademyProgram070.HOLDOUT_COUNT))
+			&& field(front, "acceptedNativeRowsWritten").equals("0")
+			&& field(Files.readAllLines(table(catalogue, cat, "workload.tsv")), "acceptedIndexSha256").equals(index),
+			"same whole native frontier and stock catalogue");
+		final var observed = AcademyProgram070.observedDriversAt(programme, index);
+		final var fresh = new HashSet<String>();
+		try (var in = reader(table(frontier, front, "native-work.tsv.gz")))
+		{
+			header(in, "shard", "objective", "phase", "openingWork");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 4, "native order shape");
+				if (f[2].equals("NATIVE") && AcademyProgram070.driver(f[1]).equals(f[1]) && !observed.contains(f[1]))
+				{ require(fresh.add(f[1]), "one untouched native order"); }
+			}
+		}
+		final Path out = Files.createDirectory(owner.resolve(args[1]));
+		final Path work = out.resolve("owner-mp-residual-work.tsv.gz");
+		final var routed = new HashSet<String>();
+		final var counts = new TreeMap<String, Integer>();
+		try (var in = reader(table(catalogue, cat, "cast-work.tsv.gz"));
+			var rows = new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(work,
+				StandardOpenOption.CREATE_NEW)), StandardCharsets.UTF_8)))
+		{
+			header(in, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
+			row(rows, "driver", "fixture", "rank", "work", "nativeWitness", "onWitnessRefusal", "driverCredit");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 8, "stock cast work shape");
+				if (!f[3].equals("OWNER_CAST_MP")) { continue; }
+				final var objective = AcademyObjectivePlan.decode(f[0]);
+				require(objective.fixturePin().equals(f[1]) && f[2].equals(objective.first() + ":" + objective.firstRank())
+					&& AcademyOwnerMp072.residualState(objective, AcademyOwnerMp072.context(objective) + "!" + AcademyKnowledge.MP_RESIDUAL, 0)
+					&& f[4].equals("STATE_DERIVED_PHASE_COSTS") && f[6].equals("FIRST_ADMITTED_OWNER_IMPACT_AND_MATCHED_MP_WRITES")
+					&& f[7].equals(NATIVE) && routed.add(f[0]), "one conditional owner-MP law per fresh or historical fixture");
+				final String lane = observed.contains(f[0]) ? "KEEP_NATIVE_HISTORY"
+					: fresh.contains(f[0]) ? "DERIVE_FROM_ATTESTED_PHASES" : "KEEP_EXISTING_ROUTE";
+				counts.merge(lane, 1, Integer::sum);
+				row(rows, f[0], f[1], f[2], lane, f[6], "KEEP_ORIGINAL_NATIVE_PRODUCTS", "NONE");
+			}
+		}
+		require(!routed.isEmpty() && digest(AcademyCampaign.plain(programme.resolve("index.tsv"))).equals(index),
+			"complete MP work on the same accepted boundary");
+		final Path pending = out.resolve("summary.pending.tsv");
+		try (var result = writer(pending))
+		{
+			row(result, "ACADEMY_OWNER_MP_RESIDUAL_PLAN/1");
+			row(result, "index", index);
+			row(result, "environment", field(front, "environment"));
+			row(result, "trainer", AcademyCampaign.trainerPin());
+			row(result, "sourceNativeFrontier", args[3]);
+			row(result, "sourceCatalogue", args[5]);
+			row(result, "law", AcademyOwnerMp072.RESIDUAL_SCHEMA);
+			row(result, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
+			row(result, "independentBlind", AcademyProgram070.HOLDOUT_COUNT);
+			row(result, "ownerMpReferences", routed.size());
+			for (var entry : counts.entrySet()) { row(result, "route", entry.getKey(), entry.getValue()); }
+			row(result, "nativeJobsRemovedBeforeWitness", 0);
+			row(result, "verifiedRows", 0);
+			row(result, "fileSha256", work.getFileName(), digest(work));
+		}
+		Files.move(pending, out.resolve("summary.tsv"), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+		System.out.printf("ACADEMY_OWNER_MP_RESIDUAL_PLAN references=%d routes=%s%n", routed.size(), counts);
+	}
 
 	private AcademyCastDiscovery072(Map<String, Agenda> agenda, Map<String, Schedule> casts, Map<String, String> bindings,
 		String cataloguePin, AcademyCastWork072.Work law)

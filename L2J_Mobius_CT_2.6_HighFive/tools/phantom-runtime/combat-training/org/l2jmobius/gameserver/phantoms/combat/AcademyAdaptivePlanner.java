@@ -663,7 +663,7 @@ final class AcademyAdaptivePlanner
 			|| result.opening().skillId() != objective.first() || !component.equals(result.opening().relation() + "!" + AcademyKnowledge.MP_DEBIT))
 		{ return ""; }
 		final double stock = result.metrics().getOrDefault("primitiveStockCastMp", 0d);
-		if (!values.containsKey(castMpContext(objective) + "!" + AcademyKnowledge.MP_RESIDUAL)) { return ""; }
+		if (!values.containsKey(AcademyOwnerMp072.context(objective) + "!" + AcademyKnowledge.MP_RESIDUAL)) { return ""; }
 		return qualifiedMpProof(previous, baseline, objective, component, values.get(component), stock);
 	}
 
@@ -671,7 +671,7 @@ final class AcademyAdaptivePlanner
 		double stock)
 	{
 		if (!validStockMp(stock) || !(observed < 0) || !Double.isFinite(observed)) { return ""; }
-		final String costContext = castMpContext(objective);
+		final String costContext = AcademyOwnerMp072.context(objective);
 		final var prior = qualifiedMpRow(knowledge, component.substring(0, component.indexOf('!')), component, observed);
 		final var calibration = qualifiedMpRow(knowledge, costContext, costContext + "!" + AcademyKnowledge.MP_RESIDUAL, mpResidual(observed, stock));
 		// A rank residual is insufficient to retire a previously unqualified native context.
@@ -700,11 +700,6 @@ final class AcademyAdaptivePlanner
 	private static String rowPin(AcademyKnowledge.ComponentEstimate row)
 	{
 		return row.feature() + "\t" + Double.toHexString(row.change()) + "\t" + row.fittedBlocks() + "\t" + row.qualifiedBlocks() + "\n";
-	}
-
-	private static String castMpContext(Objective objective)
-	{
-		return "K@" + objective.first() + ":" + objective.firstRank() + "@CAST_MP";
 	}
 
 	private static double mpResidual(double paid, double stock) { return (-paid - stock) / stock; }
@@ -765,7 +760,7 @@ final class AcademyAdaptivePlanner
 			if (stock > 0 && paid != null && paid < 0 && !key.contains("@ITEM:") && !key.contains("@LINK:") && !key.contains("@PVP:"))
 			{
 				final double residual = mpResidual(paid, stock);
-				final String feature = castMpContext(objective) + "!" + AcademyKnowledge.MP_RESIDUAL;
+				final String feature = AcademyOwnerMp072.context(objective) + "!" + AcademyKnowledge.MP_RESIDUAL;
 				if (AcademyKnowledge.validComponent(feature)) { values.put(feature, residual); }
 			}
 			return values;

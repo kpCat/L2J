@@ -1,5 +1,6 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Map;
@@ -8,6 +9,7 @@ import java.util.TreeMap;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
@@ -36,8 +38,9 @@ public final class AcademyOwnerMpChecks
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length == 9 && Boolean.getBoolean("phantom.academy.standalone"),
-			"<run> <geo> <engine SHA> <stock SHA> <source069> <programme> <index SHA> <timed fixture> <contrasting fixture>");
+		final boolean residual = args.length == 10 && args[9].equals("--residual");
+		require((args.length == 9 || residual) && Boolean.getBoolean("phantom.academy.standalone"),
+			"<run> <geo> <engine SHA> <stock SHA> <source069> <programme> <index SHA> <timed fixture> <contrasting fixture> [--residual]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[1]));
 		require(stock.startsWith(root) && !root.equals(stock) && geo.startsWith(root) && !root.equals(geo)
@@ -53,14 +56,64 @@ public final class AcademyOwnerMpChecks
 		AcademyActors.bootstrap(stock, geo);
 		final var world = AcademyActors.idleBaseline();
 		final Path archive = AcademyCampaign.plain(Path.of(args[4]));
-		final var candidate = AcademyStockDebit071.auditedRules072(stock, archive);
-		final var legacy = AcademyStockDebit071.auditedRules(stock, archive);
-		checkIncompleteArchive(archive, candidate);
-		AcademyBasicAttackChecks.checkProjectileReplay(stock, archive);
-		probe(AcademyObjectivePlan.decode(args[7]), recipes.get(args[7]), legacy, candidate, 24);
-		probe(AcademyObjectivePlan.decode(args[8]), recipes.get(args[8]), legacy, candidate, 2);
+		if (residual)
+		{
+			checkIncompleteArchive(archive, AcademyStockDebit071.Rules.NONE);
+			checkResidual(AcademyObjectivePlan.decode(args[7]), recipes.get(args[7]), false);
+			checkResidual(AcademyObjectivePlan.decode(args[8]), recipes.get(args[8]), true);
+		}
+		else
+		{
+			final var candidate = AcademyStockDebit071.auditedRules072(stock, archive);
+			final var legacy = AcademyStockDebit071.auditedRules(stock, archive);
+			checkIncompleteArchive(archive, candidate);
+			AcademyBasicAttackChecks.checkProjectileReplay(stock, archive);
+			probe(AcademyObjectivePlan.decode(args[7]), recipes.get(args[7]), legacy, candidate, 24);
+			probe(AcademyObjectivePlan.decode(args[8]), recipes.get(args[8]), legacy, candidate, 2);
+		}
 		AcademyActors.requireIdle(world);
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkResidual(Objective driver, Recipe fixture, boolean discovery) throws Exception
+	{
+		final String feature = AcademyOwnerMp072.context(driver) + "!" + AcademyKnowledge.MP_RESIDUAL;
+		final String id = AcademyAdaptivePlanner.discoveredComponent(driver, feature);
+		final var subject = discovery ? driver : AcademyObjectivePlan.decode(id);
+		final var control = planner(subject, fixture, AcademyStockDebit071.Rules.NONE);
+		final var modeled = planner(subject, fixture, AcademyStockDebit071.Rules.NONE.withActiveStatWitnesses());
+		final Job job = control.next(0, 1).getFirst();
+		require(modeled.next(0, 1).getFirst().encode().equals(job.encode()), "same unmodified native job");
+		final long start = System.nanoTime();
+		final var observed = AcademyScenario066.runBootstrapped(job.recipe(), subject, 0, AcademyKnowledge.empty(), () -> false);
+		final long nativeMillis = (System.nanoTime() - start) / 1_000_000;
+		final var values = AcademyAdaptivePlanner.componentValues(subject, observed);
+		require(values.getOrDefault(feature, Double.NaN) == 0 && !AcademyOwnerMp072.residualProof(subject, observed, feature, 0).isEmpty()
+			&& AcademyOwnerMp072.residualProof(subject, observed, feature, .01).isEmpty()
+			&& AcademyOwnerMp072.residualProof(subject, observed, feature.replace("@CAST_MP", "@UNKNOWN"), 0).isEmpty(),
+			"derive only the exact audited residual");
+		final var fields = new TreeMap<>(observed.metrics());
+		fields.remove(AcademyOwnerMp072.IMPACT);
+		final var missing = new Result(observed.outcome(), observed.actions(), observed.leftSurvivors(), observed.rightSurvivors(),
+			observed.elapsedMillis(), fields, observed.opening(), observed.atoms(), observed.recipients());
+		require(AcademyOwnerMp072.residualProof(subject, missing, feature, 0).isEmpty(), "no deduction without both native phase inputs");
+		final String pin = pin(job, observed);
+		control.accept(job, observed, pin);
+		modeled.accept(job, observed, pin);
+		final var snapshot = modeled.checkpoint().get(id);
+		final var merged = AcademyProgram070.mergeTrial(null, id, snapshot, Map.of(), Set.of());
+		require(merged.exact() && modeled.witnesses().isEmpty() && !control.checkpoint().get(id).terminal()
+			&& control.hasOpen() && modeled.hasOpen() == discovery, "certified residual consumes no separate native FIT");
+		try
+		{
+			AcademyProgram070.mergeTrial(null, id, new AcademyContinuation.State(snapshot.parent(), snapshot.binding(),
+				snapshot.data().replace("stock-exact\t", "unproved\t"), snapshot.baseline()), Map.of(), Set.of());
+			throw new AssertionError("missing stock provenance accepted");
+		}
+		catch (IOException refusal)
+		{ require(refusal.getMessage().startsWith("ACADEMY_071_STOCK_EXACT_STATE"), "explicit refusal on missing provenance"); }
+		System.out.printf("ACADEMY_072_OWNER_MP_RESIDUAL driver=%s mode=%s nativeMillis=%d controlResidualOpen=true candidateResidualOpen=false "
+			+ "otherCandidateWorkOpen=%s verifiedRows=0%n", driver.id(), discovery ? "DISCOVERY" : "RESIDUAL_ONLY", nativeMillis, modeled.hasOpen());
 	}
 
 	private static void checkIncompleteArchive(Path archive, AcademyStockDebit071.Rules candidate) throws Exception

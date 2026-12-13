@@ -15,6 +15,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 final class AcademyOwnerMp072
 {
 	static final String SCHEMA = "ACADEMY_072_OWNER_CAST_MP/1";
+	static final String RESIDUAL_SCHEMA = "ACADEMY_072_OWNER_CAST_MP_RESIDUAL/1";
 	static final String START = "primitiveStockInitialMp", IMPACT = "primitiveStockImpactMp";
 	private static final String TOTAL = "primitiveStockCastMp";
 	private record Paid(List<Double> debits, double forecast) { }
@@ -62,6 +63,28 @@ final class AcademyOwnerMp072
 			|| !feature.endsWith("!" + AcademyKnowledge.MP_DEBIT) || !feature.equals(component(objective, result))) { return ""; }
 		return PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + family + "\n" + objective.id() + "\n" + feature + "\n"
 			+ result.metrics().get(START) + "\n" + result.metrics().get(IMPACT) + "\n");
+	}
+
+	static String context(Objective objective)
+	{
+		return "K@" + objective.first() + ":" + objective.firstRank() + "@CAST_MP";
+	}
+
+	static boolean residualState(Objective objective, String feature, double amount)
+	{
+		return amount == 0d && objective.component() && objective.single() && objective.first() > 0
+			&& objective.itemId() == 0 && objective.linkedSource().isEmpty() && !objective.fixturePin().isEmpty()
+			&& objective.blindFixturePin().isEmpty() && feature.equals(context(objective) + "!" + AcademyKnowledge.MP_RESIDUAL);
+	}
+
+	/** The residual is a projection of the same paid phases, not another independent sample. */
+	static String residualProof(Objective objective, Result result, String feature, double amount)
+	{
+		if (!residualState(objective, feature, amount)) { return ""; }
+		final String debit = component(objective, result);
+		if (debit.isEmpty()) { return ""; }
+		return PhantomCombatScenarioGenerator.digest(RESIDUAL_SCHEMA + "\n" + objective.id() + "\n" + result.opening().initial()
+			+ "\n" + debit + "\n" + result.metrics().get(START) + "\n" + result.metrics().get(IMPACT) + "\n" + feature + "\n");
 	}
 
 	private static Paid observed(Objective objective, Result result)
