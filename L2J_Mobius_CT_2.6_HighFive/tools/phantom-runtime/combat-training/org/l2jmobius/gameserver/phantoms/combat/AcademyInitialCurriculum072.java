@@ -60,13 +60,17 @@ public final class AcademyInitialCurriculum072
 	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
 	private static final String PHASE_DEFICITS = "initial-phase-deficits.tsv";
 	private static final String PVP_FIT_RESERVES = "initial-pvp-fit-reserves.tsv";
+	static final String POLICY_RECOVERY = "initial-policy-recovery.tsv";
+	static final String[] POLICY_RECOVERY_COLUMNS = { "unit", "stage", "execution", "driver", "fixture", "replicate", "seed",
+		"recipeSeconds", "witnesses" };
 	private static final String[] DRIVER_COLUMNS = { "driver", "fixture", "levelMin", "levelMax", "distance", "source",
 		"firstRank", "secondRank", "definitionObligation", "contextObligation", "candidateRules", "nativeObligation",
 		"diagnosticFamily", "geometryWitness" };
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
-		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE);
+		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
+		POLICY_RECOVERY);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 
@@ -132,8 +136,12 @@ public final class AcademyInitialCurriculum072
 		Map<Stage, Long> reservedMechanicalAdmission, Map<Stage, Long> reservedComposition, Map<Stage, Long> reservedPrivateExecutor,
 		Map<Stage, Long> executableMechanical, Map<Stage, Long> contingentDispatch, int mechanicalAdmissionPanels, int compositionPanels,
 		int privateExecutorPanels, long additionalReserveJobs,
-		long additionalReserveSeconds, long reserveLinks, long preparationExposedJobs, long statusCasts, RollBudget rollBudget) { }
+		long additionalReserveSeconds, long reserveLinks, long preparationExposedJobs, long statusCasts, RollBudget rollBudget,
+		PolicyRecoveryBudget policyRecovery) { }
 	private record RollBudget(int panels, int fullyReserved, int sharedOrders, int addedOrders, long missingSamples, long missingStrata) { }
+	private record PolicyPanel(Unit unit, Stage stage, List<Probe> primary, List<Probe> candidates, Map<String, String> witnesses) { }
+	private record PolicyOption(Probe probe, List<String> witnesses) { }
+	private record PolicyRecoveryBudget(long arms, long seconds) { }
 
 	static final class Unit
 	{
@@ -646,6 +654,9 @@ public final class AcademyInitialCurriculum072
 			row(summary, "independentSeedReplicateJobsWithinSinglePhase", budget.repeats());
 			row(summary, "missingPhaseMinimumJobs", budget.missing());
 			row(summary, "missingNamedStratumWitnessSlots", budget.strata());
+			row(summary, "policyRecoveryContract", "ACADEMY_POLICY_RECOVERY/1", "PREDECLARED_ALTERNATIVES_WITH_IDENTICAL_NAMED_CONDITIONS",
+				"FIXED_SAMPLE_AND_PHASE_GATES");
+			row(summary, "policyRecoveryArmsAndSceneSeconds", budget.policyRecovery().arms(), budget.policyRecovery().seconds());
 			row(summary, "originalBlindFullCycleReserve", budget.originalBlind());
 			row(summary, "historyFullCycleReserveExcludingOriginalBlind", budget.historyReserve());
 			row(summary, "primaryOrdersWithStatusPreparation", budget.preparationExposedJobs());
@@ -1271,8 +1282,10 @@ public final class AcademyInitialCurriculum072
 		final var reservedPrivateUnits = new HashSet<String>();
 		final var reservedRollUnits = new HashSet<String>();
 		final var reservedPolicyUnits = new java.util.EnumMap<Stage, Set<String>>(Stage.class);
+		final var policyPanels = new ArrayList<PolicyPanel>();
 		final var reserveJobs = new TreeSet<OrderKey>();
 		final RollBudget rollBudget;
+		final PolicyRecoveryBudget policyRecovery;
 		long reserveLinks = 0;
 		long separate = 0, shortage = 0, uncoveredSlots = 0, original = 0, history = 0, repeats = 0;
 		try (var work = writer(out.resolve("initial-units.tsv")); var strata = writer(out.resolve("initial-strata.tsv"));
@@ -1327,7 +1340,11 @@ public final class AcademyInitialCurriculum072
 					final int reserved = chosen.size() + repeatsForUnit;
 					final int missing = Math.max(0, unit.minimum - reserved);
 					if (unit.work == Work.POLICY && missing == 0 && uncovered == 0)
-					{ reservedPolicyUnits.computeIfAbsent(stage, unused -> new HashSet<>()).add(unit.id); }
+					{
+						reservedPolicyUnits.computeIfAbsent(stage, unused -> new HashSet<>()).add(unit.id);
+						if (unit.arms == 2 && chosen.values().stream().allMatch(p -> policySourceForStage(p, stage)))
+						{ policyPanels.add(new PolicyPanel(unit, stage, List.copyOf(chosen.values()), candidates, witnesses)); }
+					}
 					if (unit.work == Work.APPLICABILITY && missing == 0 && uncovered == 0) { guardPanels++; }
 					if (unit.work == Work.PRIVATE_EXECUTOR && missing == 0 && uncovered == 0) { privatePanels++; }
 					if (canCheckComposition) { compositionPanels++; }
@@ -1434,6 +1451,9 @@ public final class AcademyInitialCurriculum072
 				require(seeds.add(orderSeed(index, reserve.stage(), reserve.execution(), reserve.fixture(), reserve.driver(), 0)),
 					"independent admission reserve seed");
 			}
+			final var used = new HashSet<>(orders.keySet());
+			used.addAll(reserveJobs);
+			policyRecovery = writePolicyRecovery(policyPanels, used, seeds);
 		}
 		writePreparedRanks(orders.keySet(), reserveJobs);
 		return new Budget(separate + rollBudget.sharedOrders() + rollBudget.addedOrders(),
@@ -1441,7 +1461,75 @@ public final class AcademyInitialCurriculum072
 			jobs, seconds, executablePolicy, openPolicy, policyInputDeferred, primitive, mechanicalAdmission, composition, privateExecutor,
 			executableMechanical, contingentDispatch,
 			reservedGuardUnits.size(), reservedCompositionUnits.size(), reservedPrivateUnits.size(), reserveJobs.size(),
-			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts, rollBudget);
+			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts,
+			rollBudget, policyRecovery);
+	}
+
+	private PolicyRecoveryBudget writePolicyRecovery(List<PolicyPanel> panels, Set<OrderKey> used, Set<Long> seeds) throws IOException
+	{
+		long arms = 0, seconds = 0;
+		try (var out = writer(this.out.resolve(POLICY_RECOVERY)))
+		{
+			row(out, (Object[]) POLICY_RECOVERY_COLUMNS);
+			for (var panel : panels)
+			{
+				final int limit = AcademyAdaptivePlanner.discoveryAttemptLimit() - panel.unit().minimum;
+				final var witnesses = new TreeMap<String, Set<String>>();
+				panel.witnesses().forEach((stratum, primary) ->
+					witnesses.computeIfAbsent(primary, unused -> new HashSet<>()).add(stratum));
+				final var primaries = panel.primary().stream().map(Probe::fixture).collect(java.util.stream.Collectors.toSet());
+				final var candidates = new ArrayList<PolicyOption>();
+				for (var probe : panel.candidates())
+				{
+					if (primaries.contains(probe.fixture()) || !policySourceForStage(probe, panel.stage())) { continue; }
+					final var alternatives = witnesses.entrySet().stream().filter(entry -> probe.strata().containsAll(entry.getValue()))
+						.map(Map.Entry::getKey).toList();
+					candidates.add(new PolicyOption(probe, alternatives));
+				}
+				final var options = new ArrayList<PolicyOption>();
+				final var uncovered = new HashSet<>(witnesses.keySet());
+				while (!candidates.isEmpty() && options.size() < limit)
+				{
+					int selected = 0, best = 0;
+					for (int i = 0; i < candidates.size() && !uncovered.isEmpty(); i++)
+					{
+						final int gain = (int) candidates.get(i).witnesses().stream().filter(uncovered::contains).count();
+						if (gain > best) { selected = i; best = gain; }
+					}
+					final var option = candidates.remove(selected);
+					uncovered.removeAll(option.witnesses());
+					options.add(option);
+				}
+				for (int i = options.size(); i < limit; i++)
+				{
+					// A new seed at an existing fixture can recover an unsettled pair without changing the independent fixture.
+					options.add(new PolicyOption(panel.primary().get(i % panel.primary().size()), List.of()));
+				}
+				for (var option : options)
+				{
+					final var probe = option.probe();
+					for (int replicate = 0; replicate < AcademyAdaptivePlanner.discoveryAttemptLimit(); replicate++)
+					{
+						final var key = new OrderKey(panel.stage(), probe.execution(), probe.fixture(), probe.id(), replicate);
+						if (!used.add(key)) { continue; }
+						final long seed = orderSeed(index, panel.stage(), probe.execution(), probe.fixture(), probe.id(), replicate);
+						require(seeds.add(seed), "independent policy recovery seed");
+						final int duration = secondsByFixture.get(probe.fixture());
+						row(out, panel.unit().id, panel.stage(), probe.execution(), probe.id(), probe.fixture(), replicate,
+							seed, duration, String.join(",", option.witnesses()));
+						arms += probe.arms();
+						seconds += (long) probe.arms() * duration;
+						break;
+					}
+				}
+			}
+		}
+		return new PolicyRecoveryBudget(arms, seconds);
+	}
+
+	private static boolean policySourceForStage(Probe probe, Stage stage)
+	{
+		return probe.arms() == 2 && (stage == Stage.FIT || probe.execution().hasIndependentPolicyRoute(AcademyObjectivePlan.decode(probe.id()), stage));
 	}
 
 	private String dispatchGate(String driver, Set<String> reservedDispatch, Set<String> reservedPrivate)

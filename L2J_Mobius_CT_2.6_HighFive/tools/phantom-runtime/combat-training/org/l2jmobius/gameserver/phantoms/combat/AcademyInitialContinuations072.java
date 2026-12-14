@@ -86,6 +86,7 @@ public final class AcademyInitialContinuations072
 		final long blindReserve = number(initial, "originalBlindFullCycleReserve");
 		final long legacyFixtureDeficits = number(initial, "missingPhaseMinimumJobs") + number(initial, "missingNamedStratumWitnessSlots");
 		final long reserve = pair(initial, "additionalAdmissionReserveJobsAndSceneSeconds", 2)[0];
+		final long[] policyRecovery = policyRecovery(plan, initial);
 		require(cohortWorks + blindReserve + legacyFixtureDeficits + reserve + oldHistoryComparator
 			== number(initial, "conditionalIncludingAllAdditionalAdmissionReserves"), "reproduce the original conditional scenario");
 		final long outsideHistory = cohortWorks + blindReserve + legacyFixtureDeficits + reserve + rollShortage[0] + rollShortage[1];
@@ -93,7 +94,8 @@ public final class AcademyInitialContinuations072
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new continuation budget");
 		Files.createDirectory(output);
 		final var history = write(programme, index, wave, source, drivers, output);
-		final long successful = outsideHistory + history.successfulJobs(), terminal = outsideHistory + history.cappedJobsToTerminal();
+		final long successful = outsideHistory + history.successfulJobs();
+		final long terminal = outsideHistory + history.cappedJobsToTerminal() + policyRecovery[0];
 		final Path pending = output.resolve("summary.pending.tsv");
 		try (var out = writer(pending))
 		{
@@ -106,6 +108,7 @@ public final class AcademyInitialContinuations072
 			row(out, "independentOriginalBlind", field(initial, "independentOriginalBlind"));
 			row(out, "modelInputsToEvaluate", field(initial, "modelInputsToEvaluate"));
 			row(out, "nativeOrders", cohortWorks, blindReserve, legacyFixtureDeficits, reserve, rollShortage[0], rollShortage[1]);
+			row(out, "policyRecoveryArmsAndSceneSeconds", policyRecovery[0], policyRecovery[1]);
 			history.summarize(out);
 			row(out, "historicalFullReplayComparator", oldHistoryComparator);
 			row(out, "phaseAwareConditionalInitialJobs", successful, terminal);
@@ -116,7 +119,8 @@ public final class AcademyInitialContinuations072
 			row(out, "sharedCurrentPhaseConditionalInitialJobs", successful, sharedTerminal);
 			row(out, "sharedCurrentPhaseConditionalDaysAtHistoricalRate", successful / jobsPerDay, sharedTerminal / jobsPerDay);
 			row(out, "phaseAwareTerms", "NEW_RESERVATIONS_PLUS_KNOWN_GAP_SLOTS_PLUS_RETAINED_HISTORY",
-				"UNPRICED:REFUSALS_IN_NEW_PANELS,NEW_COMPONENTS,REOPENS,OPEN_WITHOUT_CHECKPOINT,UNAVAILABLE_ROUTES");
+				"TERMINAL_SCENARIO_INCLUDES_ALL_DECLARED_POLICY_RECOVERY",
+				"UNPRICED:REFUSALS_OUTSIDE_DECLARED_RESERVES,NEW_COMPONENTS,REOPENS,OPEN_WITHOUT_CHECKPOINT,UNAVAILABLE_ROUTES");
 			row(out, "rateAssumption", field(initial, "rateAssumption"));
 			row(out, "qualifiedFullCourseEta", "UNAVAILABLE");
 			row(out, "verifiedRows", 0);
@@ -126,6 +130,29 @@ public final class AcademyInitialContinuations072
 		require(digest(programme.resolve("index.tsv")).equals(index) && digest(plan.resolve("summary.tsv")).equals(args[3]),
 			"same accepted boundary and native plan when publishing the workload estimate");
 		Files.move(pending, output.resolve("summary.tsv"), StandardCopyOption.ATOMIC_MOVE);
+	}
+
+	private static long[] policyRecovery(Path plan, List<String> manifest) throws IOException
+	{
+		final String file = AcademyInitialCurriculum072.POLICY_RECOVERY;
+		if (manifest.stream().noneMatch(line -> line.startsWith("fileSha256\t" + file + "\t"))) { return new long[2]; }
+		final var totals = pair(manifest, "policyRecoveryArmsAndSceneSeconds", 2);
+		long arms = 0, seconds = 0;
+		try (var in = reader(table(plan, manifest, file)))
+		{
+			header(in, AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS);
+			for (String row; (row = in.readLine()) != null;)
+			{
+				final var fields = row.split("\t", -1);
+				require(fields.length == AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS.length, "costed policy recovery reservation");
+				final int duration = Integer.parseInt(fields[7]);
+				require(duration > 0 && duration <= 600, "bounded recovery scene duration");
+				arms += 2;
+				seconds += 2L * duration;
+			}
+		}
+		require(arms == totals[0] && seconds == totals[1], "policy recovery cost reproduces the sealed work");
+		return totals;
 	}
 
 	private static Set<String> historyDrivers(Path members) throws IOException
