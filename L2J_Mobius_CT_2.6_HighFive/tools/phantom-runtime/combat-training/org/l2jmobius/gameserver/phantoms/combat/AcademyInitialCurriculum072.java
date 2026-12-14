@@ -637,14 +637,14 @@ public final class AcademyInitialCurriculum072
 		try (var ranks = writer(out.resolve("stock-programs.tsv")); var effects = writer(out.resolve(EFFECT_PROGRAMS)))
 		{
 			row(ranks, "exactRank", "targetRoute", "candidateFunctions", "ordinal", "operator", "statDependencies", "directComposition");
-			row(effects, "exactRank", "contract", "stockTargetHandler", "general", "pve", "pvp", "self");
+			row(effects, "exactRank", "contract", "nativeTargetType", "general", "pve", "pvp", "self");
 			for (var entry : programs.entrySet())
 			{
 				final var program = entry.getValue();
 				if (program.effectProgram() != null)
 				{
 					final var phases = program.effectProgram().phases();
-					row(effects, entry.getKey(), program.effectProgram().contract(), program.effectProgram().resolver(),
+					row(effects, entry.getKey(), program.effectProgram().contract(), program.effectProgram().targetType(),
 						phases.get(0), phases.get(1), phases.get(2), phases.get(3));
 				}
 				if (program.bindings().isEmpty()) { row(ranks, entry.getKey(), program.route(), program.rules(), "-", "-", "[]", "-"); }
@@ -706,7 +706,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());
 			row(summary, "stockEffectProgramContract", AcademyInitialComposition072.STOCK_PROGRAM);
 			row(summary, "stockEffectProgramScope", "PRIMARY_UNREFLECTED_DECLARATION_AFTER_BOUND_RANK_ENTERS_STOCK_APPLY_EFFECTS",
-				"GENERAL_FOR_NONPLAYABLE_SOURCE_ELSE_NATIVE_RECIPIENT_SCOPE",
+				"GENERAL_FOR_NONPLAYABLE_SOURCE_ELSE_NATIVE_RECIPIENT_SCOPE", "NATIVE_TARGET_SELECTION_REQUIRED",
 				"DISPATCH,ADMISSION,REFLECTION,EVASION,CONDITIONS,VALUES,REACTIONS_AND_TIMERS_REMAIN_SEPARATE");
 			row(summary, "driversWithStockEffectProgram", stockProgramDrivers);
 			row(summary, "stockEffectProgramUnits", units.values().stream().filter(u -> u.work == Work.STOCK_EFFECT_PROGRAM).count());

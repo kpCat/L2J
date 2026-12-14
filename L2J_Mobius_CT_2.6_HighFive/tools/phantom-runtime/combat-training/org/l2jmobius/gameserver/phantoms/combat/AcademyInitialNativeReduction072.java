@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
@@ -31,15 +32,24 @@ public final class AcademyInitialNativeReduction072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_NATIVE_REDUCTION/1";
 	private static final String APPLICATION = "ACADEMY_STOCK_ROLL_APPLICATION/1";
+	private static final String MEMBERS = "initial-members.tsv.gz";
+	private static final String[] MEMBER_COLUMNS = { "driver", "fixture", "legacyWork", "initialWork", "modelRules",
+		"stockRanks", "proofUnits", "courseCredit" };
 	private static final int MAX_BRIDGE = 128 * 1024;
 
 	private record Key(String stage, String driver, String fixture, String seed) { }
+	private record Programs(Map<String, String> byDriver, Set<String> replacedUnits) { }
+	private record Workload(long original, long displaced) { }
 
 	public static void main(String[] args) throws IOException
 	{
-		require(args.length >= 10 && (args.length - 6) % 4 == 0 && args[5].matches("[a-z][a-z0-9-]{0,39}")
+		final boolean stockPrograms = args.length >= 9 && args[6].equals("--stock-programs");
+		final int firstBridge = stockPrograms ? 9 : 6;
+		require(args.length >= (stockPrograms ? firstBridge : 10) && (args.length - firstBridge) % 4 == 0
+			&& args[5].matches("[a-z][a-z0-9-]{0,39}")
 			&& Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"),
 			"<owned run> <initial plan> <plan SHA> <initial cost> <cost SHA> <new agenda>"
+				+ " [--stock-programs <verified initial plan with stock programs> <SHA>]"
 				+ " <native application report> <SHA> <independent replay> <SHA> ...");
 		DatabaseFactory.disableForProcess();
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -49,31 +59,24 @@ public final class AcademyInitialNativeReduction072
 		final String index = field(initial, "index");
 		require(field(cost, "nativePlan").split("\t", -1)[0].equals(args[2]) && field(cost, "index").equals(index),
 			"same priced native agenda");
-		final var stockUnits = new HashSet<String>();
-		try (var in = reader(table(plan, initial, "initial-units.tsv")))
-		{
-			header(in, AcademyInitialCurriculum072.UNIT_COLUMNS);
-			for (String line; (line = in.readLine()) != null;)
-			{
-				final var f = line.split("\t", -1);
-				require(f.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "sealed unit row");
-				if (f[1].equals("STOCK_ROLL")) { stockUnits.add(f[0]); }
-			}
-		}
+		final var stockUnits = units(plan, initial, "STOCK_ROLL").keySet();
 		final var bindings = new HashMap<Key, String>();
 		final var families = new HashSet<String>();
-		for (int i = 6; i < args.length; i += 4)
+		for (int i = firstBridge; i < args.length; i += 4)
 		{
 			final String unit = retainBridge(root, bridge(root, args[i], args[i + 1]), bridge(root, args[i + 2], args[i + 3]), args[2], index, bindings);
 			require(stockUnits.contains(unit) && families.add(unit), "one independently calibrated displacement per stock family");
 		}
+		final var programs = stockPrograms ? stockPrograms(plan, initial, owned(root, args[7]), args[8])
+			: new Programs(Map.of(), Set.of());
 		final var destination = root.resolve(args[5]);
 		require(Files.notExists(destination, NOFOLLOW_LINKS), "new native agenda");
 		Files.createDirectory(destination);
 		final var orders = destination.resolve("initial-orders.tsv");
 		final var retired = destination.resolve("model-substitutions.tsv");
-		final long original = writeOrders(table(plan, initial, "initial-orders.tsv"), orders, retired, bindings);
-		final long count = bindings.size();
+		final var originalOrders = table(plan, initial, "initial-orders.tsv");
+		final var totals = writeOrders(originalOrders, orders, retired, bindings, programs);
+		final long original = totals.original(), count = totals.displaced();
 		require(original == Long.parseLong(field(cost, "nativeOrders").split("\t", -1)[0]), "complete original native budget");
 		final var summary = new StringWriter();
 		try (var out = new BufferedWriter(summary))
@@ -86,16 +89,108 @@ public final class AcademyInitialNativeReduction072
 			row(out, "independentOriginalBlind", field(cost, "independentOriginalBlind"), digest(table(plan, initial, "original-blind.tsv")));
 			row(out, "wholeNativeJobsBeforeDisplacedAfter", original, count, original - count);
 			row(out, "conditionedStockFamiliesQualified", families.size(), stockUnits.size());
+			if (stockPrograms)
+			{
+				row(out, "stockProgramEvidence", args[8], AcademyInitialComposition072.STOCK_PROGRAM,
+					programs.byDriver().size(), programs.replacedUnits().size(), count - bindings.size());
+				row(out, "reductionReader", AcademyCampaign.trainerPin());
+			}
 			final var interval = field(cost, "sharedCurrentPhaseConditionalInitialJobs").split("\t", -1);
 			row(out, "conditionalRemainingIncludingRetainedHistory", Long.parseLong(interval[0]) - count, Long.parseLong(interval[1]) - count);
 			row(out, "rateAssumption", field(cost, "rateAssumption"));
 			row(out, "qualifiedFullCourseEta", field(cost, "qualifiedFullCourseEta"));
 			row(out, "newCourseReceipts", 0);
-			for (int i = 6; i < args.length; i += 4) { row(out, "applicationEvidence", args[i + 1], args[i + 3]); }
+			for (int i = firstBridge; i < args.length; i += 4) { row(out, "applicationEvidence", args[i + 1], args[i + 3]); }
 			for (var path : List.of(orders, retired)) { row(out, "fileSha256", path.getFileName(), digest(path)); }
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		AcademyCourseStorage.seal(destination.resolve("summary.tsv"), summary.toString(), 64 * 1024);
+	}
+
+	private static Map<String, String> units(Path plan, List<String> summary, String work) throws IOException
+	{
+		final var result = new HashMap<String, String>();
+		try (var in = reader(table(plan, summary, "initial-units.tsv")))
+		{
+			header(in, AcademyInitialCurriculum072.UNIT_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "sealed unit row");
+				if (f[1].equals(work))
+				{
+					final String prior = result.putIfAbsent(f[0], f[2]);
+					require(prior == null || prior.equals(f[2]), "same proof contract across phases");
+				}
+			}
+		}
+		return result;
+	}
+
+	private static Programs stockPrograms(Path base, List<String> original, Path candidate, String pin) throws IOException
+	{
+		final var refined = manifest(candidate, pin, AcademyInitialCurriculum072.SCHEMA);
+		for (String field : List.of("index", "environment", "catalogue", "sourceWave", "scope", "acceptedActualClosures",
+			"independentOriginalBlind"))
+		{
+			require(field(original, field).equals(field(refined, field)), "same exact stock programme boundary: " + field);
+		}
+		require(AcademyInitialEvidence072.rankSource(original).equals(AcademyInitialEvidence072.rankSource(refined))
+			&& field(refined, "stockEffectProgramContract").equals(AcademyInitialComposition072.STOCK_PROGRAM)
+			&& digest(table(base, original, "original-blind.tsv")).equals(digest(table(candidate, refined, "original-blind.tsv"))),
+			"native target selection stays mandatory and original holdouts are unchanged");
+		final var compositions = units(base, original, "COMPOSITION");
+		final var programs = units(candidate, refined, "STOCK_EFFECT_PROGRAM");
+		final var byRank = new HashMap<String, String>();
+		try (var in = reader(table(candidate, refined, AcademyInitialCurriculum072.EFFECT_PROGRAMS)))
+		{
+			header(in, "exactRank", "contract", "nativeTargetType", "general", "pve", "pvp", "self");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 7 && f[1].startsWith(AcademyInitialComposition072.STOCK_PROGRAM + "/")
+					&& byRank.putIfAbsent(f[0], f[1]) == null, "one conditional stock effect program per exact rank");
+			}
+		}
+		final var replaced = new HashSet<String>();
+		final var open = new HashSet<String>();
+		final var byDriver = new HashMap<String, String>();
+		int members = 0;
+		try (var before = reader(table(base, original, MEMBERS)); var after = reader(table(candidate, refined, MEMBERS)))
+		{
+			header(before, MEMBER_COLUMNS);
+			header(after, MEMBER_COLUMNS);
+			for (String line; (line = before.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				final String revised = after.readLine();
+				require(revised != null, "complete refined member map");
+				final var g = revised.split("\t", -1);
+				require(f.length == 8 && g.length == 8 && Arrays.equals(f, 0, 6, g, 0, 6)
+					&& f[7].equals("NONE") && f[7].equals(g[7]), "preserve every exact driver and its course credit");
+				members++;
+				final var oldIds = List.of(f[6].split(","));
+				final var newIds = List.of(g[6].split(","));
+				final var oldPrograms = oldIds.stream().filter(compositions::containsKey).toList();
+				if (oldPrograms.isEmpty()) { continue; }
+				final var match = newIds.stream().filter(programs::containsKey).toList();
+				if (match.size() != 1)
+				{
+					open.addAll(oldPrograms);
+					continue;
+				}
+				final String rank = f[5].split(",", -1)[0], replacement = match.getFirst();
+				require(f[3].equals("MECHANICAL_PROGRAM") && programs.get(replacement).equals(byRank.get(rank))
+					&& oldIds.stream().filter(id -> !compositions.containsKey(id)).toList()
+						.equals(newIds.stream().filter(id -> !programs.containsKey(id)).toList()),
+					"replace only composition for the same rank with every other obligation retained");
+				replaced.addAll(oldPrograms);
+				require(byDriver.putIfAbsent(f[0], replacement) == null, "unique stock composition replacement");
+			}
+			require(after.readLine() == null && members == AcademyProgram070.DRIVER_COUNT, "all original drivers present");
+		}
+		replaced.removeAll(open);
+		return new Programs(byDriver, replaced);
 	}
 
 	private static Path owned(Path root, String value) throws IOException
@@ -179,9 +274,9 @@ public final class AcademyInitialNativeReduction072
 		return proofs;
 	}
 
-	private static long writeOrders(Path input, Path remaining, Path retired, Map<Key, String> bindings) throws IOException
+	private static Workload writeOrders(Path input, Path remaining, Path retired, Map<Key, String> bindings, Programs programs) throws IOException
 	{
-		long original = 0;
+		long original = 0, displaced = 0;
 		final var matched = new HashSet<Key>();
 		try (var in = reader(input); var out = writer(remaining); var omitted = writer(retired))
 		{
@@ -196,19 +291,26 @@ public final class AcademyInitialNativeReduction072
 				original += Integer.parseInt(f[6]);
 				final var key = new Key(f[0], f[2], f[3], f[5]);
 				final var unit = bindings.get(key);
-				if (unit == null)
+				final String program = programs.byDriver().get(f[2]);
+				final boolean replaceComposition = program != null && f[1].equals("PRIMITIVE") && f[4].equals("0")
+					&& f[6].equals("1") && Arrays.stream(f[8].split(",")).allMatch(programs.replacedUnits()::contains);
+				if (unit == null && !replaceComposition)
 				{
 					out.write(line);
 					out.newLine();
 					continue;
 				}
-				require(f[1].equals("PRIMITIVE") && f[4].equals("0") && f[6].equals("1") && f[8].equals(unit) && matched.add(key),
-					"only a dedicated primitive may be discharged by its stock family");
-				row(omitted, key.stage(), key.driver(), key.fixture(), key.seed(), unit);
+				if (unit != null)
+				{
+					require(!replaceComposition && f[1].equals("PRIMITIVE") && f[4].equals("0") && f[6].equals("1")
+						&& f[8].equals(unit) && matched.add(key), "only a dedicated primitive may be discharged by its stock family");
+				}
+				row(omitted, key.stage(), key.driver(), key.fixture(), key.seed(), unit == null ? program : unit);
+				displaced++;
 			}
 		}
 		require(matched.size() == bindings.size(), "every proven substitution resolves to the original physical agenda");
-		return original;
+		return new Workload(original, displaced);
 	}
 
 	private AcademyInitialNativeReduction072() { }

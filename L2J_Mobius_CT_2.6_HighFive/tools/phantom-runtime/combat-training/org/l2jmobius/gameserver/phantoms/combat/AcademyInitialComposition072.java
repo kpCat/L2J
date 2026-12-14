@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
@@ -19,7 +20,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 final class AcademyInitialComposition072
 {
 	static final String VERSION = "ORDERED_NATIVE_CALLBACK_WITNESSES/1";
-	static final String STOCK_PROGRAM = "ACADEMY_STOCK_EFFECT_PROGRAM/1";
+	static final String STOCK_PROGRAM = "ACADEMY_STOCK_EFFECT_PROGRAM/2";
 	static final String MATCHED = "NATIVE_CALLBACK_ORDER_MATCHED";
 	private static final Set<String> VENUES = Set.of("PVP", "PVE", "red", "blue", "RAID_WITH_GUARDS", "RAID_UNGUARDED");
 	private static final Set<EffectScope> SCOPES = Set.of(EffectScope.GENERAL, EffectScope.PVE, EffectScope.PVP, EffectScope.SELF);
@@ -27,11 +28,11 @@ final class AcademyInitialComposition072
 	private record Step(int ordinal, EffectScope scope, String handler, boolean instant) { }
 
 	/** Primary, unreflected visits conditional on native selection and activation. */
-	record StockProgram(String resolver, List<Step> declaration)
+	record StockProgram(TargetType targetType, List<Step> declaration)
 	{
 		String contract()
 		{
-			return STOCK_PROGRAM + "/" + resolver + "/" + encode(declaration);
+			return STOCK_PROGRAM + "/" + encode(declaration);
 		}
 
 		List<String> phases()
@@ -73,12 +74,12 @@ final class AcademyInitialComposition072
 	static Optional<StockProgram> stockProgram(Skill skill, List<AcademyMechanics.Binding> bindings)
 	{
 		if (!supports(skill, bindings)) { return Optional.empty(); }
-		final String resolver = AcademyTargetModel.handler(skill);
-		if (resolver.isEmpty()) { return Optional.empty(); }
+		// Native selection and admission provide the recipient. Skill.applyEffects
+		// selects scopes by the actual actors, independently of the target resolver.
 		final var declared = declaration(skill);
 		if (declared.stream().map(Step::ordinal).distinct().count() != declared.size()
 			|| declared.stream().anyMatch(step -> step.ordinal() < 0)) { return Optional.empty(); }
-		return Optional.of(new StockProgram(resolver, declared));
+		return Optional.of(new StockProgram(skill.getTargetType(), declared));
 	}
 
 	private static List<Step> declaration(Skill skill)
