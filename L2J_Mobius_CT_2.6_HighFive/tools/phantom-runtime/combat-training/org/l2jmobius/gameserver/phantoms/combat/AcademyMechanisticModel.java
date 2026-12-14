@@ -44,6 +44,10 @@ final class AcademyMechanisticModel
 		DIRECT_HEAL("Heal+Formulas.calcInstantHeal+Formulas.healCriticalChance+PhantomSupportEffectAuthority.instantHealRecovery",
 			"rank,sourceStats,targetStats,recoverableHp,shots", "noncriticalRecovery,criticalRecovery,criticalChance,expectedRecovery",
 			"one admitted ordinary Heal handler at current HP and charge; cast completion and recipient ordering are separate"),
+		INSTANT_NUMERIC_STATE("AcademyConditionalEffects072+Skill.getEffects+AbstractEffect.onStart",
+			"exactRank,scope,recipientCalculator,recipientBook,currentResources",
+			"resource,before,after",
+			"one admitted deterministic callback on a private player; roster admission and timers stay native"),
 		PARTY_HEAL("PhantomSupportEffectAuthority.partyHealUtility",
 			"rank,roster,resources,position,shots", "stockUtility", "AI estimate; does not certify target execution"),
 		PHYSICAL_HIT("PhysicalDamage+Formulas.calcTrainingPhysicalDamage",
@@ -169,6 +173,7 @@ final class AcademyMechanisticModel
 		if (AcademyMagicDamageLaw.supports(skill)) { result.add(Rule.MAGICAL_DAMAGE_LAW); }
 		if (AcademyPhysicalDamageLaw.supports(skill)) { result.add(Rule.PHYSICAL_DAMAGE_LAW); }
 		if (plainHeal(skill)) { result.add(Rule.DIRECT_HEAL); }
+		if (AcademyConditionalEffects072.supports(skill)) { result.add(Rule.INSTANT_NUMERIC_STATE); }
 		if (skill.getTargetType() == TargetType.PARTY && bindings.stream().anyMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.HEAL))
 		{ result.add(Rule.PARTY_HEAL); }
 		final Rule damage = damageRule(skill);
@@ -425,6 +430,12 @@ final class AcademyMechanisticModel
 		return Optional.of(PhantomSupportEffectAuthority.instantHealRecovery(offered, deficit, chance));
 	}
 
+	static Optional<AcademyConditionalEffects072.Projection> instantNumericState(Player source, Player recipient, Skill rank,
+		AcademyConditionalEffects072.Callback callback)
+	{
+		return AcademyConditionalEffects072.evaluate(rank, callback, source, recipient);
+	}
+
 	static Optional<Hit> hit(Player actor, Monster target, Skill skill)
 	{
 		if (!sameScene(actor, target) || !AcademyActors.opponents(actor, target) || skill == null
@@ -474,7 +485,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new BasicReflection(ReflectionRoute.MELEE, Creature.basicAttackReflectedDamage(damage, reflectPercent, targetMaximumHp)));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/23"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/24"; }
 
 	private AcademyMechanisticModel() { }
 }

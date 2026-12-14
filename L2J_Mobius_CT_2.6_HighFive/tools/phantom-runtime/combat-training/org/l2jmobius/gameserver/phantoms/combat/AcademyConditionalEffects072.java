@@ -46,6 +46,20 @@ final class AcademyConditionalEffects072
 	record Projection(Field field, double before, double after) { }
 	record Callback(EffectScope scope, int index, String handler, Field field) { }
 
+	static boolean supports(Skill rank)
+	{
+		for (EffectScope scope : new EffectScope[] { EffectScope.GENERAL, EffectScope.SELF, EffectScope.PVP })
+		{
+			final var effects = rank.getEffects(scope);
+			if (effects == null) { continue; }
+			for (int i = 0; i < effects.size(); i++)
+			{
+				if (callback(rank, scope, i).isPresent()) { return true; }
+			}
+		}
+		return false;
+	}
+
 	/** Positive list of audited stock callbacks, independent of skill identity. */
 	static Optional<Callback> callback(Skill rank, EffectScope scope, int index)
 	{
@@ -54,6 +68,7 @@ final class AcademyConditionalEffects072
 		final var effects = rank.getEffects(scope);
 		if (effects == null || index < 0 || index >= effects.size()) { return Optional.empty(); }
 		final AbstractEffect effect = effects.get(index);
+		if (effect == null) { return Optional.empty(); }
 		final String handler = effect.getClass().getSimpleName();
 		final Field field = switch (handler)
 		{

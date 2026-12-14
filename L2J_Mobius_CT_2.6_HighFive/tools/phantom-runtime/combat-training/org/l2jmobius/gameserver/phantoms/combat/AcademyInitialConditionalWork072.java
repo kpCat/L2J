@@ -262,7 +262,7 @@ public final class AcademyInitialConditionalWork072
 					actor ->
 					{
 						prepare(actor, binding, fraction);
-						return AcademyConditionalEffects072.evaluate(binding.rank(), binding.callback(), actor, actor).orElseThrow();
+						return AcademyMechanisticModel.instantNumericState(actor, actor, binding.rank(), binding.callback()).orElseThrow();
 					});
 				StockCombatTrainingCapture.auditBook058(order.objective().professions().getFirst(), order.objective().level(), actor ->
 				{
