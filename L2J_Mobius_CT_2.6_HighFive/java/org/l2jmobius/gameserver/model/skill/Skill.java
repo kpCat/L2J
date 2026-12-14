@@ -50,9 +50,11 @@ import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.instance.Trap;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
+import org.l2jmobius.gameserver.model.conditions.ConditionLogicOr;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerAgathionId;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerLevelRange;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerResourcesBelow;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerSiegeSide;
 import org.l2jmobius.gameserver.model.conditions.SkillEquipmentConditions;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
@@ -1009,6 +1011,41 @@ public class Skill
 	public boolean hasCastPreconditions()
 	{
 		return _preCondition != null && !_preCondition.isEmpty();
+	}
+
+	/** A proven refusal for a fresh non-GM stock player. An empty result leaves dispatch to the engine. */
+	public String initialPlayerCastRefusal(int level, int siegeSide)
+	{
+		if (_preCondition == null) { return ""; }
+		for (Condition condition : _preCondition)
+		{
+			final String refusal = initialPlayerCastRefusal(condition, level, siegeSide);
+			if (!refusal.isEmpty()) { return refusal; }
+		}
+		return "";
+	}
+
+	private static String initialPlayerCastRefusal(Condition condition, int level, int siegeSide)
+	{
+		if (condition instanceof ConditionPlayerLevelRange range && !range.containsLevel(level)) { return "SOURCE_LEVEL"; }
+		if (condition instanceof ConditionPlayerSiegeSide side && !side.acceptsSide(siegeSide)) { return "SIEGE_SIDE"; }
+		if (condition instanceof ConditionLogicAnd and)
+		{
+			for (Condition term : and.conditions)
+			{
+				final String refusal = initialPlayerCastRefusal(term, level, siegeSide);
+				if (!refusal.isEmpty()) { return refusal; }
+			}
+		}
+		if (condition instanceof ConditionLogicOr or && or.conditions.length > 0)
+		{
+			for (Condition term : or.conditions)
+			{
+				if (initialPlayerCastRefusal(term, level, siegeSide).isEmpty()) { return ""; }
+			}
+			return "ALL_SOURCE_ALTERNATIVES";
+		}
+		return "";
 	}
 
 	/** Projects the direct target-kind conjuncts. Dispatch still evaluates the whole stock condition tree. */

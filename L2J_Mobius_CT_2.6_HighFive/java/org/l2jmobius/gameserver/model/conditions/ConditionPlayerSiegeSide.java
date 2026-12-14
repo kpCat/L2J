@@ -50,6 +50,11 @@ public class ConditionPlayerSiegeSide extends Condition
 			return false;
 		}
 		
-		return player.getSiegeSide() == _siegeSide;
+		return acceptsSide(player.getSiegeSide());
+	}
+
+	public boolean acceptsSide(int side)
+	{
+		return side == _siegeSide;
 	}
 }

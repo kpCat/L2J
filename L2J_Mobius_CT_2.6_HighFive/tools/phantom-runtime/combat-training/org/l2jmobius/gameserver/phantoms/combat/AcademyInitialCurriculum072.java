@@ -60,6 +60,7 @@ public final class AcademyInitialCurriculum072
 	static final String ROLL_CANDIDATES = "initial-roll-candidates.tsv";
 	static final String[] ROLL_CANDIDATE_COLUMNS = { "unit", "stage", "driver", "fixture", "seed", "recipeSeconds", "strata" };
 	private static final String CONSOLIDATION = "initial-shared-law-orders.tsv";
+	private static final String INITIAL_PREPARATION = "ACADEMY_INITIAL_PREPARATION_CONDITIONS/1";
 	static final String EFFECT_PROGRAMS = "stock-effect-programs.tsv";
 	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
 	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
@@ -287,7 +288,7 @@ public final class AcademyInitialCurriculum072
 	private long stockProgramDrivers;
 
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
-		boolean ordinaryCallbackTrace, String executor, int statusCasts) { }
+		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
 		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill rollRank, boolean nativeComposition,
 		AcademyInitialComposition072.StockProgram effectProgram) { }
@@ -295,12 +296,15 @@ public final class AcademyInitialCurriculum072
 	public static void main(String[] args) throws Exception
 	{
 		final boolean privateServitor = args.length > 9 && args[9].equals("--private-servitor-engine");
-		final int rankOffset = privateServitor ? 12 : 9;
+		final int projectionOffset = privateServitor ? 12 : 9;
+		final boolean preparationEngine = args.length > projectionOffset && args[projectionOffset].equals("--stock-preparation-engine");
+		final int rankOffset = projectionOffset + (preparationEngine ? 3 : 0);
 		final boolean rankPlan = args.length > rankOffset && args[rankOffset].equals("--rank-plan");
 		final int firstFit = rankOffset + (rankPlan ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
 			"<owned run> <catalogue> <catalogue SHA> <source wave> <wave SHA> <programme> <new output name>"
 				+ " <applicability feedback plan> <feedback plan SHA> [--private-servitor-engine <source engine JAR> <private exit proof>]"
+				+ " [--stock-preparation-engine <tested parent engine> <exact projector engine SHA>]"
 				+ " [--rank-plan <qualified rank plan> <rank plan SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]...");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -326,7 +330,8 @@ public final class AcademyInitialCurriculum072
 		require(Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live")
 			&& game.startsWith(root) && !game.equals(root), "owned isolated stock definition reader");
 		final var execution = AcademyInitialExecution072.bind(field(source, "environment"), game,
-			privateServitor ? Path.of(args[10]) : null, privateServitor ? Path.of(args[11]) : null);
+			privateServitor ? Path.of(args[10]) : null, privateServitor ? Path.of(args[11]) : null,
+			preparationEngine ? Path.of(args[projectionOffset + 1]) : null, preparationEngine ? args[projectionOffset + 2] : "");
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
@@ -441,7 +446,7 @@ public final class AcademyInitialCurriculum072
 		accepted = baseline.closed();
 	}
 
-	private static Scene scene(Recipe recipe)
+	private Scene scene(Recipe recipe)
 	{
 		final var features = new TreeSet<String>();
 		final var setup = recipe.setup();
@@ -486,7 +491,22 @@ public final class AcademyInitialCurriculum072
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
 		final boolean ordinaryCallbackTrace = AcademyInitialComposition072.ordinaryScene(setup);
 		return new Scene(List.copyOf(features), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
-			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size());
+			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
+			ordinaryCallbackTrace && !execution.preparationParent().isEmpty() ? initialPreparationRefusal(setup) : "");
+	}
+
+	private static String initialPreparationRefusal(AcademyScenarioSpec setup)
+	{
+		if (setup.statuses().isEmpty()) { return ""; }
+		final var first = setup.statuses().getFirst();
+		if (first.sourceLink() != null || first.source() >= setup.left().size() + setup.right().size()) { return ""; }
+		final var source = first.source() < setup.left().size() ? setup.left().get(first.source())
+			: setup.right().get(first.source() - setup.left().size());
+		final var skill = AcademyMechanisticModel.rank(first.id(), first.rank());
+		if (skill == null || skill.isGMSkill()) { return ""; }
+		// The first status has no prior recipe action and ordinary Academy players enter unregistered.
+		final String refusal = skill.initialPlayerCastRefusal(source.level(), 0);
+		return refusal.isEmpty() ? "" : INITIAL_PREPARATION + "/" + refusal + "/" + first.id() + ":" + first.rank();
 	}
 
 	static String receiptExecutor(AcademyScenarioSpec setup, boolean ordinary)
@@ -696,6 +716,8 @@ public final class AcademyInitialCurriculum072
 			row(summary, "stockRollPlanningPowerAtProbabilityOneHalf", AcademyInitialRoll072.PLANNED_BALANCED_POWER,
 				AcademyBasicCalibration072.balancedRollPower(AcademyInitialRoll072.PANEL));
 			row(summary, "stockRollProspectiveDrivers", rollByDriver.size());
+			row(summary, "stockInitialPreparationContract", INITIAL_PREPARATION);
+			row(summary, "stockInitialPreparationEngineParent", execution.preparationParent());
 			row(summary, "stockRollFamiliesAndFullyReserved", budget.rollBudget().panels(), budget.rollBudget().fullyReserved());
 			row(summary, "stockRollSharedAndAddedOrders", budget.rollBudget().sharedOrders(), budget.rollBudget().addedOrders());
 			row(summary, "stockRollDeficits", budget.rollBudget().missingSamples(),
@@ -804,15 +826,24 @@ public final class AcademyInitialCurriculum072
 		{
 			require(Set.of("EXACT_NATIVE", "SHARED_DISCOVERY", "COHORT_CANDIDATE", "PRESERVE_NATIVE_HISTORY").contains(lane.work()),
 				"known frontier route");
-			route = discovery ? "MECHANICAL_PROGRAM" : "TACTICAL_POLICY";
-			require(scenes.containsKey(fields[1]), "exact scene for prospective work");
+			final var scene = scenes.get(fields[1]);
+			require(scene != null, "exact scene for prospective work");
 			if (historicalDrivers.contains(objective.id())) { nativeHistoryCandidates++; }
-			if (discovery)
+			if (discovery && !scene.initialRefusal().isEmpty() && !lane.work().equals("PRESERVE_NATIVE_HISTORY")
+				&& !historicalDrivers.contains(objective.id()) && !protectedFixtures.contains(fields[1]))
 			{
-				mechanical(objective, fields, primary, proof);
+				route = "STOCK_PREPARATION_REFUSAL";
+				add(Work.STOCK_GUARD, scene.initialRefusal(),
+					new Probe(objective.id(), fields[1], stage(fields[1]), Execution.PRIMITIVE, List.of()), 0, proof);
+				counts.merge("stockPreparationRefusal/" + scene.initialRefusal(), 1, Integer::sum);
 			}
-			else { policy(objective, fields[12], proof); }
-			policyEpisode(objective, scenes.get(fields[1]), proof);
+			else
+			{
+				route = discovery ? "MECHANICAL_PROGRAM" : "TACTICAL_POLICY";
+				if (discovery) { mechanical(objective, fields, primary, proof); }
+				else { policy(objective, fields[12], proof); }
+				policyEpisode(objective, scene, proof);
+			}
 		}
 		counts.merge(objective.domain() + "/" + route, 1, Integer::sum);
 		row(out, objective.id(), fields[1], lane.work(), route, primary.rules(), fields[6] + "," + fields[7], String.join(",", proof), "NONE");
