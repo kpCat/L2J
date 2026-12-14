@@ -371,6 +371,22 @@ final class AcademyProgram070
 		return driversWithStateAt(directory, indexPin, trial -> true);
 	}
 
+	/** Exact accepted trial heads used for the continuation work inventory. */
+	static Map<String, Trial> historicalTrialsAt(Path directory, String indexPin, Set<String> drivers) throws IOException
+	{
+		final Path program = AcademyCampaign.plain(directory);
+		final var trials = new TreeMap<String, Trial>();
+		for (var slot : pinnedIndex(program, indexPin).slots())
+		{
+			for (var entry : head(program, slot).entrySet())
+			{
+				if (drivers.contains(driver(entry.getKey())) && trials.putIfAbsent(entry.getKey(), entry.getValue()) != null)
+				{ throw new IOException("ACADEMY_DUPLICATE_HISTORICAL_TRIAL"); }
+			}
+		}
+		return Map.copyOf(trials);
+	}
+
 	record AcceptedDrivers(Set<String> measured, Set<String> closed) { }
 
 	/** A refusal alone is no substitute for a discovered component or an accepted closure. */

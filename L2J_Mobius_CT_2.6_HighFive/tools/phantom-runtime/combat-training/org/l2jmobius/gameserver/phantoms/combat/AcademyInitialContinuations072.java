@@ -1,0 +1,266 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.digest;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.header;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.reader;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.require;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.row;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.table;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.writer;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.field;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.manifest;
+
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+import org.l2jmobius.commons.database.DatabaseFactory;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
+
+/** Price exact continuations from accepted trial heads, independently of new family evidence. */
+public final class AcademyInitialContinuations072
+{
+	static final String FILE = "initial-retained-continuations.tsv";
+	private static final String VERSION = "ACADEMY_INITIAL_RETAINED_CONTINUATIONS/1";
+
+	record Work(int historicalTrials, int active, int openWithoutState, int firstOrders, long successfulJobs,
+		long cappedJobsToTerminal, int impossibleCurrentMinima, int terminal)
+	{
+		void summarize(BufferedWriter out) throws IOException
+		{
+			row(out, "historyWorkContract", VERSION);
+			row(out, "historicalTrialHeads", historicalTrials, active, openWithoutState, terminal);
+			row(out, "historyNativeFirstOrdersInSourceWave", firstOrders);
+			row(out, "historyContinuationJobs", successfulJobs, cappedJobsToTerminal, impossibleCurrentMinima);
+			row(out, "historyContinuationAssumption", "UNSHARED_FROZEN_TRIAL_BLOCKS", "SUCCESSFUL_PATH_EXCLUDES_OPTIONAL_INCUMBENT",
+				"TERMINAL_CAP_EXCLUDES_NEW_COMPONENTS_AND_REOPENS");
+		}
+	}
+
+	record Demand(Phase phase, int attempts, int eligibleForCurrentFeature, int successfulJobs, int cappedJobsToTerminal,
+		boolean currentMinimumReachable) { }
+
+	public static void main(String[] args) throws Exception
+	{
+		require(args.length == 7 && args[1].matches("[a-z][a-z0-9-]{0,39}")
+			&& Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"),
+			"<owned run> <new report> <immutable initial plan> <plan SHA> <wave> <wave SHA> <programme>");
+		DatabaseFactory.disableForProcess();
+		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
+		final var plan = AcademyCampaign.plain(Path.of(args[2]));
+		final var wave = AcademyCampaign.plain(Path.of(args[4]));
+		final var programme = AcademyCampaign.plain(Path.of(args[6]));
+		final var initial = manifest(plan, args[3], AcademyInitialCurriculum072.SCHEMA);
+		final var source = manifest(wave, args[5], "ACADEMY_NATIVE_WORK_WAVE/1");
+		final String index = field(initial, "index");
+		require(field(initial, "sourceWave").equals(args[5]) && field(source, "index").equals(index)
+			&& field(initial, "environment").equals(field(source, "environment"))
+			&& field(initial, "verifiedRows").equals("0"), "same accepted curriculum, native orders and release inputs");
+		final var drivers = historyDrivers(table(plan, initial, "initial-members.tsv.gz"));
+		require(drivers.size() == number(initial, "historicalDriverStatesRetained"), "same protected history as the initial plan");
+		final var rate = pair(initial, "rateAssumption", 3);
+		require(rate[0] > 0 && rate[1] > 0 && rate[1] <= 100, "valid rate and utilisation declared by the native plan");
+		final var rollShortage = pair(initial, "stockRollDeficits", 2);
+		final long oldHistoryComparator = number(initial, "historyFullCycleReserveExcludingOriginalBlind");
+		final long cohortWorks = number(initial, "plannedEligibleUnitsIfEachOrderSucceeds");
+		final long blindReserve = number(initial, "originalBlindFullCycleReserve");
+		final long legacyFixtureDeficits = number(initial, "missingPhaseMinimumJobs") + number(initial, "missingNamedStratumWitnessSlots");
+		final long reserve = pair(initial, "additionalAdmissionReserveJobsAndSceneSeconds", 2)[0];
+		require(cohortWorks + blindReserve + legacyFixtureDeficits + reserve + oldHistoryComparator
+			== number(initial, "conditionalIncludingAllAdditionalAdmissionReserves"), "reproduce the original conditional scenario");
+		final long outsideHistory = cohortWorks + blindReserve + legacyFixtureDeficits + reserve + rollShortage[0] + rollShortage[1];
+		final Path output = root.resolve(args[1]);
+		require(Files.notExists(output, NOFOLLOW_LINKS), "new continuation budget");
+		Files.createDirectory(output);
+		final var history = write(programme, index, wave, source, drivers, output);
+		final long successful = outsideHistory + history.successfulJobs(), terminal = outsideHistory + history.cappedJobsToTerminal();
+		final Path pending = output.resolve("summary.pending.tsv");
+		try (var out = writer(pending))
+		{
+			row(out, VERSION);
+			row(out, "nativePlan", args[3], field(initial, "compiler"), AcademyInitialEvidence072.fitScope(initial, args[3]));
+			row(out, "sourceWave", args[5]);
+			row(out, "index", index);
+			row(out, "scope", field(initial, "scope"));
+			row(out, "acceptedActualClosures", field(initial, "acceptedActualClosures"));
+			row(out, "independentOriginalBlind", field(initial, "independentOriginalBlind"));
+			row(out, "modelInputsToEvaluate", field(initial, "modelInputsToEvaluate"));
+			row(out, "nativeOrders", cohortWorks, blindReserve, legacyFixtureDeficits, reserve, rollShortage[0], rollShortage[1]);
+			history.summarize(out);
+			row(out, "historicalFullReplayComparator", oldHistoryComparator);
+			row(out, "phaseAwareConditionalInitialJobs", successful, terminal);
+			final double jobsPerDay = 24d * rate[0] * rate[1] / 100d;
+			row(out, "phaseAwareConditionalDaysAtHistoricalRate", successful / jobsPerDay, terminal / jobsPerDay);
+			row(out, "phaseAwareTerms", "NEW_RESERVATIONS_PLUS_KNOWN_GAP_SLOTS_PLUS_RETAINED_HISTORY",
+				"UNPRICED:REFUSALS_IN_NEW_PANELS,NEW_COMPONENTS,REOPENS,OPEN_WITHOUT_CHECKPOINT,UNAVAILABLE_ROUTES");
+			row(out, "rateAssumption", field(initial, "rateAssumption"));
+			row(out, "qualifiedFullCourseEta", "UNAVAILABLE");
+			row(out, "verifiedRows", 0);
+			row(out, "fileSha256", FILE, digest(output.resolve(FILE)));
+		}
+		require(digest(programme.resolve("index.tsv")).equals(index) && digest(plan.resolve("summary.tsv")).equals(args[3]),
+			"same accepted boundary and native plan when publishing the workload estimate");
+		Files.move(pending, output.resolve("summary.tsv"), StandardCopyOption.ATOMIC_MOVE);
+	}
+
+	private static Set<String> historyDrivers(Path members) throws IOException
+	{
+		final var drivers = new HashSet<String>();
+		try (var in = reader(members))
+		{
+			header(in, "driver", "fixture", "legacyWork", "initialWork", "modelRules", "stockRanks", "proofUnits", "courseCredit");
+			int count = 0;
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var entry = line.split("\t", -1);
+				require(entry.length == 8 && entry[7].equals("NONE"), "initial work is not verified evidence");
+				count++;
+				if (!entry[2].equals("PRESERVE_NATIVE_HISTORY")) { continue; }
+				require(drivers.add(entry[0]), "one protected history entry per original driver");
+			}
+			require(count == AcademyProgram070.DRIVER_COUNT, "whole initial curriculum");
+		}
+		return drivers;
+	}
+
+	private static long number(List<String> manifest, String key) throws IOException
+	{
+		final long value = Long.parseLong(field(manifest, key));
+		require(value >= 0, "nonnegative " + key);
+		return value;
+	}
+
+	private static long[] pair(List<String> manifest, String key, int columns) throws IOException
+	{
+		final var fields = field(manifest, key).split("\t", -1);
+		require(fields.length == columns, "exact budget columns for " + key);
+		final var parsed = new long[] { Long.parseLong(fields[0]), Long.parseLong(fields[1]) };
+		require(parsed[0] >= 0 && parsed[1] >= 0, "nonnegative " + key);
+		return parsed;
+	}
+
+	static Demand demand(Objective objective, AcademyContinuation.State state) throws IOException
+	{
+		final var lines = state.data().lines().iterator();
+		final var fields = lines.next().split("\t", -1);
+		require(fields.length == 12 && !state.terminal(), "unfinished accepted trial state");
+		final var phase = state.phase();
+		final int attempts = Integer.parseInt(fields[6]);
+		final int attemptLimit = AcademyAdaptivePlanner.discoveryAttemptLimit();
+		final int eligibleJobsPerStage = AcademyAdaptivePlanner.eligibleJobsPerStage(objective.product());
+		final int arms = objective.product() == AcademyKnowledge.Product.EFFECT ? 1 : 2;
+		final int sample = eligibleJobsPerStage / arms;
+		require(attempts >= 0 && attempts <= attemptLimit && (fields[11].equals("false") || fields[11].equals("true")),
+			"exact accepted attempt count");
+
+		final boolean discovery = objective.component() && objective.selector().isEmpty();
+		require(!discovery || phase == Phase.FIT, "discovery does not start a qualification cycle");
+		final var samples = new HashMap<String, Integer>();
+		while (lines.hasNext())
+		{
+			final var item = lines.next().split("\t", -1);
+			if (!item[0].equals("sample")) { continue; }
+			require(item.length == 3 && !item[1].isEmpty() && samples.merge(item[1], 1, Integer::sum) < sample, "incomplete accepted sample");
+		}
+		final int eligible = phase == Phase.FIT ? samples.values().stream().mapToInt(Integer::intValue).max().orElse(0)
+			: samples.getOrDefault(fields[2], 0);
+		final int needed = discovery ? 1 : sample - eligible;
+		final int remaining = attemptLimit - attempts;
+		final boolean reachable = needed <= remaining;
+		final int later = discovery ? 0 : switch (phase)
+		{
+			case FIT -> 2;
+			case QUALIFICATION -> 1;
+			default -> 0;
+		};
+		// The previous-model comparison is conditional on an incumbent. Reserve it when the stored baseline can supply one.
+		final int optional = !state.baseline().equals(AcademyContinuation.EMPTY) && !discovery
+			&& phase != Phase.PREVIOUS_EFFECT && phase != Phase.PREVIOUS_CHOICE ? 1 : 0;
+		return new Demand(phase, attempts, eligible, reachable ? arms * needed + later * eligibleJobsPerStage : 0,
+			arms * (remaining + (reachable ? (later + optional) * attemptLimit : 0)), reachable);
+	}
+
+	static Work write(Path program, String index, Path wave, List<String> source, Set<String> drivers, Path output) throws IOException
+	{
+		final var trials = new TreeMap<>(AcademyProgram070.historicalTrialsAt(program, index, drivers));
+		final var enrolled = new HashSet<String>();
+		for (String trial : trials.keySet()) { enrolled.add(AcademyProgram070.driver(trial)); }
+		require(enrolled.equals(drivers), "every protected historical driver still has accepted provenance");
+		final var enqueued = firstOrders(wave, source, trials);
+		int active = 0, missing = 0, terminal = 0, impossible = 0;
+		long successful = 0, capped = 0;
+		try (var out = writer(output.resolve(FILE)))
+		{
+			row(out, "driver", "trial", "legacyState", "acceptedProof", "phase", "baseline", "binding", "attemptsInPhase",
+				"eligibleForCurrentFeature", "minimumReachableByCount", "unsharedSuccessfulJobs", "unsharedJobCapToTerminal",
+				"sourceWaveFirstOrders", "originalEvaluatorRoute");
+			for (var entry : trials.entrySet())
+			{
+				final String id = entry.getKey(), driver = AcademyProgram070.driver(id);
+				final var trial = entry.getValue();
+				final var state = trial.active();
+				if (state == null)
+				{
+					if (trial.open()) { missing++; }
+					else { terminal++; }
+					row(out, driver, id, trial.state(), trial.proof(), "-", "-", "-", "-", "-", "-", "-", "-", "-",
+						trial.open() ? "LEGACY_OPEN_WITHOUT_CHECKPOINT" : "RETAIN_TERMINAL_EVIDENCE");
+					continue;
+				}
+				active++;
+				final var objective = AcademyObjectivePlan.decode(id);
+				require(objective.blindFixturePin().isEmpty(), "protected original BLIND is priced separately");
+				final var demand = demand(objective, state);
+				if (!demand.currentMinimumReachable()) { impossible++; }
+				successful += demand.successfulJobs();
+				capped += demand.cappedJobsToTerminal();
+				row(out, driver, id, trial.state(), trial.proof(), demand.phase(), state.baseline(), state.binding(), demand.attempts(),
+					demand.eligibleForCurrentFeature(), demand.currentMinimumReachable(), demand.successfulJobs(), demand.cappedJobsToTerminal(),
+					enqueued.getOrDefault(id, 0), "EXACT_ACCEPTED_CONTINUATION");
+			}
+		}
+		// Original independent holdouts own their records and cannot be absorbed by this work inventory.
+		require(active <= Integer.parseInt(field(source, "retainedPartial")), "accepted continuation count within the source wave");
+		return new Work(trials.size(), active, missing, enqueued.values().stream().mapToInt(Integer::intValue).sum(),
+			successful, capped, impossible, terminal);
+	}
+
+	private static Map<String, Integer> firstOrders(Path wave, List<String> source, Map<String, AcademyProgram070.Trial> trials) throws IOException
+	{
+		final var counts = new HashMap<String, Integer>();
+		int total = 0;
+		try (var in = reader(table(wave, source, "native-orders.tsv")))
+		{
+			header(in, "shard", "job", "driver", "phase", "initialState", "rankInputs", "rankLaws", "nativeCourseCredit");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 8, "exact native wave order schema");
+				if (!f[4].equals("CONTINUATION")) { continue; }
+				total++;
+				final var trial = trials.get(f[2]);
+				if (trial == null) { continue; }
+				final var job = Job.decode(AcademyContinuation.unfield(f[1]));
+				require(trial.active() != null && job.objectiveId().equals(f[2]) && job.phase() == trial.active().phase()
+					&& f[3].equals(job.phase().name()) && f[5].equals("-") && f[6].equals("-") && f[7].equals("NONE"),
+					"same accepted state and phase as the first scheduled legacy work");
+				counts.merge(f[2], 1, Integer::sum);
+			}
+		}
+		require(total == Integer.parseInt(field(source, "scheduledPartial")), "complete first orders for the exact pinned source wave");
+		return counts;
+	}
+
+	private AcademyInitialContinuations072() { }
+}

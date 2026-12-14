@@ -69,7 +69,33 @@ public final class AcademyInitialEvidence072Checks
 			&& !AcademyInitialEvidence072.permitsPreparationReserve("dispatch/o/ACTION/SELF/true/true/false"),
 			"status and dispatch claims cannot substitute a failed preparation witness");
 		checkSharedRoll();
+		checkContinuationWork();
 		System.out.println("ACADEMY_INITIAL_EVIDENCE_OK");
+	}
+
+	private static void checkContinuationWork() throws IOException
+	{
+		final var driver = AcademyObjectivePlan.decode("n-1_90_84_84_6825_1_6825_1_22_sword@t61^" + pin("retained driver"));
+		final var component = AcademyObjectivePlan.decode(driver.id() + "~" + pin("retained component"));
+		final var discovery = AcademyInitialContinuations072.demand(driver, history("FIT", 8, 0));
+		final var qualification = AcademyInitialContinuations072.demand(component, history("QUALIFICATION", 6, 4));
+		final var blind = AcademyInitialContinuations072.demand(component, history("BLIND_EFFECT", 10, 8));
+		final var exhausted = AcademyInitialContinuations072.demand(component, history("FIT", 47, 7));
+		final int sample = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
+		final int limit = AcademyAdaptivePlanner.discoveryAttemptLimit();
+		require(discovery.successfulJobs() == 1 && discovery.cappedJobsToTerminal() == limit - 8
+			&& qualification.successfulJobs() == 2 * sample - 4 && qualification.cappedJobsToTerminal() == 2 * limit - 6
+			&& blind.successfulJobs() == sample - 8 && blind.cappedJobsToTerminal() == limit - 10
+			&& !exhausted.currentMinimumReachable() && exhausted.successfulJobs() == 0 && exhausted.cappedJobsToTerminal() == 1,
+			"phase-specific residual work never restarts completed phases or prices impossible success");
+	}
+
+	private static AcademyContinuation.State history(String phase, int attempts, int observations)
+	{
+		final String feature = AcademyContinuation.field("retained test feature");
+		final String header = String.join("\t", phase, "", feature, "", "", "0x0.0p0", Integer.toString(attempts), "0", "0", "0", "", "false");
+		return new AcademyContinuation.State("-", pin("history binding"), header + "\n"
+			+ ("sample\t" + feature + "\t0x0.0p0\n").repeat(observations), "-");
 	}
 
 	private static void checkSharedRoll() throws IOException
