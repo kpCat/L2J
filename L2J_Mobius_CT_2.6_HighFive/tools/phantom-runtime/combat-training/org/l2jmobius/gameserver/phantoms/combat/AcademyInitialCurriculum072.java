@@ -55,6 +55,7 @@ public final class AcademyInitialCurriculum072
 	static final String[] RESERVE_COLUMNS = { "unit", "stage", "primaryFixture", "driver", "fixture", "seed", "recipeSeconds" };
 	static final String DISPATCH_ORDERS = "initial-dispatch-orders.tsv";
 	static final String[] DISPATCH_ORDER_COLUMNS = { "stage", "seed", "dispatchProofUnit" };
+	static final String EFFECT_PROGRAMS = "stock-effect-programs.tsv";
 	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
 	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
 	private static final String PHASE_DEFICITS = "initial-phase-deficits.tsv";
@@ -65,17 +66,20 @@ public final class AcademyInitialCurriculum072
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
-		PVP_FIT_RESERVES, DISPATCH_ORDERS);
+		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 
 	enum Stage { FIT, QUALIFICATION, BLIND }
 	enum Work
 	{
-		MECHANICAL_LAW, COMPOSITION, APPLICABILITY, POLICY, STOCK_COMPOSITION, STOCK_ROLL,
+		MECHANICAL_LAW, COMPOSITION, APPLICABILITY, POLICY, STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_ROLL,
 		PRIVATE_EXECUTOR, STOCK_GUARD, UNAVAILABLE_EXECUTOR;
 
-		boolean needsNativeOrders() { return this != STOCK_COMPOSITION && this != STOCK_GUARD && this != UNAVAILABLE_EXECUTOR; }
+		boolean needsNativeOrders()
+		{
+			return this != STOCK_COMPOSITION && this != STOCK_EFFECT_PROGRAM && this != STOCK_GUARD && this != UNAVAILABLE_EXECUTOR;
+		}
 	}
 	enum Execution
 	{
@@ -224,11 +228,13 @@ public final class AcademyInitialCurriculum072
 	private final Path out;
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
 	private long discoveries, comparisons, modelOnly, accepted, nativeHistoryCandidates, stockCompositionDrivers;
+	private long stockProgramDrivers;
 
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
 		boolean ordinaryCallbackTrace, String executor, int statusCasts) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
-		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill continuousRank, boolean nativeComposition) { }
+		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill continuousRank, boolean nativeComposition,
+		AcademyInitialComposition072.StockProgram effectProgram) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -543,12 +549,19 @@ public final class AcademyInitialCurriculum072
 				row(issued, item.getKey(), issue.stage(), issue.plan(), issue.scope());
 			}
 		}
-		try (var ranks = writer(out.resolve("stock-programs.tsv")))
+		try (var ranks = writer(out.resolve("stock-programs.tsv")); var effects = writer(out.resolve(EFFECT_PROGRAMS)))
 		{
 			row(ranks, "exactRank", "targetRoute", "candidateFunctions", "ordinal", "operator", "statDependencies", "directComposition");
+			row(effects, "exactRank", "contract", "stockTargetHandler", "general", "pve", "pvp", "self");
 			for (var entry : programs.entrySet())
 			{
 				final var program = entry.getValue();
+				if (program.effectProgram() != null)
+				{
+					final var phases = program.effectProgram().phases();
+					row(effects, entry.getKey(), program.effectProgram().contract(), program.effectProgram().resolver(),
+						phases.get(0), phases.get(1), phases.get(2), phases.get(3));
+				}
 				if (program.bindings().isEmpty()) { row(ranks, entry.getKey(), program.route(), program.rules(), "-", "-", "[]", "-"); }
 				for (int i = 0; i < program.bindings().size(); i++)
 				{
@@ -595,6 +608,11 @@ public final class AcademyInitialCurriculum072
 			row(summary, "stockSingleOperatorContract", AcademyMechanisticModel.SINGLE_OPERATOR_SCHEMA);
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());
+			row(summary, "stockEffectProgramContract", AcademyInitialComposition072.STOCK_PROGRAM);
+			row(summary, "stockEffectProgramScope", "PRIMARY_UNREFLECTED_VISITS_AFTER_NATIVE_SELECTION",
+				"ADMISSION,REFLECTION,EVASION,CONDITIONS,VALUES,REACTIONS_AND_TIMERS_REMAIN_SEPARATE");
+			row(summary, "driversWithStockEffectProgram", stockProgramDrivers);
+			row(summary, "stockEffectProgramUnits", units.values().stream().filter(u -> u.work == Work.STOCK_EFFECT_PROGRAM).count());
 			row(summary, "stockRollContract", AcademyInitialRoll072.VERSION);
 			row(summary, "stockRollMinimumPerPhase", AcademyInitialRoll072.PANEL);
 			row(summary, "stockRollPlanningPowerAtProbabilityOneHalf", AcademyInitialRoll072.PLANNED_BALANCED_POWER,
@@ -717,7 +735,7 @@ public final class AcademyInitialCurriculum072
 		final var skill = AcademyMechanisticModel.rank(id, rank);
 		if (skill == null)
 		{
-			return new RankProgram(id == 0 ? "BASIC_OR_SCENE" : "EXACT_STOCK_RANK_UNAVAILABLE", List.of(), List.of(), List.of(), "-", null, false);
+			return new RankProgram(id == 0 ? "BASIC_OR_SCENE" : "EXACT_STOCK_RANK_UNAVAILABLE", List.of(), List.of(), List.of(), "-", null, false, null);
 		}
 		final var bindings = AcademyMechanics.bindings(skill);
 		final var operators = bindings.stream().map(AcademyInitialCurriculum072::bindingKey).toList();
@@ -726,7 +744,7 @@ public final class AcademyInitialCurriculum072
 		final String direct = AcademyMechanisticModel.directComposition(skill, bindings, rules)
 			.map(AcademyMechanisticModel.DirectComposition::contract).orElse("-");
 		return new RankProgram(target, operators, bindings, rules, direct, AcademyInitialRoll072.supports(skill) ? skill : null,
-			AcademyInitialComposition072.supports(skill, bindings));
+			AcademyInitialComposition072.supports(skill, bindings), AcademyInitialComposition072.stockProgram(skill, bindings).orElse(null));
 	}
 
 	private static String dispatchKey(Skill skill)
@@ -815,6 +833,12 @@ public final class AcademyInitialCurriculum072
 		{
 			stockCompositionDrivers++;
 			add(Work.STOCK_COMPOSITION, program.directComposition(), probe.within(List.of()), 0, proof);
+		}
+		else if (route == null && program.effectProgram() != null && scene.executor().equals("ACTOR") && scene.ordinaryCallbackTrace()
+			&& fields[5].equals("ACTION") && AcademyInitialComposition072.ordinarySource(objective))
+		{
+			stockProgramDrivers++;
+			add(Work.STOCK_EFFECT_PROGRAM, program.effectProgram().contract(), probe.within(List.of()), 0, proof);
 		}
 		else if (route == null || program.bindings().stream().anyMatch(b -> !b.handler().equals(route.binding)
 			&& !b.handler().equals(route.inactiveBinding) && !b.handler().equals("EffectPoint")))
@@ -1527,6 +1551,7 @@ public final class AcademyInitialCurriculum072
 			case MECHANICAL_LAW -> "CONDITIONAL_NATIVE_DISTRIBUTION";
 			case POLICY -> "NATIVE_UTILITY_AND_INDEPENDENT_FROZEN_POLICY";
 			case STOCK_COMPOSITION -> "ONE_STOCK_CALLBACK_AT_ADMITTED_SINGLETON_TARGET";
+			case STOCK_EFFECT_PROGRAM -> AcademyInitialComposition072.STOCK_PROGRAM;
 			case STOCK_ROLL -> "NATIVE_FIRST_RECIPIENT_ROLL_CALIBRATION";
 			case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.VERSION;
 			case STOCK_GUARD -> AcademyInitialPrivateDispatch072.STOCK_GUARD;
