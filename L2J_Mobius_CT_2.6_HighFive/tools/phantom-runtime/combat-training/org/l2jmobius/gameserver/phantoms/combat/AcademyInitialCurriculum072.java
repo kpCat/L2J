@@ -57,6 +57,7 @@ public final class AcademyInitialCurriculum072
 	static final String[] RESERVE_COLUMNS = { "unit", "stage", "primaryFixture", "driver", "fixture", "seed", "recipeSeconds" };
 	static final String DISPATCH_ORDERS = "initial-dispatch-orders.tsv";
 	static final String[] DISPATCH_ORDER_COLUMNS = { "stage", "seed", "dispatchProofUnit" };
+	private static final String CONSOLIDATION = "initial-shared-law-orders.tsv";
 	static final String EFFECT_PROGRAMS = "stock-effect-programs.tsv";
 	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
 	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
@@ -74,7 +75,7 @@ public final class AcademyInitialCurriculum072
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
 		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
-		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES);
+		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 	private static final int OPPONENT_TEMPLATE_LIMIT = 8;
@@ -124,6 +125,42 @@ public final class AcademyInitialCurriculum072
 		}
 	}
 	private record Order(Probe probe, Set<String> units) { }
+	private record PanelKey(String unit, Stage stage) { }
+	private record LawBatch(Stage stage, String dispatch, boolean repeated, boolean prepared) { }
+
+	private static final class LawPanel
+	{
+		final Unit unit;
+		final Map<String, String> witnesses;
+		final Set<OrderKey> orders = new HashSet<>();
+		final Map<String, Integer> fixtures = new HashMap<>();
+
+		LawPanel(Unit unit, Map<String, String> witnesses)
+		{
+			this.unit = unit;
+			this.witnesses = new TreeMap<>(witnesses);
+		}
+
+		void add(OrderKey key)
+		{
+			orders.add(key);
+			fixtures.merge(key.fixture(), 1, Integer::sum);
+		}
+
+		List<String> requiredFeatures(OrderKey key)
+		{
+			return fixtures.get(key.fixture()) > 1 ? List.of() : witnesses.entrySet().stream()
+				.filter(entry -> entry.getValue().equals(key.fixture())).map(Map.Entry::getKey).toList();
+		}
+
+		void replace(OrderKey original, OrderKey substitute, List<String> required)
+		{
+			orders.remove(original);
+			fixtures.computeIfPresent(original.fixture(), (fixture, count) -> count == 1 ? null : count - 1);
+			add(substitute);
+			for (String feature : required) { witnesses.put(feature, substitute.fixture()); }
+		}
+	}
 	record Need(Unit unit, Stage stage, String stratum)
 	{
 		int required() { return stratum.isEmpty() ? unit.distinctMinimum() : 1; }
@@ -1354,12 +1391,13 @@ public final class AcademyInitialCurriculum072
 		final var reservedRollUnits = new HashSet<String>();
 		final var reservedPolicyUnits = new java.util.EnumMap<Stage, Set<String>>(Stage.class);
 		final var policyPanels = new ArrayList<PolicyPanel>();
+		final var lawPanels = new HashMap<PanelKey, LawPanel>();
 		final var reserveJobs = new TreeSet<OrderKey>();
 		final RollBudget rollBudget;
 		final PolicyRecoveryBudget policyRecovery;
 		final var allReservations = new TreeSet<OrderKey>();
 		long reserveLinks = 0;
-		long separate = 0, shortage = 0, uncoveredSlots = 0, original = 0, history = 0, repeats = 0;
+		long separate = 0, shortage = 0, uncoveredSlots = 0, original = 0, history = 0;
 		try (var work = writer(out.resolve("initial-units.tsv")); var strata = writer(out.resolve("initial-strata.tsv"));
 			var holdouts = writer(out.resolve("original-blind.tsv")); var reserves = writer(out.resolve(ADMISSION_RESERVE)))
 		{
@@ -1402,12 +1440,14 @@ public final class AcademyInitialCurriculum072
 					{
 						for (String feature : p.strata()) { witnesses.putIfAbsent(feature, p.fixture()); }
 					}
-					for (String feature : unit.scope)
-					{
-						row(strata, unit.id, stage, feature, witnesses.getOrDefault(feature, "-"));
-					}
 					final int uncovered = unit.scope.size() - witnesses.size();
 					final boolean statistical = unit.work == Work.MECHANICAL_LAW || unit.work == Work.POLICY;
+					if (unit.work == Work.MECHANICAL_LAW)
+					{ lawPanels.put(new PanelKey(unit.id, stage), new LawPanel(unit, witnesses)); }
+					else
+					{
+						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, witnesses.getOrDefault(feature, "-")); }
+					}
 					final var repeatsForUnit = statistical && !chosen.isEmpty() ? Math.max(0, unit.minimum - chosen.size()) : 0;
 					final int reserved = chosen.size() + repeatsForUnit;
 					final int missing = Math.max(0, unit.minimum - reserved);
@@ -1443,7 +1483,6 @@ public final class AcademyInitialCurriculum072
 					{
 						final var p = fixtures.get(i % fixtures.size());
 						final var key = new OrderKey(p.stage(), p.execution(), p.fixture(), p.id(), 1 + i / fixtures.size());
-						if (!orders.containsKey(key)) { repeats += p.arms(); }
 						orders.computeIfAbsent(key, unused -> new Order(p, new TreeSet<>())).units().add(unit.id);
 					}
 				}
@@ -1452,7 +1491,19 @@ public final class AcademyInitialCurriculum072
 				if (privatePanels == Stage.values().length) { reservedPrivateUnits.add(unit.id); }
 			}
 			rollBudget = shareRollOrders(work, strata, orders, reservedRollUnits);
+			consolidateLawOrders(orders, lawPanels, reserveJobs);
+			for (var unit : reservations)
+			{
+				if (unit.work != Work.MECHANICAL_LAW) { continue; }
+				for (Stage stage : Stage.values())
+				{
+					final var panel = lawPanels.get(new PanelKey(unit.id, stage));
+					for (String feature : unit.scope) { row(strata, unit.id, stage, feature, panel.witnesses.getOrDefault(feature, "-")); }
+				}
+			}
 		}
+		final long repeats = orders.entrySet().stream().filter(entry -> entry.getKey().replicate() > 0)
+			.mapToLong(entry -> entry.getValue().probe().arms()).sum();
 		final var jobs = new java.util.EnumMap<Execution, Long>(Execution.class);
 		final var seconds = new java.util.EnumMap<Execution, Long>(Execution.class);
 		final var executablePolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
@@ -1540,6 +1591,90 @@ public final class AcademyInitialCurriculum072
 			reservedGuardUnits.size(), reservedCompositionUnits.size(), reservedPrivateUnits.size(), reserveJobs.size(),
 			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts,
 			rollBudget, policyRecovery, successfulPolicySavings(orders, policyPanels));
+	}
+
+	private void consolidateLawOrders(Map<OrderKey, Order> orders, Map<PanelKey, LawPanel> panels, Set<OrderKey> reserves)
+		throws IOException
+	{
+		final var physical = List.copyOf(orders.keySet());
+		final var eligible = new HashMap<LawBatch, List<OrderKey>>();
+		for (var key : physical)
+		{
+			final var order = orders.get(key);
+			for (String unit : order.units())
+			{
+				final var panel = panels.get(new PanelKey(unit, key.stage()));
+				if (panel != null) { panel.add(key); }
+			}
+			if (key.execution() == Execution.PRIMITIVE && !issuedFixtures.containsKey(key.fixture()))
+			{ eligible.computeIfAbsent(lawBatch(key), unused -> new ArrayList<>()).add(key); }
+		}
+		final var anchors = new HashSet<>(reserves);
+		try (var changes = writer(out.resolve(CONSOLIDATION)))
+		{
+			row(changes, "stage", "unit", "fromDriver", "fromFixture", "fromReplicate", "fromSeed",
+				"toDriver", "toFixture", "toReplicate", "toSeed", "reassignedWitnesses");
+			for (var key : physical)
+			{
+				if (key.execution() != Execution.PRIMITIVE || anchors.contains(key) || issuedFixtures.containsKey(key.fixture())) { continue; }
+				final var current = orders.get(key);
+				final var replacements = new java.util.LinkedHashMap<String, OrderKey>();
+				for (String unit : current.units())
+				{
+					final var panel = panels.get(new PanelKey(unit, key.stage()));
+					if (panel == null) { break; }
+					final var replacement = replacementOrder(key, panel, eligible.get(lawBatch(key)), orders);
+					if (replacement == null) { break; }
+					replacements.put(unit, replacement);
+				}
+				if (replacements.size() != current.units().size()) { continue; }
+				for (var replacement : replacements.entrySet())
+				{
+					final var target = replacement.getValue();
+					final var panel = panels.get(new PanelKey(replacement.getKey(), key.stage()));
+					final int samples = panel.orders.size(), fixtures = panel.fixtures.size();
+					final var required = panel.requiredFeatures(key);
+					panel.replace(key, target, required);
+					require(panel.orders.size() == samples && panel.fixtures.size() == fixtures
+						&& panel.fixtures.keySet().containsAll(panel.witnesses.values()), "same law samples, fixtures and named witnesses");
+					orders.get(target).units().add(replacement.getKey());
+					anchors.add(target);
+					row(changes, key.stage(), replacement.getKey(), key.driver(), key.fixture(), key.replicate(),
+						orderSeed(index, key.stage(), key.execution(), key.fixture(), key.driver(), key.replicate()),
+						target.driver(), target.fixture(), target.replicate(),
+						orderSeed(index, target.stage(), target.execution(), target.fixture(), target.driver(), target.replicate()),
+						String.join(",", required));
+				}
+				orders.remove(key);
+				counts.merge("sharedUnissuedLawOrders/" + key.stage(), 1, Integer::sum);
+			}
+		}
+	}
+
+	private LawBatch lawBatch(OrderKey key)
+	{
+		return new LawBatch(key.stage(), dispatchByDriver.get(key.driver()), key.replicate() != 0, qualifiedRanks.containsKey(key.driver()));
+	}
+
+	private OrderKey replacementOrder(OrderKey key, LawPanel panel, List<OrderKey> eligible, Map<OrderKey, Order> orders)
+	{
+		final boolean repeated = key.replicate() != 0;
+		final int outgoing = panel.fixtures.get(key.fixture());
+		if (repeated ? outgoing < 2 : outgoing != 1) { return null; }
+		final var required = panel.requiredFeatures(key);
+		final int seconds = secondsByFixture.get(key.fixture());
+		final int preparation = scenes.get(key.fixture()).statusCasts();
+		for (var candidate : eligible)
+		{
+			if (!orders.containsKey(candidate) || panel.orders.contains(candidate)
+				|| panel.fixtures.containsKey(candidate.fixture()) != repeated || secondsByFixture.get(candidate.fixture()) < seconds
+				|| scenes.get(candidate.fixture()).statusCasts() > preparation) { continue; }
+			final var probe = panel.unit.pool.get(candidate.fixture());
+			if (probe != null && probe.id().equals(candidate.driver()) && probe.execution() == candidate.execution()
+				&& repairedPhases.getOrDefault(probe.fixture(), probe.stage()) == candidate.stage()
+				&& probe.strata().containsAll(required) && panel.witnesses.keySet().containsAll(probe.strata())) { return candidate; }
+		}
+		return null;
 	}
 
 	static boolean witnessesFirst(List<String> manifest) throws IOException
