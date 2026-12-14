@@ -36,6 +36,7 @@ import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.events.EventDispatcher;
 import org.l2jmobius.gameserver.model.events.EventType;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
+import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.options.OptionSkillType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
@@ -62,7 +63,10 @@ public final class AcademyCastComponentFamily072
 	private static final String AREA_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/5";
 	private static final String CONTINUOUS_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/6";
 	private static final String CONTRAST_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/7";
+	private static final String AUTONOMOUS_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/8";
+	private static final String AUTONOMOUS_CONTRAST_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/9";
 	private static final String CONTRAST_RULE = "ACADEMY_CONTINUOUS_BOUNDARY_CONTINUATION/1";
+	private static final String AUTONOMOUS_RULE = "ACADEMY_STATIONARY_FIRST_CAST/1";
 	private static final String POOL_RULE = "STOCK_FIRST_DAMAGE_WITH_DEPLETION/1";
 	private static final String MEMBERS = "cast-members.tsv.gz", PAIRS = "native-cast-pairs.tsv";
 	private static final String RESIDUAL = "KEEP_ADMISSION_COMPLETION_AND_NATIVE_QUALIFICATION";
@@ -103,17 +107,21 @@ public final class AcademyCastComponentFamily072
 	private static void compile(String[] args) throws Exception
 	{
 		final boolean status = args.length == 15 && args[14].equals("--status-program");
-		final boolean pool = args.length == 15 && args[14].equals("--pool-projection");
+		final boolean autonomousContrast = args.length == 15 && args[14].equals("--complete-autonomous-boundaries");
+		final boolean autonomous = autonomousContrast || args.length == 15 && args[14].equals("--autonomous-opening");
+		final boolean pool = autonomous || args.length == 15 && args[14].equals("--pool-projection");
 		final boolean area = args.length == 15 && args[14].equals("--area-impact");
-		final boolean contrast = args.length == 15 && args[14].equals("--complete-continuous-boundaries");
-		final boolean continuous = contrast || args.length == 15 && args[14].equals("--continuous-status");
+		final boolean contrast = autonomousContrast || args.length == 15 && args[14].equals("--complete-continuous-boundaries");
+		final boolean continuous = contrast && !autonomous || args.length == 15 && args[14].equals("--continuous-status");
 		final boolean settlement = args.length == 14 || status || pool || area || continuous;
 		final boolean qualifiedProgram = status || pool || area || continuous;
-		final String schema = contrast ? CONTRAST_SCHEMA : continuous ? CONTINUOUS_SCHEMA : area ? AREA_SCHEMA : pool ? POOL_SCHEMA : status ? STATUS_SCHEMA
+		final String schema = autonomousContrast ? AUTONOMOUS_CONTRAST_SCHEMA : autonomous ? AUTONOMOUS_SCHEMA
+			: contrast ? CONTRAST_SCHEMA : continuous ? CONTINUOUS_SCHEMA : area ? AREA_SCHEMA : pool ? POOL_SCHEMA : status ? STATUS_SCHEMA
 			: settlement ? SETTLEMENT_SCHEMA : SCHEMA;
 		require((args.length == 11 || settlement) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <output> <frontier> <SHA> <conditioned ranks> <SHA> <programme> <owned geo> <basic family> <SHA> <basic trainer>"
-				+ " [<prior cast family> <SHA> <cast trainer> [--status-program|--pool-projection|--area-impact|--continuous-status|--complete-continuous-boundaries]]");
+				+ " [<prior cast family> <SHA> <cast trainer> [--status-program|--pool-projection|--area-impact|--continuous-status"
+				+ "|--complete-continuous-boundaries|--autonomous-opening|--complete-autonomous-boundaries]]");
 		final long started = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), stock = AcademyCampaign.plain(Path.of("."));
 		final Path frontier = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
@@ -133,7 +141,7 @@ public final class AcademyCastComponentFamily072
 		final var inherited = settlement ? readVersion(prior, args[12], index, environment, args[3], args[5], args[9], args[13],
 			parentSchema(schema)).aliases() : Map.<String, String>of();
 		require(fresh.containsAll(inherited.keySet()) && fresh.containsAll(inherited.values()), "preserve original shared cast work");
-		final var previous = contrast ? readContrast(prior, args[12]) : null;
+		final var previous = contrast ? readContrast(prior, args[12], parentSchema(schema)) : null;
 		final var retained = new HashSet<>(inherited.values());
 		final var orders = AcademyNativeWorkWave072.readRanks(conditioned, rankManifest);
 		System.setProperty("phantom.academy.root", root.toString());
@@ -150,7 +158,9 @@ public final class AcademyCastComponentFamily072
 		try
 		{
 			final var accepted = AcademyProgram070.visitDriverRecipes(programme,
-				o -> fresh.contains(o.id()) && candidate(o, settlement, qualifiedProgram) && !basic.containsKey(o.id())
+				o -> fresh.contains(o.id()) && candidate(o, settlement, qualifiedProgram)
+					&& (!autonomous || !o.blindFixturePin().isEmpty() || autonomousCandidate(o))
+					&& !basic.containsKey(o.id())
 					&& !inherited.containsKey(o.id()) && !retained.contains(o.id()), (objective, recipe) ->
 			{
 				if (qualifiedProgram && !objective.blindFixturePin().isEmpty())
@@ -158,16 +168,20 @@ public final class AcademyCastComponentFamily072
 					protectedFixtures.add(objective.fixturePin());
 					protectedFixtures.add(objective.blindFixturePin());
 					holdouts.add(objective.id());
+					if (autonomous) { return; }
 				}
 				if (previous != null && !previous.members().containsKey(objective.id())) { return; }
-				if (recipe == null || pool && (recipe.npcCount() > 1 || recipe.npcCount() == 1
+				if (recipe == null || pool && !autonomous && (recipe.npcCount() > 1 || recipe.npcCount() == 1
 					&& !quietPoolFixture(recipe))
-					|| !(area || continuous ? areaFixture(objective, recipe, npcIds)
+					|| !(autonomous ? objective.matchesFixture(recipe) && autonomousFixture(recipe, npcIds)
+						: area || continuous ? areaFixture(objective, recipe, npcIds)
 						: status ? statusFixture(objective, recipe, npcIds)
 						: fixture(objective, recipe, npcIds, settlement))) { return; }
 				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
 				final var payload = continuous ? AcademyContinuousStatusProgram072.supports(rank) ? Payload.CONTINUOUS : null
-					: status ? AcademyStatusCastProgram072.supports(rank) ? Payload.BUFF : null : payload(rank, objective, settlement, pool, area);
+					: status ? AcademyStatusCastProgram072.supports(rank) ? Payload.BUFF : null
+					: autonomous && AcademyContinuousStatusProgram072.supports(rank) && !AcademyContinuousStatusProgram072.area(rank)
+						? Payload.CONTINUOUS : payload(rank, objective, settlement, pool, area);
 				if (payload == null || continuous && !AcademyContinuousStatusProgram072.area(rank)
 					&& !AcademyActors.stockContactFixture(recipe, true)) { return; }
 				final var member = new Candidate(objective, recipe, rank, payload, orders.get(objective.id()));
@@ -203,7 +217,7 @@ public final class AcademyCastComponentFamily072
 						if (projected == null) { refused.put(member.id(), "AREA_ROSTER_OR_IMPACT_UNAVAILABLE"); }
 						else { groups.computeIfAbsent(projected.family(), unused -> new ArrayList<>()).add(new Projected(member, projected)); }
 					}
-					else if (continuous)
+					else if (member.payload() == Payload.CONTINUOUS)
 					{
 						final Forecast projected;
 						if (AcademyContinuousStatusProgram072.area(member.rank()))
@@ -219,7 +233,7 @@ public final class AcademyCastComponentFamily072
 							final var frame = geometry.computeIfAbsent(AcademyOrdinaryGeometry.key(recipe, objective.distance()),
 								unused -> AcademyOrdinaryGeometry.leadContact(recipe, objective.distance()));
 							projected = frame == null ? null : AcademyActors.readDetachedStockParties(recipe, objective.distance(),
-								objective.weaponFamily(), (left, right) -> projectDetachedContinuous(member, frame, left, right, targets));
+								objective.weaponFamily(), autonomous, (left, right) -> projectDetachedContinuous(member, frame, left, right, targets));
 						}
 						if (projected == null) { refused.put(member.id(), "CONTINUOUS_GATE_OR_ATTACHMENT_UNAVAILABLE"); }
 						else if (previous != null && (!previous.members().get(member.id()).forecast().equals(projected.pin())
@@ -292,7 +306,7 @@ public final class AcademyCastComponentFamily072
 		int witnessJobs = 0;
 		if (previous != null)
 		{
-			witnessJobs = completeBoundaries(index, groups, previous, out.resolve(PAIRS), qualified);
+			witnessJobs = completeBoundaries(index, groups, previous, out.resolve(PAIRS), qualified, autonomous);
 		}
 		else try (var rows = writer(out.resolve(PAIRS)))
 		{
@@ -318,13 +332,13 @@ public final class AcademyCastComponentFamily072
 					witnessed.add(first.candidate().objective().fixturePin());
 					witnessed.add(second.candidate().objective().fixturePin());
 				}
-				final var a = observe(index, first, settlement);
+				final var a = observe(index, first, settlement, autonomous);
 				AcademyActors.requireIdle(idle);
-				final var b = observe(index, second, settlement);
+				final var b = observe(index, second, settlement, autonomous);
 				AcademyActors.requireIdle(idle);
 				witnessJobs += 2;
 				final boolean pass = a.outcome().equals("MATCHED") && b.outcome().equals("MATCHED") && a.observed() > 0 && b.observed() > 0
-					&& (!continuous || AcademyContinuousStatusProgram072.witnessesMatch(entry.getKey(), a.observed(), b.observed()))
+					&& (first.forecast().continuous() == null || AcademyContinuousStatusProgram072.witnessesMatch(entry.getKey(), a.observed(), b.observed()))
 					&& (!(pool || area) || !depletionFamily(entry.getKey()) || Math.max(a.observed(), b.observed()) == 2);
 				if (pass) { qualified.add(entry.getKey()); }
 				row(rows, entry.getKey(), first.candidate().id(), second.candidate().id(), a.outcome(), b.outcome(), a.observed(), b.observed(),
@@ -371,7 +385,7 @@ public final class AcademyCastComponentFamily072
 				row(rows, "priorCastFamily", args[12]);
 				row(rows, "priorCastTrainer", args[13]);
 				row(rows, "inheritedDuplicateStarts", inherited.size());
-				row(rows, "newRule", contrast ? CONTRAST_RULE : continuous ? AcademyContinuousStatusProgram072.VERSION : area ? AcademyAreaImpact072.VERSION : pool ? POOL_RULE
+				row(rows, "newRule", contrast ? CONTRAST_RULE : autonomous ? AUTONOMOUS_RULE : continuous ? AcademyContinuousStatusProgram072.VERSION : area ? AcademyAreaImpact072.VERSION : pool ? POOL_RULE
 					: status ? AcademyStatusCastProgram072.VERSION : "STOCK_FIRST_DAMAGE_AND_POOL_SETTLEMENT");
 			}
 			row(rows, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
@@ -405,29 +419,23 @@ public final class AcademyCastComponentFamily072
 			.thenComparingInt(item -> item.forecast().requestedMaximum()).thenComparing(item -> item.candidate().id());
 	}
 
-	private static Contrast readContrast(Path prior, String pin) throws IOException
+	private static Contrast readContrast(Path prior, String pin, String rootSchema) throws IOException
 	{
-		final var summary = manifest(prior, pin, CONTINUOUS_SCHEMA);
+		final var summary = manifest(prior, pin, rootSchema);
 		final var pairs = new TreeMap<String, PriorPair>();
 		final var used = new HashSet<String>();
 		Path source = prior;
-		for (String schema = CONTINUOUS_SCHEMA; !schema.isEmpty(); schema = parentSchema(schema))
+		for (String schema = rootSchema; !schema.isEmpty(); schema = parentSchema(schema))
 		{
 			try (var rows = reader(AcademyCampaign.plain(source.resolve(PAIRS))))
 			{
-				header(rows, "family", "first", "second", "firstOutcome", "secondOutcome", "firstPayload", "secondPayload", "finding");
-				for (String line; (line = rows.readLine()) != null;)
+				if (schema.equals(CONTRAST_SCHEMA))
 				{
-					final var f = line.split("\t", -1);
-					final var first = AcademyObjectivePlan.decode(f[1]);
-					final var second = AcademyObjectivePlan.decode(f[2]);
-					used.add(first.fixturePin());
-					used.add(second.fixturePin());
-					if (!schema.equals(CONTINUOUS_SCHEMA) || !f[7].equals("KEEP_ORIGINAL") || !f[0].contains(":ROLL:")
-						|| !f[3].equals("MATCHED") || !f[4].equals("MATCHED") || !f[5].equals(f[6]) || !Set.of("1", "2").contains(f[5])) { continue; }
-					require(!first.fixturePin().equals(second.fixturePin()) && first.blindFixturePin().isEmpty() && second.blindFixturePin().isEmpty()
-						&& pairs.putIfAbsent(f[0], new PriorPair(f[1], f[2], Integer.parseInt(f[5]))) == null, "prior independent partial boundary");
+					header(rows, CONTRAST_COLUMNS);
+					for (String line; (line = rows.readLine()) != null;)
+					{ used.add(AcademyObjectivePlan.decode(line.split("\t", -1)[1]).fixturePin()); }
 				}
+				else { readBoundaryPairs(rows, schema.equals(rootSchema), pairs, used); }
 			}
 			source = source.resolve("prior");
 		}
@@ -450,8 +458,25 @@ public final class AcademyCastComponentFamily072
 		return new Contrast(Map.copyOf(pairs), Map.copyOf(members), used);
 	}
 
+	private static void readBoundaryPairs(java.io.BufferedReader rows, boolean extend, Map<String, PriorPair> pairs, Set<String> used) throws IOException
+	{
+		header(rows, "family", "first", "second", "firstOutcome", "secondOutcome", "firstPayload", "secondPayload", "finding");
+		for (String line; (line = rows.readLine()) != null;)
+		{
+			final var f = line.split("\t", -1);
+			final var first = AcademyObjectivePlan.decode(f[1]);
+			final var second = AcademyObjectivePlan.decode(f[2]);
+			used.add(first.fixturePin());
+			used.add(second.fixturePin());
+			if (!extend || !f[7].equals("KEEP_ORIGINAL") || !f[0].contains(":ROLL:")
+				|| !f[3].equals("MATCHED") || !f[4].equals("MATCHED") || !f[5].equals(f[6]) || !Set.of("1", "2").contains(f[5])) { continue; }
+			require(!first.fixturePin().equals(second.fixturePin()) && first.blindFixturePin().isEmpty() && second.blindFixturePin().isEmpty()
+				&& pairs.putIfAbsent(f[0], new PriorPair(f[1], f[2], Integer.parseInt(f[5]))) == null, "prior independent partial boundary");
+		}
+	}
+
 	private static int completeBoundaries(String index, Map<String, List<Projected>> groups, Contrast prior, Path file,
-		Set<String> qualified) throws Exception
+		Set<String> qualified, boolean autonomous) throws Exception
 	{
 		final var used = new HashSet<>(prior.usedFixtures());
 		final var idle = AcademyActors.idleBaseline();
@@ -472,7 +497,7 @@ public final class AcademyCastComponentFamily072
 					final var candidate = item.candidate();
 					final String fixture = candidate.objective().fixturePin();
 					if (!used.add(fixture)) { continue; }
-					final var result = observe(index, item, true);
+					final var result = observe(index, item, true, autonomous);
 					AcademyActors.requireIdle(idle);
 					row(rows, family, candidate.id(), fixture, item.forecast().pin(), result.outcome(), result.observed());
 					jobs++;
@@ -534,6 +559,8 @@ public final class AcademyCastComponentFamily072
 	{
 		return switch (schema)
 		{
+			case AUTONOMOUS_CONTRAST_SCHEMA -> AUTONOMOUS_SCHEMA;
+			case AUTONOMOUS_SCHEMA -> CONTRAST_SCHEMA;
 			case CONTRAST_SCHEMA -> CONTINUOUS_SCHEMA;
 			case CONTINUOUS_SCHEMA -> AREA_SCHEMA;
 			case AREA_SCHEMA -> POOL_SCHEMA;
@@ -561,6 +588,20 @@ public final class AcademyCastComponentFamily072
 	{
 		return AcademyActiveStat072.ownerCast(objective) && (objective.domain() == 'o' || objective.domain() == 'p')
 			&& (settlement || objective.leftSize() == 1) && (status || objective.rightSize() == 1) && objective.distance() > 0;
+	}
+
+	private static boolean autonomousCandidate(Objective objective)
+	{
+		return objective.domain() == 'o' && objective.leftSize() == 1 && objective.rightSize() == 1 && objective.blindFixturePin().isEmpty();
+	}
+
+	private static boolean autonomousFixture(Recipe recipe, Set<Integer> ordinaryNpcs)
+	{
+		if (recipe.npcCount() != 1 || recipe.setup() == null || recipe.setup().npcs().size() != 1) { return false; }
+		final var npc = recipe.setup().npcs().getFirst();
+		final var template = NpcData.getInstance().getTemplate(npc.id());
+		return ordinaryNpcs.contains(npc.id()) && template != null && template.isAggressive()
+			&& AcademyActors.stockContactFixture(recipe, true, true);
 	}
 
 	private static boolean statusFixture(Objective objective, Recipe recipe, Set<Integer> ordinaryNpcs)
@@ -998,19 +1039,29 @@ public final class AcademyCastComponentFamily072
 			&& entry.laws().getFirst().equals(AcademyEnchantWork072.availableLawPin(AcademyPreparedEnchant072.forecast(owner, skill)));
 	}
 
-	private static Probe observe(String index, Projected item, boolean settlement) throws Exception
+	private static Probe observe(String index, Projected item, boolean settlement, boolean autonomous) throws Exception
 	{
 		final var member = item.candidate();
 		final var forecast = item.forecast();
 		final var original = member.recipe();
-		final String schema = forecast.continuous() != null ? CONTINUOUS_SCHEMA : forecast.area() != null ? AREA_SCHEMA : forecast.pools() != null ? POOL_SCHEMA
+		final String schema = autonomous ? AUTONOMOUS_SCHEMA
+			: forecast.continuous() != null ? CONTINUOUS_SCHEMA : forecast.area() != null ? AREA_SCHEMA : forecast.pools() != null ? POOL_SCHEMA
 			: forecast.status() != null ? STATUS_SCHEMA : settlement ? SETTLEMENT_SCHEMA : SCHEMA;
 		final long seed = Long.parseUnsignedLong(PhantomCombatScenarioGenerator.digest(schema + "\n" + index + "\n" + member.id())
 			.substring(0, 16), 16);
 		final var recipe = Job.schedule(original, seed, original.durationSeconds(), false, false);
 		final var entry = member.preparation();
 		final Result nativeResult;
-		if (entry == null)
+		if (autonomous)
+		{
+			try { nativeResult = observeAutonomous(member, recipe); }
+			catch (AcademyActors.Unsupported refusal)
+			{
+				if (refusal.getSuppressed().length != 0) { throw refusal; }
+				return new Probe(refusal.getMessage().split(":", 2)[0], 0);
+			}
+		}
+		else if (entry == null)
 		{ nativeResult = AcademyScenario066.runBootstrapped(recipe, member.objective(), 0, AcademyKnowledge.empty(), () -> false); }
 		else
 		{
@@ -1104,6 +1155,45 @@ public final class AcademyCastComponentFamily072
 		return new Probe(observed == 0 ? "NATIVE_PRIMARY_PAYLOAD_MISSING" : "MATCHED", observed);
 	}
 
+	/** Observe the real primitive while keeping NPC movement and other actions in the admission residual. */
+	private static Result observeAutonomous(Candidate member, Recipe recipe) throws Exception
+	{
+		final var objective = member.objective();
+		final var frame = AcademyOrdinaryGeometry.leadContact(recipe, objective.distance());
+		if (frame == null) { throw new AcademyActors.Unsupported("AUTONOMOUS_FORMATION_UNAVAILABLE"); }
+		try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(),
+			true, member.rank(), false, null))
+		{
+			final var owner = scene.left().getFirst();
+			final var target = scene.monsters().getFirst();
+			final var preparation = member.preparation();
+			if (preparation != null)
+			{
+				final var initial = AcademyEnchantWork072.initialRanks(objective, recipe, preparation.inputs());
+				if (!initial.equals(List.of(new AcademyScenario066.InitialRank(0, member.rank()))) || preparation.laws().size() != 1
+					|| !rankInputAvailable(member, owner))
+				{ throw new AcademyActors.Unsupported("AUTONOMOUS_EXACT_RANK_UNAVAILABLE"); }
+				final var prepared = AcademyPreparedEnchant072.condition(owner, member.rank());
+				if (!preparation.laws().getFirst().equals(AcademyEnchantWork072.availableLawPin(prepared)))
+				{ throw new AcademyActors.Unsupported("AUTONOMOUS_EXACT_RANK_CHANGED"); }
+			}
+			if (AcademyTactics.trainingSkill(owner, member.rank().getId()) != member.rank() || !target.isAggressive()
+				|| target.getCurrentHp() < target.getMaxHp() || target.isMoving() || target.isAttackingOrCastingNow()
+				|| !positionMatches(owner, frame.owner()) || !positionMatches(target, frame.target()))
+			{ throw new AcademyActors.Unsupported("AUTONOMOUS_OPENING_STATE_CHANGED"); }
+			final var result = AcademyScenario066.measure(scene, recipe, member.rank(), AcademyScenario066.target(member.rank()),
+				AcademyKnowledge.empty(), () -> false);
+			if (!positionMatches(owner, frame.owner()) || !positionMatches(target, frame.target()))
+			{ throw new AcademyActors.Unsupported("AUTONOMOUS_POSITION_CHANGED"); }
+			return result;
+		}
+	}
+
+	private static boolean positionMatches(Creature actor, Location position)
+	{
+		return actor.getX() == position.getX() && actor.getY() == position.getY() && actor.getZ() == position.getZ();
+	}
+
 	private static boolean matchesSchedule(Result result, Forecast forecast)
 	{
 		final var metrics = result.metrics();
@@ -1133,7 +1223,8 @@ public final class AcademyCastComponentFamily072
 		final String schema;
 		try (var summary = reader(AcademyCampaign.plain(path.resolve("summary.tsv"))))
 		{ schema = summary.readLine(); }
-		require(schema != null && List.of(SCHEMA, SETTLEMENT_SCHEMA, STATUS_SCHEMA, POOL_SCHEMA, AREA_SCHEMA, CONTINUOUS_SCHEMA, CONTRAST_SCHEMA).contains(schema),
+		require(schema != null && List.of(SCHEMA, SETTLEMENT_SCHEMA, STATUS_SCHEMA, POOL_SCHEMA, AREA_SCHEMA, CONTINUOUS_SCHEMA, CONTRAST_SCHEMA,
+			AUTONOMOUS_SCHEMA, AUTONOMOUS_CONTRAST_SCHEMA).contains(schema),
 			"cast discovery schema");
 		return readVersion(path, pin, index, environment, frontier, conditioned, basic, trainer, schema);
 	}
@@ -1141,9 +1232,11 @@ public final class AcademyCastComponentFamily072
 	private static Work readVersion(Path path, String pin, String index, String environment, String frontier, String conditioned,
 		String basic, String trainer, String schema) throws IOException
 	{
-		final boolean status = STATUS_SCHEMA.equals(schema), pool = POOL_SCHEMA.equals(schema), area = AREA_SCHEMA.equals(schema), settlement = !SCHEMA.equals(schema);
-		final boolean contrast = CONTRAST_SCHEMA.equals(schema);
-		final boolean continuous = contrast || CONTINUOUS_SCHEMA.equals(schema);
+		final boolean autonomous = AUTONOMOUS_SCHEMA.equals(schema) || AUTONOMOUS_CONTRAST_SCHEMA.equals(schema);
+		final boolean status = STATUS_SCHEMA.equals(schema), pool = POOL_SCHEMA.equals(schema) || autonomous,
+			area = AREA_SCHEMA.equals(schema), settlement = !SCHEMA.equals(schema);
+		final boolean contrast = CONTRAST_SCHEMA.equals(schema) || AUTONOMOUS_CONTRAST_SCHEMA.equals(schema);
+		final boolean continuous = contrast && !autonomous || CONTINUOUS_SCHEMA.equals(schema);
 		final boolean qualifiedProgram = status || pool || area || continuous;
 		final var proof = manifest(path, pin, schema);
 		final String basicTrainer = field(proof, "basicTrainer");
@@ -1159,7 +1252,8 @@ public final class AcademyCastComponentFamily072
 				frontier, conditioned, basic, field(proof, "priorCastTrainer"), parentSchema(schema));
 			inherited = prior.aliases();
 			require(prior.basicTrainer().equals(basicTrainer) && inherited.size() == Integer.parseInt(field(proof, "inheritedDuplicateStarts"))
-				&& field(proof, "newRule").equals(contrast ? CONTRAST_RULE : continuous ? AcademyContinuousStatusProgram072.VERSION : area ? AcademyAreaImpact072.VERSION : pool ? POOL_RULE
+				&& field(proof, "newRule").equals(contrast ? CONTRAST_RULE : autonomous ? AUTONOMOUS_RULE
+					: continuous ? AcademyContinuousStatusProgram072.VERSION : area ? AcademyAreaImpact072.VERSION : pool ? POOL_RULE
 					: status ? AcademyStatusCastProgram072.VERSION : "STOCK_FIRST_DAMAGE_AND_POOL_SETTLEMENT"),
 				"same historical cast aliases and stock inputs");
 		}
@@ -1178,7 +1272,7 @@ public final class AcademyCastComponentFamily072
 					for (String id : List.of(f[1], f[2]))
 					{
 						final var objective = AcademyObjectivePlan.decode(id);
-						require(candidate(objective, true, true) && objective.blindFixturePin().isEmpty()
+						require(candidate(objective, true, true) && (!autonomous || autonomousCandidate(objective)) && objective.blindFixturePin().isEmpty()
 							&& witnessFixtures.add(objective.fixturePin()), "exclusive status challenge fixtures");
 					}
 				}
@@ -1188,12 +1282,13 @@ public final class AcademyCastComponentFamily072
 						"native cast settlement witnesses use different fixtures");
 					require(f[3].equals("MATCHED") && f[4].equals("MATCHED") && Integer.parseInt(f[5]) > 0 && Integer.parseInt(f[6]) > 0
 						&& witnesses.putIfAbsent(f[0], new Witness(f[1], f[2])) == null, "native cast boundary payload present");
-					if (pool || area)
+					final boolean statusPayload = continuous || autonomous && f[0].startsWith(Payload.CONTINUOUS + ":");
+					if ((pool || area) && !statusPayload)
 					{
 						final int greatest = Math.max(Integer.parseInt(f[5]), Integer.parseInt(f[6]));
 						require(greatest == (depletionFamily(f[0]) ? 2 : 1), "observed defeat required for a depletion family");
 					}
-					if (continuous)
+					if (statusPayload)
 					{
 						require(AcademyContinuousStatusProgram072.witnessesMatch(f[0], Integer.parseInt(f[5]), Integer.parseInt(f[6])),
 							"each claimed branch observed in the independent casts");
@@ -1213,7 +1308,8 @@ public final class AcademyCastComponentFamily072
 				require(f.length == 11 && RESIDUAL.equals(f[8]) && f[10].equals("NONE") && unique.add(f[0]), "unique first cast discovery scope");
 				final var driver = AcademyObjectivePlan.decode(f[0]);
 				final boolean deferred = f[7].equals("WAIT_FOR_SHARED_CAST_DISCOVERY");
-				require(candidate(driver, settlement, qualifiedProgram) && f[1].equals(driver.fixturePin()) && f[2].equals(driver.first() + ":" + driver.firstRank())
+				require(candidate(driver, settlement, qualifiedProgram) && (!autonomous || autonomousCandidate(driver))
+					&& f[1].equals(driver.fixturePin()) && f[2].equals(driver.first() + ":" + driver.firstRank())
 					&& (deferred || f[7].equals("KEEP_ORIGINAL") && f[6].equals("-")), "keep non-qualified original cast work");
 				if (!f[4].equals("-"))
 				{
@@ -1221,7 +1317,8 @@ public final class AcademyCastComponentFamily072
 					final String outcomes = payload == Payload.BUFF ? "" : ":(ZERO_ALLOWED|POSITIVE_DAMAGE)";
 					final String route = settlement ? ":" + (driver.leftSize() == 1 ? "SOLO" : "PARTY")
 						+ (pool || payload == Payload.PHYSICAL_DAMAGE ? ":(DIRECT|WITH_DEBUFF)" : ":DIRECT") : "";
-					final boolean family = continuous ? payload == Payload.CONTINUOUS && f[4].matches(payload + ":" + driver.domain()
+					final boolean family = continuous || autonomous && payload == Payload.CONTINUOUS
+						? payload == Payload.CONTINUOUS && f[4].matches(payload + ":" + driver.domain()
 						+ ":(OWNED|PREPARED)_RANK:(HOSTILE|FRIENDLY):(DIRECT|AREA):(ONE|MANY):(ROLL|RESIST|ATTACH):[A-Z_]+(?:\\+[A-Z_]+)*")
 						: area ? payload != Payload.BUFF && f[4].matches(payload + ":" + driver.domain()
 						+ ":(OWNED|PREPARED)_RANK:(AREA|AURA):(ONE|MULTIPLE):(DIRECT|WITH_DEBUFF):(MAY_DEPLETE|SURVIVES)")
@@ -1239,7 +1336,8 @@ public final class AcademyCastComponentFamily072
 		require(unique.size() == Integer.parseInt(field(proof, "candidateFixtures"))
 			&& members.size() == Integer.parseInt(field(proof, "stockProjections")), "one cast disposition per original candidate");
 		final var qualified = contrast ? readCompletedBoundaries(table(path, proof, PAIRS),
-			readContrast(path.resolve("prior"), field(proof, "priorCastFamily")), members, Integer.parseInt(field(proof, "nativeWitnessJobs")))
+			readContrast(path.resolve("prior"), field(proof, "priorCastFamily"), parentSchema(schema)), members,
+			Integer.parseInt(field(proof, "nativeWitnessJobs")))
 			: witnesses.keySet();
 		require(qualified.size() == Integer.parseInt(field(proof, "qualifiedFamilies")), "exact cast witness membership");
 		for (var anchor : witnesses.entrySet())
