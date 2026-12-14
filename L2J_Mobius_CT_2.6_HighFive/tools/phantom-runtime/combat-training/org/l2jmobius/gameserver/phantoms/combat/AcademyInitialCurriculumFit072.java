@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -131,8 +132,11 @@ public final class AcademyInitialCurriculumFit072
 		System.exit(exit);
 	}
 
-	private static void run(String[] args, boolean nativeRun) throws Exception
+	private static void run(String[] inputArgs, boolean nativeRun) throws Exception
 	{
+		final int suffix = inputArgs.length - 3;
+		final boolean phaseAgenda = suffix > 0 && inputArgs[suffix].equals("--reduced-agenda");
+		final String[] args = phaseAgenda ? Arrays.copyOf(inputArgs, suffix) : inputArgs;
 		final String mode = args.length == 0 ? "" : args[0];
 		final boolean benchmark = mode.equals(MIX_BENCHMARK);
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
@@ -179,6 +183,9 @@ public final class AcademyInitialCurriculumFit072
 			default -> Stage.FIT;
 		};
 		final boolean postFit = stage != Stage.FIT;
+		require(!phaseAgenda || !numericImpact && !stockRoll && !reducedFit
+			&& (postFit || policyFrontier || mechanicalAssessment || policyAssessment || advanceMechanical || advancePolicy),
+			"only frozen phase routes may use a reduced agenda");
 		final boolean preparation = args.length > 0 && args[0].equals("--prepare-pvp-fit");
 		final boolean preparedRun = args.length > 0 && args[0].equals("--observe-prepared-fit");
 		final boolean externalKernelReader = rollBridge && !thresholdBridge || rollFrontier && !thresholdFrontier;
@@ -194,7 +201,8 @@ public final class AcademyInitialCurriculumFit072
 				+ " [<exact kernel reader SHA for bridge, comma-separated issued reader SHAs for frontier>]"
 				+ " [<previous roll kernel plan> <plan SHA> for conditional kernel FIT]"
 				+ " [<legacy application replay> <SHA> ... for joint continuous application]"
-				+ " [<reduced agenda> <agenda SHA> for reduced FIT]");
+				+ " [<reduced agenda> <agenda SHA> for reduced FIT]"
+				+ " [--reduced-agenda <agenda> <agenda SHA> for frozen phases]");
 		final String kernelReader = externalKernelReader ? args[11] : "";
 		require(!rollBridge || thresholdBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
 		require(!rollFrontier || thresholdFrontier || kernelReader.matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}"), "exact issued kernel evaluators");
@@ -225,6 +233,7 @@ public final class AcademyInitialCurriculumFit072
 		require(!nativeRun || postFit || stockRoll || fitScope.equals(args[3]) || producer.equals(args[6]),
 			"reusable FIT observations require the producing trainer");
 		require(!mode.equals(OBSERVE_REDUCED_FIT) || producer.equals(args[6]), "reduced native FIT requires the original plan producer");
+		require(!phaseAgenda || !nativeRun || producer.equals(args[6]), "reduced native phases require the original plan producer");
 		require(!policyFrontier || !nativeRun || producer.equals(args[6]), "adaptive policy execution uses the producing trainer");
 		final var game = AcademyCampaign.plain(Path.of("."));
 		final var geo = AcademyCampaign.plain(Path.of(args[5]));
@@ -232,7 +241,14 @@ public final class AcademyInitialCurriculumFit072
 			&& game.startsWith(root) && !game.equals(root) && geo.startsWith(root) && !geo.equals(root), "owned FIT environment");
 		require(field(summary, "environment").equals(String.join("\t", AcademyKnowledge.enginePin(),
 			AcademyKnowledge.stockPin(game, true), AcademyOrdinaryGeometry.fingerprint(geo))), "exact FIT environment");
-		final var orderTable = reducedFit ? reducedOrders(root, args[11], args[12], args[3], summary) : table(plan, summary, "initial-orders.tsv");
+		final var originalOrders = table(plan, summary, "initial-orders.tsv");
+		final var orderTable = reducedFit ? reducedOrders(root, args[11], args[12], args[3], summary, originalOrders)
+			: phaseAgenda ? reducedOrders(root, inputArgs[suffix + 1], inputArgs[suffix + 2], args[3], summary, originalOrders) : originalOrders;
+		if (phaseAgenda)
+		{
+			System.out.printf("ACADEMY_REDUCED_PHASE_AGENDA/1\t%s\t%s\t%s\t%s%n",
+				args[3], inputArgs[suffix + 2], mode, stage);
+		}
 		final var rollCandidates = stockRoll ? table(plan, summary, AcademyInitialCurriculum072.ROLL_CANDIDATES) : null;
 		require(!reducedFit || args[7].equals("ALL"), "read the reduced physical FIT agenda across families");
 		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit") || reducedFit || benchmark || rollFrontier,
@@ -528,7 +544,7 @@ public final class AcademyInitialCurriculumFit072
 		}
 	}
 
-	private static Path reducedOrders(Path root, String name, String pin, String plan, List<String> initial) throws IOException
+	private static Path reducedOrders(Path root, String name, String pin, String plan, List<String> initial, Path original) throws IOException
 	{
 		final var agenda = AcademyCampaign.plain(Path.of(name));
 		require(agenda.startsWith(root) && !agenda.equals(root), "owned reduced native agenda");
@@ -537,7 +553,30 @@ public final class AcademyInitialCurriculumFit072
 		require(base.length == 4 && base[0].equals(plan) && base[2].equals(field(initial, "index"))
 			&& base[3].equals(field(initial, "environment")) && field(reduction, "newCourseReceipts").equals("0"),
 			"reduced native agenda binds the exact accepted programme and stock reader");
-		return table(agenda, reduction, "initial-orders.tsv");
+		final var surviving = table(agenda, reduction, "initial-orders.tsv");
+		final var workload = field(reduction, "wholeNativeJobsBeforeDisplacedAfter").split("\t", -1);
+		try (var before = reader(original); var after = reader(surviving))
+		{
+			require(AcademyInitialCurriculum072.ORDERS.equals(before.readLine()) && AcademyInitialCurriculum072.ORDERS.equals(after.readLine())
+				&& workload.length == 3, "reduced agenda uses the immutable primary queue schema");
+			long arms = 0, removed = 0;
+			String next = after.readLine();
+			for (String line; (line = before.readLine()) != null;)
+			{
+				final var fields = line.split("\t", -1);
+				final Execution execution = Execution.valueOf(fields[1]);
+				arms += execution.arms();
+				if (line.equals(next)) { next = after.readLine(); }
+				else
+				{
+					require(execution == Execution.PRIMITIVE, "reduced agenda preserves every independent comparison and observation");
+					removed++;
+				}
+			}
+			require(next == null && arms == Long.parseLong(workload[0]) && removed == Long.parseLong(workload[1])
+				&& arms - removed == Long.parseLong(workload[2]), "reduced agenda removes only declared native rows and preserves their order");
+		}
+		return surviving;
 	}
 
 	private enum RepeatState { OBSERVED, READY, WAITING_FOR_PRIMARY, PRIMARY_REFUSED }
