@@ -76,6 +76,8 @@ public final class AcademyInitialCurriculumFit072
 	private static final String READ_ROLL_FRONTIER = "--read-roll-frontier";
 	private static final String READ_THRESHOLD_FRONTIER = "--read-threshold-frontier";
 	private static final String READ_REDUCED_FIT = "--read-reduced-fit";
+	private static final String OBSERVE_REDUCED_FIT = "--observe-reduced-fit";
+	private static final String READ_MECHANICAL_FRONTIER = "--read-mechanical-frontier";
 	private static final String ROLL_BRIDGE = "ACADEMY_STOCK_ROLL_APPLICATION/1";
 	private static final String LEGACY_ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/2";
 	private static final String ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/3";
@@ -111,7 +113,7 @@ public final class AcademyInitialCurriculumFit072
 	{
 		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY,
 			ADVANCE_ROLL_KERNEL, ADVANCE_ROLL_BRIDGE, ADVANCE_THRESHOLD_BRIDGE, ADVANCE_ROLL_FRONTIER, ADVANCE_CONTINUOUS_APPLICATION,
-			"--prepare-pvp-fit", "--observe-prepared-fit",
+			"--prepare-pvp-fit", "--observe-prepared-fit", OBSERVE_REDUCED_FIT,
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
 			"--advance-policy-blind").contains(args[0]);
 		int exit = 1;
@@ -141,7 +143,8 @@ public final class AcademyInitialCurriculumFit072
 		final boolean thresholdFrontier = mode.equals(READ_THRESHOLD_FRONTIER);
 		final boolean rollFrontier = thresholdFrontier || mode.equals(ADVANCE_ROLL_FRONTIER) || mode.equals(READ_ROLL_FRONTIER);
 		final boolean stockRoll = rollKernel || rollBridge || rollFrontier || jointApplication;
-		final boolean reducedFit = mode.equals(READ_REDUCED_FIT);
+		final boolean mechanicalFrontier = mode.equals(READ_MECHANICAL_FRONTIER);
+		final boolean reducedFit = mode.equals(READ_REDUCED_FIT) || mode.equals(OBSERVE_REDUCED_FIT) || mechanicalFrontier;
 		final boolean advanceFamily = advanceMechanical || advancePolicy || stockRoll;
 		final long start = benchmark ? System.nanoTime() : 0;
 		final long startCpu = benchmark ? cpuMillis() : -1;
@@ -210,6 +213,7 @@ public final class AcademyInitialCurriculumFit072
 			&& digest(program.resolve("index.tsv")).equals(index), "exact trainer and accepted input");
 		require(!nativeRun || postFit || stockRoll || fitScope.equals(args[3]) || producer.equals(args[6]),
 			"reusable FIT observations require the producing trainer");
+		require(!mode.equals(OBSERVE_REDUCED_FIT) || producer.equals(args[6]), "reduced native FIT requires the original plan producer");
 		require(!policyFrontier || !nativeRun || producer.equals(args[6]), "adaptive policy execution uses the producing trainer");
 		final var game = AcademyCampaign.plain(Path.of("."));
 		final var geo = AcademyCampaign.plain(Path.of(args[5]));
@@ -289,6 +293,11 @@ public final class AcademyInitialCurriculumFit072
 		if (!nativeRun)
 		{
 			AcademyCampaign.loadCatalogueStock(game, true);
+			if (mechanicalFrontier)
+			{
+				writeMechanicalFrontier(proofInput, args[12], output);
+				return;
+			}
 			if (jointApplication)
 			{
 				continuousApplication(proofInput, applicationFamilies, jointProof, rollCandidates, retainedApplications, output, 0, null);
@@ -396,6 +405,7 @@ public final class AcademyInitialCurriculumFit072
 			}
 			final var batchOrders = benchmark ? mixedFitOrders(orders, AcademyInitialEvidence072.issued(root).keySet(), limit) : orders;
 			final var blocks = policyFrontier ? proofInput.policyBlocks(batchOrders, stage) : proofInput.blocks(batchOrders, reuseDispatch ? null : guard);
+			final var anchors = repeatAnchors(proofInput, stage, batchOrders);
 			require(!preparation && !preparedRun || blocks.primary().stream().allMatch(block -> block.order().execution() == Execution.PVP_COMPARISON),
 				"only synthetic PvP policy orders use adaptive admission");
 			final var idle = AcademyActors.idleBaseline();
@@ -441,6 +451,17 @@ public final class AcademyInitialCurriculumFit072
 					else { block = original; }
 					final var execution = block.order().execution();
 					final String scope = stage == Stage.FIT && execution == Execution.PRIMITIVE ? fitScope : evidenceScope;
+					if (repeat(block.order()))
+					{
+						final var gate = repeatGate(bank, scope, block, anchors.get(block.order().fixture()));
+						if (gate.state() == RepeatState.WAITING_FOR_PRIMARY || gate.state() == RepeatState.PRIMARY_REFUSED)
+						{
+							final var order = block.order();
+							row(out, order.objective().id(), order.fixture(), order.units(), "-", "-", gate.state(), "-", "-", "-", "-",
+								"NONE", execution);
+							continue;
+						}
+					}
 					AcademyInitialEvidence072.issue(root, block.order().fixture(), stage, args[3], scope);
 					final var first = observeArm(bank, scope, block, block.stockFirst(), idle, benchmark);
 					final var objective = block.order().objective();
@@ -492,6 +513,77 @@ public final class AcademyInitialCurriculumFit072
 			&& base[3].equals(field(initial, "environment")) && field(reduction, "newCourseReceipts").equals("0"),
 			"reduced native agenda binds the exact accepted programme and stock reader");
 		return table(agenda, reduction, "initial-orders.tsv");
+	}
+
+	private enum RepeatState { OBSERVED, READY, WAITING_FOR_PRIMARY, PRIMARY_REFUSED }
+	private record RepeatGate(RepeatState state, String evidence, String outcome) { }
+
+	private static boolean repeat(Order order) { return order.execution() == Execution.PRIMITIVE && order.replicate() > 0; }
+
+	private static Map<String, Block> repeatAnchors(ProofInput input, Stage stage, List<Order> batch) throws IOException
+	{
+		final var fixtures = new HashSet<String>();
+		batch.stream().filter(AcademyInitialCurriculumFit072::repeat).map(Order::fixture).forEach(fixtures::add);
+		if (fixtures.isEmpty()) { return Map.of(); }
+		final var primary = input.orders(stage, "ALL").stream().filter(order -> order.execution() == Execution.PRIMITIVE
+			&& order.replicate() == 0 && fixtures.contains(order.fixture())).toList();
+		final var anchors = new HashMap<String, Block>();
+		for (var block : input.resolve(primary))
+		{
+			require(anchors.putIfAbsent(block.order().fixture(), block) == null, "one primary primitive per repeated fixture");
+		}
+		require(anchors.keySet().equals(fixtures), "every mechanical repeat has its exact phase-local primary");
+		return Map.copyOf(anchors);
+	}
+
+	private static RepeatGate repeatGate(Path bank, String scope, Block block, Block anchor) throws IOException
+	{
+		final var order = block.order();
+		require(anchor != null && anchor.order().stage() == order.stage() && anchor.order().fixture().equals(order.fixture())
+			&& anchor.order().objective().equals(order.objective()) && anchor.order().seconds() == order.seconds()
+			&& anchor.order().seed() != order.seed(), "same immutable recipe with independent phase-local seeds");
+		final var observed = readObservation(bank, scope, block, block.stockFirst());
+		if (observed != null) { return new RepeatGate(RepeatState.OBSERVED, observed.pin(), observed.result().outcome()); }
+		final var first = readObservation(bank, scope, anchor, anchor.stockFirst());
+		if (first == null) { return new RepeatGate(RepeatState.WAITING_FOR_PRIMARY, "-", "-"); }
+		final var result = first.result();
+		// Only refusal before the requested action is a preparation gate. Misses, resistance,
+		// missing numerical components and later failures retain their experimental route.
+		final boolean refused = result.opening() == null && result.actions().isEmpty() && result.atoms().isEmpty()
+			&& (AcademyInitialEvidence072.mayUseAdmissionReserve(result) || result.outcome().equals("UNSUPPORTED_NATIVE_CAST_CONDITION")
+				|| result.outcome().equals("UNSUPPORTED_PRIMITIVE_CONTEXT_UNAVAILABLE"));
+		return new RepeatGate(refused ? RepeatState.PRIMARY_REFUSED : RepeatState.READY, first.pin(), result.outcome());
+	}
+
+	private static void writeMechanicalFrontier(ProofInput input, String agenda, Path output) throws IOException
+	{
+		final var bank = input.root().resolve("initial-fit-observations");
+		if (Files.exists(bank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(bank); }
+		final var report = new StringWriter();
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, "ACADEMY_MECHANICAL_REPEAT_FRONTIER/1", input.plan(), input.index(), input.reader(), agenda, "NO_COURSE_CREDIT");
+			row(out, "stage", "driver", "fixture", "repeatSeed", "primarySeed", "units", "state", "nativeEvidence", "outcome");
+			for (Stage stage : Stage.values())
+			{
+				final var batch = input.orders(stage).stream().filter(AcademyInitialCurriculumFit072::repeat).toList();
+				final var anchors = repeatAnchors(input, stage, batch);
+				final String scope = stage == Stage.FIT ? input.fitScope() : mechanicalScope(input.plan(), stage);
+				final var counts = new EnumMap<RepeatState, Integer>(RepeatState.class);
+				for (var block : input.resolve(batch))
+				{
+					final var order = block.order();
+					final var anchor = anchors.get(order.fixture());
+					final var result = repeatGate(bank, scope, block, anchor);
+					counts.merge(result.state(), 1, Integer::sum);
+					row(out, stage, order.objective().id(), order.fixture(), order.seed(), anchor.order().seed(), order.units(),
+						result.state(), result.evidence(), result.outcome());
+				}
+				System.out.println("Mechanical repeat frontier " + stage + " anchors=" + anchors.size() + " " + counts);
+			}
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+		AcademyCourseStorage.seal(output, report.toString(), 8 * 1024 * 1024);
 	}
 
 	private record MixStratum(char domain, boolean party) { }
@@ -1375,7 +1467,12 @@ public final class AcademyInitialCurriculumFit072
 
 		List<Order> orders(Stage stage) throws IOException
 		{
-			return AcademyInitialCurriculumFit072.orders(orderTable, index, stage, unit, 0, Integer.MAX_VALUE, null);
+			return orders(stage, unit);
+		}
+
+		List<Order> orders(Stage stage, String selectedUnit) throws IOException
+		{
+			return AcademyInitialCurriculumFit072.orders(orderTable, index, stage, selectedUnit, 0, Integer.MAX_VALUE, null);
 		}
 
 		WorkBlocks policyBlocks(List<Order> orders, Stage stage) throws IOException
