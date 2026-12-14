@@ -1,13 +1,16 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.OptionalDouble;
 
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.BaseStat;
+import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -16,6 +19,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 final class AcademyInitialRoll072
 {
 	static final String VERSION = "STOCK_CONTINUOUS_ROLL/1";
+	static final String INSTANT_VERSION = "STOCK_MAGIC_SUCCESS/1";
 	static final String PROBABILITY = "initialStockContinuousProbability";
 	static final double PLANNED_BALANCED_POWER = .90;
 	static final int PANEL = AcademyBasicCalibration072.poweredRollPanel(PLANNED_BALANCED_POWER);
@@ -24,14 +28,29 @@ final class AcademyInitialRoll072
 
 	static boolean supports(Skill skill)
 	{
+		if (stockSpoil(skill)) { return skill.getPower() != -1 && !skill.hasEffects(EffectScope.START); }
 		return skill != null && skill.getTargetType() == TargetType.ONE && skill.hasNegativeEffect()
 			// Screen the explicit XML inputs even on engines predating hasFixedContinuousGate.
 			&& skill.getBasicProperty() != BaseStat.NONE && skill.getActivateRate() >= 0 && skill.getActivateRate() < 100
 			&& !AcademyContinuousGate072.fixedRank(skill) && AcademyContinuousStatusProgram072.supports(skill);
 	}
 
+	static boolean stockSpoil(Skill skill)
+	{
+		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isChanneling()
+			|| skill.isTriggeredSkill() || skill.isSimultaneousCast() || skill.isSuicideAttack()
+			|| !skill.hasEffects(EffectScope.GENERAL)) { return false; }
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		return effects.stream().filter(effect -> effect.isInstant() && effect.getClass().getName().equals("handlers.skill.effects.Spoil")).count() == 1
+			&& AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.researchable()
+				|| binding.scope() == EffectScope.GENERAL && binding.handler().equals("Spoil"))
+			&& Arrays.stream(EffectScope.values()).filter(skill::hasEffects).flatMap(scope -> skill.getEffects(scope).stream())
+				.allMatch(effect -> effect.getReferencedSkills().isEmpty());
+	}
+
 	static String family(Objective objective, Skill skill)
 	{
+		if (stockSpoil(skill)) { return INSTANT_VERSION + "/" + objective.domain(); }
 		return VERSION + "/" + objective.domain() + "/" + (skill.isMagic() ? "MAGIC" : "PHYSICAL") + "/" + skill.getBasicProperty().name();
 	}
 
@@ -39,14 +58,22 @@ final class AcademyInitialRoll072
 	{
 		if (!supports(skill) || !AcademyActors.current(actor) || !AcademyActors.opponents(actor, recipient))
 		{ return OptionalDouble.empty(); }
+		if (stockSpoil(skill))
+		{
+			if (!recipient.isMonster() || recipient.isAlikeDead()) { return OptionalDouble.empty(); }
+			final int threshold = Formulas.magicSuccessRate(actor, recipient, skill);
+			return threshold > 0 && threshold < 100 ? OptionalDouble.of(threshold / 100d) : OptionalDouble.empty();
+		}
 		final double ordinary = AcademyTactics.stockEffectChance(actor, recipient, skill, false);
 		final double blessed = AcademyTactics.stockEffectChance(actor, recipient, skill, true);
 		// The actual charge can change between preparation and the gate. Admit only a common prediction.
 		return ordinary > 0 && ordinary < 1 && ordinary == blessed ? OptionalDouble.of(ordinary) : OptionalDouble.empty();
 	}
 
-	static Draw read(Objective objective, Result result)
+	static Draw read(Objective objective, Result result, String contract)
 	{
+		final boolean spoil = contract.equals(INSTANT_VERSION + "/" + objective.domain());
+		if (!spoil && !contract.startsWith(VERSION + "/" + objective.domain() + "/")) { return null; }
 		final var metrics = result.metrics();
 		final double probability = metrics.getOrDefault(PROBABILITY, -1d);
 		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d), target = metrics.getOrDefault("primitiveTargetId", -1d);
@@ -60,8 +87,11 @@ final class AcademyInitialRoll072
 		final var bindings = new HashSet<Integer>();
 		for (var atom : result.atoms())
 		{
-			if (!atom.phase().equals("TRIAL") || !atom.operation().equals("RESIST") || atom.skillId() != objective.first()
+			final boolean relevant = spoil ? atom.scope().equals("GENERAL") && atom.handler().equals("Spoil") && atom.operation().equals("INSTANT_RESIST")
+				: atom.operation().equals("RESIST");
+			if (!atom.phase().equals("TRIAL") || !relevant || atom.skillId() != objective.first()
 				|| atom.rank() != objective.firstRank()) { continue; }
+			if (spoil && atom.targetId() != target) { continue; }
 			if (atom.ownerId() != owner || atom.sourceId() != owner || atom.targetId() != target
 				|| atom.ownerEpoch() != epoch || atom.instanceId() != instance || atom.before() != 0
 				|| atom.after() != 0 && atom.after() != 1 || resisted >= 0 && resisted != atom.after()

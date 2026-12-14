@@ -213,7 +213,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> protectedFixtures = new HashSet<>();
 	private final Set<String> fixedPhaseFixtures = new HashSet<>();
 	private final Set<String> policyCombatStates = new HashSet<>();
-	private final Map<Unit, List<Probe>> withheldPolicyTemplates = new HashMap<>();
+	private final Map<Unit, List<Probe>> withheldOpponentTemplates = new HashMap<>();
 	private final Set<String> unavailableNativeDrivers = new HashSet<>();
 	private final Map<String, String> rollByDriver = new HashMap<>();
 	private final Map<String, String> dispatchByDriver = new HashMap<>();
@@ -243,7 +243,7 @@ public final class AcademyInitialCurriculum072
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
 		boolean ordinaryCallbackTrace, String executor, int statusCasts) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
-		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill continuousRank, boolean nativeComposition,
+		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill rollRank, boolean nativeComposition,
 		AcademyInitialComposition072.StockProgram effectProgram) { }
 
 	public static void main(String[] args) throws Exception
@@ -633,6 +633,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "driversWithStockEffectProgram", stockProgramDrivers);
 			row(summary, "stockEffectProgramUnits", units.values().stream().filter(u -> u.work == Work.STOCK_EFFECT_PROGRAM).count());
 			row(summary, "stockRollContract", AcademyInitialRoll072.VERSION);
+			row(summary, "stockInstantRollContract", AcademyInitialRoll072.INSTANT_VERSION);
 			row(summary, "stockRollMinimumPerPhase", AcademyInitialRoll072.PANEL);
 			row(summary, "stockRollPlanningPowerAtProbabilityOneHalf", AcademyInitialRoll072.PLANNED_BALANCED_POWER,
 				AcademyBasicCalibration072.balancedRollPower(AcademyInitialRoll072.PANEL));
@@ -808,6 +809,7 @@ public final class AcademyInitialCurriculum072
 			return;
 		}
 		final var route = boundary == null ? null : boundary.route();
+		final boolean privateDispatch = route != null && route.needsDispatchWitness();
 		final int minimum = AcademyAdaptivePlanner.eligibleJobsPerStage(Product.EFFECT);
 		final var operations = new TreeSet<String>();
 		operations.addAll(bindings);
@@ -840,17 +842,18 @@ public final class AcademyInitialCurriculum072
 			final String contract = scoped.contains(operation) ? boundary.contract() + "/" + operation : operation;
 			add(blocked ? Work.UNAVAILABLE_EXECUTOR : Work.MECHANICAL_LAW, contract, lawProbe, blocked ? 0 : minimum, proof);
 		}
-		if (route != null)
+		if (privateDispatch)
 		{
 			final var routeFeatures = new ArrayList<>(lawFeatures);
 			routeFeatures.add("encounter=" + scene.encounter());
 			add(Work.PRIVATE_EXECUTOR, boundary.contract(), probe.within(List.copyOf(routeFeatures)), PARITY_FIXTURES, proof);
 			counts.merge("privateExecutor/" + boundary.family(), 1, Integer::sum);
 		}
-		if (program.continuousRank() != null && scene.ordinaryCast() && fields[5].equals("ACTION")
+		if (program.rollRank() != null && (scene.ordinaryCast() || route == AcademyInitialPrivateDispatch072.Route.STOCK_SPOIL)
+			&& route != AcademyInitialPrivateDispatch072.Route.STOCK_SPOIL_NO_MONSTER && fields[5].equals("ACTION")
 			&& objective.itemId() == 0 && objective.linkedSource().isEmpty())
 		{
-			final String family = AcademyInitialRoll072.family(objective, program.continuousRank());
+			final String family = AcademyInitialRoll072.family(objective, program.rollRank());
 			add(Work.STOCK_ROLL, family, lawProbe, AcademyInitialRoll072.PANEL, proof);
 			rollByDriver.put(objective.id(), units.get(Work.STOCK_ROLL + "\n" + family).id);
 		}
@@ -878,7 +881,7 @@ public final class AcademyInitialCurriculum072
 			if (program.nativeComposition() && scene.ordinaryCallbackTrace() && fields[5].equals("ACTION")
 				&& AcademyInitialComposition072.ordinarySource(objective)) { traceableCompositionDrivers.add(objective.id()); }
 		}
-		final String executor = route == null ? scene.executor() : "PRIVATE/" + boundary.family();
+		final String executor = privateDispatch ? "PRIVATE/" + boundary.family() : scene.executor();
 		final String dispatch = "dispatch/" + objective.domain() + "/" + fields[5] + "/" + target + "/executor/" + executor;
 		dispatchByDriver.put(objective.id(), add(Work.APPLICABILITY, dispatch, guardProbe, PARITY_FIXTURES, proof));
 		final var setup = scene.strata().stream().filter(f -> !f.startsWith("opponentLevel=")).toList();
@@ -939,9 +942,9 @@ public final class AcademyInitialCurriculum072
 		final boolean withheld = protectedFixtures.contains(probe.fixture()) || historicalDrivers.contains(probe.id())
 			|| issuedFixtures.containsKey(probe.fixture()) && !reusableFixture(probe);
 		unit.include(probe, !nativeOrders || blocked || withheld);
-		if (work == Work.POLICY && withheld && !blocked)
+		if (opponentRepresentativeWork(work) && withheld && !blocked)
 		{
-			withheldPolicyTemplates.computeIfAbsent(unit, unused -> new ArrayList<>()).add(probe);
+			withheldOpponentTemplates.computeIfAbsent(unit, unused -> new ArrayList<>()).add(probe);
 		}
 		proof.add(unit.id);
 		return unit.id;
@@ -1232,16 +1235,17 @@ public final class AcademyInitialCurriculum072
 						final String id = AcademyInitialRepresentative072.driver(parent, variant);
 						final String fixture = Job.fixturePin(variant);
 						final var shell = new Probe(id, fixture, stage, Execution.PRIMITIVE, List.of());
+						final String state = AcademyInitialRepresentative072.state(variant);
 						if (scenes.containsKey(fixture) || protectedFixtures.contains(fixture)
 							|| fixedPhaseFixtures.contains(fixture) && !reusableFixture(shell)
-							|| !authored.add(AcademyInitialRepresentative072.state(variant))) { continue; }
+							|| authored.contains(state)) { continue; }
 						require(AcademyObjectivePlan.decode(id).matchesFixture(variant)
 							&& scene(variant).equals(scenes.get(parent.fixturePin())), "representative preserves the declared family strata");
+						if (!bindRepresentative(parent, variant, id)) { continue; }
+						authored.add(state);
 						fixedPhaseFixtures.add(fixture);
 						scenes.put(fixture, scenes.get(parent.fixturePin()));
 						secondsByFixture.put(fixture, (short) variant.durationSeconds());
-						dispatchByDriver.put(id, dispatchByDriver.get(source));
-						if (traceableCompositionDrivers.contains(source)) { traceableCompositionDrivers.add(id); }
 						for (var edge : edges)
 						{
 							final var probe = shell.within(edge.probe().strata());
@@ -1256,6 +1260,24 @@ public final class AcademyInitialCurriculum072
 		}
 		counts.put("mechanicalRepresentativesReserved", added);
 		return residual.stream().filter(Need::open).toList();
+	}
+
+	private boolean bindRepresentative(Objective parent, Recipe variant, String id)
+	{
+		final String source = parent.id();
+		final var boundary = privateBoundaries.get(source);
+		if (boundary != null)
+		{
+			final var reconstructed = AcademyInitialPrivateDispatch072.boundary(AcademyObjectivePlan.decode(id), variant,
+				AcademyMechanisticModel.rank(parent.first(), parent.firstRank()));
+			if (!boundary.equals(reconstructed)) { return false; }
+			privateBoundaries.put(id, reconstructed);
+		}
+		dispatchByDriver.put(id, dispatchByDriver.get(source));
+		if (traceableCompositionDrivers.contains(source)) { traceableCompositionDrivers.add(id); }
+		final String roll = rollByDriver.get(source);
+		if (roll != null) { rollByDriver.put(id, roll); }
+		return true;
 	}
 
 	private static boolean lacksWitness(Membership edge, Stage stage)
@@ -1540,7 +1562,7 @@ public final class AcademyInitialCurriculum072
 	private String dispatchGate(String driver, Set<String> reservedDispatch, Set<String> reservedPrivate)
 	{
 		final var boundary = privateBoundaries.get(driver);
-		if (boundary != null && boundary.route() != null)
+		if (boundary != null && boundary.route() != null && boundary.route().needsDispatchWitness())
 		{
 			final var panel = units.get(Work.PRIVATE_EXECUTOR + "\n" + boundary.contract());
 			if (panel != null && reservedPrivate.contains(panel.id)) { return panel.id; }
@@ -1760,14 +1782,14 @@ public final class AcademyInitialCurriculum072
 		final var wanted = new TreeMap<String, Set<Stage>>();
 		for (var need : residual)
 		{
-			if (need.unit().work != Work.POLICY && !representativeWork(need.unit().work)) { continue; }
+			if (!opponentRepresentativeWork(need.unit().work)) { continue; }
 			var sources = need.unit().pool.values().stream().filter(need::admits)
 				.filter(probe -> opponentSource(probe, need.stage()) && !fixedPhaseFixtures.contains(probe.fixture()))
 				.limit(8).toList();
-			if (sources.isEmpty() && need.unit().work == Work.POLICY)
+			if (sources.isEmpty())
 			{
-				sources = withheldPolicyTemplates.getOrDefault(need.unit(), List.of()).stream().filter(need::admits)
-					.filter(probe -> policySource(probe, need.stage())).limit(8).toList();
+				sources = withheldOpponentTemplates.getOrDefault(need.unit(), List.of()).stream().filter(need::admits)
+					.filter(probe -> opponentSource(probe, need.stage())).limit(8).toList();
 			}
 			for (var probe : sources)
 			{ wanted.computeIfAbsent(probe.id(), unused -> java.util.EnumSet.noneOf(Stage.class)).add(need.stage()); }
@@ -1778,8 +1800,8 @@ public final class AcademyInitialCurriculum072
 		{
 			for (var unit : units.values())
 			{
-				if (unit.work != Work.POLICY && !representativeWork(unit.work)) { continue; }
-				java.util.stream.Stream.concat(unit.pool.values().stream(), withheldPolicyTemplates.getOrDefault(unit, List.of()).stream())
+				if (!opponentRepresentativeWork(unit.work)) { continue; }
+				java.util.stream.Stream.concat(unit.pool.values().stream(), withheldOpponentTemplates.getOrDefault(unit, List.of()).stream())
 					.filter(probe -> wanted.containsKey(probe.id())).forEach(probe ->
 						members.computeIfAbsent(probe.id(), unused -> new ArrayList<>()).add(new Membership(unit, probe)));
 			}
@@ -1790,7 +1812,7 @@ public final class AcademyInitialCurriculum072
 			require(baseline.index().equals(index), "opponent inputs use the accepted stock fixture source");
 		}
 		int policyAdded = 0, mechanicalAdded = 0;
-		int fromWithheld = 0;
+		int policyFromWithheld = 0, mechanicalFromWithheld = 0;
 		try (var writer = writer(out.resolve(AcademyInitialPolicyFixtures072.FILE)))
 		{
 			row(writer, (Object[]) AcademyInitialPolicyFixtures072.COLUMNS);
@@ -1812,23 +1834,26 @@ public final class AcademyInitialCurriculum072
 							final var variant = stock.substitute(parent, recipe, replacement, stage);
 							if (variant == null || !profile.equals(scene(variant))) { continue; }
 							final String fixture = Job.fixturePin(variant);
+							final String state = AcademyInitialPolicyFixtures072.statePin(variant);
 							if (scenes.containsKey(fixture) || protectedFixtures.contains(fixture) || fixedPhaseFixtures.contains(fixture)
-								|| !policyCombatStates.add(AcademyInitialPolicyFixtures072.statePin(variant))) { continue; }
+								|| policyCombatStates.contains(state)) { continue; }
 							final String id = AcademyInitialRepresentative072.driver(parent, variant);
+							if (parent.component() && !bindRepresentative(parent, variant, id)) { continue; }
+							policyCombatStates.add(state);
 							fixedPhaseFixtures.add(fixture);
 							scenes.put(fixture, profile);
 							secondsByFixture.put(fixture, (short) variant.durationSeconds());
+							final boolean withheld = protectedFixtures.contains(parent.fixturePin()) || historicalDrivers.contains(parent.id())
+								|| issuedFixtures.containsKey(parent.fixturePin());
 							if (parent.component())
 							{
-								dispatchByDriver.put(id, dispatchByDriver.get(parent.id()));
-								if (traceableCompositionDrivers.contains(parent.id())) { traceableCompositionDrivers.add(id); }
 								mechanicalAdded++;
+								if (withheld) { mechanicalFromWithheld++; }
 							}
 							else
 							{
-								if (protectedFixtures.contains(parent.fixturePin()) || historicalDrivers.contains(parent.id())
-									|| issuedFixtures.containsKey(parent.fixturePin())) { fromWithheld++; }
 								policyAdded++;
+								if (withheld) { policyFromWithheld++; }
 							}
 							for (var edge : edges)
 							{
@@ -1844,9 +1869,15 @@ public final class AcademyInitialCurriculum072
 			}
 		}
 		counts.put("mechanicalOpponentRepresentativesReserved", mechanicalAdded);
+		counts.put("mechanicalOpponentRepresentativesDerivedFromWithheldPrimary", mechanicalFromWithheld);
 		counts.put("policyRepresentativesReserved", policyAdded);
-		counts.put("policyRepresentativesDerivedFromWithheldPrimary", fromWithheld);
+		counts.put("policyRepresentativesDerivedFromWithheldPrimary", policyFromWithheld);
 		return residual.stream().filter(Need::open).toList();
+	}
+
+	private static boolean opponentRepresentativeWork(Work work)
+	{
+		return work == Work.POLICY || work == Work.PRIVATE_EXECUTOR || work == Work.STOCK_ROLL || representativeWork(work);
 	}
 
 	private boolean opponentSource(Probe probe, Stage stage)
@@ -1854,7 +1885,7 @@ public final class AcademyInitialCurriculum072
 		if (probe.execution() != Execution.PRIMITIVE) { return policySource(probe, stage); }
 		final var profile = scenes.get(probe.fixture());
 		return profile != null && profile.ordinaryCallbackTrace() && AcademyInitialComposition072.ordinarySource(AcademyObjectivePlan.decode(probe.id()))
-			&& !qualifiedRanks.containsKey(probe.id()) && !privateBoundaries.containsKey(probe.id());
+			&& !qualifiedRanks.containsKey(probe.id());
 	}
 
 	private boolean policySource(Probe probe, Stage stage)

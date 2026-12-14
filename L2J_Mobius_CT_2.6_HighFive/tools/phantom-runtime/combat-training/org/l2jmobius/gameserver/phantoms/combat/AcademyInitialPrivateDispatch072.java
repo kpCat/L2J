@@ -34,7 +34,9 @@ final class AcademyInitialPrivateDispatch072
 		INSTANCE_KEY("OpenDoor", "OpenChest"),
 		EQUIPPED_ESCAPE("Escape", ""),
 		NPC_TEMPLATE_ELEMENT("Intrinsic", ""),
-		STOCK_EVENT("Intrinsic", "");
+		STOCK_EVENT("Intrinsic", ""),
+		STOCK_SPOIL("Spoil", ""),
+		STOCK_SPOIL_NO_MONSTER("", "Spoil");
 
 		final String binding;
 		final String inactiveBinding;
@@ -44,6 +46,8 @@ final class AcademyInitialPrivateDispatch072
 			this.binding = binding;
 			this.inactiveBinding = inactiveBinding;
 		}
+
+		boolean needsDispatchWitness() { return this != STOCK_SPOIL_NO_MONSTER; }
 
 		boolean witnesses(Atom atom)
 		{
@@ -55,6 +59,11 @@ final class AcademyInitialPrivateDispatch072
 				case EQUIPPED_ESCAPE -> atom.handler().equals("Cast") && atom.operation().equals("ESCAPE_TIME_MS") && atom.after() > 0;
 				case NPC_TEMPLATE_ELEMENT -> atom.handler().equals("NpcTemplateElement") && atom.operation().equals("ATTRIBUTE_FACTOR");
 				case STOCK_EVENT -> atom.ordinal() == -1 && atom.scope().equals("INTRINSIC") && !atom.handler().equals("Cast");
+				// A resisted trial still entered the stock handler. The quantitative gate reads its outcome separately.
+				case STOCK_SPOIL -> atom.handler().equals(binding) && atom.scope().equals("GENERAL") && atom.before() == 0
+					&& (atom.operation().equals("SPOIL_MARK") && atom.after() == 1 || atom.phase().equals("TRIAL")
+						&& atom.operation().equals("INSTANT_RESIST") && (atom.after() == 0 || atom.after() == 1));
+				case STOCK_SPOIL_NO_MONSTER -> false;
 			};
 		}
 	}
@@ -126,7 +135,22 @@ final class AcademyInitialPrivateDispatch072
 				&& bindings.stream().allMatch(b -> b.handler().equals("Spoil") || b.handler().equals("EffectPoint")))
 			{ return new Boundary(null, STOCK_GUARD + "/SPOIL_WITHOUT_MONSTER_TARGET"); }
 		}
-		return null;
+		final var spoil = stockSpoilRoute(recipe, skill);
+		return spoil == null ? null : new Boundary(spoil, "");
+	}
+
+	static Route stockSpoilRoute(Recipe recipe, Skill skill)
+	{
+		final var setup = recipe.setup();
+		if (setup == null || !AcademyInitialRoll072.stockSpoil(skill) || !AcademyInitialComposition072.ordinaryScene(setup)) { return null; }
+		if (!setup.right().isEmpty() && setup.npcs().isEmpty()) { return Route.STOCK_SPOIL_NO_MONSTER; }
+		if (!setup.right().isEmpty() || setup.npcs().isEmpty()) { return null; }
+		return setup.npcs().stream().allMatch(npc ->
+		{
+			final var template = NpcData.getInstance().getTemplate(npc.id());
+			return template != null && template.isTargetable() && (template.isType("Monster")
+				|| template.isType("RaidBoss") && setup.encounter().equals("raid:stock"));
+		}) ? Route.STOCK_SPOIL : null;
 	}
 
 	private static String stockEvent(Recipe recipe, Skill skill)
@@ -171,9 +195,11 @@ final class AcademyInitialPrivateDispatch072
 			|| !AcademyKnowledge.validComponentContext(opening.relation())) { return "PRIVATE_DISPATCH_UNATTRIBUTED"; }
 		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d), epoch = metrics.getOrDefault("primitiveOwnerEpoch", -1d);
 		final double source = metrics.getOrDefault("primitiveSourceId", -1d), instance = metrics.getOrDefault("primitiveInstanceId", -1d);
+		final double target = metrics.getOrDefault("primitiveTargetId", -1d);
 		if (!(owner > 0 && source > 0 && epoch > 0 && instance > 0)) { return "PRIVATE_DISPATCH_UNATTRIBUTED"; }
 		if (result.atoms().stream().anyMatch(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
 			&& atom.ownerId() == owner && atom.sourceId() == source && atom.ownerEpoch() == epoch && atom.instanceId() == instance
+			&& (boundary.route() != Route.STOCK_SPOIL || atom.targetId() == target)
 			&& boundary.route().witnesses(atom))) { return MATCHED; }
 		return "PRIVATE_DISPATCH_UNATTRIBUTED";
 	}

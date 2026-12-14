@@ -20,9 +20,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,6 +54,7 @@ public final class AcademyInitialCurriculumFit072
 	private static final String PREPARED = "ACADEMY_INITIAL_PVP_PREPARED/1";
 	private static final String PREPARED_RANK = "PREPARED_RANK";
 	private static final int POLICY_BLOCKS = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
+	private static final String MIX_BENCHMARK = "--observe-fit-mix";
 
 	private record Order(Stage stage, Execution execution, Objective objective, String fixture, int replicate, long seed, int seconds, String units) { }
 	private record Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank)
@@ -82,7 +85,7 @@ public final class AcademyInitialCurriculumFit072
 
 	public static void main(String[] args)
 	{
-		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", "--prepare-pvp-fit", "--observe-prepared-fit",
+		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, "--prepare-pvp-fit", "--observe-prepared-fit",
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
 			"--advance-policy-blind").contains(args[0]);
 		int exit = 1;
@@ -102,6 +105,9 @@ public final class AcademyInitialCurriculumFit072
 	private static void run(String[] args, boolean nativeRun) throws Exception
 	{
 		final String mode = args.length == 0 ? "" : args[0];
+		final boolean benchmark = mode.equals(MIX_BENCHMARK);
+		final long start = benchmark ? System.nanoTime() : 0;
+		final long startCpu = benchmark ? cpuMillis() : -1;
 		final boolean policyFrontier = List.of("--advance-policy-fit", "--advance-policy-qualification", "--advance-policy-blind",
 			"--read-policy-frontier-fit", "--read-policy-frontier-qualification", "--read-policy-frontier-blind").contains(mode);
 		final boolean rollAssessment = List.of("--fit-stock-roll", "--check-stock-roll-qualification", "--check-stock-roll-blind").contains(mode);
@@ -138,6 +144,8 @@ public final class AcademyInitialCurriculumFit072
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit() : limit <= POLICY_BLOCKS),
 			"bounded first-stage batch");
 		require(!policyFrontier || offset == 0, "the adaptive policy frontier resumes only from sealed receipts");
+		require(!benchmark || args[7].equals("ALL") && offset == 0 && limit >= Execution.values().length,
+			"the mixed benchmark requires a bounded FIT agenda across execution routes");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 		final var plan = AcademyCampaign.plain(Path.of(args[2]));
 		final var program = AcademyCampaign.plain(Path.of(args[4]));
@@ -159,7 +167,7 @@ public final class AcademyInitialCurriculumFit072
 		require(field(summary, "environment").equals(String.join("\t", AcademyKnowledge.enginePin(),
 			AcademyKnowledge.stockPin(game, true), AcademyOrdinaryGeometry.fingerprint(geo))), "exact FIT environment");
 		final var orderTable = table(plan, summary, "initial-orders.tsv");
-		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit"),
+		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit") || benchmark,
 			"only the initial FIT agenda may share a batch across proof units");
 		final boolean guarded = mechanicalAssessment || policyFrontier || postFit || mode.equals("--observe-fit") && !args[7].equals("ALL");
 		final String reserveTable = AcademyInitialCurriculum072.ADMISSION_RESERVE;
@@ -175,7 +183,7 @@ public final class AcademyInitialCurriculumFit072
 			"reuse requires the sealed dispatch proof unit");
 		final Set<Long> dispatchSeeds = reuseDispatch
 			? dispatchSeeds(table(plan, summary, AcademyInitialCurriculum072.DISPATCH_ORDERS), stage, args[7]) : null;
-		final var orders = orders(orderTable, index, stage, args[7], offset, assessment || policyFrontier ? Integer.MAX_VALUE : limit,
+		final var orders = orders(orderTable, index, stage, args[7], offset, assessment || policyFrontier || benchmark ? Integer.MAX_VALUE : limit,
 			dispatchSeeds);
 		if (guard != null)
 		{
@@ -264,10 +272,16 @@ public final class AcademyInitialCurriculumFit072
 			{
 				requireFrozen(proofInput, guard, frozen, fitPin, qualified);
 			}
-			final var blocks = policyFrontier ? proofInput.policyBlocks(orders, stage) : proofInput.blocks(orders, reuseDispatch ? null : guard);
+			final var batchOrders = benchmark ? mixedFitOrders(orders, AcademyInitialEvidence072.issued(root).keySet(), limit) : orders;
+			final var blocks = policyFrontier ? proofInput.policyBlocks(batchOrders, stage) : proofInput.blocks(batchOrders, reuseDispatch ? null : guard);
 			require(!preparation && !preparedRun || blocks.primary().stream().allMatch(block -> block.order().execution() == Execution.PVP_COMPARISON),
 				"only synthetic PvP policy orders use adaptive admission");
 			final var idle = AcademyActors.idleBaseline();
+			if (benchmark)
+			{
+				System.out.printf("ACADEMY_MIX_BOOTSTRAP/1\t%s\t%s\t%d\t%d%n", args[3], args[6],
+					elapsedMillis(start), cpuSince(startCpu));
+			}
 			if (policyFrontier)
 			{
 				policyBatch(proofInput, stage, fitPin, qualPin, blocks, output, limit, idle);
@@ -306,7 +320,7 @@ public final class AcademyInitialCurriculumFit072
 					final var execution = block.order().execution();
 					final String scope = stage == Stage.FIT && execution == Execution.PRIMITIVE ? fitScope : evidenceScope;
 					AcademyInitialEvidence072.issue(root, block.order().fixture(), stage, args[3], scope);
-					final var first = observe(bank, scope, block, block.stockFirst(), idle);
+					final var first = observeArm(bank, scope, block, block.stockFirst(), idle, benchmark);
 					final var objective = block.order().objective();
 					if (execution.arms() == 1)
 					{
@@ -321,7 +335,7 @@ public final class AcademyInitialCurriculumFit072
 					}
 					String gate = armRefusal(block, block.stockFirst(), first);
 					if (gate.isEmpty() && !matchesPreparedState(block, first)) { gate = "PREPARED_STATE_DRIFT"; }
-					final var second = gate.isEmpty() ? observe(bank, scope, block, !block.stockFirst(), idle) : null;
+					final var second = gate.isEmpty() ? observeArm(bank, scope, block, !block.stockFirst(), idle, benchmark) : null;
 					if (second != null)
 					{
 						gate = pairGate(block, first, second);
@@ -338,7 +352,65 @@ public final class AcademyInitialCurriculumFit072
 			StockCombatTrainingCapture.requireDatabaseFree();
 			require(Files.notExists(output, NOFOLLOW_LINKS), "new FIT result was not replaced");
 			Files.move(pending, output, StandardCopyOption.ATOMIC_MOVE);
+			if (benchmark)
+			{
+				System.out.printf("ACADEMY_MIX_TOTAL/1\t%s\t%d\t%d\t%d%n", args[3], blocks.primary().size(),
+					elapsedMillis(start), cpuSince(startCpu));
+			}
 		}
+	}
+
+	private record MixStratum(char domain, boolean party) { }
+
+	private static List<Order> mixedFitOrders(List<Order> orders, Set<String> issued, int limit) throws IOException
+	{
+		final var byExecution = new EnumMap<Execution, Map<MixStratum, Order>>(Execution.class);
+		for (var order : orders)
+		{
+			if (order.replicate() != 0 || issued.contains(order.fixture())) { continue; }
+			final var objective = order.objective();
+			byExecution.computeIfAbsent(order.execution(), unused -> new LinkedHashMap<>())
+				.putIfAbsent(new MixStratum(objective.domain(), objective.leftSize() > 1), order);
+		}
+		require(byExecution.size() == Execution.values().length, "fresh FIT reservations for every measured execution route");
+		final var rows = byExecution.values().stream().map(strata -> strata.values().iterator()).toList();
+		final var selected = new ArrayList<Order>();
+		final var fixtures = new HashSet<String>();
+		while (selected.size() < limit && rows.stream().anyMatch(java.util.Iterator::hasNext))
+		{
+			for (var route : rows)
+			{
+				while (route.hasNext() && selected.size() < limit)
+				{
+					final var order = route.next();
+					if (fixtures.add(order.fixture())) { selected.add(order); break; }
+				}
+			}
+		}
+		require(selected.stream().map(Order::execution).distinct().count() == Execution.values().length,
+			"benchmark retains every route after distinct-fixture selection");
+		return List.copyOf(selected);
+	}
+
+	private static Observation observeArm(Path bank, String scope, Block block, boolean stock, AcademyActors.WorldBaseline idle, boolean benchmark) throws Exception
+	{
+		if (!benchmark) { return observe(bank, scope, block, stock, idle); }
+		final long start = System.nanoTime(), cpu = cpuMillis();
+		final var observed = observe(bank, scope, block, stock, idle);
+		final var order = block.order();
+		final var objective = order.objective();
+		System.out.printf("ACADEMY_MIX_ARM/1\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d%n",
+			order.execution(), objective.domain(), objective.leftSize(), objective.rightSize(), order.fixture(), stock,
+			observed.pin(), observed.result().outcome(), order.seconds(), elapsedMillis(start), cpuSince(cpu), observed.result().elapsedMillis());
+		return observed;
+	}
+
+	private static long elapsedMillis(long start) { return (System.nanoTime() - start) / 1_000_000L; }
+	private static long cpuMillis() { return ProcessHandle.current().info().totalCpuDuration().map(java.time.Duration::toMillis).orElse(-1L); }
+	private static long cpuSince(long initial)
+	{
+		final long current = cpuMillis();
+		return initial < 0 || current < 0 ? -1 : current - initial;
 	}
 
 	private static void writePrimitive(BufferedWriter out, Block block, Observation observation) throws IOException
@@ -614,7 +686,7 @@ public final class AcademyInitialCurriculumFit072
 				require(AcademyInitialRoll072.supports(skill) && AcademyInitialRoll072.family(order.objective(), skill).equals(panel.contract()),
 					"stock roll reader preserves the exact registered branch");
 				final var observed = readObservation(bank, scope, block, block.stockFirst());
-				final var draw = observed == null ? null : AcademyInitialRoll072.read(order.objective(), observed.result());
+				final var draw = observed == null ? null : AcademyInitialRoll072.read(order.objective(), observed.result(), panel.contract());
 				if (draw != null)
 				{
 					draws.add(draw);

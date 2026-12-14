@@ -75,6 +75,7 @@ public final class AcademyInitialEvidence072Checks
 			&& !AcademyInitialEvidence072.permitsPreparationReserve("dispatch/o/ACTION/SELF/true/true/false"),
 			"status and dispatch claims cannot substitute a failed preparation witness");
 		checkSharedRoll();
+		checkResistedDispatch();
 		checkContinuationWork();
 		checkPhaseExchange(false);
 		checkPhaseExchange(true);
@@ -179,8 +180,10 @@ public final class AcademyInitialEvidence072Checks
 		final var result = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 1, metrics, opening, List.of(first, second));
 		final var duplicate = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 1, metrics, opening, List.of(first, first));
 		final var conflict = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 1, metrics, opening, List.of(first, contradictory));
-		require(new AcademyInitialRoll072.Draw(.65, true).equals(AcademyInitialRoll072.read(objective, result))
-			&& AcademyInitialRoll072.read(objective, duplicate) == null && AcademyInitialRoll072.read(objective, conflict) == null,
+		final String contract = AcademyInitialRoll072.VERSION + "/t/MAGIC/MEN";
+		require(new AcademyInitialRoll072.Draw(.65, true).equals(AcademyInitialRoll072.read(objective, result, contract))
+			&& AcademyInitialRoll072.read(objective, duplicate, contract) == null && AcademyInitialRoll072.read(objective, conflict, contract) == null
+			&& AcademyInitialRoll072.read(objective, result, AcademyInitialRoll072.INSTANT_VERSION + "/t") == null,
 			"multiple callbacks of the same roll are one observation; duplicate or conflicting traces cannot calibrate it");
 		final var balanced = java.util.stream.IntStream.range(0, AcademyInitialRoll072.PANEL)
 			.mapToObj(i -> new AcademyInitialRoll072.Draw(.5, i % 2 == 0)).toList();
@@ -189,6 +192,14 @@ public final class AcademyInitialEvidence072Checks
 			&& AcademyBasicCalibration072.independentRollGate(balanced) == AcademyBasicCalibration072.Gate.MATCHED_RESERVED_SAMPLE
 			&& AcademyBasicCalibration072.independentRollGate(balanced.subList(0, 24)) != AcademyBasicCalibration072.Gate.MATCHED_RESERVED_SAMPLE,
 			"the panel remains attainable near a balanced roll without weakening the gate");
+	}
+
+	private static void checkResistedDispatch() throws IOException
+	{
+		final var route = AcademyInitialPrivateDispatch072.Route.STOCK_SPOIL;
+		final var resisted = new Atom(1, 3, 1, 2, 4, 254, 1, 0, "GENERAL", "Spoil", "TRIAL", "INSTANT_RESIST", 0, 1);
+		final var refusal = new Atom(1, 3, 1, 2, 4, 254, 1, 0, "GENERAL", "Spoil", "ADMISSION", "EFFECT_RESIST", 0, 1);
+		require(route.witnesses(resisted) && !route.witnesses(refusal), "a completed resist roll witnesses dispatch but preliminary refusal does not");
 	}
 
 	private static String pin(String value) { return PhantomCombatScenarioGenerator.digest(value); }
