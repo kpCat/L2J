@@ -739,12 +739,20 @@ public final class AcademyInitialCurriculumFit072
 			if (enacted == baseline) { return "FROZEN_PROJECTED_OPENING_UNUSED"; }
 			final int preferred = Double.parseDouble(sample.forecast().delta()) > 0 ? objective.second() : objective.first();
 			final int expected = baseline ? result.opening().skillId() : preferred;
-			return AcademyAdaptivePlanner.openingArmRefusal(objective.product(), expected, result.outcome(), result.opening());
+			return projectedBlindArmRefusal(objective, baseline, expected, result);
 		}
 		if (!AcademyAdaptivePlanner.eligibleOutcome(result.outcome()) || sample.policyInitial().isEmpty()
 			|| result.metrics().getOrDefault("leftDispatches", 0d) <= 0) { return "UNSETTLED_POLICY_EPISODE"; }
 		final boolean variantIssued = result.metrics().getOrDefault("initialPolicyCandidateDispatches", 0d) > 0;
 		return variantIssued == baseline ? "WRONG_STOCK_POLICY_VARIANT" : "";
+	}
+
+	static String projectedBlindArmRefusal(Objective objective, boolean baseline, int expected, Result result)
+	{
+		final String refusal = AcademyAdaptivePlanner.openingArmRefusal(objective.product(), expected, result.outcome(), result.opening());
+		if (!refusal.isEmpty()) { return refusal; }
+		return !baseline && objective.trajectory() && (result.metrics().getOrDefault("trajectoryApplied", 0d) != 1d
+			|| !AcademyAdaptivePlanner.trajectory(objective, result)) ? "FROZEN_CONTINUATION_NOT_ENACTED" : "";
 	}
 
 	private static String pairGate(Block block, Observation first, Observation second)

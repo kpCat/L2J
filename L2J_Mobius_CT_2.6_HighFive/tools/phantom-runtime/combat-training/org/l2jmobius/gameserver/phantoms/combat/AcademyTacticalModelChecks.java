@@ -30,7 +30,8 @@ public final class AcademyTacticalModelChecks
 		try
 		{
 			final boolean independent = args.length > 0 && args[0].equals("--independent-opening");
-			run(independent ? Arrays.copyOfRange(args, 1, args.length) : args, independent);
+			final boolean group = args.length > 0 && args[0].equals("--independent-group");
+			run(independent || group ? Arrays.copyOfRange(args, 1, args.length) : args, independent || group, group);
 			exit = 0;
 		}
 		catch (Exception | LinkageError | AssertionError failure) { failure.printStackTrace(System.err); }
@@ -41,7 +42,7 @@ public final class AcademyTacticalModelChecks
 		}
 	}
 
-	private static void run(String[] args, boolean independent) throws Exception
+	private static void run(String[] args, boolean independent, boolean group) throws Exception
 	{
 		require((independent ? args.length == 10 : args.length == 9 || args.length == 10) && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <engine SHA> <stock SHA> <programme> <index SHA> <geo> <fixture IDs> [<curriculum> <SHA>]");
@@ -51,6 +52,7 @@ public final class AcademyTacticalModelChecks
 		require(stock.startsWith(root) && !stock.equals(root) && geo.startsWith(root) && !geo.equals(root)
 			&& AcademyKnowledge.enginePin().equals(args[1]) && AcademyKnowledge.stockPin(stock, true).equals(args[2]), "native input pins");
 		final var wanted = Set.of(Arrays.copyOfRange(args, 6, independent ? 8 : args.length));
+		final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
 		if (independent)
 		{
 			final var plan = AcademyCampaign.plain(Path.of(args[8]));
@@ -62,13 +64,46 @@ public final class AcademyTacticalModelChecks
 			final var originalFixtures = original.stream().skip(1).map(line -> line.split("\t")).flatMap(f -> java.util.stream.Stream.of(f[1], f[2]))
 				.collect(java.util.stream.Collectors.toSet());
 			require(wanted.stream().map(AcademyObjectivePlan::decode).noneMatch(o -> originalFixtures.contains(o.fixturePin())), "original holdouts sealed");
+			if (group)
+			{
+				readGroupProbeFixtures(plan, manifest, wanted, fixtures);
+			}
 		}
-		final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
-		final var index = AcademyProgram070.visitDriverRecipes(Path.of(args[3]), o -> wanted.contains(o.id()), (objective, recipe) ->
+		final var index = AcademyProgram070.visitDriverRecipes(Path.of(args[3]), o -> wanted.contains(o.id()) && !fixtures.containsKey(o.id()), (objective, recipe) ->
 		{
 			if (recipe != null) { fixtures.put(objective.id(), recipe); }
 		});
 		require(index.index().equals(args[4]) && fixtures.keySet().equals(wanted), "catalogue-bound recipes");
+		if (group)
+		{
+			final var initial = AcademyCampaign.plain(Path.of(args[8]));
+			final var manifest = AcademyPassiveFamily072.manifest(initial, args[9], AcademyInitialCurriculum072.SCHEMA);
+			final var smoke = new TreeMap<String, AcademyCampaign.Recipe>();
+			long seed = 7_204_730L;
+			for (var item : fixtures.entrySet())
+			{
+				final String source = item.getKey();
+				final var input = AcademyObjectivePlan.decode(source);
+				require(!item.getValue().holdout() && input.matchesFixture(item.getValue()) && input.fixturePin().equals(Job.fixturePin(item.getValue())),
+					"exact native input of the synthetic group probe");
+				final var recipe = Job.schedule(item.getValue(), ++seed, item.getValue().durationSeconds(), true, true);
+				final String fixture = Job.fixturePin(recipe);
+				require(!fixture.equals(input.fixturePin()), "distinct synthetic group probe");
+				smoke.put(source.substring(0, source.lastIndexOf('^') + 1) + fixture, recipe);
+			}
+			requireUnreservedGroupProbes(initial, manifest, smoke.keySet());
+			System.setProperty("phantom.academy.root", root.toString());
+			AcademyActors.bootstrap(stock, geo);
+			final var world = AcademyActors.idleBaseline();
+			int matched = 0;
+			for (var item : smoke.entrySet())
+			{
+				if (verifyIndependentGroup(AcademyObjectivePlan.decode(item.getKey()), item.getValue(), world)) { matched++; }
+			}
+			StockCombatTrainingCapture.requireDatabaseFree();
+			require(matched > 0, "one matched group probe with a genuine candidate continuation");
+			return;
+		}
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
 		final var world = AcademyActors.idleBaseline();
@@ -140,6 +175,86 @@ public final class AcademyTacticalModelChecks
 		benchmark(probes);
 		AcademyActors.requireIdle(world);
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void readGroupProbeFixtures(Path plan, List<String> manifest, Set<String> wanted,
+		TreeMap<String, AcademyCampaign.Recipe> fixtures) throws Exception
+	{
+		final var eligible = new java.util.HashSet<String>();
+		try (var in = AcademyDiscoveryPlan072.reader(AcademyDiscoveryPlan072.table(plan, manifest, "initial-orders.tsv")))
+		{
+			require(AcademyInitialCurriculum072.ORDERS.equals(in.readLine()), "exact group source order schema");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				if (f[0].equals("FIT") && (f[1].equals("COMPARISON") || f[1].equals("PVP_COMPARISON")) && wanted.contains(f[2]))
+				{ eligible.add(f[2]); }
+			}
+		}
+		require(eligible.equals(wanted) && wanted.stream().map(AcademyObjectivePlan::decode)
+			.allMatch(o -> o.product() == AcademyKnowledge.Product.GROUP && AcademyNativeEpisode.independentProjectionAvailable(o, true)),
+			"group QA derives exclusively from non-holdout FIT inputs");
+		try (var in = AcademyDiscoveryPlan072.reader(AcademyDiscoveryPlan072.table(plan, manifest, "pvp-frames.tsv")))
+		{
+			require(in.readLine().startsWith("driver\tfixture\tstage\t"), "exact additional frame schema");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", 7);
+				if (f[2].equals("FIT") && wanted.contains(f[0])) { fixtures.put(f[0], Job.decode(f[6]).recipe()); }
+			}
+		}
+	}
+
+	private static void requireUnreservedGroupProbes(Path plan, List<String> manifest, Set<String> probes) throws Exception
+	{
+		final var pins = probes.stream().map(AcademyObjectivePlan::decode).map(Objective::fixturePin).collect(java.util.stream.Collectors.toSet());
+		for (String file : List.of("initial-members.tsv.gz", "pvp-frames.tsv", "original-blind.tsv", "issued-fixtures.tsv"))
+		{
+			try (var in = AcademyDiscoveryPlan072.reader(AcademyDiscoveryPlan072.table(plan, manifest, file)))
+			{
+				final var header = in.readLine();
+				require(header != null, "pinned QA exclusions");
+				final int column = file.equals("issued-fixtures.tsv") ? 0 : 1;
+				for (String line; (line = in.readLine()) != null;)
+				{
+					final var f = line.split("\t", 4);
+					require(!pins.contains(f[column]) && (!file.equals("original-blind.tsv") || !pins.contains(f[2])),
+						"group QA fixture is outside the catalogue and all reserved or issued work");
+				}
+			}
+		}
+	}
+
+	private static boolean verifyIndependentGroup(Objective objective, AcademyCampaign.Recipe recipe, AcademyActors.WorldBaseline world) throws Exception
+	{
+		require(recipe.durationSeconds() <= 15 && objective.matchesFixture(recipe), "bounded exact group probe");
+		final var stockArm = AcademyNativeEpisode.runIndependentProjection(recipe, objective, true, true);
+		AcademyActors.requireIdle(world);
+		final var projectedArm = AcademyNativeEpisode.runIndependentProjection(recipe, objective, false, true);
+		AcademyActors.requireIdle(world);
+		final var stock = stockArm.result();
+		final var candidate = projectedArm.result();
+		final var projection = AcademyTacticalProjection.evaluate(objective, projectedArm.input());
+		final int choice = AcademyTacticalProjection.preferredOpening(objective, projection);
+		final int baseline = stock.opening() == null ? -1 : stock.opening().skillId();
+		final String gate = AcademyInitialCurriculumFit072.projectedBlindArmRefusal(objective, false, choice, candidate);
+		final String controlGate = AcademyInitialCurriculumFit072.projectedBlindArmRefusal(objective, true, baseline, stock);
+		final boolean matched = gate.isEmpty() && controlGate.isEmpty()
+			&& stock.opening().initial().equals(candidate.opening().initial()) && stock.opening().relation().equals(candidate.opening().relation())
+			&& stock.metrics().getOrDefault(AcademyNativeEpisode.PROJECTED_OPENING_ENACTED, 0d) == 0d
+			&& candidate.metrics().getOrDefault(AcademyNativeEpisode.PROJECTED_OPENING_ENACTED, 0d) == 1d;
+		System.out.printf(Locale.ROOT, "ACADEMY_PROJECTED_GROUP_PROBE driver=%s choice=%d stock=%d outcomes=%s/%s projection=%s "
+			+ "delta=%s pressure=%s followup=%s ineffectiveOpening=%s refusedFollowup=%s matched=%s candidateGate=%s controlGate=%s nativeCourseCredit=NONE%n",
+			objective.id(), choice, baseline, stock.outcome(), candidate.outcome(), projection.status(), projection.difference(),
+			projection.pressure() == null ? "-" : projection.pressure().status(), candidate.metrics().getOrDefault("trajectoryReceipt", -1d),
+			candidate.metrics().getOrDefault("trajectoryOpeningWithoutEffect", 0d), candidate.metrics().getOrDefault("trajectoryFollowupRefused", 0d),
+			matched, gate, controlGate);
+		if (matched)
+		{
+			require("FROZEN_CONTINUATION_NOT_ENACTED".equals(AcademyInitialCurriculumFit072.projectedBlindArmRefusal(objective, false, baseline, stock)),
+				"a settled stock opening cannot stand in for the candidate group continuation");
+		}
+		return matched;
 	}
 
 	private static void verifyIndependentOpening(Objective qual, AcademyCampaign.Recipe qualRecipe, Objective blind,

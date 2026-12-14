@@ -127,15 +127,20 @@ public final class AcademyNativeEpisode
 			_epoch = role.performer().getNativeWorkOwner().epoch();
 		}
 
-		void advance(PvpLeader leader, int opening, Map<String, Double> metrics, String side)
+		void advance(Player leader, int opening, Map<String, Double> metrics, String side, BooleanSupplier current)
 		{
-			if (_attempted || _pending.containsKey(leader.actor())) { return; }
+			if (_attempted || _pending.containsKey(leader)) { return; }
 			final var partner = _role.performer();
 			if (partner.isAttackingOrCastingNow() || partner.isCastingSimultaneouslyNow() || partner.getQueuedSkill() != null) { return; }
 			_attempted = true;
 			if (opening < 0 || _settled.get(opening).effective() <= 0)
 			{
 				metrics.put("trajectoryOpeningWithoutEffect", 1d);
+				return;
+			}
+			if (current != null && (!AcademyActors.current(partner) || partner.getNativeWorkOwner().epoch() != _epoch || !current.getAsBoolean()))
+			{
+				metrics.put("trajectoryFollowupRefused", 1d);
 				return;
 			}
 			final int skill = _role.skillId();
@@ -158,9 +163,9 @@ public final class AcademyNativeEpisode
 			return !_attempted || _handle != null && _pending.containsKey(_role.performer());
 		}
 
-		void settle(AcademyActions.Pending handle, AcademyActions.Receipt receipt, int index, Map<String, Double> metrics)
+		boolean settle(AcademyActions.Pending handle, AcademyActions.Receipt receipt, int index, Map<String, Double> metrics)
 		{
-			if (handle != _handle) { return; }
+			if (handle != _handle) { return false; }
 			if (receipt.actorId() != _role.performer().getObjectId() || receipt.ownerId() != receipt.actorId() || receipt.ownerEpoch() != _epoch
 				|| receipt.targetId() != _role.target().getObjectId() || receipt.skillId() != _role.skillId() || receipt.academyApplied())
 			{ throw new IllegalStateException("ACADEMY_GROUP_FOLLOWUP_IDENTITY"); }
@@ -169,6 +174,7 @@ public final class AcademyNativeEpisode
 			metrics.put("trajectoryRoleEpoch", (double) receipt.ownerEpoch());
 			metrics.put("trajectoryReceipt", (double) index);
 			metrics.put("trajectoryRank", (double) handle.skillRank());
+			return true;
 		}
 	}
 
@@ -185,6 +191,7 @@ public final class AcademyNativeEpisode
 	private Map<String, Double> _rightScoreInputs;
 	private GroupContinuation _leftGroup;
 	private GroupContinuation _rightGroup;
+	private GroupContinuation _projectedGroup;
 
 	private AcademyNativeEpisode(AcademyActors actors, boolean pvp)
 	{
@@ -331,7 +338,7 @@ public final class AcademyNativeEpisode
 	static boolean independentProjectionAvailable(Objective objective, boolean blind)
 	{
 		return AcademyTacticalProjection.scope(objective) == AcademyTacticalProjection.Scope.HOSTILE_OPENING
-			&& (!blind || objective.product() == Product.CHOICE);
+			&& (!blind || objective.product() == Product.CHOICE || objective.product() == Product.GROUP && objective.leftSize() > 1);
 	}
 
 	record PreparedPvpContrast(String initial, AcademyActions.DirectContrast contrast, String refusal) { }
@@ -624,6 +631,17 @@ public final class AcademyNativeEpisode
 		{
 			return new AcademyCampaign.Result("UNSUPPORTED_INDEPENDENT_OPENING_PROJECTION", List.of(), 0, 0, 0, _metrics);
 		}
+		final boolean projectedActor = enactProjection && !baseline;
+		final var projectedParty = projectedActor && objective.product() == Product.GROUP ? focal.getParty() : null;
+		final var projectedRoster = projectedParty == null ? List.<Player>of() : List.copyOf(projectedParty.getMembers());
+		final var admittedGroupStep = groupStep;
+		if (projectedActor && objective.product() == Product.GROUP)
+		{
+			final var role = projectedGroupStep(objective, projectedRelation, projectedOpening, secondOwner, target, groupStep);
+			if (role == null || projectedParty == null || !projectedRoster.contains(role.performer()))
+			{ return new AcademyCampaign.Result("UNSUPPORTED_INDEPENDENT_GROUP_CONTINUATION", List.of(), 0, 0, 0, _metrics); }
+			_projectedGroup = new GroupContinuation(role);
+		}
 		if (policy != null) { policy.initial = initialDigest(actors.left(), opponents, recipe.setup()); }
 		final var starting = Stock.snapshot(actors.left());
 		final Stock rightStarting = _bilateral == null ? null : Stock.snapshot(actors.right());
@@ -631,7 +649,6 @@ public final class AcademyNativeEpisode
 		if (objective != null)
 		{
 			add("lessonOpeningAmmo", starting.ammo());
-			final boolean projectedActor = enactProjection && !baseline;
 			_opening = evaluating && !projectedActor ? AcademyActions.evaluationOpening(focal, actors.left(), opponents, target,
 				objective.first(), objective.firstRank(), objective.second(), objective.secondRank(), objective.support(), pvp, knowledge, objective.product())
 				: AcademyActions.lessonOpening(focal, target,
@@ -706,10 +723,18 @@ public final class AcademyNativeEpisode
 				Thread.sleep(100);
 				continue;
 			}
+			if (_projectedGroup != null && _projectedGroup.waiting())
+			{
+				_projectedGroup.advance(focal, _openingReceipt, _metrics, "left",
+					() -> focal.getParty() == projectedParty && projectedRoster.equals(projectedParty.getMembers())
+						&& projectedRoster.stream().allMatch(AcademyActors::current) && !focal.isAlikeDead() && focal.getTarget() == target
+						&& (admittedGroupStep == null || legalProjectedRole(focal, target, admittedGroupStep)));
+			}
 			for (int i = 0; i < _fighters.size(); i++)
 			{
 				final var f = _fighters.get((turn + i) % _fighters.size());
 				if (f.actor().isDead() || _pending.containsKey(f.actor())) { continue; }
+				if (_projectedGroup != null && f.actor() == _projectedGroup._role.performer() && _projectedGroup.waiting()) { continue; }
 				// Both transfer arms let the designated partner react after the opener's native receipt.
 				if (evaluating && groupStep != null && !objective.blindFixturePin().isEmpty()
 					&& f.actor() == secondOwner && _pending.containsKey(focal) && _openingReceipt < 0) { continue; }
@@ -781,6 +806,28 @@ public final class AcademyNativeEpisode
 			TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), Map.copyOf(_metrics), opening);
 	}
 
+	private static AcademyTactics.GroupStep projectedGroupStep(Objective objective, String relation, int opening,
+		Player partner, Creature target, AcademyTactics.GroupStep role)
+	{
+		if (!AcademyKnowledge.policyRelation(Product.GROUP, relation) || partner == null) { return null; }
+		final String roster = relation.substring(0, relation.lastIndexOf('@'));
+		if (role != null) { return roster.endsWith(role.marker()) ? role : null; }
+		if (roster.contains(":H") || roster.contains(":D")) { return null; }
+		// The homogeneous group contract uses the other admitted opening through the designated partner.
+		final boolean second = opening == objective.first();
+		final int id = second ? objective.second() : objective.first(), rank = second ? objective.secondRank() : objective.firstRank();
+		final var skill = id == 0 ? null : AcademyTactics.trainingSkill(partner, id);
+		return id == 0 || skill != null && skill.getLevel() == rank ? new AcademyTactics.GroupStep(partner, target, skill, 1, false) : null;
+	}
+
+	private static boolean legalProjectedRole(Player opener, Creature target, AcademyTactics.GroupStep role)
+	{
+		// Native conditions can invalidate the frozen step. A new priority order cannot replace it after the opening.
+		return AcademyTactics.legalFollowup(role.performer(), role.target(), role.skill(), role.healing())
+			&& (role.healing() ? role.target() == opener && AcademyTactics.groupHeal(opener, target) != null
+				: role.target() == target && role.performer().getTarget() == target);
+	}
+
 	private AcademyActions.LessonOpening dispatchPvp(PvpLeader leader, String side)
 	{
 		final var arm = leader.arm();
@@ -804,13 +851,13 @@ public final class AcademyNativeEpisode
 	{
 		if (_bilateral.leftFirst())
 		{
-			_leftGroup.advance(_bilateral.left(), _openingReceipt, _metrics, "left");
-			_rightGroup.advance(_bilateral.right(), _rightOpeningReceipt, _rightScoreInputs, "right");
+			_leftGroup.advance(_bilateral.left().actor(), _openingReceipt, _metrics, "left", null);
+			_rightGroup.advance(_bilateral.right().actor(), _rightOpeningReceipt, _rightScoreInputs, "right", null);
 		}
 		else
 		{
-			_rightGroup.advance(_bilateral.right(), _rightOpeningReceipt, _rightScoreInputs, "right");
-			_leftGroup.advance(_bilateral.left(), _openingReceipt, _metrics, "left");
+			_rightGroup.advance(_bilateral.right().actor(), _rightOpeningReceipt, _rightScoreInputs, "right", null);
+			_leftGroup.advance(_bilateral.left().actor(), _openingReceipt, _metrics, "left", null);
 		}
 		return _leftGroup.waiting() || _rightGroup.waiting();
 	}
@@ -882,6 +929,7 @@ public final class AcademyNativeEpisode
 			if (fighter.learner()) { _leftGroup.settle(handle, receipt, _settled.size(), _metrics); }
 			else { _rightGroup.settle(handle, receipt, _settled.size(), _rightScoreInputs); }
 		}
+		if (_projectedGroup != null && _projectedGroup.settle(handle, receipt, _settled.size(), _metrics)) { add("trajectoryApplied", 1); }
 		if (handle == _continuation)
 		{
 			add("trajectoryReceipt", _settled.size());
