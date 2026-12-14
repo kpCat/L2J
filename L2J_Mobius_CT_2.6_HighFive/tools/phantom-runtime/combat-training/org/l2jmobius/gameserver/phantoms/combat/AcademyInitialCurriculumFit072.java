@@ -83,7 +83,7 @@ public final class AcademyInitialCurriculumFit072
 	public static void main(String[] args)
 	{
 		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", "--prepare-pvp-fit", "--observe-prepared-fit",
-			"--observe-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
+			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
 			"--advance-policy-blind").contains(args[0]);
 		int exit = 1;
 		try
@@ -109,7 +109,7 @@ public final class AcademyInitialCurriculumFit072
 			"--check-ordered-callbacks-blind").contains(mode);
 		final boolean privateAssessment = List.of("--fit-private-dispatch", "--check-private-dispatch-qualification",
 			"--check-private-dispatch-blind").contains(mode);
-		final boolean reuseDispatch = List.of("--read-admitted-qualification", "--read-admitted-blind").contains(mode);
+		final boolean reuseDispatch = List.of("--read-admitted-qualification", "--read-admitted-blind", "--observe-admitted-qualification").contains(mode);
 		final boolean mechanicalAssessment = rollAssessment || compositionAssessment || privateAssessment
 			|| List.of("--fit-mechanical-admission", "--check-mechanical-qualification",
 			"--check-mechanical-blind").contains(mode);
@@ -119,7 +119,7 @@ public final class AcademyInitialCurriculumFit072
 		{
 			case "--read-qualification", "--observe-qualification", "--check-policy-qualification", "--check-mechanical-qualification",
 				"--check-stock-roll-qualification", "--check-ordered-callbacks-qualification", "--check-private-dispatch-qualification",
-				"--read-admitted-qualification", "--advance-policy-qualification", "--read-policy-frontier-qualification" -> Stage.QUALIFICATION;
+				"--read-admitted-qualification", "--observe-admitted-qualification", "--advance-policy-qualification", "--read-policy-frontier-qualification" -> Stage.QUALIFICATION;
 			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind", "--check-mechanical-blind", "--check-stock-roll-blind",
 				"--check-ordered-callbacks-blind", "--check-private-dispatch-blind", "--read-admitted-blind", "--advance-policy-blind",
 				"--read-policy-frontier-blind" -> Stage.BLIND;
@@ -264,7 +264,7 @@ public final class AcademyInitialCurriculumFit072
 			{
 				requireFrozen(proofInput, guard, frozen, fitPin, qualified);
 			}
-			final var blocks = policyFrontier ? proofInput.policyBlocks(orders, stage) : proofInput.blocks(orders, guard);
+			final var blocks = policyFrontier ? proofInput.policyBlocks(orders, stage) : proofInput.blocks(orders, reuseDispatch ? null : guard);
 			require(!preparation && !preparedRun || blocks.primary().stream().allMatch(block -> block.order().execution() == Execution.PVP_COMPARISON),
 				"only synthetic PvP policy orders use adaptive admission");
 			final var idle = AcademyActors.idleBaseline();
@@ -284,7 +284,7 @@ public final class AcademyInitialCurriculumFit072
 			}
 			try (var out = writer(pending))
 			{
-				row(out, SCHEMA, args[3], index, args[6], "NATIVE", stage, fitPin, qualPin, fitScope);
+				row(out, SCHEMA, args[3], index, args[6], reuseDispatch ? "NATIVE_DISPATCH_OBSERVATION_ONLY" : "NATIVE", stage, fitPin, qualPin, fitScope);
 				row(out, "driver", "fixture", "units", "firstNative", "secondNative", "admission", "pairedUtilityDelta", "modelProjection",
 					"modeledDelta", "pressureStatus", "credit", "execution");
 				for (var original : blocks.primary())
@@ -1194,7 +1194,7 @@ public final class AcademyInitialCurriculumFit072
 				{
 					final var variant = stock.substitute(objective, recipe, input.choice(), input.stage());
 					require(variant != null && input.driver().equals(AcademyInitialRepresentative072.driver(objective, variant))
-						&& recipes.putIfAbsent(input.driver(), variant) == null, "exact independent tactical opponent recipe");
+						&& recipes.putIfAbsent(input.driver(), variant) == null, "exact independent stock opponent recipe");
 				}
 				final var variants = derived.get(objective.id());
 				if (variants == null) { return; }
@@ -1273,12 +1273,13 @@ public final class AcademyInitialCurriculumFit072
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
-				require(f.length == 5 && unique.add(f[0]) && !f[0].equals(f[1]), "unique prospective tactical representative");
+				require(f.length == 5 && unique.add(f[0]) && !f[0].equals(f[1]), "unique prospective opponent representative");
 				final var order = selected.get(f[0]);
 				if (order == null) { continue; }
 				final var stage = Stage.valueOf(f[2]);
-				require(order.stage() == stage && (order.execution() == Execution.COMPARISON || order.execution() == Execution.POLICY_EPISODE),
-					"immutable policy phase and native intervention");
+				require(order.stage() == stage && (order.execution() == Execution.COMPARISON || order.execution() == Execution.POLICY_EPISODE
+					|| order.execution() == Execution.PRIMITIVE && AcademyInitialComposition072.ordinarySource(order.objective())),
+					"immutable opponent phase and native intervention");
 				final var choice = new AcademyInitialPolicyFixtures072.Choice(Integer.parseInt(f[3]), Integer.parseInt(f[4]));
 				sources.computeIfAbsent(f[1], unused -> new ArrayList<>())
 					.add(new AcademyInitialPolicyFixtures072.Input(f[0], f[1], stage, choice));
