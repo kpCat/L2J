@@ -22,6 +22,8 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 final class AcademyAdaptivePlanner
 {
 	private static final int SAMPLE = 24, ATTEMPTS = 48;
+	static final int STOCK_POLICY_POSITIVE_WITNESSES = java.util.stream.IntStream.rangeClosed(1, SAMPLE)
+		.filter(AcademyAdaptivePlanner::exactMajority).findFirst().orElseThrow();
 	private static final double MARGIN = .025;
 	private static final String QUALIFICATION_FUTILE = "QUALIFICATION_FUTILE";
 	private static final String FIT_UNATTAINABLE = "FIT_UNATTAINABLE";
@@ -1058,6 +1060,13 @@ final class AcademyAdaptivePlanner
 	{
 		final int compatible = (int) values.stream().filter(v -> v >= -MARGIN).count();
 		return exactMajority(compatible + SAMPLE - values.size());
+	}
+
+	/** Apply the same fixed-panel test with every unseen pair counted against the stock intervention. */
+	static boolean stockPolicyGuaranteed(boolean blind, List<Double> oriented)
+	{
+		return oriented.stream().filter(value -> blind ? value >= -MARGIN : value > MARGIN).count()
+			>= STOCK_POLICY_POSITIVE_WITNESSES;
 	}
 
 	private static boolean equivalent(List<Double> values, double center, double tolerance)

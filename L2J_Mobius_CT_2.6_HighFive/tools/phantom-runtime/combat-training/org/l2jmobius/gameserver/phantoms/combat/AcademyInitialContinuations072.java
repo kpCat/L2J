@@ -87,6 +87,10 @@ public final class AcademyInitialContinuations072
 		final long legacyFixtureDeficits = number(initial, "missingPhaseMinimumJobs") + number(initial, "missingNamedStratumWitnessSlots");
 		final long reserve = pair(initial, "additionalAdmissionReserveJobsAndSceneSeconds", 2)[0];
 		final long[] policyRecovery = policyRecovery(plan, initial);
+		final boolean witnessesFirst = AcademyInitialCurriculum072.witnessesFirst(initial);
+		final long[] policySavings = witnessesFirst ? pair(initial, "successfulPolicyArmsAndSceneSecondsAvoided", 2) : new long[2];
+		require(policySavings[0] >= 0 && policySavings[0] <= cohortWorks && policySavings[1] >= 0,
+			"only existing primary policy work can be avoided");
 		require(cohortWorks + blindReserve + legacyFixtureDeficits + reserve + oldHistoryComparator
 			== number(initial, "conditionalIncludingAllAdditionalAdmissionReserves"), "reproduce the original conditional scenario");
 		final long outsideHistory = cohortWorks + blindReserve + legacyFixtureDeficits + reserve + rollShortage[0] + rollShortage[1];
@@ -94,7 +98,7 @@ public final class AcademyInitialContinuations072
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new continuation budget");
 		Files.createDirectory(output);
 		final var history = write(programme, index, wave, source, drivers, output);
-		final long successful = outsideHistory + history.successfulJobs();
+		final long successful = outsideHistory + history.successfulJobs() - policySavings[0];
 		final long terminal = outsideHistory + history.cappedJobsToTerminal() + policyRecovery[0];
 		final Path pending = output.resolve("summary.pending.tsv");
 		try (var out = writer(pending))
@@ -109,6 +113,11 @@ public final class AcademyInitialContinuations072
 			row(out, "modelInputsToEvaluate", field(initial, "modelInputsToEvaluate"));
 			row(out, "nativeOrders", cohortWorks, blindReserve, legacyFixtureDeficits, reserve, rollShortage[0], rollShortage[1]);
 			row(out, "policyRecoveryArmsAndSceneSeconds", policyRecovery[0], policyRecovery[1]);
+			if (witnessesFirst)
+			{
+				row(out, "successfulPolicyArmsAndSceneSecondsAvoided", policySavings[0], policySavings[1],
+					"FIXED_GATE_REACHED_AND_NAMED_WITNESSES_MATCH");
+			}
 			history.summarize(out);
 			row(out, "historicalFullReplayComparator", oldHistoryComparator);
 			row(out, "phaseAwareConditionalInitialJobs", successful, terminal);

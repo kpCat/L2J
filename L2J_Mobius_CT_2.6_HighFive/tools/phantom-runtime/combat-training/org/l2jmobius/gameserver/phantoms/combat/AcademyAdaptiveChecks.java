@@ -16,7 +16,32 @@ public final class AcademyAdaptiveChecks
 		checkContinuation();
 		checkQualificationFutility();
 		checkStageBounds();
+		checkGuaranteedStockPolicyPrefix();
 		checkFirstArmScreen();
+	}
+
+	private static void checkGuaranteedStockPolicyPrefix()
+	{
+		final int sample = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
+		if (sample != 24 || AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES != 18)
+		{ throw new AssertionError("Unexpected fixed policy gate"); }
+		for (boolean blind : List.of(false, true))
+		{
+			for (int seen = 0; seen <= sample; seen++)
+			{
+				for (int positives = 0; positives <= seen; positives++)
+				{
+					final var prefix = new java.util.ArrayList<>(java.util.Collections.nCopies(positives, .1));
+					prefix.addAll(java.util.Collections.nCopies(seen - positives, -.1));
+					final boolean guarantee = AcademyAdaptivePlanner.stockPolicyGuaranteed(blind, prefix);
+					final var worst = new java.util.ArrayList<>(prefix);
+					worst.addAll(java.util.Collections.nCopies(sample - seen, -.1));
+					if (guarantee != (blind ? AcademyAdaptivePlanner.policyBlindAccepts(worst) : AcademyAdaptivePlanner.preference(worst) == 1d))
+					{ throw new AssertionError("Stock policy prefix changed the fixed-panel confidence"); }
+				}
+			}
+		}
+		System.out.println("ACADEMY_STOCK_POLICY_PREFIX_OK cases=650 observedWitnessesRequired=18 fixedPanelPairs=24");
 	}
 
 	private static void checkFirstArmScreen()

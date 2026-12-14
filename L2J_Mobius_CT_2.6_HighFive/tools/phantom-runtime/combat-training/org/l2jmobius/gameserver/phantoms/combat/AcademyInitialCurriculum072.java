@@ -30,7 +30,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -61,6 +63,8 @@ public final class AcademyInitialCurriculum072
 	private static final String PHASE_DEFICITS = "initial-phase-deficits.tsv";
 	private static final String PVP_FIT_RESERVES = "initial-pvp-fit-reserves.tsv";
 	static final String POLICY_RECOVERY = "initial-policy-recovery.tsv";
+	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
+	static final String POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
 	static final String[] POLICY_RECOVERY_COLUMNS = { "unit", "stage", "execution", "driver", "fixture", "replicate", "seed",
 		"recipeSeconds", "witnesses" };
 	private static final String[] DRIVER_COLUMNS = { "driver", "fixture", "levelMin", "levelMax", "distance", "source",
@@ -139,7 +143,7 @@ public final class AcademyInitialCurriculum072
 		Map<Stage, Long> executableMechanical, Map<Stage, Long> contingentDispatch, int mechanicalAdmissionPanels, int compositionPanels,
 		int privateExecutorPanels, long additionalReserveJobs,
 		long additionalReserveSeconds, long reserveLinks, long preparationExposedJobs, long statusCasts, RollBudget rollBudget,
-		PolicyRecoveryBudget policyRecovery) { }
+		PolicyRecoveryBudget policyRecovery, PolicyRecoveryBudget successfulPolicySavings) { }
 	private record RollBudget(int panels, int fullyReserved, int sharedOrders, int addedOrders, long missingSamples, long missingStrata) { }
 	private record PolicyPanel(Unit unit, Stage stage, List<Probe> primary, List<Probe> candidates, Map<String, String> witnesses) { }
 	private record PolicyOption(Probe probe, List<String> witnesses) { }
@@ -607,6 +611,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "mechanicalContract", "EXACT_SOURCE_AND_TARGET_BEFORE_FUNCTION,GUARDED_COMPOSITION_BEFORE_SETTLEMENT");
 			row(summary, "applicabilityContract", "EACH_ADMISSION_DEPENDENCY_REQUIRED_AT_ACTUAL_VALUES");
 			row(summary, "policyContract", "NATIVE_PAIRED_UTILITY_AND_INDEPENDENT_FROZEN_POLICY_REQUIRED");
+			row(summary, POLICY_AGENDA_FIELD, POLICY_AGENDA);
 			row(summary, "independentOriginalBlind", originalBlind.size());
 			row(summary, "historicalDriverStatesRetained", historicalDrivers.size());
 			row(summary, "historicalCandidatesExcludedFromResampling", nativeHistoryCandidates);
@@ -662,6 +667,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "policyRecoveryContract", "ACADEMY_POLICY_RECOVERY/1", "PREDECLARED_ALTERNATIVES_WITH_IDENTICAL_NAMED_CONDITIONS",
 				"FIXED_SAMPLE_AND_PHASE_GATES");
 			row(summary, "policyRecoveryArmsAndSceneSeconds", budget.policyRecovery().arms(), budget.policyRecovery().seconds());
+			row(summary, "successfulPolicyArmsAndSceneSecondsAvoided", budget.successfulPolicySavings().arms(), budget.successfulPolicySavings().seconds());
 			row(summary, "originalBlindFullCycleReserve", budget.originalBlind());
 			row(summary, "historyFullCycleReserveExcludingOriginalBlind", budget.historyReserve());
 			row(summary, "primaryOrdersWithStatusPreparation", budget.preparationExposedJobs());
@@ -1493,7 +1499,58 @@ public final class AcademyInitialCurriculum072
 			executableMechanical, contingentDispatch,
 			reservedGuardUnits.size(), reservedCompositionUnits.size(), reservedPrivateUnits.size(), reserveJobs.size(),
 			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts,
-			rollBudget, policyRecovery);
+			rollBudget, policyRecovery, successfulPolicySavings(orders, policyPanels));
+	}
+
+	static boolean witnessesFirst(List<String> manifest) throws IOException
+	{
+		final var rows = manifest.stream().filter(line -> line.startsWith(POLICY_AGENDA_FIELD + "\t")).toList();
+		if (rows.isEmpty()) { return false; }
+		require(rows.equals(List.of(POLICY_AGENDA_FIELD + "\t" + POLICY_AGENDA)), "known frozen policy agenda");
+		return true;
+	}
+
+	static <T> Comparator<T> policyOrder(ToIntFunction<T> replicate, Function<T, String> fixture, Set<String> witnesses)
+	{
+		return Comparator.comparingInt(replicate).thenComparing(order -> !witnesses.contains(fixture.apply(order)));
+	}
+
+	private PolicyRecoveryBudget successfulPolicySavings(Map<OrderKey, Order> orders, List<PolicyPanel> panels)
+	{
+		final var phasesByUnit = new HashMap<String, Integer>();
+		for (var panel : panels) { phasesByUnit.merge(panel.unit().id, 1, Integer::sum); }
+		final var skippedByUnit = new HashMap<OrderKey, Integer>();
+		for (var panel : panels)
+		{
+			final var unit = panel.unit();
+			if (phasesByUnit.get(unit.id) != Stage.values().length) { continue; }
+			final var pending = new HashSet<>(panel.witnesses().values());
+			final var sorted = orders.entrySet().stream().filter(entry -> entry.getKey().stage() == panel.stage()
+				&& entry.getValue().units().contains(unit.id)).map(Map.Entry::getKey)
+				.sorted(policyOrder(OrderKey::replicate, OrderKey::fixture, pending)).toList();
+			final int enough = sorted.stream().allMatch(order -> order.execution() == Execution.POLICY_EPISODE)
+				? AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES : unit.minimum;
+			int pairs = 0;
+			for (var order : sorted)
+			{
+				if (pairs >= enough && !pending.contains(order.fixture()))
+				{ skippedByUnit.merge(order, 1, Integer::sum); }
+				else
+				{
+					pairs++;
+					pending.remove(order.fixture());
+				}
+			}
+		}
+		long arms = 0, seconds = 0;
+		for (var entry : skippedByUnit.entrySet())
+		{
+			final var order = orders.get(entry.getKey());
+			if (entry.getValue() != order.units().size()) { continue; }
+			arms += order.probe().arms();
+			seconds += (long) order.probe().arms() * secondsByFixture.get(order.probe().fixture());
+		}
+		return new PolicyRecoveryBudget(arms, seconds);
 	}
 
 	private PolicyRecoveryBudget writePolicyRecovery(List<PolicyPanel> panels, Set<OrderKey> used, Set<Long> seeds) throws IOException

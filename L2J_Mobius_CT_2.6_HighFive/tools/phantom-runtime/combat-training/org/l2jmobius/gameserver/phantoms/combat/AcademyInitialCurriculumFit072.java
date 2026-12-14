@@ -221,7 +221,7 @@ public final class AcademyInitialCurriculumFit072
 		final String fitPin = postFit ? args[12] : "-";
 		final String qualPin = qualified == null ? "-" : args[14];
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
-			preparedRanks, representatives, policyRepresentatives, policyRecovery);
+			preparedRanks, representatives, policyRepresentatives, policyRecovery, AcademyInitialCurriculum072.witnessesFirst(summary));
 		final String evidenceScope = guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
@@ -528,7 +528,7 @@ public final class AcademyInitialCurriculumFit072
 
 	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
-		Path representatives, Path policyRepresentatives, Path policyRecovery)
+		Path representatives, Path policyRepresentatives, Path policyRecovery, boolean witnessesFirst)
 	{
 		List<Order> orders(Stage stage) throws IOException
 		{
@@ -537,13 +537,21 @@ public final class AcademyInitialCurriculumFit072
 
 		WorkBlocks policyBlocks(List<Order> orders, Stage stage) throws IOException
 		{
-			if (policyRecovery == null) { return blocks(orders, null); }
+			final var primary = policyOrder(orders, stage);
+			if (policyRecovery == null) { return blocks(primary, null); }
 			final var recovery = policyReserves(orders, stage);
-			final var combined = new ArrayList<>(orders);
+			final var combined = new ArrayList<>(primary);
 			combined.addAll(recovery.orders());
 			if (stage != Stage.FIT) { requireIndependentPolicyOrders(combined, stage); }
 			return new WorkBlocks(boundBlocks(program, index, combined, pvpFrames, preparedRanks, representatives, policyRepresentatives),
 				Map.of(), orders.size(), recovery.alternatives());
+		}
+
+		List<Order> policyOrder(List<Order> orders, Stage stage) throws IOException
+		{
+			if (!witnessesFirst) { return orders; }
+			final var fixtures = witnesses(strata, unit, stage).fixtures();
+			return orders.stream().sorted(AcademyInitialCurriculum072.policyOrder(Order::replicate, Order::fixture, fixtures)).toList();
 		}
 
 		PolicyRecovery policyReserves(List<Order> orders, Stage stage) throws IOException
@@ -859,14 +867,14 @@ public final class AcademyInitialCurriculumFit072
 	private record PolicyAdvance(PolicyProgress progress, String boundary, int attempts, int recoveryArms) { }
 
 	private record PolicyProgress(Assessment assessment, String boundary, PolicyArm next, int pairs, Set<String> pendingWitnesses,
-		int missingWitnesses, int consumedReservations)
+		int missingWitnesses, int consumedReservations, int minimumPairs)
 	{
 		String dispatchBoundary(WorkBlocks work)
 		{
 			if (next == null) { return boundary; }
 			if (missingWitnesses > 0) { return "REQUIRED_STRATUM_HAS_NO_FIXTURE"; }
 			final var remaining = work.primary().subList(consumedReservations, work.primary().size());
-			if (pairs + remaining.size() < POLICY_BLOCKS) { return "INSUFFICIENT_RESERVED_PAIRS"; }
+			if (pairs + remaining.size() < minimumPairs) { return "INSUFFICIENT_RESERVED_PAIRS"; }
 			final var remainingFixtures = new HashSet<String>();
 			for (var block : remaining)
 			{
@@ -923,7 +931,7 @@ public final class AcademyInitialCurriculumFit072
 		for (Stage stage : Stage.values())
 		{
 			requireIndependentPanel(input.strata(), input.unit(), stage);
-			final var primary = input.orders(stage);
+			final var primary = input.policyOrder(input.orders(stage), stage);
 			final var recovery = input.policyReserves(primary, stage);
 			final var phase = new ArrayList<>(primary);
 			phase.addAll(recovery.orders());
@@ -981,6 +989,7 @@ public final class AcademyInitialCurriculumFit072
 		require(blocks.stream().allMatch(block -> block.order().execution().arms() == 2), "policy FIT needs matched comparisons");
 		final boolean stockVariant = blocks.getFirst().order().execution() == Execution.POLICY_EPISODE;
 		final boolean projectedBlind = stage == Stage.BLIND && !stockVariant;
+		final boolean allowGuaranteedPrefix = input.witnessesFirst() && stockVariant;
 		require(blocks.stream().allMatch(block -> (block.order().execution() == Execution.POLICY_EPISODE) == stockVariant),
 			"one meaning of the intervention for the entire policy family");
 		final var bank = input.root().resolve("initial-fit-observations");
@@ -996,11 +1005,12 @@ public final class AcademyInitialCurriculumFit072
 		int consumedReservations = 0;
 		String boundary = "END_OF_RESERVED_INPUTS";
 		PolicyArm next = null;
+		boolean guaranteed = false;
 		for (var original : blocks)
 		{
 			final String fixture = original.order().fixture();
 			final var alternatives = work.alternatives().getOrDefault(fixture, Set.of());
-			if (consumedReservations >= work.ordinaryCount() && margins.size() == POLICY_BLOCKS
+			if ((input.witnessesFirst() || consumedReservations >= work.ordinaryCount()) && (margins.size() == POLICY_BLOCKS || guaranteed)
 				&& !pendingWitnesses.contains(fixture) && java.util.Collections.disjoint(alternatives, pendingWitnesses))
 			{
 				consumedReservations++;
@@ -1077,15 +1087,17 @@ public final class AcademyInitialCurriculumFit072
 				boundary = "FIXED_SAMPLE_CANNOT_PASS";
 				break;
 			}
-			if (margins.size() == POLICY_BLOCKS && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0)
+			guaranteed = allowGuaranteedPrefix && AcademyAdaptivePlanner.stockPolicyGuaranteed(stage == Stage.BLIND, orientation);
+			if ((margins.size() == POLICY_BLOCKS || guaranteed) && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0)
 			{
-				boundary = "FIXED_SAMPLE_AND_STRATA_COMPLETE";
+				boundary = margins.size() == POLICY_BLOCKS ? "FIXED_SAMPLE_AND_STRATA_COMPLETE" : "FIXED_GATE_GUARANTEED_AND_STRATA_COMPLETE";
 				break;
 			}
 		}
 		final double nativePreference = margins.size() == POLICY_BLOCKS ? AcademyAdaptivePlanner.preference(margins) : Double.NaN;
 		final double stockPreference = orientation.size() == POLICY_BLOCKS ? AcademyAdaptivePlanner.preference(orientation) : Double.NaN;
-		final boolean statisticalGate = stage == Stage.BLIND ? AcademyAdaptivePlanner.policyBlindAccepts(orientation) : stockPreference == 1d;
+		final boolean statisticalGate = guaranteed
+			|| (stage == Stage.BLIND ? AcademyAdaptivePlanner.policyBlindAccepts(orientation) : stockPreference == 1d);
 		final boolean accepted = statisticalGate && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0
 			&& (!projectedBlind || differentOpenings > 0);
 		final String candidate = !accepted ? "UNFIT_FALLBACK" : stockVariant ? "STOCK_ROLE_VARIANT" : "FOLLOW_CURRENT_STOCK_PROJECTION";
@@ -1093,7 +1105,13 @@ public final class AcademyInitialCurriculumFit072
 		try (var out = new BufferedWriter(buffer))
 		{
 			row(out, POLICY, input.plan(), input.index(), input.producer(), input.reader(), input.unit(), fitPin, qualPin);
+			if (input.witnessesFirst()) { row(out, "policyAgenda", AcademyInitialCurriculum072.POLICY_AGENDA); }
 			row(out, "stage", stage, "evaluatedBlocks", evidence.size(), "nativePairs", margins.size(), "completeProjectedPairs", orientation.size());
+			if (allowGuaranteedPrefix)
+			{
+				row(out, "fixedPanelGate", POLICY_BLOCKS, "positiveWitnessesRequired", AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES,
+					"allUnseenPairsCountAgainstIntervention", "true", "guaranteed", guaranteed);
+			}
 			row(out, "representativeFixtures", requiredWitnesses, "pending", pendingWitnesses.size(), "strataWithoutFixture", witnessPlan.withoutFixture());
 			row(out, "referenceArmPreference", Double.isNaN(nativePreference) ? "-" : nativePreference,
 				"projectionPreference", Double.isNaN(stockPreference) ? "-" : stockPreference, "candidate", candidate);
@@ -1109,7 +1127,8 @@ public final class AcademyInitialCurriculumFit072
 			for (var sample : evidence) { row(out, (Object[]) sample); }
 		}
 		return new PolicyProgress(new Assessment(buffer.toString(), accepted), boundary, next, margins.size(),
-			Set.copyOf(pendingWitnesses), witnessPlan.withoutFixture(), consumedReservations);
+			Set.copyOf(pendingWitnesses), witnessPlan.withoutFixture(), consumedReservations,
+			allowGuaranteedPrefix ? AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES : POLICY_BLOCKS);
 	}
 
 	private record WitnessPlan(java.util.Set<String> fixtures, int withoutFixture) { }
