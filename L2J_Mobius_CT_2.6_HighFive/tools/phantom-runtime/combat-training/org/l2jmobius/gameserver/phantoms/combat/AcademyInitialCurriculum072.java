@@ -874,7 +874,7 @@ public final class AcademyInitialCurriculum072
 			Boolean.toString(skill.hasCastPreconditions()), Boolean.toString(skill.hasItemCastPreconditions()));
 	}
 
-	private static String bindingKey(AcademyMechanics.Binding binding)
+	static String bindingKey(AcademyMechanics.Binding binding)
 	{
 		return String.join("/", String.valueOf(binding.scope()), binding.handler(), binding.type().name(),
 			binding.mechanism().name(), binding.execution().name());
