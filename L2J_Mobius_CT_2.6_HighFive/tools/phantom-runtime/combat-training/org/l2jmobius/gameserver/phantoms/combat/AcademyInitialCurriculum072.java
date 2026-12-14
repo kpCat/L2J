@@ -56,7 +56,7 @@ public final class AcademyInitialCurriculum072
 	enum Work { MECHANICAL_LAW, COMPOSITION, APPLICABILITY, POLICY }
 	enum Execution
 	{
-		PRIMITIVE, EFFECT_OBSERVATION, COMPARISON, PVP_COMPARISON;
+		PRIMITIVE, EFFECT_OBSERVATION, COMPARISON, PVP_COMPARISON, POLICY_EPISODE;
 
 		int arms() { return this == PRIMITIVE || this == EFFECT_OBSERVATION ? 1 : 2; }
 	}
@@ -128,7 +128,7 @@ public final class AcademyInitialCurriculum072
 	private final Path out;
 	private long discoveries, comparisons, modelOnly, accepted, nativeHistoryCandidates;
 
-	private record Scene(List<String> strata, String encounter) { }
+	private record Scene(List<String> strata, String encounter, String policyContext) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
 		List<AcademyMechanisticModel.Rule> rules) { }
 
@@ -238,7 +238,7 @@ public final class AcademyInitialCurriculum072
 			if (gear.pieces().stream().anyMatch(piece -> piece.augment() != null)) { features.add("paperdoll=AUGMENT"); }
 			if (gear.pieces().stream().anyMatch(piece -> !piece.attributes().isEmpty())) { features.add("paperdoll=ATTRIBUTES"); }
 		});
-		return new Scene(List.copyOf(features), setup.encounter());
+		return new Scene(List.copyOf(features), setup.encounter(), AcademyNativeEpisode.stockPolicyContext(setup));
 	}
 
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out) throws IOException
@@ -403,8 +403,12 @@ public final class AcademyInitialCurriculum072
 			route = discovery ? "MECHANICAL_PROGRAM" : "TACTICAL_POLICY";
 			require(scenes.containsKey(fields[1]), "exact scene for prospective work");
 			if (historicalDrivers.contains(objective.id())) { nativeHistoryCandidates++; }
-			if (discovery) { mechanical(objective, fields, primary, proof); }
+			if (discovery)
+			{
+				mechanical(objective, fields, primary, proof);
+			}
 			else { policy(objective, fields[12], proof); }
+			policyEpisode(objective, scenes.get(fields[1]), proof);
 		}
 		counts.merge(objective.domain() + "/" + route, 1, Integer::sum);
 		row(out, objective.id(), fields[1], lane.work(), route, primary.rules(), fields[6] + "," + fields[7], String.join(",", proof), "NONE");
@@ -472,6 +476,17 @@ public final class AcademyInitialCurriculum072
 		values.add("distanceBand=" + (objective.distance() <= 50 ? "CONTACT" : objective.distance() <= 400 ? "NEAR" : "FAR"));
 		values.add("weapon=" + objective.weaponFamily());
 		return values;
+	}
+
+	private void policyEpisode(Objective objective, Scene scene, List<String> proof)
+	{
+		if (scene.policyContext().isEmpty() || !AcademyNativeEpisode.stockPolicyContextSource(objective)) { return; }
+		final var features = new ArrayList<>(strata(objective));
+		features.addAll(scene.strata());
+		features.add("layout=" + objective.leftSize() + "x" + objective.rightSize());
+		final String contract = "STOCK_POLICY/" + scene.policyContext() + "/" + (objective.leftSize() == 1 ? "SOLO" : "PARTY");
+		final var probe = new Probe(objective.id(), objective.fixturePin(), stage(objective.fixturePin()), Execution.POLICY_EPISODE, List.copyOf(features));
+		add(Work.POLICY, contract, probe, AcademyAdaptivePlanner.eligibleJobsPerStage(Product.GROUP) / probe.arms(), proof);
 	}
 
 	private void policy(Objective objective, String diagnostic, List<String> proof) throws IOException

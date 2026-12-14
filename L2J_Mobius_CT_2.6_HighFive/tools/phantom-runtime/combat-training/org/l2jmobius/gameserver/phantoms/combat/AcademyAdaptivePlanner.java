@@ -531,7 +531,7 @@ final class AcademyAdaptivePlanner
 		return r.opening() != null && eligibleOutcome(r.outcome());
 	}
 
-	private static boolean eligibleOutcome(String outcome)
+	static boolean eligibleOutcome(String outcome)
 	{
 		return !outcome.startsWith("UNSUPPORTED_") && !outcome.startsWith("ABORTED_") && !outcome.equals("EVENT_BUDGET");
 	}
@@ -938,7 +938,7 @@ final class AcademyAdaptivePlanner
 		else
 		{
 			final Double incumbent = t.paired() || previous == null ? null : previousEstimate(t);
-			final boolean accepted = t.paired() ? exactMajority((int) values.stream().filter(v -> v >= -MARGIN).count())
+			final boolean accepted = t.paired() ? policyBlindAccepts(values)
 				: t.phase == Phase.PREVIOUS_EFFECT && incumbent != null
 					? AcademyKnowledge.probabilityFeature(t.key) ? probabilityHoldout(t.estimate, incumbent, values)
 						: exactMajority((int) values.stream().filter(v -> Math.abs(v - t.estimate) <= Math.abs(v - incumbent) + 1e-8).count())
@@ -1047,6 +1047,11 @@ final class AcademyAdaptivePlanner
 		if (exactMajority((int) values.stream().filter(v -> v > MARGIN).count())) { return 1; }
 		if (exactMajority((int) values.stream().filter(v -> v < -MARGIN).count())) { return -1; }
 		return equivalent(values, 0, MARGIN) ? 0 : Double.NaN;
+	}
+
+	static boolean policyBlindAccepts(List<Double> values)
+	{
+		return values.size() == SAMPLE && exactMajority((int) values.stream().filter(v -> v >= -MARGIN).count());
 	}
 
 	private static boolean equivalent(List<Double> values, double center, double tolerance)

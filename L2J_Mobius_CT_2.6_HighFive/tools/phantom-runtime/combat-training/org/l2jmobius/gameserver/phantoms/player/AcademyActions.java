@@ -174,6 +174,7 @@ public final class AcademyActions
 	public enum OpeningReadiness { READY, OWNERSHIP, TARGET, RANK, GEOMETRY, CONTEXT, CONTROL, ALTERNATIVE, SEARCH_LIMIT }
 
 	public record OpeningAdmission(OpeningReadiness status, String relation) { }
+	public record DirectContrast(int skillId, int rank, OpeningAdmission admission) { }
 
 	/** Inspect the same forced hostile openings as lessonOpening without dispatching either one. */
 	public static OpeningAdmission inspectPvPOpening(Player actor, Player target, int alternative, int rank)
@@ -202,6 +203,29 @@ public final class AcademyActions
 		if (!openingIs(candidate, alternative) || !candidate.current(actor, target))
 		{ return new OpeningAdmission(OpeningReadiness.ALTERNATIVE, relation); }
 		return new OpeningAdmission(OpeningReadiness.READY, relation);
+	}
+
+	/** Select an admitted direct intervention from the same stock action set before an initial-curriculum trial. */
+	public static DirectContrast preparePvPDirectContrast(Player actor, Player target, int proposed, int rank, AcademyKnowledge.Product product)
+	{
+		final var original = inspectPvPOpening(actor, target, proposed, rank, product);
+		if (original.status() == OpeningReadiness.READY) { return new DirectContrast(proposed, rank, original); }
+		if (original.status() != OpeningReadiness.ALTERNATIVE && original.status() != OpeningReadiness.CONTEXT
+			&& original.status() != OpeningReadiness.RANK)
+		{ return new DirectContrast(proposed, rank, original); }
+		final var frame = PhantomTacticalDecision.captureTrainingOpening(actor, target, true,
+			skill -> skill.getId() != proposed && skill.isDamage() && offensive(actor, target, skill, true), AcademyActors::current);
+		if (frame == null || frame.scene().truncated()) { return new DirectContrast(proposed, rank, original); }
+		for (var action : frame.actions().stream().filter(candidate -> candidate.id() > 0 && candidate.ready() && candidate.projectable())
+			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action::id)).toList())
+		{
+			final var alternative = AcademyTactics.trainingSkill(actor, action.id());
+			if (alternative == null) { continue; }
+			final var admitted = inspectPvPOpening(actor, target, alternative.getId(), alternative.getLevel(), product);
+			if (admitted.status() == OpeningReadiness.READY) { return new DirectContrast(alternative.getId(), alternative.getLevel(), admitted); }
+			if (admitted.status() == OpeningReadiness.SEARCH_LIMIT || admitted.status() == OpeningReadiness.CONTROL) { break; }
+		}
+		return new DirectContrast(proposed, rank, original);
 	}
 
 	/** The blind actor gets its ordinary legal alternatives; the declared comparison only labels the observed decision. */

@@ -15,6 +15,7 @@ import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
@@ -228,7 +229,7 @@ public final class AcademyNativeEpisode
 		}
 		try
 		{
-			final var physical = episode.fight(actors, recipe, true, AcademyKnowledge.empty(), true, cancelled, null, null, null);
+			final var physical = episode.fight(actors, recipe, true, AcademyKnowledge.empty(), true, cancelled, null, null, null, null, null);
 			return new BilateralResult(physical, opening(episode._rightOpening, initial, episode._rightOpeningReceipt),
 				Map.copyOf(episode._rightScoreInputs), leftFirst);
 		}
@@ -302,6 +303,68 @@ public final class AcademyNativeEpisode
 		java.util.function.Consumer<AcademyTacticalProjection.Input> projection)
 		throws Exception
 	{
+		return runBootstrapped(recipe, baseline, knowledge, cancelled, objective, forced, projection, null, null);
+	}
+
+	record PreparedPvpContrast(String initial, AcademyActions.DirectContrast contrast, String refusal) { }
+
+	static PreparedPvpContrast preparePvpContrast(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective) throws Exception
+	{
+		final var setup = recipe.setup();
+		if (objective.domain() != 'p' || objective.first() != 0 || objective.second() <= 0 || objective.support()
+			|| !objective.blindFixturePin().isEmpty() || !objective.matchesFixture(recipe) || recipe.holdout()
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), List.of()))
+			|| objective.product() != Product.CHOICE && objective.product() != Product.GROUP)
+		{ throw new IllegalArgumentException("ACADEMY_INITIAL_PVP_PREPARATION_SCOPE"); }
+		final PreparedPvpContrast[] found = new PreparedPvpContrast[1];
+		final var result = runBootstrapped(recipe, true, AcademyKnowledge.empty(), () -> false, objective, 0, null, fit -> found[0] = fit, null);
+		return found[0] == null ? new PreparedPvpContrast("", null, result.outcome()) : found[0];
+	}
+
+	record PolicyEpisode(AcademyCampaign.Result result, String initial) { }
+
+	private static final class PolicyTrace
+	{
+		final Objective source;
+		String initial = "";
+
+		PolicyTrace(Objective source) { this.source = source; }
+	}
+
+	static PolicyEpisode runStockPolicyEpisode(AcademyCampaign.Recipe recipe, Objective source, boolean baseline) throws Exception
+	{
+		if (!source.blindFixturePin().isEmpty() || !source.matchesFixture(recipe) || !stockPolicyContextSource(source)
+			|| stockPolicyContext(recipe.setup()).isEmpty())
+		{ throw new IllegalArgumentException("ACADEMY_INITIAL_POLICY_SCENE"); }
+		final var trace = new PolicyTrace(source);
+		final var result = runBootstrapped(recipe, baseline, AcademyKnowledge.empty(), () -> false, null, null, null, null, trace);
+		return new PolicyEpisode(result, trace.initial);
+	}
+
+	static String stockPolicyContext(AcademyScenarioSpec setup)
+	{
+		if (setup == null || setup.npcCast() != null || setup.pairedRaid() || setup.fieldPull() != null
+			|| setup.groundHerb() != 0 || setup.maguenPlasma() != null) { return ""; }
+		return switch (setup.encounter())
+		{
+			case "ordinary" -> setup.npcs().isEmpty() ? "PVP" : "PVE";
+			case "raid:stock" -> setup.npcs().size() > 1 ? "RAID_WITH_GUARDS" : "RAID_UNGUARDED";
+			case "red", "blue" -> setup.encounter();
+			default -> "";
+		};
+	}
+
+	static boolean stockPolicyContextSource(Objective source)
+	{
+		return source.domain() == 't' || source.component() && source.first() == 0 && source.second() == 0;
+	}
+
+	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, boolean baseline, AcademyKnowledge knowledge,
+		BooleanSupplier cancelled, AcademyObjectivePlan.Objective objective, Integer forced,
+		java.util.function.Consumer<AcademyTacticalProjection.Input> projection,
+		java.util.function.Consumer<PreparedPvpContrast> preparation, PolicyTrace policy)
+		throws Exception
+	{
 		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy episode cancelled before admission"); }
 		final var initialObjects = new AcademyActors.WorldBaseline();
 		final int pet = Integer.getInteger("phantom.academy.petControl", 0);
@@ -311,10 +374,11 @@ public final class AcademyNativeEpisode
 		final boolean keg = recipe.setup() != null && AcademyPailakaPowderKeg068.template(recipe.setup().encounter()) > 0;
 		final boolean dragon = recipe.setup() != null && AcademyPailakaDragon068.template(recipe.setup().encounter()) > 0;
 		final var chamber = recipe.setup() == null ? null : AcademyChamberTreasure068.stage(recipe.setup().encounter());
-		final int distance = objective != null ? objective.distance() : npcCast != null ? AcademyNpcScenario068.OPENING_DISTANCE
+		final Objective scene = policy == null ? objective : policy.source;
+		final int distance = scene != null ? scene.distance() : npcCast != null ? AcademyNpcScenario068.OPENING_DISTANCE
 			: recipe.setup() != null && recipe.setup().fieldPull() != null ? AcademySocialPull068.OPENING_DISTANCE : 0;
 		try (var actors = AcademyActors.open(recipe, pet, distance,
-			objective != null ? objective.weaponFamily() : npcCast == null ? null : npcCast.reflectWeapon(),
+			scene != null ? scene.weaponFamily() : npcCast == null ? null : npcCast.reflectWeapon(),
 			objective != null && objective.adaptive() && !seed && !keg && !dragon && chamber == null ? objective.encounter()
 				: recipe.setup() != null ? recipe.setup().encounter()
 					: objective == null ? System.getProperty("phantom.academy.encounter", "stock") : "ordinary",
@@ -358,7 +422,7 @@ public final class AcademyNativeEpisode
 			final var episode = new AcademyNativeEpisode(actors, pvp);
 			try
 			{
-				return episode.fight(actors, recipe, baseline, knowledge, pvp, cancelled, objective, forced, projection);
+				return episode.fight(actors, recipe, baseline, knowledge, pvp, cancelled, objective, forced, projection, preparation, policy);
 			}
 			finally
 			{
@@ -393,13 +457,14 @@ public final class AcademyNativeEpisode
 
 	private AcademyCampaign.Result fight(AcademyActors actors, AcademyCampaign.Recipe recipe, boolean baseline,
 		AcademyKnowledge knowledge, boolean pvp, BooleanSupplier cancelled, AcademyObjectivePlan.Objective objective, Integer forced,
-		java.util.function.Consumer<AcademyTacticalProjection.Input> projection)
+		java.util.function.Consumer<AcademyTacticalProjection.Input> projection, java.util.function.Consumer<PreparedPvpContrast> preparation, PolicyTrace policy)
 		throws InterruptedException
 	{
 		final List<? extends Creature> opponents = pvp ? actors.right() : actors.monsters();
 		final Player focal = actors.left().getFirst();
 		final int raidFocus = recipe.setup() == null ? -1 : recipe.setup().raidFocusSlot();
-		if (raidFocus >= 0 && (objective == null || !objective.matchesFixture(recipe) || pvp))
+		final Objective rosterObjective = policy == null ? objective : policy.source;
+		if (raidFocus >= 0 && (rosterObjective == null || !rosterObjective.matchesFixture(recipe) || pvp))
 		{ throw new AcademyActors.Unsupported("EXACT_RAID_FOCUS_OBJECTIVE"); }
 		final Creature enemy = opponents.get(Math.max(0, raidFocus));
 		final boolean raidAssist = raidFocus >= 0;
@@ -505,6 +570,13 @@ public final class AcademyNativeEpisode
 				add("lessonRaidFocusSlot", raidFocus);
 			}
 		}
+		if (preparation != null)
+		{
+			focal.setTarget(target);
+			final var choice = AcademyActions.preparePvPDirectContrast(focal, target.asPlayer(), objective.second(), objective.secondRank(), objective.product());
+			preparation.accept(new PreparedPvpContrast(initial, choice, choice.admission().status().name()));
+			return new AcademyCampaign.Result("UNSUPPORTED_PREPARATION_ONLY", List.of(), 0, 0, 0);
+		}
 		if (projection != null && objective != null && forced != null && !recipe.holdout()
 			&& AcademyTacticalProjection.scope(objective) == AcademyTacticalProjection.Scope.HOSTILE_OPENING)
 		{
@@ -512,6 +584,7 @@ public final class AcademyNativeEpisode
 			focal.setTarget(target);
 			projection.accept(AcademyTacticalProjection.capture(objective, focal, target, opponents));
 		}
+		if (policy != null) { policy.initial = initialDigest(actors.left(), opponents, recipe.setup()); }
 		final var starting = Stock.snapshot(actors.left());
 		final Stock rightStarting = _bilateral == null ? null : Stock.snapshot(actors.right());
 		final long started = System.nanoTime();
@@ -631,6 +704,7 @@ public final class AcademyNativeEpisode
 					candidate ? 1 : 0, candidate || evaluating && f.learner() ? knowledge : AcademyKnowledge.empty());
 				if (handle != null)
 				{
+					if (policy != null && candidate) { add("initialPolicyCandidateDispatches", 1); }
 					if (evaluating && f.actor() == secondOwner && _continuation == null && handle.continues(_opening.pending()))
 					{ _continuation = handle; add("trajectoryApplied", 1); }
 					_pending.put(f.actor(), handle);
@@ -647,7 +721,7 @@ public final class AcademyNativeEpisode
 		add("leftVitalityFraction", vitality(actors.left()));
 		add("rightVitalityFraction", vitality(opponents));
 		add("leftRemainingMp", actors.left().stream().mapToDouble(Player::getCurrentMp).sum());
-		if (objective != null || _bilateral != null)
+		if (objective != null || _bilateral != null || policy != null)
 		{
 			add("lessonRemainingMp", mpFraction(focal));
 			if (patient != null) { add("lessonPatientVitality", Math.clamp(patient.getCurrentHp() / Math.max(1d, patient.getMaxHp()), 0d, 1d)); }

@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stag
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** A small FIT batch uses the existing native episodes and result codec under the candidate plan. */
@@ -39,14 +40,20 @@ public final class AcademyInitialCurriculumFit072
 {
 	private static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM_FIT/1";
 	private static final String POLICY = "ACADEMY_INITIAL_POLICY_FIT/1";
+	private static final String PREPARED = "ACADEMY_INITIAL_PVP_PREPARED/1";
 	private static final int POLICY_BLOCKS = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
 
 	private record Order(Stage stage, Execution execution, Objective objective, String fixture, int replicate, long seed, int seconds, String units) { }
-	private record Block(Order order, Recipe recipe)
+	private record Block(Order order, Recipe recipe, String preparedInitial)
 	{
 		Job job(boolean first)
 		{
-			final var stage = order.stage() == Stage.FIT ? Phase.FIT : Phase.QUALIFICATION;
+			final var stage = switch (order.stage())
+			{
+				case FIT -> Phase.FIT;
+				case QUALIFICATION -> Phase.QUALIFICATION;
+				case BLIND -> Phase.BLIND_CHOICE;
+			};
 			return new Job(0, 0, order.replicate(), order.execution().arms() == 2 && first,
 				Job.schedule(recipe, order.seed(), order.seconds(), stage != Phase.FIT, false), stage, order.objective().id());
 		}
@@ -54,9 +61,12 @@ public final class AcademyInitialCurriculumFit072
 		boolean stockFirst() { return (order.seed() & 1) == 0; }
 	}
 
+	private record Prepared(String original, Block block, String outcome, String pin) { }
+
 	public static void main(String[] args)
 	{
-		final boolean nativeRun = args.length > 0 && args[0].equals("--observe-fit");
+		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", "--prepare-pvp-fit", "--observe-prepared-fit",
+			"--observe-qualification", "--observe-policy-blind").contains(args[0]);
 		int exit = 1;
 		try
 		{
@@ -73,14 +83,24 @@ public final class AcademyInitialCurriculumFit072
 
 	private static void run(String[] args, boolean nativeRun) throws Exception
 	{
-		final boolean policyFit = args.length > 0 && args[0].equals("--fit-policy");
-		final boolean qualification = args.length > 0 && args[0].equals("--read-qualification");
-		require(args.length == (qualification ? 13 : 11) && (nativeRun || policyFit || qualification || args[0].equals("--read-fit"))
+		final String mode = args.length == 0 ? "" : args[0];
+		final boolean assessment = List.of("--fit-policy", "--check-policy-qualification", "--check-policy-blind").contains(mode);
+		final Stage stage = switch (mode)
+		{
+			case "--read-qualification", "--observe-qualification", "--check-policy-qualification" -> Stage.QUALIFICATION;
+			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind" -> Stage.BLIND;
+			default -> Stage.FIT;
+		};
+		final boolean postFit = stage != Stage.FIT;
+		final boolean preparation = args.length > 0 && args[0].equals("--prepare-pvp-fit");
+		final boolean preparedRun = args.length > 0 && args[0].equals("--observe-prepared-fit");
+		require(args.length == (stage == Stage.BLIND ? 15 : postFit ? 13 : 11)
+			&& (nativeRun || assessment || postFit || mode.equals("--read-fit"))
 			&& args[7].matches("[a-f0-9]{64}") && args[10].matches("[a-z][a-z0-9-]{0,39}"),
-			"--read-fit|--observe-fit|--fit-policy|--read-qualification <owned run> <initial plan> <plan SHA> <programme> <Geo>"
-				+ " <exact reader SHA> <unit> <offset> <limit> <output> [<frozen FIT model> <model SHA>]");
+			"<initial policy work route> <owned run> <initial plan> <plan SHA> <programme> <Geo>"
+				+ " <exact reader SHA> <unit> <offset> <limit> <output> [<frozen FIT model> <FIT SHA>] [<qualified policy> <QUAL SHA>]");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
-		require(offset >= 0 && limit >= 1 && (policyFit
+		require(offset >= 0 && limit >= 1 && (assessment
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit() : limit <= POLICY_BLOCKS),
 			"bounded first-stage batch");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
@@ -90,7 +110,8 @@ public final class AcademyInitialCurriculumFit072
 		final var summary = manifest(plan, args[3], AcademyInitialCurriculum072.SCHEMA);
 		final String index = field(summary, "index");
 		final String producer = field(summary, "compiler");
-		require((policyFit || qualification || producer.equals(args[6])) && producer.matches("[a-f0-9]{64}") && AcademyCampaign.trainerPin().equals(args[6])
+		require((assessment || postFit || preparation || preparedRun || producer.equals(args[6]))
+			&& producer.matches("[a-f0-9]{64}") && AcademyCampaign.trainerPin().equals(args[6])
 			&& digest(program.resolve("index.tsv")).equals(index), "exact trainer and accepted input");
 		final var game = AcademyCampaign.plain(Path.of("."));
 		final var geo = AcademyCampaign.plain(Path.of(args[5]));
@@ -99,38 +120,35 @@ public final class AcademyInitialCurriculumFit072
 		require(field(summary, "environment").equals(String.join("\t", AcademyKnowledge.enginePin(),
 			AcademyKnowledge.stockPin(game, true), AcademyOrdinaryGeometry.fingerprint(geo))), "exact FIT environment");
 		final var orderTable = table(plan, summary, "initial-orders.tsv");
-		final var orders = orders(orderTable, index, qualification ? Stage.QUALIFICATION : Stage.FIT, args[7], offset, limit);
+		final var orders = orders(orderTable, index, stage, args[7], offset, assessment ? Integer.MAX_VALUE : limit);
 		final var pvpFrames = table(plan, summary, "pvp-frames.tsv");
+		final var strata = assessment || postFit ? table(plan, summary, "initial-strata.tsv") : null;
 		final var output = root.resolve(args[10]);
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new initial FIT result");
+		final var frozen = postFit ? phaseProof(root, args[11], args[12]) : null;
+		final var qualified = stage == Stage.BLIND ? phaseProof(root, args[13], args[14]) : null;
+		final String fitPin = postFit ? args[12] : "-";
+		final String qualPin = qualified == null ? "-" : args[14];
+		final String evidenceScope = phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
-			Path frozen = null;
-			if (qualification)
-			{
-				frozen = AcademyCampaign.plain(Path.of(args[11]));
-				require(frozen.startsWith(root) && !frozen.equals(root) && digest(frozen).equals(args[12]), "exact frozen FIT artifact");
-				require(Files.size(frozen) <= 128 * 1024L, "bounded FIT model artifact");
-			}
 			AcademyCampaign.loadCatalogueStock(game, true);
 			if (frozen != null)
 			{
-				final var fit = orders(orderTable, index, Stage.FIT, args[7], 0, AcademyAdaptivePlanner.discoveryAttemptLimit());
-				final var proposal = fitPolicy(root, args[3], index, producer, args[6], args[7], boundBlocks(program, index, fit, pvpFrames));
-				require(proposal.canonical().equals(Files.readString(frozen)) && proposal.followProjection(),
-					"qualification requires a reproducible FIT policy with sufficient independent observations");
+				requireFrozenPolicy(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata,
+					frozen, fitPin, qualified);
 			}
 			final var blocks = boundBlocks(program, index, orders, pvpFrames);
-			if (policyFit)
+			if (assessment)
 			{
-				final var fit = fitPolicy(root, args[3], index, producer, args[6], args[7], blocks);
+				final var fit = assessPolicy(root, args[3], index, producer, args[6], args[7], stage, fitPin, qualPin, blocks, strata);
 				Files.writeString(output, fit.canonical(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
 				StockCombatTrainingCapture.requireDatabaseFree();
 				return;
 			}
 			try (var out = writer(output))
 			{
-				row(out, SCHEMA, args[3], index, args[6], qualification ? "QUALIFICATION_REQUEST_ONLY" : "REQUEST_ONLY", frozen == null ? "-" : args[12]);
+				row(out, SCHEMA, args[3], index, args[6], "REQUEST_ONLY", stage, fitPin, qualPin);
 				for (var block : blocks)
 				{
 					row(out, block.order().execution(), block.order().fixture(), block.order().units(), block.job(block.stockFirst()).encode());
@@ -149,18 +167,52 @@ public final class AcademyInitialCurriculumFit072
 			final var bank = root.resolve("initial-fit-observations");
 			if (Files.notExists(bank, NOFOLLOW_LINKS)) { Files.createDirectory(bank); }
 			AcademyCampaign.plain(bank);
+			final var preparedBank = root.resolve("initial-pvp-prepared");
+			if (preparation && Files.notExists(preparedBank, NOFOLLOW_LINKS)) { Files.createDirectory(preparedBank); }
+			if (Files.exists(preparedBank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(preparedBank); }
 			AcademyActors.bootstrap(game, geo);
+			if (postFit)
+			{
+				require(orders.stream().allMatch(order -> order.execution() == Execution.POLICY_EPISODE),
+					"native qualification here enacts a frozen whole-episode stock policy");
+				requireFrozenPolicy(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata,
+					frozen, fitPin, qualified);
+			}
 			final var blocks = boundBlocks(program, index, orders, pvpFrames);
+			require(!preparation && !preparedRun || blocks.stream().allMatch(block -> block.order().execution() == Execution.PVP_COMPARISON),
+				"only synthetic PvP policy orders use adaptive admission");
 			final var idle = AcademyActors.idleBaseline();
 			final var pending = root.resolve(args[10] + ".pending");
+			if (preparation)
+			{
+				preparePolicyBlocks(preparedBank, bank, pending, args[3], index, args[6], blocks, idle);
+				StockCombatTrainingCapture.requireDatabaseFree();
+				require(Files.notExists(output, NOFOLLOW_LINKS), "new preparation result was not replaced");
+				Files.move(pending, output, StandardCopyOption.ATOMIC_MOVE);
+				return;
+			}
 			try (var out = writer(pending))
 			{
-				row(out, SCHEMA, args[3], index, args[6], "NATIVE_FIT_ONLY");
+				row(out, SCHEMA, args[3], index, args[6], "NATIVE", stage, fitPin, qualPin);
 				row(out, "driver", "fixture", "units", "firstNative", "secondNative", "admission", "pairedUtilityDelta", "modelProjection",
 					"modeledDelta", "pressureStatus", "credit");
-				for (var block : blocks)
+				for (var original : blocks)
 				{
-					final var first = observe(bank, args[3], block, block.stockFirst(), idle);
+					final Block block;
+					if (preparedRun)
+					{
+						final var staged = prepared(preparedBank, args[3], args[6], original);
+						require(staged != null, "policy preparation recorded before the FIT intervention");
+						if (staged.block() == null)
+						{
+							row(out, staged.original(), original.order().fixture(), original.order().units(), "-", "-",
+								staged.outcome(), "-", "-", "-", "-", "NONE");
+							continue;
+						}
+						block = staged.block();
+					}
+					else { block = original; }
+					final var first = observe(bank, evidenceScope, block, block.stockFirst(), idle);
 					final var objective = block.order().objective();
 					if (block.order().execution().arms() == 1)
 					{
@@ -168,12 +220,17 @@ public final class AcademyInitialCurriculumFit072
 							first.result().outcome(), "-", "-", "-", "-", "NONE");
 						continue;
 					}
-					String gate = AcademyAdaptivePlanner.firstArmRefusal(objective, block.stockFirst(), first.result());
-					final var second = gate.isEmpty() ? observe(bank, args[3], block, !block.stockFirst(), idle) : null;
-					if (second != null) { gate = pairGate(objective, block.stockFirst(), first, second); }
+					String gate = armRefusal(block, block.stockFirst(), first);
+					if (gate.isEmpty() && !matchesPreparedState(block, first)) { gate = "PREPARED_STATE_DRIFT"; }
+					final var second = gate.isEmpty() ? observe(bank, evidenceScope, block, !block.stockFirst(), idle) : null;
+					if (second != null)
+					{
+						gate = pairGate(block, first, second);
+						if (gate.isEmpty() && !matchesPreparedState(block, second)) { gate = "PREPARED_STATE_DRIFT"; }
+					}
 					final var stock = block.stockFirst() ? first : second;
 					final var alternative = block.stockFirst() ? second : first;
-					final Object delta = gate.isEmpty() ? pairDelta(objective, block.stockFirst(), first, second) : "-";
+					final Object delta = gate.isEmpty() ? pairDelta(block, first, second) : "-";
 					row(out, objective.id(), block.order().fixture(), block.order().units(), stock == null ? "-" : stock.pin(),
 						alternative == null ? "-" : alternative.pin(), gate.isEmpty() ? "MATCHED" : gate, delta,
 						first.forecast().status(), first.forecast().delta(), first.forecast().pressure(), "NONE");
@@ -185,95 +242,300 @@ public final class AcademyInitialCurriculumFit072
 		}
 	}
 
+	private static Path phaseProof(Path root, String name, String pin) throws IOException
+	{
+		final var proof = AcademyCampaign.plain(Path.of(name));
+		require(proof.startsWith(root) && !proof.equals(root) && Files.size(proof) <= 128 * 1024L && digest(proof).equals(pin),
+			"exact bounded frozen policy artifact");
+		return proof;
+	}
+
+	private static String phaseScope(String plan, Stage stage, String fitPin, String qualPin)
+	{
+		return switch (stage)
+		{
+			case FIT -> plan;
+			case QUALIFICATION -> PhantomCombatScenarioGenerator.digest(plan + "\n" + fitPin);
+			case BLIND -> PhantomCombatScenarioGenerator.digest(plan + "\n" + fitPin + "\n" + qualPin);
+		};
+	}
+
+	private static void requireFrozenPolicy(Path root, String plan, String index, String producer, String reader, String unit,
+		Path orderTable, Path program, Path pvpFrames, Path strata, Path frozen, String fitPin, Path qualified) throws IOException
+	{
+		final var fit = orders(orderTable, index, Stage.FIT, unit, 0, Integer.MAX_VALUE);
+		final var proposal = assessPolicy(root, plan, index, producer, reader, unit, Stage.FIT, "-", "-",
+			boundBlocks(program, index, fit, pvpFrames), strata);
+		require(proposal.canonical().equals(Files.readString(frozen)) && proposal.followProjection(),
+			"qualification requires a reproducible FIT policy with sufficient independent observations");
+		if (qualified != null)
+		{
+			final var qual = orders(orderTable, index, Stage.QUALIFICATION, unit, 0, Integer.MAX_VALUE);
+			require(qual.stream().allMatch(order -> order.execution() == Execution.POLICY_EPISODE),
+				"the new blind lane is restricted to frozen whole-episode policies");
+			final var confirmed = assessPolicy(root, plan, index, producer, reader, unit, Stage.QUALIFICATION, fitPin, "-",
+				boundBlocks(program, index, qual, pvpFrames), strata);
+			require(confirmed.canonical().equals(Files.readString(qualified)) && confirmed.followProjection(),
+				"blind evaluation requires reproducible independent qualification of the frozen policy");
+		}
+	}
+
 	private record FittedPolicy(String canonical, boolean followProjection) { }
 
-	private static FittedPolicy fitPolicy(Path root, String plan, String index, String producer, String reader, String unit, List<Block> blocks) throws IOException
+	private static FittedPolicy assessPolicy(Path root, String plan, String index, String producer, String reader, String unit,
+		Stage stage, String fitPin, String qualPin, List<Block> blocks, Path strata) throws IOException
 	{
 		require(blocks.stream().allMatch(block -> block.order().execution().arms() == 2), "policy FIT needs matched comparisons");
+		final boolean stockVariant = blocks.getFirst().order().execution() == Execution.POLICY_EPISODE;
+		require(blocks.stream().allMatch(block -> (block.order().execution() == Execution.POLICY_EPISODE) == stockVariant),
+			"one meaning of the intervention for the entire policy family");
 		final var bank = root.resolve("initial-fit-observations");
 		if (Files.exists(bank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(bank); }
+		final String scope = phaseScope(plan, stage, fitPin, qualPin);
 		final var margins = new ArrayList<Double>();
 		final var orientation = new ArrayList<Double>();
 		final var evidence = new ArrayList<String[]>();
+		final var witnessPlan = witnesses(strata, unit, stage);
+		final var pendingWitnesses = witnessPlan.fixtures();
+		final int requiredWitnesses = pendingWitnesses.size();
 		String boundary = "END_OF_RESERVED_INPUTS";
-		for (var block : blocks)
+		for (var original : blocks)
 		{
+			final var staged = stage == Stage.FIT ? prepared(root.resolve("initial-pvp-prepared"), plan, null, original) : null;
+			if (staged != null && (staged.block() == null || !staged.block().order().objective().id().equals(original.order().objective().id())))
+			{
+				requireUnusedFrame(bank, plan, index, original);
+			}
+			if (staged != null && staged.block() == null)
+			{
+				evidence.add(new String[] { staged.original(), original.order().fixture(), Long.toString(original.order().seed()),
+					staged.pin(), "-", "PREPARATION_" + staged.outcome(), "-", "-" });
+				continue;
+			}
+			final var block = staged == null ? original : staged.block();
 			final boolean stockFirst = block.stockFirst();
-			final var first = readObservation(bank, plan, block, stockFirst);
+			final var first = readObservation(bank, scope, block, stockFirst);
 			if (first == null)
 			{
 				boundary = "AWAITING_RESERVED_FIRST_ARM";
 				break;
 			}
 			final var objective = block.order().objective();
-			final String firstGate = AcademyAdaptivePlanner.firstArmRefusal(objective, stockFirst, first.result());
-			if (!firstGate.isEmpty())
+			final String firstGate = armRefusal(block, stockFirst, first);
+			if (!firstGate.isEmpty() || !matchesPreparedState(block, first))
 			{
 				evidence.add(new String[] { objective.id(), block.order().fixture(), Long.toString(block.order().seed()),
-					first.pin(), "-", firstGate, "-", "-" });
+					first.pin(), "-", firstGate.isEmpty() ? "PREPARED_STATE_DRIFT" : firstGate, "-", "-" });
 				continue;
 			}
-			final var second = readObservation(bank, plan, block, !stockFirst);
+			final var second = readObservation(bank, scope, block, !stockFirst);
 			if (second == null)
 			{
 				boundary = "AWAITING_RESERVED_SECOND_ARM";
 				break;
 			}
-			final String gate = pairGate(objective, stockFirst, first, second);
+			String gate = pairGate(block, first, second);
+			if (gate.isEmpty() && !matchesPreparedState(block, second)) { gate = "PREPARED_STATE_DRIFT"; }
 			String raw = "-", oriented = "-";
 			if (gate.isEmpty())
 			{
-				final double delta = pairDelta(objective, stockFirst, first, second);
-				margins.add(delta);
+				final double delta = pairDelta(block, first, second);
 				raw = Double.toHexString(delta);
+				final boolean fixedSample = margins.size() < POLICY_BLOCKS;
+				if (fixedSample) { margins.add(delta); }
 				// Decide eligibility from the pre-dispatch frame. Native reward cannot select the model's applicability domain.
 				final var forecast = first.forecast();
-				if (forecast.admitsDirection())
+				if (stockVariant || forecast.admitsDirection())
 				{
-					final double prediction = Double.parseDouble(forecast.delta());
+					pendingWitnesses.remove(block.order().fixture());
+					final double prediction = stockVariant ? 1d : Double.parseDouble(forecast.delta());
 					final double value = Math.copySign(1d, prediction) * delta;
-					orientation.add(value);
+					if (fixedSample) { orientation.add(value); }
 					oriented = Double.toHexString(value);
 				}
 			}
 			evidence.add(new String[] { objective.id(), block.order().fixture(), Long.toString(block.order().seed()),
 				first.pin(), second.pin(), gate.isEmpty() ? "MATCHED" : gate, raw, oriented });
-			if (margins.size() == POLICY_BLOCKS)
+			if (margins.size() == POLICY_BLOCKS && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0)
 			{
-				boundary = "FIXED_SAMPLE_COMPLETE";
+				boundary = "FIXED_SAMPLE_AND_STRATA_COMPLETE";
 				break;
 			}
 		}
 		final double nativePreference = margins.size() == POLICY_BLOCKS ? AcademyAdaptivePlanner.preference(margins) : Double.NaN;
 		final double stockPreference = orientation.size() == POLICY_BLOCKS ? AcademyAdaptivePlanner.preference(orientation) : Double.NaN;
-		final String candidate = stockPreference == 1d ? "FOLLOW_CURRENT_STOCK_PROJECTION" : "UNFIT_FALLBACK";
+		final boolean statisticalGate = stage == Stage.BLIND ? AcademyAdaptivePlanner.policyBlindAccepts(orientation) : stockPreference == 1d;
+		final boolean accepted = statisticalGate && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0;
+		final String candidate = !accepted ? "UNFIT_FALLBACK" : stockVariant ? "STOCK_ROLE_VARIANT" : "FOLLOW_CURRENT_STOCK_PROJECTION";
 		final var buffer = new StringWriter();
 		try (var out = new BufferedWriter(buffer))
 		{
-			row(out, POLICY, plan, index, producer, reader, unit);
-			row(out, "stage", Phase.FIT, "evaluatedBlocks", evidence.size(), "nativePairs", margins.size(), "completeProjectedPairs", orientation.size());
+			row(out, POLICY, plan, index, producer, reader, unit, fitPin, qualPin);
+			row(out, "stage", stage, "evaluatedBlocks", evidence.size(), "nativePairs", margins.size(), "completeProjectedPairs", orientation.size());
+			row(out, "representativeFixtures", requiredWitnesses, "pending", pendingWitnesses.size(), "strataWithoutFixture", witnessPlan.withoutFixture());
 			row(out, "referenceArmPreference", Double.isNaN(nativePreference) ? "-" : nativePreference,
 				"projectionPreference", Double.isNaN(stockPreference) ? "-" : stockPreference, "candidate", candidate);
-			row(out, "boundary", boundary, "requiredNext", "QUALIFICATION_THEN_FROZEN_POLICY_BLIND", "nativeCourseCredit", "NONE");
+			final String next = switch (stage)
+			{
+				case FIT -> "QUALIFICATION_THEN_FROZEN_POLICY_BLIND";
+				case QUALIFICATION -> "FROZEN_POLICY_BLIND";
+				case BLIND -> "SEPARATE_POLICY_ADMISSION";
+			};
+			row(out, "boundary", boundary, "requiredNext", next, "nativeCourseCredit", "NONE");
 			row(out, "driver", "fixture", "seed", "firstPhysical", "secondPhysical", "admission", "rawNativeDelta", "projectedChoiceNativeDelta");
 			for (var sample : evidence) { row(out, (Object[]) sample); }
 		}
-		return new FittedPolicy(buffer.toString(), stockPreference == 1d);
+		return new FittedPolicy(buffer.toString(), accepted);
 	}
 
-	private static String pairGate(Objective objective, boolean stockFirst, Observation first, Observation second)
+	private record WitnessPlan(java.util.Set<String> fixtures, int withoutFixture) { }
+
+	private static WitnessPlan witnesses(Path table, String unit, Stage stage) throws IOException
 	{
-		final String other = AcademyAdaptivePlanner.firstArmRefusal(objective, !stockFirst, second.result());
+		final var fixtures = new java.util.HashSet<String>();
+		int absent = 0;
+		try (var in = reader(table))
+		{
+			header(in, "unit", "stage", "stratum", "witness");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 4, "planned policy strata");
+				if (!f[0].equals(unit) || !f[1].equals(stage.name())) { continue; }
+				if (f[3].equals("-")) { absent++; }
+				else { fixtures.add(f[3]); }
+			}
+		}
+		return new WitnessPlan(fixtures, absent);
+	}
+
+	private static String armRefusal(Block block, boolean baseline, Observation sample)
+	{
+		final var result = sample.result();
+		if (block.order().execution() != Execution.POLICY_EPISODE)
+		{ return AcademyAdaptivePlanner.firstArmRefusal(block.order().objective(), baseline, result); }
+		if (!AcademyAdaptivePlanner.eligibleOutcome(result.outcome()) || sample.policyInitial().isEmpty()
+			|| result.metrics().getOrDefault("leftDispatches", 0d) <= 0) { return "UNSETTLED_POLICY_EPISODE"; }
+		final boolean variantIssued = result.metrics().getOrDefault("initialPolicyCandidateDispatches", 0d) > 0;
+		return variantIssued == baseline ? "WRONG_STOCK_POLICY_VARIANT" : "";
+	}
+
+	private static String pairGate(Block block, Observation first, Observation second)
+	{
+		final String other = armRefusal(block, !block.stockFirst(), second);
 		if (!other.isEmpty()) { return other; }
+		if (block.order().execution() == Execution.POLICY_EPISODE)
+		{ return first.policyInitial().equals(second.policyInitial()) ? "" : "UNMATCHED_POLICY_STATE"; }
 		return first.result().opening().initial().equals(second.result().opening().initial())
 			&& first.result().opening().relation().equals(second.result().opening().relation()) ? "" : "UNMATCHED_PAIR";
 	}
 
-	private static double pairDelta(Objective objective, boolean stockFirst, Observation first, Observation second)
+	private static boolean matchesPreparedState(Block block, Observation observation)
 	{
-		final double laterMinusEarlier = AcademyAdaptivePlanner.utility(objective, second.result())
-			- AcademyAdaptivePlanner.utility(objective, first.result());
-		return stockFirst ? laterMinusEarlier : -laterMinusEarlier;
+		return block.preparedInitial().isEmpty() || block.preparedInitial().equals(observation.result().opening().initial());
+	}
+
+	private static void preparePolicyBlocks(Path bank, Path nativeBank, Path output, String plan, String index, String trainer,
+		List<Block> blocks, AcademyActors.WorldBaseline idle)
+		throws Exception
+	{
+		try (var out = writer(output))
+		{
+			row(out, PREPARED, plan, trainer, "NO_COMBAT_DISPATCH");
+			row(out, "original", "fixture", "candidate", "outcome", "sealedPreparation");
+			for (var original : blocks)
+			{
+				require(original.order().execution() == Execution.PVP_COMPARISON, "only prospective PvP frames can adapt their opening rank");
+				var staged = prepared(bank, plan, trainer, original);
+				if (staged == null)
+				{
+					requireUnusedFrame(nativeBank, plan, index, original);
+					final var candidate = AcademyNativeEpisode.preparePvpContrast(original.recipe(), original.order().objective());
+					AcademyActors.requireIdle(idle);
+					final var choice = candidate.contrast();
+					final boolean ready = choice != null && choice.admission().status() == AcademyActions.OpeningReadiness.READY;
+					final var id = ready ? candidateObjective(original, choice.skillId(), choice.rank()).id() : "-";
+					final var proof = String.join("\t", PREPARED, plan, trainer, original.order().objective().id(), original.order().fixture(),
+						candidate.initial(), id, candidate.refusal()) + "\n";
+					AcademyCourseStorage.seal(preparationFile(bank, plan, original), CombatTrainingCourseLedger.seal(proof), 4096);
+					staged = prepared(bank, plan, trainer, original);
+				}
+				require(staged != null, "prepared frame remains durable");
+				row(out, staged.original(), original.order().fixture(), staged.block() == null ? "-" : staged.block().order().objective().id(),
+					staged.outcome(), staged.pin());
+			}
+		}
+	}
+
+	private static void requireUnusedFrame(Path bank, String plan, String index, Block original) throws IOException
+	{
+		final var order = original.order();
+		for (int replicate = 0; replicate < AcademyAdaptivePlanner.discoveryAttemptLimit(); replicate++)
+		{
+			final long seed = AcademyInitialCurriculum072.orderSeed(index, order.stage(), order.execution(), order.fixture(), order.objective().id(), replicate);
+			final var attempt = new Block(new Order(order.stage(), order.execution(), order.objective(), order.fixture(), replicate, seed,
+				order.seconds(), order.units()), original.recipe(), "");
+			for (boolean first : new boolean[] { true, false })
+			{
+				final String key = observationKey(plan, attempt, attempt.job(first));
+				require(Files.notExists(bank.resolve(key + ".claim"), NOFOLLOW_LINKS) && Files.notExists(bank.resolve(key + ".tsv"), NOFOLLOW_LINKS),
+					"an issued native frame keeps its original intervention");
+			}
+		}
+	}
+
+	private static Path preparationFile(Path bank, String plan, Block original)
+	{
+		final var order = original.order();
+		final String key = PhantomCombatScenarioGenerator.digest(String.join("\n", plan, order.stage().name(), order.objective().id(), order.fixture()));
+		return bank.resolve(key + ".tsv");
+	}
+
+	private static Prepared prepared(Path bank, String plan, String trainer, Block original) throws IOException
+	{
+		if (original.order().execution() != Execution.PVP_COMPARISON) { return null; }
+		final var file = preparationFile(bank, plan, original);
+		if (Files.notExists(file, NOFOLLOW_LINKS)) { return null; }
+		final var safe = AcademyCampaign.plain(file);
+		require(Files.size(safe) <= 4096, "bounded PvP preparation");
+		final var f = CombatTrainingCourseLedger.checked(Files.readString(safe)).stripTrailing().split("\t", -1);
+		final var order = original.order();
+		require(f.length == 8 && f[0].equals(PREPARED) && f[1].equals(plan) && f[2].matches("[a-f0-9]{64}")
+			&& (trainer == null || f[2].equals(trainer)) && f[3].equals(order.objective().id()) && f[4].equals(order.fixture()),
+			"exact prospective frame, plan and deterministic preparation");
+		if (f[6].equals("-"))
+		{
+			require(!f[7].equals("READY"), "refused preparation has no alternative");
+			return new Prepared(f[3], null, f[7], digest(safe));
+		}
+		final var selected = AcademyObjectivePlan.decode(f[6]);
+		require(f[7].equals("READY") && f[5].matches("[a-f0-9]{64}") && selected.second() > 0 && selected.secondRank() > 0 && selected.id().equals(candidateObjective(original,
+			selected.second(), selected.secondRank()).id()), "only the admitted stock action rank may vary");
+		final var bound = new Block(new Order(order.stage(), order.execution(), selected, order.fixture(), order.replicate(), order.seed(),
+			order.seconds(), order.units()), original.recipe(), f[5]);
+		return new Prepared(f[3], bound, f[7], digest(safe));
+	}
+
+	private static Objective candidateObjective(Block block, int id, int rank)
+	{
+		final var base = block.order().objective();
+		final var recipe = block.recipe();
+		final String productCode = base.product() == AcademyKnowledge.Product.GROUP ? "gb" : "cb";
+		return AcademyObjectivePlan.decode(AcademyObjectivePlan.id(productCode, recipe.leftClasses()[0], base.level(), base.lastLevel(),
+			0, 0, id, rank, base.distance(), base.weaponFamily()) + "@p" + base.leftSize() + base.rightSize() + "^" + block.order().fixture());
+	}
+
+	private static double pairDelta(Block block, Observation first, Observation second)
+	{
+		final double laterMinusEarlier = utility(block, second.result()) - utility(block, first.result());
+		return block.stockFirst() ? laterMinusEarlier : -laterMinusEarlier;
+	}
+
+	private static double utility(Block block, Result result)
+	{
+		return block.order().execution() == Execution.POLICY_EPISODE
+			? AcademyAdaptivePlanner.trajectoryUtility(result.outcome(), result.leftSurvivors(), block.order().objective().leftSize(), result.metrics())
+			: AcademyAdaptivePlanner.utility(block.order().objective(), result);
 	}
 
 	private static List<Order> orders(Path table, String index, Stage stage, String unit, int offset, int limit) throws IOException
@@ -345,7 +607,7 @@ public final class AcademyInitialCurriculumFit072
 			final var recipe = recipes.get(order.objective().id());
 			require(recipe != null && !recipe.holdout() && Job.fixturePin(recipe).equals(order.fixture())
 				&& recipe.durationSeconds() == order.seconds(), "exact native recipe with the reserved duration");
-			result.add(new Block(order, recipe));
+			result.add(new Block(order, recipe, ""));
 		}
 		return List.copyOf(result);
 	}
@@ -369,7 +631,7 @@ public final class AcademyInitialCurriculumFit072
 				projected.pressure() == null ? "-" : projected.pressure().status().name());
 		}
 
-		String encode() { return String.join("\t", "projection", status, delta, pressure) + "\n"; }
+		String encode(String policyInitial) { return String.join("\t", "projection", status, delta, pressure, policyInitial) + "\n"; }
 
 		boolean admitsDirection()
 		{
@@ -378,7 +640,7 @@ public final class AcademyInitialCurriculumFit072
 		}
 	}
 
-	private record Observation(String pin, Result result, Forecast forecast) { }
+	private record Observation(String pin, Result result, Forecast forecast, String policyInitial) { }
 
 	private static Observation observe(Path bank, String plan, Block block, boolean first, AcademyActors.WorldBaseline idle) throws Exception
 	{
@@ -394,10 +656,18 @@ public final class AcademyInitialCurriculumFit072
 			final var objective = block.order().objective();
 			final Result result;
 			final Forecast forecast;
+			String policyInitial = "";
 			if (block.order().execution() == Execution.PRIMITIVE)
 			{
 				result = AcademyScenario066.runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, true);
 				forecast = new Forecast("-", "-", "-");
+			}
+			else if (block.order().execution() == Execution.POLICY_EPISODE)
+			{
+				final var episode = AcademyNativeEpisode.runStockPolicyEpisode(recipe, objective, job.baseline());
+				result = episode.result();
+				policyInitial = episode.initial();
+				forecast = new Forecast("STOCK_POLICY", "-", "-");
 			}
 			else
 			{
@@ -409,7 +679,7 @@ public final class AcademyInitialCurriculumFit072
 			StockCombatTrainingCapture.requireDatabaseFree();
 			final String body = AcademyCampaignWorker.encode(plan, job, result);
 			AcademyCampaignWorker.decode(body, plan, job);
-			AcademyCourseStorage.seal(recorded, CombatTrainingCourseLedger.seal(forecast.encode() + body), AcademyCampaign.RESULT_LIMIT + 256);
+			AcademyCourseStorage.seal(recorded, CombatTrainingCourseLedger.seal(forecast.encode(policyInitial) + body), AcademyCampaign.RESULT_LIMIT + 256);
 		}
 		final var observed = readObservation(bank, plan, block, first);
 		require(observed != null, "sealed native observation still present");
@@ -432,9 +702,11 @@ public final class AcademyInitialCurriculumFit072
 		final int newline = raw.indexOf('\n');
 		require(newline > 0, "separate projection and native result");
 		final var prediction = raw.substring(0, newline).split("\t", -1);
-		require(prediction.length == 4 && prediction[0].equals("projection"), "sealed projection columns");
+		require((prediction.length == 4 || prediction.length == 5) && prediction[0].equals("projection"), "sealed projection columns");
+		final String policyInitial = prediction.length == 5 ? prediction[4] : "";
+		require(policyInitial.isEmpty() || prediction[1].equals("STOCK_POLICY") && policyInitial.matches("[a-f0-9]{64}"), "native policy initial frame");
 		final var result = AcademyCampaignWorker.decode(raw.substring(newline + 1), plan, job);
-		return new Observation(digest(sealed), result, new Forecast(prediction[1], prediction[2], prediction[3]));
+		return new Observation(digest(sealed), result, new Forecast(prediction[1], prediction[2], prediction[3]), policyInitial);
 	}
 
 	private AcademyInitialCurriculumFit072() { }
