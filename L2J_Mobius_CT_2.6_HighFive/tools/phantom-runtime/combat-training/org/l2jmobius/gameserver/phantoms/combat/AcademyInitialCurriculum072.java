@@ -52,6 +52,8 @@ public final class AcademyInitialCurriculum072
 		"distinctReservedFixtures", "reservedJobsPerArm", "missingMinimum", "unsampledStrata", "status", "admission" };
 	static final String ADMISSION_RESERVE = "initial-admission-reserves.tsv";
 	static final String[] RESERVE_COLUMNS = { "unit", "stage", "primaryFixture", "driver", "fixture", "seed", "recipeSeconds" };
+	static final String DISPATCH_ORDERS = "initial-dispatch-orders.tsv";
+	static final String[] DISPATCH_ORDER_COLUMNS = { "stage", "seed", "dispatchProofUnit" };
 	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
 	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
 	private static final String PHASE_DEFICITS = "initial-phase-deficits.tsv";
@@ -61,7 +63,8 @@ public final class AcademyInitialCurriculum072
 		"diagnosticFamily", "geometryWitness" };
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
-		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS, PVP_FIT_RESERVES);
+		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
+		PVP_FIT_RESERVES, DISPATCH_ORDERS);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 
@@ -122,7 +125,8 @@ public final class AcademyInitialCurriculum072
 		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
 		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> reservedPrimitive,
 		Map<Stage, Long> reservedMechanicalAdmission, Map<Stage, Long> reservedComposition, Map<Stage, Long> reservedPrivateExecutor,
-		Map<Stage, Long> executableMechanical, int mechanicalAdmissionPanels, int compositionPanels, int privateExecutorPanels, long additionalReserveJobs,
+		Map<Stage, Long> executableMechanical, Map<Stage, Long> contingentDispatch, int mechanicalAdmissionPanels, int compositionPanels,
+		int privateExecutorPanels, long additionalReserveJobs,
 		long additionalReserveSeconds, long reserveLinks, long preparationExposedJobs, long statusCasts, RollBudget rollBudget) { }
 	private record RollBudget(int panels, int fullyReserved, int sharedOrders, int addedOrders, long missingSamples, long missingStrata) { }
 
@@ -197,6 +201,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> fixedPhaseFixtures = new HashSet<>();
 	private final Set<String> unavailableNativeDrivers = new HashSet<>();
 	private final Map<String, String> rollByDriver = new HashMap<>();
+	private final Map<String, String> dispatchByDriver = new HashMap<>();
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
 	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
@@ -610,6 +615,9 @@ public final class AcademyInitialCurriculum072
 				row(summary, "nativeCompositionPhaseRoute", stage, budget.reservedComposition().getOrDefault(stage, 0L));
 				row(summary, "nativePrivateExecutorPhaseRoute", stage, budget.reservedPrivateExecutor().getOrDefault(stage, 0L));
 				row(summary, "nativeMechanicalPhaseRoute", stage, executable, budget.reservedPrimitive().getOrDefault(stage, 0L) - executable);
+			final long dispatch = budget.contingentDispatch().getOrDefault(stage, 0L);
+			row(summary, "nativeMechanicalCollectionRoute", stage, executable, dispatch,
+				budget.reservedPrimitive().getOrDefault(stage, 0L) - executable - dispatch);
 			}
 			for (var entry : counts.entrySet()) { row(summary, "memberWork", entry.getKey(), entry.getValue()); }
 			for (String file : FILES) { row(summary, "fileSha256", file, digest(out.resolve(file))); }
@@ -779,8 +787,8 @@ public final class AcademyInitialCurriculum072
 			if (program.nativeComposition() && scene.ordinaryCallbackTrace() && fields[5].equals("ACTION")
 				&& AcademyInitialComposition072.ordinarySource(objective)) { traceableCompositionDrivers.add(objective.id()); }
 		}
-		add(Work.APPLICABILITY, "dispatch/" + objective.domain() + "/" + fields[5] + "/" + target,
-			guardProbe, PARITY_FIXTURES, proof);
+		final String dispatch = "dispatch/" + objective.domain() + "/" + fields[5] + "/" + target;
+		dispatchByDriver.put(objective.id(), add(Work.APPLICABILITY, dispatch, guardProbe, PARITY_FIXTURES, proof));
 		final var setup = scene.strata().stream().filter(f -> !f.startsWith("opponentLevel=")).toList();
 		for (String condition : setup)
 		{
@@ -831,13 +839,14 @@ public final class AcademyInitialCurriculum072
 			AcademyAdaptivePlanner.eligibleJobsPerStage(objective.product()) / probe.arms(), proof);
 	}
 
-	private void add(Work work, String contract, Probe probe, int minimum, List<String> proof)
+	private String add(Work work, String contract, Probe probe, int minimum, List<String> proof)
 	{
 		final boolean nativeOrders = work.needsNativeOrders();
 		final var unit = units.computeIfAbsent(work + "\n" + contract, unused -> new Unit(work, contract, minimum, nativeOrders ? probe.arms() : 0));
 		unit.include(probe, !nativeOrders || protectedFixtures.contains(probe.fixture()) || historicalDrivers.contains(probe.id())
 			|| unavailableNativeDrivers.contains(probe.id()) || issuedFixtures.containsKey(probe.fixture()) && !reusableFixture(probe));
 		proof.add(unit.id);
+		return unit.id;
 	}
 
 	private PvpPanel pvp(Path source, Path programme) throws IOException
@@ -1178,11 +1187,13 @@ public final class AcademyInitialCurriculum072
 		final var composition = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var privateExecutor = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var executableMechanical = new java.util.EnumMap<Stage, Long>(Stage.class);
+		final var contingentDispatch = new java.util.EnumMap<Stage, Long>(Stage.class);
 		long preparationExposed = 0, statusCasts = 0;
-		try (var work = writer(out.resolve("initial-orders.tsv")))
+		try (var work = writer(out.resolve("initial-orders.tsv")); var dispatch = writer(out.resolve(DISPATCH_ORDERS)))
 		{
 			work.write(ORDERS);
 			work.newLine();
+			row(dispatch, (Object[]) DISPATCH_ORDER_COLUMNS);
 			final var seeds = new HashSet<Long>();
 			for (var entry : orders.entrySet())
 			{
@@ -1201,16 +1212,25 @@ public final class AcademyInitialCurriculum072
 				if (p.execution() == Execution.PRIMITIVE)
 				{
 					primitive.merge(p.stage(), 1L, Long::sum);
-					if (key.replicate() != 0) { continue; }
 					final var linked = entry.getValue().units();
-					final boolean admitted = linked.stream().anyMatch(reservedGuardUnits::contains);
-					final boolean composed = linked.stream().anyMatch(reservedCompositionUnits::contains);
-					final boolean dispatched = linked.stream().anyMatch(reservedPrivateUnits::contains);
+					final boolean primary = key.replicate() == 0;
+					final boolean admitted = primary && linked.stream().anyMatch(reservedGuardUnits::contains);
+					final boolean composed = primary && linked.stream().anyMatch(reservedCompositionUnits::contains);
+					final boolean dispatched = primary && linked.stream().anyMatch(reservedPrivateUnits::contains);
 					if (admitted) { mechanicalAdmission.merge(p.stage(), 1L, Long::sum); }
 					if (composed) { composition.merge(p.stage(), 1L, Long::sum); }
 					if (dispatched) { privateExecutor.merge(p.stage(), 1L, Long::sum); }
-					if (admitted || composed || dispatched || linked.stream().anyMatch(reservedRollUnits::contains))
+					if (admitted || composed || dispatched || primary && linked.stream().anyMatch(reservedRollUnits::contains))
 					{ executableMechanical.merge(p.stage(), 1L, Long::sum); }
+					else
+					{
+						final String gate = dispatchGate(p.id(), reservedGuardUnits, reservedPrivateUnits);
+						if (gate != null)
+						{
+							row(dispatch, p.stage(), seed, gate);
+							contingentDispatch.merge(p.stage(), 1L, Long::sum);
+						}
+					}
 					continue;
 				}
 				final var route = p.execution().hasIndependentPolicyRoute(AcademyObjectivePlan.decode(p.id()), p.stage())
@@ -1227,9 +1247,21 @@ public final class AcademyInitialCurriculum072
 		writePreparedRanks(orders.keySet(), reserveJobs);
 		return new Budget(separate + rollBudget.sharedOrders() + rollBudget.addedOrders(),
 			jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
-			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, composition, privateExecutor, executableMechanical,
+			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, composition, privateExecutor, executableMechanical, contingentDispatch,
 			reservedGuardUnits.size(), reservedCompositionUnits.size(), reservedPrivateUnits.size(), reserveJobs.size(),
 			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts, rollBudget);
+	}
+
+	private String dispatchGate(String driver, Set<String> reservedDispatch, Set<String> reservedPrivate)
+	{
+		final var boundary = privateBoundaries.get(driver);
+		if (boundary != null && boundary.route() != null)
+		{
+			final var panel = units.get(Work.PRIVATE_EXECUTOR + "\n" + boundary.route().contract());
+			if (panel != null && reservedPrivate.contains(panel.id)) { return panel.id; }
+		}
+		final String dispatch = dispatchByDriver.get(driver);
+		return dispatch != null && reservedDispatch.contains(dispatch) ? dispatch : null;
 	}
 
 	private void writePreparedRanks(Set<OrderKey> primary, Set<OrderKey> reserve) throws IOException

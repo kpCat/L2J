@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -101,6 +102,7 @@ public final class AcademyInitialCurriculumFit072
 			"--check-ordered-callbacks-blind").contains(mode);
 		final boolean privateAssessment = List.of("--fit-private-dispatch", "--check-private-dispatch-qualification",
 			"--check-private-dispatch-blind").contains(mode);
+		final boolean reuseDispatch = List.of("--read-admitted-qualification", "--read-admitted-blind").contains(mode);
 		final boolean mechanicalAssessment = rollAssessment || compositionAssessment || privateAssessment
 			|| List.of("--fit-mechanical-admission", "--check-mechanical-qualification",
 			"--check-mechanical-blind").contains(mode);
@@ -109,9 +111,10 @@ public final class AcademyInitialCurriculumFit072
 		final Stage stage = switch (mode)
 		{
 			case "--read-qualification", "--observe-qualification", "--check-policy-qualification", "--check-mechanical-qualification",
-				"--check-stock-roll-qualification", "--check-ordered-callbacks-qualification", "--check-private-dispatch-qualification" -> Stage.QUALIFICATION;
+				"--check-stock-roll-qualification", "--check-ordered-callbacks-qualification", "--check-private-dispatch-qualification",
+				"--read-admitted-qualification" -> Stage.QUALIFICATION;
 			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind", "--check-mechanical-blind", "--check-stock-roll-blind",
-				"--check-ordered-callbacks-blind", "--check-private-dispatch-blind" -> Stage.BLIND;
+				"--check-ordered-callbacks-blind", "--check-private-dispatch-blind", "--read-admitted-blind" -> Stage.BLIND;
 			default -> Stage.FIT;
 		};
 		final boolean postFit = stage != Stage.FIT;
@@ -148,7 +151,6 @@ public final class AcademyInitialCurriculumFit072
 		final var orderTable = table(plan, summary, "initial-orders.tsv");
 		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit"),
 			"only the initial FIT agenda may share a batch across proof units");
-		final var orders = orders(orderTable, index, stage, args[7], offset, assessment ? Integer.MAX_VALUE : limit);
 		final boolean guarded = mechanicalAssessment || postFit || mode.equals("--observe-fit") && !args[7].equals("ALL");
 		final String reserveTable = AcademyInitialCurriculum072.ADMISSION_RESERVE;
 		final var guard = guarded ? mechanicalAdmission(table(plan, summary, "initial-units.tsv"),
@@ -158,10 +160,16 @@ public final class AcademyInitialCurriculumFit072
 			: privateAssessment ? Work.PRIVATE_EXECUTOR : Work.APPLICABILITY;
 		require((!mechanicalAssessment || guard != null && guard.work() == expected) && (!policyAssessment || guard == null),
 			"use the assessment for the sealed policy or mechanical proof type");
+		require(!reuseDispatch || guard != null && (guard.work() == Work.PRIVATE_EXECUTOR
+			|| guard.work() == Work.APPLICABILITY && guard.contract().startsWith("dispatch/")),
+			"reuse requires the sealed dispatch proof unit");
+		final Set<Long> dispatchSeeds = reuseDispatch
+			? dispatchSeeds(table(plan, summary, AcademyInitialCurriculum072.DISPATCH_ORDERS), stage, args[7]) : null;
+		final var orders = orders(orderTable, index, stage, args[7], offset, assessment ? Integer.MAX_VALUE : limit, dispatchSeeds);
 		if (guard != null)
 		{
 			require(producer.equals(args[6]), "mechanical admission uses the evaluator frozen by the plan");
-			requireMechanicalOrders(orders);
+			if (!reuseDispatch) { requireMechanicalOrders(orders); }
 			if (postFit && !assessment) { require(guard.ready().containsAll(EnumSet.allOf(Stage.class)), "reserve all three mechanical panels before issuing independent work"); }
 		}
 		else if (postFit) { requireIndependentPolicyOrders(orders, stage); }
@@ -186,7 +194,7 @@ public final class AcademyInitialCurriculumFit072
 				requireFrozen(proofInput, guard, frozen, fitPin, qualified);
 				if (!assessment) { requireIndependentPanel(strata, args[7], stage); }
 			}
-			final var blocks = proofInput.blocks(orders, guard);
+			final var blocks = proofInput.blocks(orders, reuseDispatch ? null : guard);
 			if (assessment)
 			{
 				final var fit = assess(proofInput, guard, stage, fitPin, qualPin, blocks);
@@ -196,7 +204,8 @@ public final class AcademyInitialCurriculumFit072
 			}
 			try (var out = writer(output))
 			{
-				row(out, SCHEMA, args[3], index, args[6], "REQUEST_ONLY", stage, fitPin, qualPin, fitScope);
+				// A dispatch proof fixes applicability. Measuring a dependent numerical claim still needs its own phase gate.
+				row(out, SCHEMA, args[3], index, args[6], reuseDispatch ? "DISPATCH_REQUEST_ONLY" : "REQUEST_ONLY", stage, fitPin, qualPin, fitScope);
 				for (var block : blocks.primary())
 				{
 					row(out, block.order().execution(), block.order().fixture(), block.order().units(), block.job(block.stockFirst()).encode());
@@ -331,7 +340,7 @@ public final class AcademyInitialCurriculumFit072
 	{
 		List<Order> orders(Stage stage) throws IOException
 		{
-			return AcademyInitialCurriculumFit072.orders(orderTable, index, stage, unit, 0, Integer.MAX_VALUE);
+			return AcademyInitialCurriculumFit072.orders(orderTable, index, stage, unit, 0, Integer.MAX_VALUE, null);
 		}
 
 		WorkBlocks blocks(List<Order> orders, MechanicalAdmission guard) throws IOException
@@ -925,7 +934,27 @@ public final class AcademyInitialCurriculumFit072
 			: AcademyAdaptivePlanner.utility(block.order().objective(), result);
 	}
 
-	private static List<Order> orders(Path table, String index, Stage stage, String unit, int offset, int limit) throws IOException
+	private static Set<Long> dispatchSeeds(Path table, Stage stage, String unit) throws IOException
+	{
+		final var selected = new HashSet<Long>();
+		try (var in = reader(table))
+		{
+			header(in, AcademyInitialCurriculum072.DISPATCH_ORDER_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == AcademyInitialCurriculum072.DISPATCH_ORDER_COLUMNS.length && f[2].matches("[a-f0-9]{64}"),
+					"sealed dispatch work columns");
+				final var reservedStage = Stage.valueOf(f[0]);
+				require(reservedStage != Stage.FIT, "dispatch evidence reused only for independent work");
+				if (reservedStage == stage && f[2].equals(unit))
+				{ require(selected.add(Long.parseLong(f[1])), "unique dispatch-bound reservation"); }
+			}
+		}
+		return selected;
+	}
+
+	private static List<Order> orders(Path table, String index, Stage stage, String unit, int offset, int limit, Set<Long> dispatchSeeds) throws IOException
 	{
 		final boolean entireAgenda = unit.equals("ALL");
 		final var selected = new ArrayList<Order>();
@@ -938,14 +967,17 @@ public final class AcademyInitialCurriculumFit072
 				require(f.length == 9, "initial curriculum order");
 				final var sourceStage = Stage.valueOf(f[0]);
 				if (sourceStage.ordinal() > stage.ordinal()) { break; }
-				if (sourceStage != stage || !entireAgenda && !List.of(f[8].split(",")).contains(unit)) { continue; }
+				if (sourceStage != stage) { continue; }
+				final long seed = Long.parseLong(f[5]);
+				final boolean reserved = dispatchSeeds == null ? entireAgenda || List.of(f[8].split(",")).contains(unit) : dispatchSeeds.contains(seed);
+				if (!reserved) { continue; }
 				if (offset > 0) { offset--; continue; }
 				final var execution = Execution.valueOf(f[1]);
 				final var objective = AcademyObjectivePlan.decode(f[2]);
 				final int replicate = Integer.parseInt(f[4]);
-				final long seed = Long.parseLong(f[5]);
 				require(objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(f[3])
 					&& Integer.parseInt(f[6]) == execution.arms() && replicate >= 0
+					&& (dispatchSeeds == null || execution == Execution.PRIMITIVE)
 					&& seed == AcademyInitialCurriculum072.orderSeed(index, stage, execution, f[3], f[2], replicate),
 					"phase-local reservation with original holdouts sealed");
 				selected.add(new Order(stage, execution, objective, f[3], replicate, seed, Integer.parseInt(f[7]), f[8]));

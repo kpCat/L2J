@@ -4,6 +4,8 @@
 
 Текущий учебный план содержит 18 093 основные нативные работы и 310 397 модельных входов. С исходными BLIND, остатком принятой истории и учтёнными пробелами рассчитаны два сценария на 32 467 и 40 671 нативную работу. При 206 jobs/h и 80% полезного времени это 8,21 и 10,28 суток. В 14-дневной вместимости 55 372 остаётся 14 701 работа сверх второго сценария. Этот запас ещё не оценён для повторов, вновь выявленных условий и недоступных маршрутов. Полный ETA неизвестен. 072 пока не допущена к переключению.
 
+Закреплённая карта переиспользует допуск 84 семейств для 6 367 уже запланированных нативных постановок. Своего маршрута допуска нет у 172 постановок. Числовые и стохастические законы сохраняют независимые ворота.
+
 ## D1. Фактическая база и бюджет
 
 Локальный HEAD и независимо прочитанная ветка GitHub совпали с `1bfcaea1108fe6e52cac8805c52bd90731e06b32`. `fetch` и проверка ancestry завершились кодом 0. Все восемь файлов пакета сверены по SHA-256. Пакет находится в `L2J_Mobius_CT_2.6_HighFive/docs/phantoms/tasks`.
@@ -6391,6 +6393,51 @@ Git scope ограничен `AcademyInitialComposition072.java`, `AcademyInitia
 В `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` после проверки владельца, путей, ссылок, SHA и отсутствия открытых файлов удалено 57 промежуточных файлов на 61 806 625 байт. Осталось 1 292 125 350 байт в `adaptive-discovery-admission` с общей stock/Geo средой, закреплёнными сборками, планами для сверки и свидетельствами. Последний план занимает 57 867 616 байт. В банке 33 сырых наблюдения, из них четыре получены этой проверкой. Java-процессы шли последовательно на одном логическом CPU BelowNormal и завершились. Backup и блокеров по уборке нет.
 
 Git scope ограничен `AcademyInitialPrivateDispatch072.java`, `AcademyInitialCurriculum072.java`, `AcademyInitialCurriculumFit072.java` и этим отчётом. Проверены `git status --short -- <paths>`, `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse HEAD`, `git rev-parse FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>` и точечный diff затронутых Java-файлов. Публикация выполняется командами `git -c core.safecrlf=false add -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Bind Academy executor coverage to exact private recipes" -- <paths>`, `git push origin HEAD:feature/phantom-world` и отдельной `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+### Один допуск для зависимых нативных постановок
+
+В прежнем плане независимая постановка получала маршрут только тогда, когда она входила в число свидетелей панели допуска, порядка или stock roll. Остальные постановки того же семейства оставались без маршрута, даже при зарезервированных FIT, QUAL и BLIND для допуска. `initial-dispatch-orders.tsv` закрепляет связь физического запроса с тем же семейством `dispatch/` или с приватным исполнителем, к которому исходный ID уже относится. Допуск можно получить один раз на исходной панели. Читатель воспроизводит закреплённый FIT перед выводом зависимых QUAL-запросов и требует воспроизводимый QUAL для BLIND-запросов. Новый вывод имеет статус `DISPATCH_REQUEST_ONLY`. Открытие измерений и зачёт по числовому или стохастическому закону требуют отдельных фазовых доказательств.
+
+| Раздел | Результат |
+| --- | --- |
+| D1 | Сохранились 18 093 основные физические работы. Сценарии 32 467 и 40 671 дают 8,21 и 10,28 суток при 206 jobs/h и 80% полезного времени. Второй сценарий в 7,85 раза меньше сопоставимого перебора из одного запуска на каждый из 319 068 незакрытых ID. Сравнение относится к оценённым работам. Полная ETA открыта. |
+| D2–D3 | Независимо сверены 16 таблиц. Все 319 108 исходных ID, 46 956 программ рангов, 243 исходных PvP-постановки и 26 исходных BLIND совпали. Найдено 6 367 связей с 84 панелями, все относятся к уже назначенным работам и проверены по точному seed, фазе и исходному набору обязательств. В реестр внесены четыре FIT-постановки предыдущего доказательства взлома двери. |
+| D4 | Из 4 390 механических QUAL у 1 050 есть прежний маршрут, 3 267 зависят от общего допуска и 73 остаются без такого маршрута. Из 4 248 механических BLIND соответствующие числа 1 049, 3 100 и 99. Связи условны до выполнения соответствующих ворот. По-прежнему открыты 1 887 фазовых требований, 653 исходных ID с недоступным исполнителем, 107 тактических QUAL и 105 BLIND без маршрута. |
+| D5 | У действующей 071 по-прежнему 40 фактических закрытий. SHA индекса и единственного `ACADEMY-PROGRESS.html` совпали. Рабочий карантин и выбранный исполнитель сохранены. |
+| D6 | JDK 25.0.4.1, Ant055 и `jar --validate` прошли. Полный экспорт занял 88,102 с wall и 86,203 с sampled CPU. Смета пересчитана за 1,696 с. В панели PvE `ONE` один FIT подтвердил допуск, а второй завершился `UNSUPPORTED_EXACT_NPC_CAST_WITHOUT_SETTLEMENT`. При этой квитанции панель сохранила статус `OPEN`. У экипированного Escape две нативные FIT-постановки дали события `Cast/ESCAPE_TIME_MS`. Читатель на их основе выдал два других закреплённых запроса QUAL, с разными с FIT fixture и seed. Нативные процессы двух панелей заняли 53,250 и 91,883 с wall. Чтение зависимых запросов заняло 47,183 с. |
+
+| Gate | Состояние |
+| --- | --- |
+| K0 | HEAD и свежий origin перед публикацией совпали на `66b08cde27e62915af8357392008515c8d03d739`. Ancestry исходного baseline совпала. |
+| K1–K2 | Общий маршрут использует точный штатный допуск исходного ID. Законы и зависимости боевых исходов сохранены. |
+| K3 | Смета учитывает переиспользование уже включённых работ и сохраняет прежнее число физических запусков. Цена новых отказов, новых компонентов и повторных открытий остаётся неизвестной. |
+| K4 | Запрос с открытым нативным FIT отвергнут. Подтверждённый FIT открыл два запроса QUAL для отдельной панели. Квитанций QUAL или BLIND по этим запросам пока нет. Новых verified rows ноль. |
+| K5–K7 | Academy OFF, NO_DEPLOY. GS, LS и SQL не запускались. 072 не выбрана, 073 не начата. |
+
+| Артефакт в `adaptive-discovery-admission` | SHA-256 |
+| --- | --- |
+| `dispatch-evidence-plan/summary.tsv` | `63ed6bfa53d2a765f6429f01e2120e8552ea922248ea758db931b8bb9bbbc06c` |
+| `dispatch-evidence-plan/initial-dispatch-orders.tsv` | `8faef56f40e0db6722de8f7711c8f0170fd4d3bc6938772f4f7cf58a4ee9a862` |
+| `dispatch-evidence-cost/summary.tsv` | `f0c1de367516df903798225834e3667f8746053245f868ad1275d72175bf4ea9` |
+| `build/InitialDispatchPinnedTrainer.jar` | `03771e49dc810e43d329c4bcecd7cb9ce67d50f055a814ee18ac3cddb2c6b531` |
+| `dispatch-reuse-native-fit` | `4054a80f6ed17d762306f4ca362fc807b062ff8f97230150b5bda2bf7766480d` |
+| `dispatch-reuse-fit-proof` | `f1cf268ce0945d5132661b79db9bd4a81ebbcb4a855fc2195103b1da7303f14f` |
+| `dispatch-admitted-before-fit.log` | `f819f150f807772842bf4fcd6beab0a10025ca68dbad5b10f1de53f2a6933f36` |
+| `dispatch-admitted-open-fit.log` | `9bb3f57881f546106ce7ed0192a1bd98581e9a73ea1a14dce2f4ee478e499b41` |
+| `dispatch-escape-native-fit` | `06ee10fb56aa9e75de1843c924c61c78e07cc50c5bab670b9a059c84048226d5` |
+| `dispatch-escape-fit-proof` | `4e1556c5b4a7d9d2855f1796fd1973971b78327408155d77e89b94ce85d8ea66` |
+| `dispatch-escape-qualification-requests` | `94742a37845c4f2e73ca773bfb94e2ba84080403d3b754f381226e7fdc10de5f` |
+
+От незакрытой панели PvE `ONE` зависят 474 QUAL и 490 BLIND. Один из рецептов этой панели вызывает отдельный NPC-исполнитель. Из-за отсутствия штатного завершения каста положительный допуск не выдан. Ключ семейства допуска должен различать существенную ветвь источника и исполнения. Цена подбора следующих постановок после таких отказов пока не установлена.
+
+В первом вызове пересчёта был перезаписан промежуточный stdout-файл `private-stock-route-cost.log`. Закреплённый `private-stock-route-cost/summary.tsv` сохранил прежний SHA. Пересчёт нового плана завершён отдельным вызовом и сохранён в `dispatch-evidence-cost`. Дальнейшая проверка использует создание файлов журналов с проверкой отсутствия прежнего имени.
+
+Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` удалено 40 промежуточных файлов на 3 921 438 байт после проверки владельца, путей, ссылок, SHA и отсутствия открытых файлов. В `adaptive-discovery-admission` сохранено 1 354 531 186 байт с общей штатной stock/Geo средой, закреплёнными планами, trainer и сырыми квитанциями. Последний план занимает 58 477 858 байт. В банке 37 сырых наблюдений и отказов. Четыре новых FIT сохранены в журнале выдачи отдельно от входной версии плана. Все тестовые JVM завершились. Использовался один логический CPU BelowNormal. Backup и блокеров по уборке нет.
+
+Git scope ограничен `AcademyInitialCurriculum072.java`, `AcademyInitialCurriculumFit072.java` и этим отчётом. Для сверки использовались `git status --short -- <paths>`, `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, `git rev-parse FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD` и `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>`. Адресная публикация использует `git -c core.safecrlf=false add -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Reuse Academy dispatch proof for independent experiment orders" -- <paths>`, `git push origin HEAD:feature/phantom-world` и отдельную `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
