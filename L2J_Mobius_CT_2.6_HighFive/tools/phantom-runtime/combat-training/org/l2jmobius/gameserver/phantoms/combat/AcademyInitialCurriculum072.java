@@ -73,6 +73,8 @@ public final class AcademyInitialCurriculum072
 		POLICY_RECOVERY);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
+	private static final int OPPONENT_TEMPLATE_LIMIT = 8;
+	private static final int OPPONENT_FIXTURES_PER_TEMPLATE = Math.ceilDiv(AcademyInitialRoll072.PANEL, OPPONENT_TEMPLATE_LIMIT);
 
 	enum Stage { FIT, QUALIFICATION, BLIND }
 	enum Work
@@ -1783,14 +1785,10 @@ public final class AcademyInitialCurriculum072
 		for (var need : residual)
 		{
 			if (!opponentRepresentativeWork(need.unit().work)) { continue; }
-			var sources = need.unit().pool.values().stream().filter(need::admits)
-				.filter(probe -> opponentSource(probe, need.stage()) && !fixedPhaseFixtures.contains(probe.fixture()))
-				.limit(8).toList();
-			if (sources.isEmpty())
-			{
-				sources = withheldOpponentTemplates.getOrDefault(need.unit(), List.of()).stream().filter(need::admits)
-					.filter(probe -> opponentSource(probe, need.stage())).limit(8).toList();
-			}
+			final var fresh = need.unit().pool.values().stream().filter(probe -> !fixedPhaseFixtures.contains(probe.fixture()));
+			final var issued = withheldOpponentTemplates.getOrDefault(need.unit(), List.of()).stream();
+			final var sources = java.util.stream.Stream.concat(fresh, issued).filter(need::admits)
+				.filter(probe -> opponentSource(probe, need.stage())).distinct().limit(OPPONENT_TEMPLATE_LIMIT).toList();
 			for (var probe : sources)
 			{ wanted.computeIfAbsent(probe.id(), unused -> java.util.EnumSet.noneOf(Stage.class)).add(need.stage()); }
 		}
@@ -1828,9 +1826,10 @@ public final class AcademyInitialCurriculum072
 					for (Stage stage : wanted.get(parent.id()))
 					{
 						final var edges = members.get(parent.id()).stream().filter(edge -> opponentSource(edge.probe(), stage)).toList();
-						if (edges.stream().noneMatch(edge -> lacksWitness(edge, stage))) { continue; }
+						int contributed = 0;
 						for (var replacement : choices)
 						{
+							if (contributed == OPPONENT_FIXTURES_PER_TEMPLATE || edges.stream().noneMatch(edge -> lacksWitness(edge, stage))) { break; }
 							final var variant = stock.substitute(parent, recipe, replacement, stage);
 							if (variant == null || !profile.equals(scene(variant))) { continue; }
 							final String fixture = Job.fixturePin(variant);
@@ -1862,7 +1861,7 @@ public final class AcademyInitialCurriculum072
 								edge.unit().count(probe, stage, 1);
 							}
 							row(writer, id, parent.id(), stage, replacement.slot(), replacement.definition());
-							break;
+							contributed++;
 						}
 					}
 				}
