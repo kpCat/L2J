@@ -35,7 +35,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
-/** A small FIT batch uses the existing native episodes and result codec under the candidate plan. */
+/** The family curriculum uses the existing native episodes and result codec. */
 public final class AcademyInitialCurriculumFit072
 {
 	private static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM_FIT/1";
@@ -96,9 +96,9 @@ public final class AcademyInitialCurriculumFit072
 		final boolean preparedRun = args.length > 0 && args[0].equals("--observe-prepared-fit");
 		require(args.length == (stage == Stage.BLIND ? 15 : postFit ? 13 : 11)
 			&& (nativeRun || assessment || postFit || mode.equals("--read-fit"))
-			&& args[7].matches("[a-f0-9]{64}") && args[10].matches("[a-z][a-z0-9-]{0,39}"),
+			&& (args[7].equals("ALL") || args[7].matches("[a-f0-9]{64}")) && args[10].matches("[a-z][a-z0-9-]{0,39}"),
 			"<initial policy work route> <owned run> <initial plan> <plan SHA> <programme> <Geo>"
-				+ " <exact reader SHA> <unit> <offset> <limit> <output> [<frozen FIT model> <FIT SHA>] [<qualified policy> <QUAL SHA>]");
+				+ " <exact reader SHA> <unit or ALL for FIT> <offset> <limit> <output> [<frozen FIT model> <FIT SHA>] [<qualified policy> <QUAL SHA>]");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
 		require(offset >= 0 && limit >= 1 && (assessment
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit() : limit <= POLICY_BLOCKS),
@@ -120,6 +120,8 @@ public final class AcademyInitialCurriculumFit072
 		require(field(summary, "environment").equals(String.join("\t", AcademyKnowledge.enginePin(),
 			AcademyKnowledge.stockPin(game, true), AcademyOrdinaryGeometry.fingerprint(geo))), "exact FIT environment");
 		final var orderTable = table(plan, summary, "initial-orders.tsv");
+		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit"),
+			"only the initial FIT agenda may share a batch across proof units");
 		final var orders = orders(orderTable, index, stage, args[7], offset, assessment ? Integer.MAX_VALUE : limit);
 		final var pvpFrames = table(plan, summary, "pvp-frames.tsv");
 		final var strata = assessment || postFit ? table(plan, summary, "initial-strata.tsv") : null;
@@ -540,6 +542,7 @@ public final class AcademyInitialCurriculumFit072
 
 	private static List<Order> orders(Path table, String index, Stage stage, String unit, int offset, int limit) throws IOException
 	{
+		final boolean entireAgenda = unit.equals("ALL");
 		final var selected = new ArrayList<Order>();
 		try (var in = reader(table))
 		{
@@ -550,7 +553,7 @@ public final class AcademyInitialCurriculumFit072
 				require(f.length == 9, "initial curriculum order");
 				final var sourceStage = Stage.valueOf(f[0]);
 				if (sourceStage.ordinal() > stage.ordinal()) { break; }
-				if (sourceStage != stage || !List.of(f[8].split(",")).contains(unit)) { continue; }
+				if (sourceStage != stage || !entireAgenda && !List.of(f[8].split(",")).contains(unit)) { continue; }
 				if (offset > 0) { offset--; continue; }
 				final var execution = Execution.valueOf(f[1]);
 				final var objective = AcademyObjectivePlan.decode(f[2]);
@@ -574,7 +577,9 @@ public final class AcademyInitialCurriculumFit072
 		for (var order : orders)
 		{
 			final var prior = selected.putIfAbsent(order.objective().id(), order);
-			require(prior == null || prior.execution() == order.execution() && prior.fixture().equals(order.fixture()), "replicate of the same FIT input");
+			require(prior == null || prior.fixture().equals(order.fixture())
+				&& (prior.execution() == Execution.PVP_COMPARISON) == (order.execution() == Execution.PVP_COMPARISON),
+				"one recipe source for the exact fixture");
 		}
 		final var observed = AcademyProgram070.observedDriversAt(program, index);
 		final var baseline = AcademyProgram070.visitDriverRecipes(program, objective ->
