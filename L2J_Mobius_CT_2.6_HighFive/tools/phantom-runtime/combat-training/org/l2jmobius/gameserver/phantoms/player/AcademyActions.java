@@ -170,6 +170,11 @@ public final class AcademyActions
 
 	public record LessonOpening(Pending pending, String relation, int skillId, boolean compared, boolean effectConsulted, String refusal) { }
 	public record OpeningFrame(String relation, PhantomTacticalDecision.TrainingFrame frame) { }
+	public enum HealingAdmission { READY, OWNER, RANK, CAST, RELATION, UTILITY }
+	public record HealingOpening(String relation, int firstUtility, int secondUtility, HealingAdmission admission)
+	{
+		HealingOpening(HealingAdmission admission) { this("", 0, 0, admission); }
+	}
 
 	public enum OpeningReadiness { READY, OWNERSHIP, TARGET, RANK, GEOMETRY, CONTEXT, CONTROL, ALTERNATIVE, SEARCH_LIMIT }
 
@@ -431,6 +436,24 @@ public final class AcademyActions
 		final var frame = PhantomTacticalDecision.captureTrainingOpening(actor, target, first == 0,
 			skill -> (skill == a || skill == b) && offensive(actor, target, skill, target.isPlayer()), AcademyActors::current);
 		return frame == null ? null : new OpeningFrame(relation, frame);
+	}
+
+	/** Evaluate both currently legal heals with the same roster utility as native lesson dispatch. */
+	public static HealingOpening captureHealingOpening(Player actor, Creature target, int first, int firstRank, int second,
+		int secondRank, AcademyKnowledge.Product product)
+	{
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (first <= 0 || second <= first || !(target instanceof Player patient) || !openingScene(actor, target, true)
+			|| !GeoEngine.getInstance().canSeeTarget(actor, target)) { return new HealingOpening(HealingAdmission.OWNER); }
+		final var a = AcademyTactics.trainingSkill(actor, first);
+		final var b = AcademyTactics.trainingSkill(actor, second);
+		if (!knownRank(actor, a, firstRank) || !knownRank(actor, b, secondRank)) { return new HealingOpening(HealingAdmission.RANK); }
+		if (!ready(actor, target, a) || !ready(actor, target, b)) { return new HealingOpening(HealingAdmission.CAST); }
+		final String relation = AcademyTactics.policyKey(product, actor, target, a, b, true);
+		if (relation.isEmpty()) { return new HealingOpening(HealingAdmission.RELATION); }
+		final int scoreA = PhantomSupportEffectAuthority.partyHealUtility(0, actor, patient, a, false, AcademyKnowledge.empty()).orElse(0);
+		final int scoreB = PhantomSupportEffectAuthority.partyHealUtility(0, actor, patient, b, false, AcademyKnowledge.empty()).orElse(0);
+		return new HealingOpening(relation, scoreA, scoreB, scoreA <= 0 || scoreB <= 0 ? HealingAdmission.UTILITY : HealingAdmission.READY);
 	}
 
 	private static LessonOpening singleOpening(Player actor, Creature target, Skill skill, boolean support, AcademyKnowledge knowledge)

@@ -337,7 +337,7 @@ public final class AcademyNativeEpisode
 
 	static boolean independentProjectionAvailable(Objective objective, boolean blind)
 	{
-		return AcademyTacticalProjection.scope(objective) == AcademyTacticalProjection.Scope.HOSTILE_OPENING
+		return AcademyTacticalProjection.projectableOpening(objective)
 			&& (!blind || objective.product() == Product.CHOICE || objective.product() == Product.GROUP && objective.leftSize() > 1);
 	}
 
@@ -615,10 +615,10 @@ public final class AcademyNativeEpisode
 		int projectedOpening = -1;
 		String projectedRelation = null;
 		if (projection != null && objective != null && (forced != null || enactProjection) && recipe.holdout() == projection.independent()
-			&& AcademyTacticalProjection.scope(objective) == AcademyTacticalProjection.Scope.HOSTILE_OPENING)
+			&& AcademyTacticalProjection.projectableOpening(objective))
 		{
-			// Selecting the enemy is also the first step of the native lesson dispatch.
-			focal.setTarget(target);
+			// Only the hostile lesson selects its target before checking the native relation.
+			if (!objective.support()) { focal.setTarget(target); }
 			final var frame = AcademyTacticalProjection.capture(objective, focal, target, opponents);
 			projection.capture().accept(frame);
 			if (enactProjection)
@@ -817,15 +817,17 @@ public final class AcademyNativeEpisode
 		final boolean second = opening == objective.first();
 		final int id = second ? objective.second() : objective.first(), rank = second ? objective.secondRank() : objective.firstRank();
 		final var skill = id == 0 ? null : AcademyTactics.trainingSkill(partner, id);
-		return id == 0 || skill != null && skill.getLevel() == rank ? new AcademyTactics.GroupStep(partner, target, skill, 1, false) : null;
+		return id == 0 || skill != null && skill.getLevel() == rank
+			? new AcademyTactics.GroupStep(partner, target, skill, 1, objective.support()) : null;
 	}
 
 	private static boolean legalProjectedRole(Player opener, Creature target, AcademyTactics.GroupStep role)
 	{
 		// Native conditions can invalidate the frozen step. A new priority order cannot replace it after the opening.
+		final var hostile = target instanceof Player patient && AcademyActors.allies(opener, patient) ? patient.getTarget() : target;
 		return AcademyTactics.legalFollowup(role.performer(), role.target(), role.skill(), role.healing())
 			&& (role.healing() ? role.target() == opener && AcademyTactics.groupHeal(opener, target) != null
-				: role.target() == target && role.performer().getTarget() == target);
+				: role.target() == hostile && role.performer().getTarget() == hostile);
 	}
 
 	private AcademyActions.LessonOpening dispatchPvp(PvpLeader leader, String side)

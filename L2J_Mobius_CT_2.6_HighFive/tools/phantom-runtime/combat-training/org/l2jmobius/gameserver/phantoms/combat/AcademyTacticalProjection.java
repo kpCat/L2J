@@ -12,23 +12,39 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 /** Model hypotheses from the existing stock AI. This type cannot be encoded as a native action or learned row. */
 final class AcademyTacticalProjection
 {
-	static final String SCHEMA = "ACADEMY_TACTICAL_PROJECTION/2";
+	static final String SCHEMA = "ACADEMY_TACTICAL_PROJECTION/3";
 
-	enum Scope { HOSTILE_OPENING, NATIVE_SUPPORT, NATIVE_THREAT, INDEPENDENT_BLIND, NATIVE_ONLY }
-	enum Status { PROJECTED, NATIVE_ONLY, UNAVAILABLE_FRAME, TRUNCATED_THREAT, INELIGIBLE_ARM, INCOMPLETE_SEARCH }
-	enum PressureStatus { SINGLE_OPPONENT, ROSTER_UNAVAILABLE, ORDER_CHANGES, SAME_ORDER_IN_TESTED_SCENARIOS }
-	record Input(String driver, String relation, TrainingFrame frame, List<PhantomTacticalCombat.Source> rosterSources)
+	enum Scope { HOSTILE_OPENING, HEALING_OPENING, NATIVE_SUPPORT, NATIVE_THREAT, INDEPENDENT_BLIND, NATIVE_ONLY }
+	enum Status { PROJECTED, NATIVE_ONLY, UNAVAILABLE_FRAME, TRUNCATED_THREAT, INELIGIBLE_ARM, INCOMPLETE_SEARCH,
+		HEAL_OWNER, HEAL_RANK, HEAL_CAST, HEAL_RELATION, HEAL_UTILITY }
+	enum PressureStatus { SINGLE_OPPONENT, ROSTER_UNAVAILABLE, ORDER_CHANGES, SAME_ORDER_IN_TESTED_SCENARIOS, CURRENT_HEALING_ROSTER }
+	record Input(String driver, String relation, TrainingFrame frame, List<PhantomTacticalCombat.Source> rosterSources,
+		AcademyActions.HealingOpening healing)
 	{
 		Input { rosterSources = List.copyOf(rosterSources); }
+
+		Input(String driver, String relation, TrainingFrame frame, List<PhantomTacticalCombat.Source> rosterSources)
+		{
+			this(driver, relation, frame, rosterSources, null);
+		}
 	}
 	record Pressure(PressureStatus status, PhantomTacticalCombat.Forecast first, PhantomTacticalCombat.Forecast second)
 	{
 		double difference() { return first == null || second == null ? Double.NaN : second.score() - first.score(); }
 	}
 	record Comparison(Status status, PhantomTacticalCombat.Decision stock, PhantomTacticalCombat.Forecast first,
-		PhantomTacticalCombat.Forecast second, Pressure pressure)
+		PhantomTacticalCombat.Forecast second, Pressure pressure, double roleDifference)
 	{
-		double difference() { return status == Status.PROJECTED ? second.score() - first.score() : Double.NaN; }
+		Comparison(Status status, PhantomTacticalCombat.Decision stock, PhantomTacticalCombat.Forecast first,
+			PhantomTacticalCombat.Forecast second, Pressure pressure)
+		{
+			this(status, stock, first, second, pressure, Double.NaN);
+		}
+
+		double difference()
+		{
+			return status != Status.PROJECTED ? Double.NaN : Double.isFinite(roleDifference) ? roleDifference : second.score() - first.score();
+		}
 	}
 
 	static boolean paired(Objective objective)
@@ -40,9 +56,16 @@ final class AcademyTacticalProjection
 	{
 		if (!paired(objective)) { return Scope.NATIVE_ONLY; }
 		if (!objective.blindFixturePin().isEmpty()) { return Scope.INDEPENDENT_BLIND; }
+		if (objective.effect().equals("HEAL")) { return Scope.HEALING_OPENING; }
 		if (objective.support()) { return Scope.NATIVE_SUPPORT; }
 		if (objective.effect().equals("AGGRO")) { return Scope.NATIVE_THREAT; }
 		return Scope.HOSTILE_OPENING;
+	}
+
+	static boolean projectableOpening(Objective objective)
+	{
+		final var scope = scope(objective);
+		return scope == Scope.HOSTILE_OPENING || scope == Scope.HEALING_OPENING;
 	}
 
 	static boolean rosterReaction(Objective objective)
@@ -53,7 +76,8 @@ final class AcademyTacticalProjection
 	static boolean admitsDirection(double difference, PressureStatus status)
 	{
 		return Double.isFinite(difference) && difference != 0d
-			&& (status == PressureStatus.SINGLE_OPPONENT || status == PressureStatus.SAME_ORDER_IN_TESTED_SCENARIOS);
+			&& (status == PressureStatus.SINGLE_OPPONENT || status == PressureStatus.SAME_ORDER_IN_TESTED_SCENARIOS
+				|| status == PressureStatus.CURRENT_HEALING_ROSTER);
 	}
 
 	/** Choice consumed by the native opening only after the current frame has been captured. */
@@ -65,7 +89,13 @@ final class AcademyTacticalProjection
 
 	static Input capture(Objective objective, Player actor, Creature target, List<? extends Creature> opponents)
 	{
-		if (scope(objective) != Scope.HOSTILE_OPENING) { return null; }
+		if (!projectableOpening(objective)) { return null; }
+		if (scope(objective) == Scope.HEALING_OPENING)
+		{
+			final var opening = AcademyActions.captureHealingOpening(actor, target, objective.first(), objective.firstRank(),
+				objective.second(), objective.secondRank(), objective.product());
+			return new Input(objective.id(), opening.relation(), null, List.of(), opening);
+		}
 		final var source = AcademyActions.captureOpening(actor, target, objective.first(), objective.firstRank(),
 			objective.second(), objective.secondRank(), objective.product());
 		if (source == null || !AcademyKnowledge.policyRelation(objective.product(), source.relation())) { return null; }
@@ -77,9 +107,21 @@ final class AcademyTacticalProjection
 
 	static Comparison evaluate(Objective objective, Input input)
 	{
-		if (scope(objective) != Scope.HOSTILE_OPENING) { return refused(Status.NATIVE_ONLY); }
-		if (input == null || !input.driver().equals(objective.id())
-			|| !AcademyKnowledge.policyRelation(objective.product(), input.relation())) { return refused(Status.UNAVAILABLE_FRAME); }
+		if (!projectableOpening(objective)) { return refused(Status.NATIVE_ONLY); }
+		if (input == null || !input.driver().equals(objective.id())) { return refused(Status.UNAVAILABLE_FRAME); }
+		if (scope(objective) == Scope.HEALING_OPENING)
+		{
+			final var healing = input.healing();
+			if (healing == null || !healing.relation().equals(input.relation())) { return refused(Status.UNAVAILABLE_FRAME); }
+			if (healing.admission() != AcademyActions.HealingAdmission.READY)
+			{ return refused(Status.valueOf("HEAL_" + healing.admission().name())); }
+			if (!AcademyKnowledge.policyRelation(objective.product(), input.relation())
+				|| healing.firstUtility() <= 0 || healing.secondUtility() <= 0) { return refused(Status.INELIGIBLE_ARM); }
+			return new Comparison(Status.PROJECTED, null, null, null, new Pressure(PressureStatus.CURRENT_HEALING_ROSTER, null, null),
+				(double) healing.secondUtility() - healing.firstUtility());
+		}
+		if (input.frame() == null || !AcademyKnowledge.policyRelation(objective.product(), input.relation()))
+		{ return refused(Status.UNAVAILABLE_FRAME); }
 		final var scene = input.frame().scene();
 		// Only run this compiled hypothesis when the same solver observed an untruncated threat set.
 		if (scene.truncated()) { return refused(Status.TRUNCATED_THREAT); }
