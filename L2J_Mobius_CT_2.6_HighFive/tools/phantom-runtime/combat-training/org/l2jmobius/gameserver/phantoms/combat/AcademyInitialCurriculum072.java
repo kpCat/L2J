@@ -120,7 +120,8 @@ public final class AcademyInitialCurriculum072
 	private record Budget(long separate, long joint, long repeats, long missing, long strata, long originalBlind, long historyReserve,
 		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
 		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> reservedPrimitive,
-		Map<Stage, Long> reservedMechanicalAdmission, int mechanicalAdmissionPanels, long additionalReserveJobs,
+		Map<Stage, Long> reservedMechanicalAdmission, Map<Stage, Long> reservedComposition, Map<Stage, Long> executableMechanical,
+		int mechanicalAdmissionPanels, int compositionPanels, long additionalReserveJobs,
 		long additionalReserveSeconds, long reserveLinks, long preparationExposedJobs, long statusCasts, RollBudget rollBudget) { }
 	private record RollBudget(int panels, int fullyReserved, int sharedOrders, int addedOrders, long missingSamples, long missingStrata) { }
 
@@ -195,6 +196,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> fixedPhaseFixtures = new HashSet<>();
 	private final Set<String> unavailableNativeDrivers = new HashSet<>();
 	private final Map<String, String> rollByDriver = new HashMap<>();
+	private final Set<String> traceableCompositionDrivers = new HashSet<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
 	private final Map<String, Lane> lanes;
 	private final Map<String, RankProgram> programs = new TreeMap<>();
@@ -214,9 +216,9 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
 	private long discoveries, comparisons, modelOnly, accepted, nativeHistoryCandidates, stockCompositionDrivers;
 
-	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast, int statusCasts) { }
+	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast, boolean ordinaryCallbackTrace, int statusCasts) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
-		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill continuousRank) { }
+		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill continuousRank, boolean nativeComposition) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -394,7 +396,7 @@ public final class AcademyInitialCurriculum072
 		final String policy = AcademyNativeEpisode.stockPolicyContext(setup);
 		final boolean ordinaryCast = (policy.equals("PVE") || policy.equals("PVP") || policy.equals("red") || policy.equals("blue"))
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
-		return new Scene(List.copyOf(features), setup.encounter(), policy, ordinaryCast, setup.statuses().size());
+		return new Scene(List.copyOf(features), setup.encounter(), policy, ordinaryCast, AcademyInitialComposition072.ordinaryScene(setup), setup.statuses().size());
 	}
 
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
@@ -548,6 +550,8 @@ public final class AcademyInitialCurriculum072
 			row(summary, "stockRollDeficits", budget.rollBudget().missingSamples(),
 				budget.rollBudget().missingStrata());
 			row(summary, "mechanicalAdmissionPanelsReservedAcrossAllPhases", budget.mechanicalAdmissionPanels());
+			row(summary, "nativeCompositionContract", AcademyInitialComposition072.VERSION);
+			row(summary, "nativeCompositionPanelsReservedAcrossAllPhases", budget.compositionPanels());
 			row(summary, "unitsWithoutAnIsolatedExecutor", units.values().stream().filter(u -> u.work == Work.UNAVAILABLE_EXECUTOR).count());
 			row(summary, "unavailableExecutorDriverReferences", units.values().stream().filter(u -> u.work == Work.UNAVAILABLE_EXECUTOR)
 				.mapToLong(u -> u.members).sum());
@@ -587,6 +591,9 @@ public final class AcademyInitialCurriculum072
 					budget.openPolicy().getOrDefault(stage, 0L));
 				row(summary, "nativeMechanicalAdmissionPhaseRoute", stage, budget.reservedMechanicalAdmission().getOrDefault(stage, 0L),
 					budget.reservedPrimitive().getOrDefault(stage, 0L));
+				final long executable = budget.executableMechanical().getOrDefault(stage, 0L);
+				row(summary, "nativeCompositionPhaseRoute", stage, budget.reservedComposition().getOrDefault(stage, 0L));
+				row(summary, "nativeMechanicalPhaseRoute", stage, executable, budget.reservedPrimitive().getOrDefault(stage, 0L) - executable);
 			}
 			for (var entry : counts.entrySet()) { row(summary, "memberWork", entry.getKey(), entry.getValue()); }
 			for (String file : FILES) { row(summary, "fileSha256", file, digest(out.resolve(file))); }
@@ -649,17 +656,33 @@ public final class AcademyInitialCurriculum072
 		final var skill = AcademyMechanisticModel.rank(id, rank);
 		if (skill == null)
 		{
-			return new RankProgram(id == 0 ? "BASIC_OR_SCENE" : "EXACT_STOCK_RANK_UNAVAILABLE", List.of(), List.of(), List.of(), "-", null);
+			return new RankProgram(id == 0 ? "BASIC_OR_SCENE" : "EXACT_STOCK_RANK_UNAVAILABLE", List.of(), List.of(), List.of(), "-", null, false);
 		}
 		final var bindings = AcademyMechanics.bindings(skill);
-		final var operators = bindings.stream().map(b -> String.join("/", String.valueOf(b.scope()), b.handler(), b.type().name(),
-			b.mechanism().name(), b.execution().name())).toList();
-		final var target = String.join("/", skill.getTargetType().name(), Boolean.toString(skill.isActive()),
-			Boolean.toString(skill.hasCastPreconditions()), Boolean.toString(skill.hasItemCastPreconditions()));
+		final var operators = bindings.stream().map(AcademyInitialCurriculum072::bindingKey).toList();
+		final var target = dispatchKey(skill);
 		final var rules = AcademyMechanisticModel.candidates(skill, bindings);
 		final String direct = AcademyMechanisticModel.directComposition(skill, bindings, rules)
 			.map(AcademyMechanisticModel.DirectComposition::contract).orElse("-");
-		return new RankProgram(target, operators, bindings, rules, direct, AcademyInitialRoll072.supports(skill) ? skill : null);
+		return new RankProgram(target, operators, bindings, rules, direct, AcademyInitialRoll072.supports(skill) ? skill : null,
+			AcademyInitialComposition072.supports(skill, bindings));
+	}
+
+	private static String dispatchKey(Skill skill)
+	{
+		return String.join("/", skill.getTargetType().name(), Boolean.toString(skill.isActive()),
+			Boolean.toString(skill.hasCastPreconditions()), Boolean.toString(skill.hasItemCastPreconditions()));
+	}
+
+	private static String bindingKey(AcademyMechanics.Binding binding)
+	{
+		return String.join("/", String.valueOf(binding.scope()), binding.handler(), binding.type().name(),
+			binding.mechanism().name(), binding.execution().name());
+	}
+
+	static String compositionContract(Skill skill, List<AcademyMechanics.Binding> bindings)
+	{
+		return dispatchKey(skill) + "/" + String.join(">", bindings.stream().map(AcademyInitialCurriculum072::bindingKey).toList());
 	}
 
 	private void mechanical(Objective objective, String[] fields, RankProgram program, List<String> proof)
@@ -709,6 +732,8 @@ public final class AcademyInitialCurriculum072
 		{
 			add(Work.COMPOSITION, target + "/" + String.join(">", operationsInOrder(bindings, operations)),
 				guardProbe, PARITY_FIXTURES, proof);
+			if (program.nativeComposition() && scene.ordinaryCallbackTrace() && fields[5].equals("ACTION")
+				&& AcademyInitialComposition072.ordinarySource(objective)) { traceableCompositionDrivers.add(objective.id()); }
 		}
 		add(Work.APPLICABILITY, "dispatch/" + objective.domain() + "/" + fields[5] + "/" + target,
 			guardProbe, PARITY_FIXTURES, proof);
@@ -1007,6 +1032,8 @@ public final class AcademyInitialCurriculum072
 	{
 		final var orders = new TreeMap<OrderKey, Order>();
 		final var reservedGuardUnits = new HashSet<String>();
+		final var reservedCompositionUnits = new HashSet<String>();
+		final var reservedRollUnits = new HashSet<String>();
 		final var reserveJobs = new TreeSet<OrderKey>();
 		final RollBudget rollBudget;
 		long reserveLinks = 0;
@@ -1031,7 +1058,7 @@ public final class AcademyInitialCurriculum072
 			for (var unit : units.values())
 			{
 				if (unit.work == Work.STOCK_ROLL) { continue; }
-				int guardPanels = 0;
+				int guardPanels = 0, compositionPanels = 0;
 				for (Stage stage : Stage.values())
 				{
 					if (!unit.work.needsNativeOrders())
@@ -1043,7 +1070,11 @@ public final class AcademyInitialCurriculum072
 						continue;
 					}
 					final var candidates = stageCandidates(unit, stage);
-					final var chosen = reserve(unit, orders.keySet(), candidates);
+					final var traceable = unit.work == Work.COMPOSITION ? candidates.stream()
+						.filter(p -> traceableCompositionDrivers.contains(p.id())).toList() : List.<Probe>of();
+					final boolean canCheckComposition = traceable.size() >= unit.minimum
+						&& traceable.stream().flatMap(p -> p.strata().stream()).collect(java.util.stream.Collectors.toSet()).containsAll(unit.scope);
+					final var chosen = reserve(unit, orders.keySet(), canCheckComposition ? traceable : candidates);
 					final var witnesses = new HashMap<String, String>();
 					for (var p : chosen.values())
 					{
@@ -1059,11 +1090,13 @@ public final class AcademyInitialCurriculum072
 					final int reserved = chosen.size() + repeatsForUnit;
 					final int missing = Math.max(0, unit.minimum - reserved);
 					if (unit.work == Work.APPLICABILITY && missing == 0 && uncovered == 0) { guardPanels++; }
+					if (canCheckComposition) { compositionPanels++; }
 					separate += (long) reserved * unit.arms;
 					shortage += (long) missing * unit.arms;
 					uncoveredSlots += (long) uncovered * unit.arms;
 					row(work, unit.id, unit.work, unit.contract, unit.members, unit.minimum,
-						unit.arms, stage, chosen.size(), reserved, missing, uncovered, "UNQUALIFIED", admission(unit.work));
+						unit.arms, stage, chosen.size(), reserved, missing, uncovered, "UNQUALIFIED",
+						canCheckComposition ? AcademyInitialComposition072.VERSION : admission(unit.work));
 					for (var p : chosen.values())
 					{
 						final var order = orders.computeIfAbsent(key(p), unused -> new Order(p, new TreeSet<>()));
@@ -1085,8 +1118,9 @@ public final class AcademyInitialCurriculum072
 					}
 				}
 				if (guardPanels == Stage.values().length) { reservedGuardUnits.add(unit.id); }
+				if (compositionPanels == Stage.values().length) { reservedCompositionUnits.add(unit.id); }
 			}
-			rollBudget = shareRollOrders(work, strata, orders);
+			rollBudget = shareRollOrders(work, strata, orders, reservedRollUnits);
 		}
 		final var jobs = new java.util.EnumMap<Execution, Long>(Execution.class);
 		final var seconds = new java.util.EnumMap<Execution, Long>(Execution.class);
@@ -1094,6 +1128,8 @@ public final class AcademyInitialCurriculum072
 		final var openPolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var primitive = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var mechanicalAdmission = new java.util.EnumMap<Stage, Long>(Stage.class);
+		final var composition = new java.util.EnumMap<Stage, Long>(Stage.class);
+		final var executableMechanical = new java.util.EnumMap<Stage, Long>(Stage.class);
 		long preparationExposed = 0, statusCasts = 0;
 		try (var work = writer(out.resolve("initial-orders.tsv")))
 		{
@@ -1117,8 +1153,14 @@ public final class AcademyInitialCurriculum072
 				if (p.execution() == Execution.PRIMITIVE)
 				{
 					primitive.merge(p.stage(), 1L, Long::sum);
-					if (entry.getValue().units().stream().anyMatch(reservedGuardUnits::contains))
-					{ mechanicalAdmission.merge(p.stage(), 1L, Long::sum); }
+					if (key.replicate() != 0) { continue; }
+					final var linked = entry.getValue().units();
+					final boolean admitted = linked.stream().anyMatch(reservedGuardUnits::contains);
+					final boolean composed = linked.stream().anyMatch(reservedCompositionUnits::contains);
+					if (admitted) { mechanicalAdmission.merge(p.stage(), 1L, Long::sum); }
+					if (composed) { composition.merge(p.stage(), 1L, Long::sum); }
+					if (admitted || composed || linked.stream().anyMatch(reservedRollUnits::contains))
+					{ executableMechanical.merge(p.stage(), 1L, Long::sum); }
 					continue;
 				}
 				final var route = p.execution().hasIndependentPolicyRoute(AcademyObjectivePlan.decode(p.id()), p.stage())
@@ -1135,7 +1177,8 @@ public final class AcademyInitialCurriculum072
 		writePreparedRanks(orders.keySet(), reserveJobs);
 		return new Budget(separate + rollBudget.sharedOrders() + rollBudget.addedOrders(),
 			jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
-			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, reservedGuardUnits.size(), reserveJobs.size(),
+			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, composition, executableMechanical,
+			reservedGuardUnits.size(), reservedCompositionUnits.size(), reserveJobs.size(),
 			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts, rollBudget);
 	}
 
@@ -1176,7 +1219,8 @@ public final class AcademyInitialCurriculum072
 		counts.put("preparedRankBoundDrivers", bound.size());
 	}
 
-	private RollBudget shareRollOrders(BufferedWriter work, BufferedWriter strata, Map<OrderKey, Order> orders) throws IOException
+	private RollBudget shareRollOrders(BufferedWriter work, BufferedWriter strata, Map<OrderKey, Order> orders,
+		Set<String> reservedRollUnits) throws IOException
 	{
 		final var byFamily = new HashMap<String, List<Probe>>();
 		final var rollUnits = new HashMap<String, Unit>();
@@ -1235,7 +1279,11 @@ public final class AcademyInitialCurriculum072
 				row(work, unit.id, unit.work, unit.contract, unit.members, unit.minimum, 1, stage, chosen.size(), chosen.size(),
 					deficit, uncovered, "UNQUALIFIED", admission(unit.work));
 			}
-			if (complete) { fullyReserved++; }
+			if (complete)
+			{
+				fullyReserved++;
+				reservedRollUnits.add(unit.id);
+			}
 		}
 		return new RollBudget(families, fullyReserved, sharedOrders, addedOrders, missingSamples, missingStrata);
 	}

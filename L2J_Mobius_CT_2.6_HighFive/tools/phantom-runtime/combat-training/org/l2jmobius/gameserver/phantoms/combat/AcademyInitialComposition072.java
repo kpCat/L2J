@@ -1,0 +1,137 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.l2jmobius.gameserver.model.skill.EffectScope;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+
+/** Checks the dispatch order of the parent rank, independently of its value and random laws. */
+final class AcademyInitialComposition072
+{
+	static final String VERSION = "ORDERED_NATIVE_CALLBACK_WITNESSES/1";
+	static final String MATCHED = "NATIVE_CALLBACK_ORDER_MATCHED";
+	private static final Set<String> VENUES = Set.of("PVP", "PVE", "red", "blue", "RAID_WITH_GUARDS", "RAID_UNGUARDED");
+	private static final Set<EffectScope> SCOPES = Set.of(EffectScope.GENERAL, EffectScope.PVE, EffectScope.PVP, EffectScope.SELF);
+
+	private record Step(int ordinal, EffectScope scope, String handler, boolean instant) { }
+
+	static boolean ordinaryScene(AcademyScenarioSpec setup)
+	{
+		return VENUES.contains(AcademyNativeEpisode.stockPolicyContext(setup))
+			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
+	}
+
+	static boolean ordinarySource(Objective objective)
+	{
+		return objective.component() && objective.first() > 0 && objective.selector().isEmpty() && objective.itemId() == 0
+			&& objective.linkedSource().isEmpty() && !objective.transfersMp();
+	}
+
+	static boolean supports(Skill skill, List<AcademyMechanics.Binding> bindings)
+	{
+		return skill != null && skill.isActive() && !skill.isChanneling() && !skill.isToggle() && !skill.isGMSkill()
+			&& !skill.isTriggeredSkill() && !skill.isTransformation() && !skill.isSimultaneousCast() && !skill.isSuicideAttack()
+			&& bindings.stream().anyMatch(b -> b.scope() != null && b.scope() != EffectScope.SELF)
+			&& bindings.stream().allMatch(b -> b.execution() == AcademyMechanics.Execution.CAST
+				&& (b.scope() == null ? b.handler().equals("EffectPoint") : SCOPES.contains(b.scope())))
+			&& SCOPES.stream().map(skill::getEffects).filter(java.util.Objects::nonNull).flatMap(List::stream)
+				.allMatch(effect -> effect.getReferencedSkills().isEmpty());
+	}
+
+	static String assess(Objective objective, Recipe recipe, String contract, Result result)
+	{
+		final var skill = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+		if (skill == null || !ordinarySource(objective) || !ordinaryScene(recipe.setup())) { return "OUTSIDE_CALLBACK_MODEL"; }
+		final var bindings = AcademyMechanics.bindings(skill);
+		if (!supports(skill, bindings) || !AcademyInitialCurriculum072.compositionContract(skill, bindings).equals(contract))
+		{ return "OUTSIDE_CALLBACK_MODEL"; }
+		final var opening = result.opening();
+		if (!result.outcome().equals("MEASURED")) { return result.outcome(); }
+		if (opening == null || opening.compared() || opening.skillId() != skill.getId() || !AcademyKnowledge.validComponentContext(opening.relation()))
+		{ return "CALLBACK_OPENING_UNATTRIBUTED"; }
+		final var stats = result.metrics();
+		final double owner = stats.getOrDefault("primitiveOwnerId", -1d);
+		final double selected = stats.getOrDefault("primitiveTargetId", -1d);
+		final double epoch = stats.getOrDefault("primitiveOwnerEpoch", -1d);
+		final double instance = stats.getOrDefault("primitiveInstanceId", -1d);
+		if (owner <= 0 || selected <= 0 || epoch <= 0 || instance <= 0 || owner != stats.getOrDefault("primitiveSourceId", -1d))
+		{ return "CALLBACK_OPENING_UNATTRIBUTED"; }
+		final var steps = new HashMap<Integer, Step>();
+		for (EffectScope scope : EffectScope.values())
+		{
+			if (!SCOPES.contains(scope) || !skill.hasEffects(scope)) { continue; }
+			for (var effect : skill.getEffects(scope))
+			{
+				final int ordinal = AcademyMechanics.ordinalOf(skill, scope, effect);
+				steps.put(ordinal, new Step(ordinal, scope, effect.getClass().getSimpleName(), effect.isInstant()));
+			}
+		}
+		final var recipients = new HashMap<Integer, List<Step>>();
+		final var self = new ArrayList<Step>();
+		for (var atom : result.atoms())
+		{
+			if (atom.skillId() != skill.getId() || atom.rank() != skill.getLevel() || atom.ordinal() < 0) { continue; }
+			final boolean instant = atom.phase().equals("TRIAL") && atom.operation().equals("INSTANT_RESIST");
+			final boolean attached = atom.phase().equals("ATTACH") && atom.operation().equals("STATUS");
+			if (!instant && !attached) { continue; }
+			final var step = steps.get(atom.ordinal());
+			if (step == null || step.instant() != instant || !step.scope().name().equals(atom.scope()) || !step.handler().equals(atom.handler())
+				|| atom.ownerId() != owner || atom.ownerEpoch() != epoch || atom.instanceId() != instance || atom.sourceId() != owner
+				|| atom.before() != 0 || atom.after() != (instant ? 0 : 1))
+			{ return "CALLBACK_REFUSED_OR_UNATTRIBUTED"; }
+			if (step.scope() == EffectScope.SELF)
+			{
+				if (atom.targetId() != owner) { return "CALLBACK_RECIPIENT_MISMATCH"; }
+				self.add(step);
+			}
+			else
+			{
+				if (!self.isEmpty()) { return "CALLBACK_ORDER_MISMATCH"; }
+				recipients.computeIfAbsent(atom.targetId(), unused -> new ArrayList<>()).add(step);
+			}
+		}
+		if (recipients.isEmpty() || !self.equals(expected(steps, EffectScope.SELF))) { return "CALLBACK_CHAIN_INCOMPLETE"; }
+		if (!AcademyTargetModel.singletonHandler(skill).isEmpty()
+			&& (recipients.size() != 1 || !recipients.containsKey((int) selected)))
+		{ return "CALLBACK_RECIPIENT_MISMATCH"; }
+		for (var witness : recipients.entrySet())
+		{
+			final var domain = recipientScope(witness.getKey(), (int) owner, (int) selected, opening.relation(), result, objective);
+			if (domain == null || !witness.getValue().equals(expected(steps, domain))) { return "CALLBACK_ORDER_OR_RECIPIENT_MISMATCH"; }
+		}
+		return MATCHED;
+	}
+
+	private static List<Step> expected(Map<Integer, Step> steps, EffectScope domain)
+	{
+		return steps.values().stream().filter(step -> step.scope() == domain || domain != EffectScope.SELF && step.scope() == EffectScope.GENERAL)
+			.sorted(java.util.Comparator.comparing(Step::instant).reversed().thenComparingInt(Step::ordinal)).toList();
+	}
+
+	private static EffectScope recipientScope(int recipient, int owner, int selected, String relation, Result result, Objective objective)
+	{
+		if (recipient == owner) { return EffectScope.PVP; }
+		if (recipient == selected)
+		{
+			final var domain = relation.substring(relation.lastIndexOf('@') + 1).split(":", 2)[0];
+			return switch (domain)
+			{
+				case "PVP", "ALLY" -> EffectScope.PVP;
+				case "NPC", "RAID", "RED", "BLUE" -> EffectScope.PVE;
+				default -> null;
+			};
+		}
+		final var kind = result.recipients().get(recipient);
+		if (kind == AcademyCampaign.Recipient.SECONDARY_ALLY) { return EffectScope.PVP; }
+		return kind == AcademyCampaign.Recipient.SECONDARY_ENEMY ? objective.domain() == 'p' ? EffectScope.PVP : EffectScope.PVE : null;
+	}
+
+	private AcademyInitialComposition072() { }
+}
