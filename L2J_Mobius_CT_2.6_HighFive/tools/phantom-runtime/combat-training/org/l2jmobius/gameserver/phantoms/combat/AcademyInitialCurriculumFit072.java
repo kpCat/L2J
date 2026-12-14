@@ -38,7 +38,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 /** The family curriculum uses the existing native episodes and result codec. */
 public final class AcademyInitialCurriculumFit072
 {
-	private static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM_FIT/1";
+	static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM_FIT/2";
 	private static final String POLICY = "ACADEMY_INITIAL_POLICY_FIT/1";
 	private static final String PREPARED = "ACADEMY_INITIAL_PVP_PREPARED/1";
 	private static final int POLICY_BLOCKS = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
@@ -110,9 +110,12 @@ public final class AcademyInitialCurriculumFit072
 		final var summary = manifest(plan, args[3], AcademyInitialCurriculum072.SCHEMA);
 		final String index = field(summary, "index");
 		final String producer = field(summary, "compiler");
+		final String fitScope = AcademyInitialEvidence072.fitScope(summary, args[3]);
 		require((assessment || postFit || preparation || preparedRun || producer.equals(args[6]))
 			&& producer.matches("[a-f0-9]{64}") && AcademyCampaign.trainerPin().equals(args[6])
 			&& digest(program.resolve("index.tsv")).equals(index), "exact trainer and accepted input");
+		require(!nativeRun || postFit || fitScope.equals(args[3]) || producer.equals(args[6]),
+			"reusable FIT observations require the producing trainer");
 		final var game = AcademyCampaign.plain(Path.of("."));
 		final var geo = AcademyCampaign.plain(Path.of(args[5]));
 		require(Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live")
@@ -150,7 +153,7 @@ public final class AcademyInitialCurriculumFit072
 			}
 			try (var out = writer(output))
 			{
-				row(out, SCHEMA, args[3], index, args[6], "REQUEST_ONLY", stage, fitPin, qualPin);
+				row(out, SCHEMA, args[3], index, args[6], "REQUEST_ONLY", stage, fitPin, qualPin, fitScope);
 				for (var block : blocks)
 				{
 					row(out, block.order().execution(), block.order().fixture(), block.order().units(), block.job(block.stockFirst()).encode());
@@ -195,9 +198,9 @@ public final class AcademyInitialCurriculumFit072
 			}
 			try (var out = writer(pending))
 			{
-				row(out, SCHEMA, args[3], index, args[6], "NATIVE", stage, fitPin, qualPin);
+				row(out, SCHEMA, args[3], index, args[6], "NATIVE", stage, fitPin, qualPin, fitScope);
 				row(out, "driver", "fixture", "units", "firstNative", "secondNative", "admission", "pairedUtilityDelta", "modelProjection",
-					"modeledDelta", "pressureStatus", "credit");
+					"modeledDelta", "pressureStatus", "credit", "execution");
 				for (var original : blocks)
 				{
 					final Block block;
@@ -208,23 +211,26 @@ public final class AcademyInitialCurriculumFit072
 						if (staged.block() == null)
 						{
 							row(out, staged.original(), original.order().fixture(), original.order().units(), "-", "-",
-								staged.outcome(), "-", "-", "-", "-", "NONE");
+								staged.outcome(), "-", "-", "-", "-", "NONE", original.order().execution());
 							continue;
 						}
 						block = staged.block();
 					}
 					else { block = original; }
-					final var first = observe(bank, evidenceScope, block, block.stockFirst(), idle);
+					final var execution = block.order().execution();
+					final String scope = stage == Stage.FIT && execution == Execution.PRIMITIVE ? fitScope : evidenceScope;
+					AcademyInitialEvidence072.issue(root, block.order().fixture(), stage, args[3], scope);
+					final var first = observe(bank, scope, block, block.stockFirst(), idle);
 					final var objective = block.order().objective();
-					if (block.order().execution().arms() == 1)
+					if (execution.arms() == 1)
 					{
 						row(out, objective.id(), block.order().fixture(), block.order().units(), first.pin(), "-",
-							first.result().outcome(), "-", "-", "-", "-", "NONE");
+							first.result().outcome(), "-", "-", "-", "-", "NONE", execution);
 						continue;
 					}
 					String gate = armRefusal(block, block.stockFirst(), first);
 					if (gate.isEmpty() && !matchesPreparedState(block, first)) { gate = "PREPARED_STATE_DRIFT"; }
-					final var second = gate.isEmpty() ? observe(bank, evidenceScope, block, !block.stockFirst(), idle) : null;
+					final var second = gate.isEmpty() ? observe(bank, scope, block, !block.stockFirst(), idle) : null;
 					if (second != null)
 					{
 						gate = pairGate(block, first, second);
@@ -235,7 +241,7 @@ public final class AcademyInitialCurriculumFit072
 					final Object delta = gate.isEmpty() ? pairDelta(block, first, second) : "-";
 					row(out, objective.id(), block.order().fixture(), block.order().units(), stock == null ? "-" : stock.pin(),
 						alternative == null ? "-" : alternative.pin(), gate.isEmpty() ? "MATCHED" : gate, delta,
-						first.forecast().status(), first.forecast().delta(), first.forecast().pressure(), "NONE");
+						first.forecast().status(), first.forecast().delta(), first.forecast().pressure(), "NONE", execution);
 				}
 			}
 			StockCombatTrainingCapture.requireDatabaseFree();
@@ -303,10 +309,10 @@ public final class AcademyInitialCurriculumFit072
 		String boundary = "END_OF_RESERVED_INPUTS";
 		for (var original : blocks)
 		{
-			final var staged = stage == Stage.FIT ? prepared(root.resolve("initial-pvp-prepared"), plan, null, original) : null;
+			final var staged = stage == Stage.FIT ? prepared(root.resolve("initial-pvp-prepared"), scope, null, original) : null;
 			if (staged != null && (staged.block() == null || !staged.block().order().objective().id().equals(original.order().objective().id())))
 			{
-				requireUnusedFrame(bank, plan, index, original);
+				requireUnusedFrame(bank, scope, index, original);
 			}
 			if (staged != null && staged.block() == null)
 			{
@@ -448,6 +454,7 @@ public final class AcademyInitialCurriculumFit072
 			for (var original : blocks)
 			{
 				require(original.order().execution() == Execution.PVP_COMPARISON, "only prospective PvP frames can adapt their opening rank");
+				AcademyInitialEvidence072.issue(bank.getParent(), original.order().fixture(), Stage.FIT, plan, plan);
 				var staged = prepared(bank, plan, trainer, original);
 				if (staged == null)
 				{

@@ -1,5 +1,6 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.digest;
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.header;
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.reader;
@@ -13,6 +14,7 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.m
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,7 +50,7 @@ public final class AcademyInitialCurriculum072
 		"diagnosticFamily", "geometryWitness" };
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
-		"phase-assignments.tsv", "retained-native-fit.tsv");
+		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv");
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	private static final int PARITY_FIXTURES = 2;
 
@@ -158,7 +160,9 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, String> blindPins = new TreeMap<>();
 	private final Set<String> historicalDrivers = new HashSet<>();
 	private final String index;
+	private final String fitScope;
 	private final Path out;
+	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
 	private long discoveries, comparisons, modelOnly, accepted, nativeHistoryCandidates;
 	private int coverageBeforeRepair, coverageAfterRepair;
 
@@ -177,22 +181,24 @@ public final class AcademyInitialCurriculum072
 		require(args[6].matches("[a-z][a-z0-9-]{0,39}"), "new curriculum name");
 		final var original = manifest(catalogue, args[2], "ACADEMY_FACTORIZED_PLAN/25");
 		final var source = manifest(wave, args[4], "ACADEMY_NATIVE_WORK_WAVE/1");
-		final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]));
-		compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
-		for (int i = 9; i < args.length; i += 2)
-		{
-			final var fit = AcademyCampaign.plain(Path.of(args[i]));
-			require(fit.startsWith(root) && !fit.equals(root), "owned initial FIT provenance");
-			compiler.protectNativeFit(fit, args[i + 1]);
-		}
 		final var game = AcademyCampaign.plain(Path.of("."));
 		final var environment = field(source, "environment").split("\t", -1);
 		require(Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live")
 			&& game.startsWith(root) && !game.equals(root) && environment.length == 3 && environment[0].equals(AcademyKnowledge.enginePin())
 			&& environment[1].equals(AcademyKnowledge.stockPin(game, true)), "exact isolated stock definition reader");
-		AcademyCampaign.loadCatalogueStock(game, true);
-		try
+		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
+			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
+			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
+				AcademyInitialEvidence072.issued(root));
+			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
+			for (int i = 9; i < args.length; i += 2)
+			{
+				final var fit = AcademyCampaign.plain(Path.of(args[i]));
+				require(fit.startsWith(root) && !fit.equals(root), "owned initial FIT provenance");
+				compiler.protectNativeFit(fit, args[i + 1]);
+			}
+			AcademyCampaign.loadCatalogueStock(game, true);
 			compiler.bindScenes(AcademyCampaign.plain(Path.of(args[5])));
 			compiler.compile(catalogue, original, source, args[2], args[4], args[8]);
 			StockCombatTrainingCapture.requireDatabaseFree();
@@ -206,19 +212,31 @@ public final class AcademyInitialCurriculum072
 		try (var in = reader(source))
 		{
 			final var meta = in.readLine().split("\t", -1);
-			require(meta.length >= 5 && meta[0].equals("ACADEMY_INITIAL_CURRICULUM_FIT/1") && meta[2].equals(index)
+			final boolean current = meta[0].equals(AcademyInitialCurriculumFit072.SCHEMA);
+			require(meta.length >= 5 && (current || meta[0].equals("ACADEMY_INITIAL_CURRICULUM_FIT/1")) && meta[2].equals(index)
 				&& (meta[4].equals("NATIVE_FIT_ONLY") || meta[4].equals("NATIVE") && meta.length >= 6 && meta[5].equals("FIT")),
 				"native FIT for the same accepted programme");
-			header(in, "driver", "fixture", "units", "firstNative", "secondNative", "admission", "pairedUtilityDelta", "modelProjection",
-				"modeledDelta", "pressureStatus", "credit");
+			final boolean sameExecutor = current && meta.length == 9 && meta[8].equals(fitScope)
+				&& meta[3].equals(AcademyCampaign.trainerPin());
+			final String columns = "driver\tfixture\tunits\tfirstNative\tsecondNative\tadmission\tpairedUtilityDelta"
+				+ "\tmodelProjection\tmodeledDelta\tpressureStatus\tcredit";
+			require((current ? columns + "\texecution" : columns).equals(in.readLine()), "native FIT results columns");
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
-				require(f.length == 11 && f[10].equals("NONE") && AcademyObjectivePlan.decode(f[0]).fixturePin().equals(f[1])
+				require(f.length == (current ? 12 : 11) && f[10].equals("NONE") && AcademyObjectivePlan.decode(f[0]).fixturePin().equals(f[1])
 					&& (f[3].equals("-") || f[3].matches("[a-f0-9]{64}")) && (f[4].equals("-") || f[4].matches("[a-f0-9]{64}")),
 					"retain the outcome boundary without granting credit");
 				if (f[3].equals("-") && f[4].equals("-")) { continue; }
-				protectedFixtures.add(f[1]);
+				final boolean reusable = sameExecutor && Execution.valueOf(f[11]) == Execution.PRIMITIVE;
+				if (reusable)
+				{
+					require(issuedFixtures.get(f[1]) != null && issuedFixtures.get(f[1]).stage() == Stage.FIT,
+						"FIT evidence has a phase issue record");
+				}
+				// A refused draw is replayable evidence of that attempt, without excluding the fixture's other seeds.
+				// Policy FIT retains its original sampling plan.
+				if (!reusable) { protectedFixtures.add(f[1]); }
 				nativeFit.add(new NativeFit(pin, f[0], f[1], f[3], f[4]));
 			}
 		}
@@ -311,10 +329,14 @@ public final class AcademyInitialCurriculum072
 		return new Scene(List.copyOf(features), setup.encounter(), AcademyNativeEpisode.stockPolicyContext(setup));
 	}
 
-	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out) throws IOException
+	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
+		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures) throws IOException
 	{
 		this.out = out;
 		index = field(source, "index");
+		fitScope = AcademyInitialEvidence072.fitScope(index, field(source, "environment"), AcademyCampaign.trainerPin());
+		this.issuedFixtures = issuedFixtures;
+		fixedPhaseFixtures.addAll(issuedFixtures.keySet());
 		final var workload = Files.readAllLines(table(catalogue, original, "workload.tsv"));
 		require(index.equals(field(workload, "acceptedIndexSha256")), "shared accepted programme boundary");
 		final var cohort = AcademyCampaign.plain(wave.resolve(AcademyDiscoveryCohorts072.SUMMARY));
@@ -374,9 +396,23 @@ public final class AcademyInitialCurriculum072
 		try (var assignments = writer(out.resolve("phase-assignments.tsv")); var prior = writer(out.resolve("retained-native-fit.tsv")))
 		{
 			row(assignments, "fixture", "originalStage", "reservedStage");
-			for (var item : new TreeMap<>(repairedPhases).entrySet()) { row(assignments, item.getKey(), stage(item.getKey()), item.getValue()); }
+			final var assignmentsByFixture = new TreeMap<>(repairedPhases);
+			issuedFixtures.forEach((fixture, issue) ->
+			{
+				if (issue.stage() != stage(fixture)) { assignmentsByFixture.put(fixture, issue.stage()); }
+			});
+			for (var item : assignmentsByFixture.entrySet()) { row(assignments, item.getKey(), stage(item.getKey()), item.getValue()); }
 			row(prior, "fitSource", "driver", "fixture", "firstNative", "secondNative");
 			for (var item : nativeFit) { row(prior, item.source(), item.driver(), item.fixture(), item.first(), item.second()); }
+		}
+		try (var issued = writer(out.resolve("issued-fixtures.tsv")))
+		{
+			row(issued, "fixture", "stage", "firstPlan", "firstEvidenceScope");
+			for (var item : issuedFixtures.entrySet())
+			{
+				final var issue = item.getValue();
+				row(issued, item.getKey(), issue.stage(), issue.plan(), issue.scope());
+			}
 		}
 		try (var ranks = writer(out.resolve("stock-programs.tsv")))
 		{
@@ -399,6 +435,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "index", index);
 			row(summary, "environment", field(source, "environment"));
 			row(summary, "compiler", AcademyCampaign.trainerPin());
+			row(summary, "fitEvidenceScope", fitScope);
 			row(summary, "catalogue", cataloguePin);
 			row(summary, "sourceWave", wavePin);
 			row(summary, "applicabilityFeedback", feedbackPin, feedback.size());
@@ -414,6 +451,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "historicalDriverStatesRetained", historicalDrivers.size());
 			row(summary, "historicalCandidatesExcludedFromResampling", nativeHistoryCandidates);
 			row(summary, "previousInitialFitFramesRetained", nativeFit.size());
+			row(summary, "issuedFixturesRetained", issuedFixtures.size());
 			row(summary, "phaseAssignmentsRepaired", repairedPhases.size());
 			row(summary, "uncoveredRequirementsBeforeAndAfterRepair", coverageBeforeRepair, coverageAfterRepair);
 			row(summary, "pvpDecisionFrames", pvpFrames);
@@ -521,7 +559,7 @@ public final class AcademyInitialCurriculum072
 		final var bindings = program.operators();
 		final var scene = scenes.get(fields[1]);
 		final var actualInputs = strata(objective);
-		final var probe = new Probe(objective.id(), fields[1], stage(fields[1]), Execution.PRIMITIVE, actualInputs);
+		final var probe = new Probe(objective.id(), fields[1], issuedStage(fields[1], stage(fields[1])), Execution.PRIMITIVE, actualInputs);
 		final int minimum = AcademyAdaptivePlanner.eligibleJobsPerStage(Product.EFFECT);
 		final var operations = new TreeSet<String>();
 		operations.addAll(bindings);
@@ -581,7 +619,8 @@ public final class AcademyInitialCurriculum072
 		features.addAll(scene.strata());
 		features.add("layout=" + objective.leftSize() + "x" + objective.rightSize());
 		final String contract = "STOCK_POLICY/" + scene.policyContext() + "/" + (objective.leftSize() == 1 ? "SOLO" : "PARTY");
-		final var probe = new Probe(objective.id(), objective.fixturePin(), stage(objective.fixturePin()), Execution.POLICY_EPISODE, List.copyOf(features));
+		final var probe = new Probe(objective.id(), objective.fixturePin(), issuedStage(objective.fixturePin(), stage(objective.fixturePin())),
+			Execution.POLICY_EPISODE, List.copyOf(features));
 		add(Work.POLICY, contract, probe, AcademyAdaptivePlanner.eligibleJobsPerStage(Product.GROUP) / probe.arms(), proof);
 	}
 
@@ -593,7 +632,7 @@ public final class AcademyInitialCurriculum072
 		strata.addAll(scenes.get(objective.fixturePin()).strata());
 		strata.add("layout=" + parts[1]);
 		final boolean paired = objective.product() != Product.EFFECT;
-		final var probe = new Probe(objective.id(), objective.fixturePin(), stage(objective.fixturePin()),
+		final var probe = new Probe(objective.id(), objective.fixturePin(), issuedStage(objective.fixturePin(), stage(objective.fixturePin())),
 			paired ? Execution.COMPARISON : Execution.EFFECT_OBSERVATION, List.copyOf(strata));
 		add(Work.POLICY, parts[0] + "/" + parts[2], probe,
 			AcademyAdaptivePlanner.eligibleJobsPerStage(objective.product()) / probe.arms(), proof);
@@ -625,6 +664,7 @@ public final class AcademyInitialCurriculum072
 				require(fields.length == 10, "pvp sealed frame columns");
 				final var objective = AcademyObjectivePlan.decode(fields[6]);
 				final var stage = fields[2].equals("BLIND_RESERVED") ? Stage.BLIND : Stage.valueOf(fields[2]);
+				require(stage == issuedStage(objective.fixturePin(), stage), "preassigned PvP fixture stays in its original stage");
 				final var recipe = Job.decode(fields[9]).recipe();
 				require(Job.fixturePin(recipe).equals(objective.fixturePin()) && objective.domain() == 'p' && !recipe.holdout()
 					&& layouts.add(stage + "/" + fields[1]) && distinctFrames.add(objective.fixturePin()), "unique independent PvP frame");
@@ -810,18 +850,18 @@ public final class AcademyInitialCurriculum072
 		{
 			Probe next = null;
 			int best = 0;
-			boolean reused = false;
+			int bestReuse = -1;
 			for (var candidate : remaining)
 			{
 				int gain = 0;
 				for (String feature : candidate.strata()) { if (uncovered.contains(feature)) { gain++; } }
 				if (gain == 0 || gain < best) { continue; }
-				final boolean shared = alreadyOrdered.contains(key(candidate));
-				if (gain > best || shared && !reused)
+				final int reuse = alreadyOrdered.contains(key(candidate)) ? 2 : reusableFixture(candidate) ? 1 : 0;
+				if (gain > best || reuse > bestReuse)
 				{
 					next = candidate;
 					best = gain;
-					reused = shared;
+					bestReuse = reuse;
 				}
 			}
 			if (next == null) { break; }
@@ -837,9 +877,20 @@ public final class AcademyInitialCurriculum072
 		for (var candidate : remaining)
 		{
 			if (chosen.size() >= unit.minimum) { break; }
+			if (reusableFixture(candidate)) { chosen.putIfAbsent(candidate.fixture(), candidate); }
+		}
+		for (var candidate : remaining)
+		{
+			if (chosen.size() >= unit.minimum) { break; }
 			chosen.putIfAbsent(candidate.fixture(), candidate);
 		}
 		return chosen;
+	}
+
+	private boolean reusableFixture(Probe probe)
+	{
+		final var issue = issuedFixtures.get(probe.fixture());
+		return probe.stage() == Stage.FIT && probe.execution() == Execution.PRIMITIVE && issue != null && issue.scope().equals(fitScope);
 	}
 
 	private static String admission(Work work)
@@ -857,6 +908,12 @@ public final class AcademyInitialCurriculum072
 	private static Stage stage(String fixture)
 	{
 		return Stage.values()[Integer.parseInt(fixture.substring(0, 4), 16) % Stage.values().length];
+	}
+
+	private Stage issuedStage(String fixture, Stage otherwise)
+	{
+		final var issue = issuedFixtures.get(fixture);
+		return issue == null ? otherwise : issue.stage();
 	}
 
 	private static OrderKey key(Probe p) { return new OrderKey(p.stage(), p.execution(), p.fixture(), p.id(), 0); }
