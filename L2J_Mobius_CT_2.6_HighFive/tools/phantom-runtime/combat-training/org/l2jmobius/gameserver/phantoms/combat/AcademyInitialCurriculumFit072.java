@@ -115,7 +115,8 @@ public final class AcademyInitialCurriculumFit072
 			ADVANCE_ROLL_KERNEL, ADVANCE_ROLL_BRIDGE, ADVANCE_THRESHOLD_BRIDGE, ADVANCE_ROLL_FRONTIER, ADVANCE_CONTINUOUS_APPLICATION,
 			"--prepare-pvp-fit", "--observe-prepared-fit", OBSERVE_REDUCED_FIT,
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
-			"--advance-policy-blind", "--observe-numeric-impact-fit", "--observe-numeric-impact-qualification", "--observe-numeric-impact-blind").contains(args[0]);
+			"--advance-policy-blind", "--observe-numeric-impact-fit", "--observe-numeric-impact-qualification", "--observe-numeric-impact-blind",
+			"--advance-numeric-impact-fit", "--advance-numeric-impact-qualification", "--advance-numeric-impact-blind").contains(args[0]);
 		int exit = 1;
 		try
 		{
@@ -155,7 +156,9 @@ public final class AcademyInitialCurriculumFit072
 			"--check-ordered-callbacks-blind").contains(mode);
 		final boolean privateAssessment = List.of("--fit-private-dispatch", "--check-private-dispatch-qualification",
 			"--check-private-dispatch-blind").contains(mode);
-		final boolean numericImpact = List.of("--fit-numeric-impact", "--check-numeric-impact-qualification", "--check-numeric-impact-blind",
+		final boolean advanceNumeric = List.of("--advance-numeric-impact-fit", "--advance-numeric-impact-qualification",
+			"--advance-numeric-impact-blind").contains(mode);
+		final boolean numericImpact = advanceNumeric || List.of("--fit-numeric-impact", "--check-numeric-impact-qualification", "--check-numeric-impact-blind",
 			"--observe-numeric-impact-fit", "--observe-numeric-impact-qualification", "--observe-numeric-impact-blind").contains(mode);
 		final boolean reuseDispatch = List.of("--read-admitted-qualification", "--read-admitted-blind", "--observe-admitted-qualification").contains(mode);
 		final boolean mechanicalAssessment = rollAssessment || compositionAssessment || privateAssessment
@@ -168,10 +171,11 @@ public final class AcademyInitialCurriculumFit072
 			case "--read-qualification", "--observe-qualification", "--check-policy-qualification", "--check-mechanical-qualification",
 				"--check-stock-roll-qualification", "--check-ordered-callbacks-qualification", "--check-private-dispatch-qualification",
 				"--read-admitted-qualification", "--observe-admitted-qualification", "--advance-policy-qualification", "--read-policy-frontier-qualification",
-				"--check-numeric-impact-qualification", "--observe-numeric-impact-qualification" -> Stage.QUALIFICATION;
+				"--check-numeric-impact-qualification", "--observe-numeric-impact-qualification", "--advance-numeric-impact-qualification" -> Stage.QUALIFICATION;
 			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind", "--check-mechanical-blind", "--check-stock-roll-blind",
 				"--check-ordered-callbacks-blind", "--check-private-dispatch-blind", "--read-admitted-blind", "--advance-policy-blind",
-				"--read-policy-frontier-blind", "--check-numeric-impact-blind", "--observe-numeric-impact-blind" -> Stage.BLIND;
+				"--read-policy-frontier-blind", "--check-numeric-impact-blind", "--observe-numeric-impact-blind",
+				"--advance-numeric-impact-blind" -> Stage.BLIND;
 			default -> Stage.FIT;
 		};
 		final boolean postFit = stage != Stage.FIT;
@@ -199,7 +203,7 @@ public final class AcademyInitialCurriculumFit072
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit()
 			: limit <= (stockRoll && !thresholdBridge && !jointApplication ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
 			"bounded first-stage batch");
-		require(!policyFrontier || offset == 0, "the adaptive policy frontier resumes only from sealed receipts");
+		require(!(policyFrontier || advanceNumeric) || offset == 0, "the adaptive frontier resumes only from sealed observations");
 		require(!advanceFamily || args[7].equals("ALL") == rollFrontier && offset == 0, "proof agenda resumes from sealed receipts");
 		require(!benchmark || args[7].equals("ALL") && offset == 0 && limit >= Execution.values().length,
 			"the mixed benchmark requires a bounded FIT agenda across execution routes");
@@ -207,7 +211,11 @@ public final class AcademyInitialCurriculumFit072
 		final var plan = AcademyCampaign.plain(Path.of(args[2]));
 		final var program = AcademyCampaign.plain(Path.of(args[4]));
 		require(plan.startsWith(root) && !plan.equals(root), "owned plan");
-		final var summary = manifest(plan, args[3], AcademyInitialCurriculum072.SCHEMA);
+		final boolean numericCurriculum = numericImpact && AcademyNumericCurriculum072.matches(plan);
+		require(!advanceNumeric || numericCurriculum, "adaptive numerical work requires the independent curriculum and its reserves");
+		require(!numericCurriculum || !nativeRun || offset == 0, "native numerical cohorts must observe the fixed sample prefix");
+		final var summary = numericCurriculum
+			? manifest(plan, args[3], AcademyNumericCurriculum072.SCHEMA) : manifest(plan, args[3], AcademyInitialCurriculum072.SCHEMA);
 		final String index = field(summary, "index");
 		final String producer = field(summary, "compiler");
 		final String fitScope = AcademyInitialEvidence072.fitScope(summary, args[3]);
@@ -254,7 +262,7 @@ public final class AcademyInitialCurriculumFit072
 		final Set<Long> dispatchSeeds = reuseDispatch
 			? dispatchSeeds(table(plan, summary, AcademyInitialCurriculum072.DISPATCH_ORDERS), stage, args[7]) : null;
 		final var orders = advanceFamily ? List.<Order>of() : orders(orderTable, index, stage, args[7], offset,
-			assessment || policyFrontier || benchmark ? Integer.MAX_VALUE : limit, dispatchSeeds);
+			assessment || policyFrontier || advanceNumeric || benchmark ? Integer.MAX_VALUE : limit, dispatchSeeds);
 		if (guard != null)
 		{
 			require(stockRoll || producer.equals(args[6]), "mechanical admission uses the evaluator frozen by the plan");
@@ -429,6 +437,11 @@ public final class AcademyInitialCurriculumFit072
 			if (policyFrontier)
 			{
 				policyBatch(proofInput, stage, fitPin, qualPin, blocks, output, limit, idle);
+				return;
+			}
+			if (advanceNumeric)
+			{
+				advanceNumericImpact(proofInput, guard, stage, fitPin, qualPin, blocks.primary(), bank, evidenceScope, output, limit, idle);
 				return;
 			}
 			final var pending = root.resolve(args[10] + ".pending");
@@ -1614,14 +1627,41 @@ public final class AcademyInitialCurriculumFit072
 	private static Assessment assessNumericImpact(ProofInput input, MechanicalAdmission guard, Stage stage, String fitPin,
 		String qualPin, List<Block> blocks) throws IOException
 	{
+		return numericProgress(input, guard, stage, fitPin, qualPin, blocks).assessment();
+	}
+
+	private record NumericProgress(Assessment assessment, String boundary, Block next) { }
+
+	private static void advanceNumericImpact(ProofInput input, MechanicalAdmission guard, Stage stage, String fitPin, String qualPin,
+		List<Block> blocks, Path bank, String scope, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
+	{
+		int attempts = 0;
+		var progress = numericProgress(input, guard, stage, fitPin, qualPin, blocks);
+		while (attempts < limit && progress.next() != null)
+		{
+			final Block next = progress.next();
+			AcademyInitialEvidence072.issue(input.root(), next.order().fixture(), stage, input.plan(), scope);
+			observe(bank, scope, next, next.stockFirst(), idle);
+			attempts++;
+			progress = numericProgress(input, guard, stage, fitPin, qualPin, blocks);
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+		AcademyCourseStorage.seal(output, progress.assessment().canonical(), 128 * 1024);
+		System.out.printf("ACADEMY_NUMERIC_ADVANCE/1\t%s\t%s\t%d\t%s%n", input.unit(), stage, attempts, progress.boundary());
+	}
+
+	private static NumericProgress numericProgress(ProofInput input, MechanicalAdmission guard, Stage stage, String fitPin,
+		String qualPin, List<Block> blocks) throws IOException
+	{
 		final var fixtures = new HashSet<String>();
 		final var seeds = new HashSet<Long>();
+		final boolean cohort = guard.contract().startsWith(AcademyNumericCurriculum072.CONDITION);
 		for (Block block : blocks)
 		{
 			final Order order = block.order();
 			require(order.stage() == stage && order.execution() == Execution.PRIMITIVE && seeds.add(order.seed()),
 				"one numeric observation per reserved physical seed");
-			fixtures.add(order.fixture());
+			require(fixtures.add(order.fixture()) || !cohort, "one numeric cohort observation per reserved fixture");
 		}
 		for (Stage other : Stage.values())
 		{
@@ -1632,7 +1672,9 @@ public final class AcademyInitialCurriculumFit072
 			}
 		}
 		final var bank = input.root().resolve("initial-fit-observations");
-		final var witness = witnesses(input.strata(), input.unit(), stage);
+		final var witness = numericWitnesses(input.strata(), input.unit(), stage, fixtures);
+		final var pending = new HashSet<>(witness.keySet());
+		final var remaining = new ArrayList<Block>();
 		final String scope = numericImpactScope(input.plan(), stage, fitPin, qualPin);
 		final var panel = new ArrayList<AcademyNumericImpactGate072.Observation>();
 		final var proof = new StringWriter();
@@ -1645,12 +1687,13 @@ public final class AcademyInitialCurriculumFit072
 				final Order order = block.order();
 				final var nativeResult = readObservation(bank, scope, block, block.stockFirst());
 				final var sample = nativeResult == null ? null : AcademyNumericImpactGate072.read(order.objective(), nativeResult.result(), guard.contract());
+				if (sample == null) { remaining.add(block); }
 				if (sample != null)
 				{
 					conflict |= sample.conflict();
 					if (sample.comparable())
 					{
-						witness.fixtures().remove(order.fixture());
+						pending.removeIf(feature -> witness.get(feature).contains(order.fixture()));
 						if (panel.size() < AcademyNumericImpactGate072.SAMPLE) { panel.add(sample); }
 					}
 				}
@@ -1659,19 +1702,56 @@ public final class AcademyInitialCurriculumFit072
 					sample == null ? "-" : sample.cuts());
 			}
 		}
-		final boolean accepted = guard.ready().contains(stage) && witness.withoutFixture() == 0 && witness.fixtures().isEmpty()
-			&& !conflict && AcademyNumericImpactGate072.calibrated(panel);
+		final boolean calibrated = AcademyNumericImpactGate072.calibrated(panel);
+		final Set<String> untried = remaining.stream().map(block -> block.order().fixture()).collect(java.util.stream.Collectors.toSet());
+		final String boundary;
+		Block next = null;
+		if (conflict) { boundary = "CONFLICT"; }
+		else if (panel.size() == AcademyNumericImpactGate072.SAMPLE && !calibrated) { boundary = "FIXED_SAMPLE_REJECTED"; }
+		else if (!guard.ready().contains(stage) || witness.isEmpty() || pending.stream().anyMatch(f -> java.util.Collections.disjoint(witness.get(f), untried)))
+		{ boundary = "REQUIRED_CONDITION_EXHAUSTED"; }
+		else if (calibrated && pending.isEmpty()) { boundary = "CALIBRATED"; }
+		else if (panel.size() + remaining.size() < AcademyNumericImpactGate072.SAMPLE) { boundary = "INSUFFICIENT_RESERVED_ATTEMPTS"; }
+		else
+		{
+			boundary = "PENDING";
+			// Keep the fixed statistical prefix. Further attempts can only witness still missing named conditions.
+			next = calibrated ? remaining.stream().filter(block ->
+				pending.stream().anyMatch(feature -> witness.get(feature).contains(block.order().fixture()))).findFirst().orElseThrow()
+				: remaining.getFirst();
+		}
+		final boolean accepted = boundary.equals("CALIBRATED");
 		final var result = new StringWriter();
 		try (var out = new BufferedWriter(result))
 		{
 			row(out, AcademyNumericImpactGate072.SCHEMA, input.plan(), input.index(), input.producer(), input.reader(), input.unit(), fitPin, qualPin);
 			row(out, "stage", stage, "contract", guard.contract(), "scope", scope);
 			row(out, "physicalOrders", blocks.size(), "numericSamples", panel.size(), "minimumSample", AcademyNumericImpactGate072.SAMPLE,
-				"unwitnessed", witness.fixtures().size() + witness.withoutFixture(), "conflict", conflict);
+				"unwitnessed", pending.size(), "conflict", conflict);
 			row(out, "conclusion", accepted ? "CONDITIONAL_NUMERIC_IMPACT_CALIBRATED" : "OPEN", "nativeCourseCredit", "NONE");
+			if (cohort) { row(out, "boundary", boundary); }
 			out.write(proof.toString());
 		}
-		return new Assessment(result.toString(), accepted);
+		return new NumericProgress(new Assessment(result.toString(), accepted), boundary, next);
+	}
+
+	private static Map<String, Set<String>> numericWitnesses(Path table, String unit, Stage stage, Set<String> reserved) throws IOException
+	{
+		final var witnesses = new TreeMap<String, Set<String>>();
+		try (var in = reader(table))
+		{
+			header(in, "unit", "stage", "stratum", "witness");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 4, "numeric strata and predeclared alternatives");
+				if (!f[0].equals(unit) || !f[1].equals(stage.name())) { continue; }
+				final var candidates = f[3].equals("-") ? Set.<String>of() : Set.of(f[3].split(",", -1));
+				require(reserved.containsAll(candidates) && witnesses.putIfAbsent(f[2], candidates) == null,
+					"one condition with predeclared same-phase witnesses");
+			}
+		}
+		return witnesses;
 	}
 
 	private record MechanicalAdmission(String contract, Work work, EnumSet<Stage> ready, Map<String, Order> reserves)

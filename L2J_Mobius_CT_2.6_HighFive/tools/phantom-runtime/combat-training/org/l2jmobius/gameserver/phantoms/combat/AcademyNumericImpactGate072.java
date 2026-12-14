@@ -25,6 +25,8 @@ final class AcademyNumericImpactGate072
 
 	private static int model(String contract)
 	{
+		if (contract.startsWith(AcademyNumericCurriculum072.CONDITION))
+		{ contract = contract.substring(AcademyNumericCurriculum072.CONDITION.length()); }
 		if (contract.startsWith("GENERAL/PhysicalDamage/") && contract.endsWith("/PHYSICAL_DAMAGE/CAST"))
 		{ return AcademyImpactNumericForecast072.Model.PHYSICAL.ordinal(); }
 		if (contract.startsWith("GENERAL/MagicalDamage/") && contract.endsWith("/MAGICAL_DAMAGE/CAST"))
