@@ -69,7 +69,10 @@ public final class AcademyBasicFixtureFamily072
 	private record State(Map<String, Double> stats, Map<Integer, Skill> skills, List<AcademyBasicAttackModel.Forecast> frame) { }
 	private record Probe(State state, String result, boolean hit) { }
 	private record ComponentMember(String fixture, String family, String forecast, boolean waiting) { }
-	record OpeningBoundary(String fixture, String representative, String family, String forecast) { }
+	record OpeningBoundary(String fixture, String representative, String family, String forecast, String band, Set<String> products)
+	{
+		boolean dealsDamage() { return products.contains("HP_LOSS"); }
+	}
 
 	public static void main(String[] args) throws Exception
 	{
@@ -594,8 +597,9 @@ public final class AcademyBasicFixtureFamily072
 		return Map.copyOf(aliases);
 	}
 
-	/** A member of the validated component-support proof whose entire opening has no pool or supply writes. */
-	static Map<String, OpeningBoundary> zeroDamageOpenings(Path path, List<String> proof, Map<String, String> validated) throws IOException
+	/** All reachable products in the validated ordinary solo PvE opening, excluding special writes and costs. */
+	static Map<String, OpeningBoundary> stockOpenings(Path path, List<String> proof, Map<String, String> validated, boolean withDamage)
+		throws IOException
 	{
 		require(proof.getFirst().equals(COMPONENT_SCHEMA), "component support proof for complete stock openings");
 		final var members = componentMembers(path, proof);
@@ -607,31 +611,35 @@ public final class AcademyBasicFixtureFamily072
 			{
 				final var f = line.split("\t", -1);
 				require(f.length == 7 && validated.containsKey(f[0]), "previously validated basic family member");
-				if (!f[3].startsWith("COMPONENTS:") || !zeroDamageSupport(f[3])) { continue; }
+				if (!f[3].startsWith("COMPONENTS:")) { continue; }
+				final var products = stockProducts(f[3], withDamage);
+				if (products.isEmpty()) { continue; }
 				final var objective = AcademyObjectivePlan.decode(f[0]);
 				if (objective.domain() != 'o' || objective.leftSize() != 1 || objective.rightSize() != 1) { continue; }
 				final var model = members.get(f[0]);
 				require(model != null && model.waiting() && model.family().equals(f[2]) && model.fixture().equals(objective.fixturePin())
 					&& f[1].equals(validated.get(f[0])), "exact uncomposed member and stock state");
-				result.put(f[0], new OpeningBoundary(model.fixture(), f[1], f[2], model.forecast()));
+				result.put(f[0], new OpeningBoundary(model.fixture(), f[1], f[2], model.forecast(), f[3], products));
 			}
 		}
 		return result;
 	}
 
-	private static boolean zeroDamageSupport(String band)
+	private static Set<String> stockProducts(String band, boolean withDamage)
 	{
 		final var pulses = band.substring(band.lastIndexOf(':') + 1).split("/", -1);
-		if (pulses.length != 4) { return false; }
-		final var known = Set.of("CONTACT", "CRITICAL", "HIT", "MISS");
+		if (pulses.length != 4) { return Set.of(); }
+		final var known = withDamage ? Set.of("CONTACT", "CRITICAL", "HIT", "MISS", "HP_LOSS")
+			: Set.of("CONTACT", "CRITICAL", "HIT", "MISS");
 		final var all = new HashSet<String>();
 		for (String pulse : pulses)
 		{
 			final var states = List.of(pulse.split("\\+", -1));
-			if (!states.contains("HIT") || !known.containsAll(states)) { return false; }
+			if (!states.contains("HIT") || !known.containsAll(states)) { return Set.of(); }
 			all.addAll(states);
 		}
-		return all.equals(known);
+		return (all.contains("HP_LOSS") ? all.containsAll(Set.of("HIT", "CRITICAL", "MISS"))
+			: all.equals(Set.of("HIT", "CRITICAL", "CONTACT", "MISS"))) ? Set.copyOf(all) : Set.of();
 	}
 
 	static boolean stockContactCandidate(Objective driver)

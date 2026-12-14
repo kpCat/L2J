@@ -43,7 +43,8 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		final boolean stockOpenings = args.length == 26 && args[22].equals("--complete-stock-openings") && args[24].matches("[a-f0-9]{64}");
+		final boolean stockDamage = args.length == 29 && args[26].equals("--stock-damage") && args[28].matches("[a-f0-9]{64}");
+		final boolean stockOpenings = (args.length == 26 || stockDamage) && args[22].equals("--complete-stock-openings") && args[24].matches("[a-f0-9]{64}");
 		final boolean discoveryCohorts = (args.length == 22 || stockOpenings) && args[20].equals("--discovery-cohorts") && args[21].matches("[a-f0-9]{64}");
 		final boolean passive = args.length == 20 || discoveryCohorts;
 		final boolean contact = args.length == 17 || passive;
@@ -53,7 +54,7 @@ public final class AcademyNativeWorkWave072
 			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>"
 				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>"
 				+ " [complete passive families <SHA> <historical contact trainer SHA> [--discovery-cohorts <passive trainer SHA>"
-				+ " [--complete-stock-openings <roll binding> <SHA> <admissions>]]]]]]");
+				+ " [--complete-stock-openings <roll binding> <SHA> <admissions> [--stock-damage <proof> <SHA>]]]]]]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -127,11 +128,12 @@ public final class AcademyNativeWorkWave072
 		final int passiveCount = completePassives.size();
 		final Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> completeOpeningCandidates;
 		final AcademyHitFamilyFit072 rollRules;
+		final Set<AcademyStockDamageCalibration072.Shape> damageShapes;
 		if (stockOpenings)
 		{
 			final Path family = AcademyCampaign.plain(Path.of(args[14]));
-			completeOpeningCandidates = AcademyBasicFixtureFamily072.zeroDamageOpenings(family,
-				AcademyBasicFixtureFamily072.summary(family, args[15]), waiting);
+			completeOpeningCandidates = AcademyBasicFixtureFamily072.stockOpenings(family,
+				AcademyBasicFixtureFamily072.summary(family, args[15]), waiting, stockDamage);
 			final Path binding = AcademyCampaign.plain(Path.of(args[23])), admissions = AcademyCampaign.plain(Path.of(args[25]));
 			require(binding.startsWith(root) && admissions.startsWith(root)
 				&& binding.getFileName().toString().equals(AcademyRollFitBinding072.FILE) && digest(binding).equals(args[24]),
@@ -140,11 +142,14 @@ public final class AcademyNativeWorkWave072
 			require(raw != null && raw.lines().findFirst().orElseThrow().matches("ACADEMY_ROLL_FIT_BINDING/[12]\\t" + index)
 				&& !completeOpeningCandidates.isEmpty(), "exact opening scope and roll binding on the accepted index");
 			rollRules = AcademyRollFitBinding072.load(admissions, raw, game, geo, new ArrayList<>(completeOpeningCandidates.keySet()));
+			damageShapes = stockDamage ? AcademyStockDamageCalibration072.read(AcademyCampaign.plain(Path.of(args[27])), args[28],
+				index, environment, args[15], completeOpeningCandidates) : Set.of();
 		}
 		else
 		{
 			completeOpeningCandidates = Map.of();
 			rollRules = AcademyHitFamilyFit072.NONE;
+			damageShapes = Set.of();
 		}
 		if (shared)
 		{
@@ -184,7 +189,7 @@ public final class AcademyNativeWorkWave072
 				if (stockOpenings)
 				{
 					completedOpenings += settleStockOpenings(shard, slice, after.eligible(), excluded, waiting, completeOpeningCandidates,
-						rollRules, openingWork);
+						rollRules, damageShapes, openingWork);
 				}
 				final var seed = limits.forCourse("072-wave-" + args[3] + "-" + shard);
 				final String baseline = AcademyContinuation.baseline(pending, seed);
@@ -296,7 +301,13 @@ public final class AcademyNativeWorkWave072
 				row(out, "completeStockOpenings", completedOpenings);
 				row(out, "openingCandidates", completeOpeningCandidates.size());
 				row(out, "stockOpeningRollBinding", args[24]);
-				row(out, "stockOpeningRule", "CALIBRATED_FIRST_ROLL_WITH_ZERO_DAMAGE_SETTLEMENT/1");
+				row(out, "stockOpeningRule", stockDamage ? "CALIBRATED_FIRST_ROLL_AND_STOCK_DAMAGE_SETTLEMENT/1"
+					: "CALIBRATED_FIRST_ROLL_WITH_ZERO_DAMAGE_SETTLEMENT/1");
+				if (stockDamage)
+				{
+					row(out, "stockDamageCalibration", args[28]);
+					row(out, "stockDamageShapes", damageShapes.stream().sorted().map(Enum::name).collect(java.util.stream.Collectors.joining(",")));
+				}
 				row(out, "fileSha256", STOCK_OPENINGS, digest(output.resolve(STOCK_OPENINGS)));
 			}
 			if (discovery != null)
@@ -316,7 +327,7 @@ public final class AcademyNativeWorkWave072
 
 	private static int settleStockOpenings(int shard, AcademyProgram070.CandidateSlice slice, List<String> eligible, Set<String> excluded,
 		Map<String, String> waiting, Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> candidates,
-		AcademyHitFamilyFit072 rolls, BufferedWriter work) throws IOException
+		AcademyHitFamilyFit072 rolls, Set<AcademyStockDamageCalibration072.Shape> damageShapes, BufferedWriter work) throws IOException
 	{
 		int completed = 0;
 		for (String id : eligible)
@@ -330,12 +341,19 @@ public final class AcademyNativeWorkWave072
 			final var gear = recipe.setup().left().getFirst().gear();
 			if (!recipe.setup().statuses().isEmpty() || gear != null && (gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty()))
 			{ continue; }
+			if (boundary.dealsDamage())
+			{
+				final var shape = AcademyStockDamageCalibration072.shape(objective, AcademyBasicAttackModel.plan(objective, recipe).route());
+				if (shape == null || !damageShapes.contains(shape) || shape != AcademyStockDamageCalibration072.shape(objective, boundary)
+					|| !AcademyStockDamageCalibration072.ordinary(objective, recipe)) { continue; }
+			}
 			final var calibration = rolls.completeOpeningRolls(objective, recipe);
 			if (calibration == null) { continue; }
 			require(Objects.equals(waiting.remove(id), boundary.representative()) && excluded.add(id),
 				"replace only the applicable shared discovery with its complete stock obligation");
 			row(work, shard, id, boundary.fixture(), boundary.representative(), boundary.family(), boundary.forecast(),
-				calibration.plan(), calibration.nativeEvidence(), calibration.inputScope(), "HIT,CRITICAL,CONTACT,MISS", "NONE");
+				calibration.plan(), calibration.nativeEvidence(), calibration.inputScope(),
+				boundary.dealsDamage() ? String.join(",", new java.util.TreeSet<>(boundary.products())) : "HIT,CRITICAL,CONTACT,MISS", "NONE");
 			completed++;
 		}
 		return completed;

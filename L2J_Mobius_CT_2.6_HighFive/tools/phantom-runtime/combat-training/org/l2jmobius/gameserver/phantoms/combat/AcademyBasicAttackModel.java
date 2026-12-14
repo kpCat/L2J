@@ -515,7 +515,7 @@ final class AcademyBasicAttackModel
 
 	private static double multiplier(int index, int spread) { return 1 + (index - spread) / 100d; }
 
-	private static int launchAmount(double value, Route route, WeaponType family, double distance, boolean bowDistance)
+	static int launchAmount(double value, Route route, WeaponType family, double distance, boolean bowDistance)
 	{
 		final int hit = PhantomDirectCombat057.damageAfterDistance(family, bowDistance, value, distance);
 		return route == Route.DUAL ? hit / 2 : hit;
