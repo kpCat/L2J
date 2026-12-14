@@ -11,10 +11,12 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.w
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.field;
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.manifest;
 
-import java.io.IOException;
 import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.io.StringWriter;
 import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -28,6 +30,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -46,6 +50,8 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyInitialCurriculumFit072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM_FIT/2";
+	static final String RECIPES = "initial-recipes.tsv.gz";
+	private static final String[] RECIPE_COLUMNS = { "driver", "stage", "executions", "originalRecipeJob" };
 	private static final String POLICY = "ACADEMY_INITIAL_POLICY_FIT/2";
 	private static final String MECHANICAL_ADMISSION = "ACADEMY_INITIAL_MECHANICAL_ADMISSION/2";
 	private static final String STOCK_ROLL = "ACADEMY_INITIAL_STOCK_ROLL/1";
@@ -58,7 +64,7 @@ public final class AcademyInitialCurriculumFit072
 	private static final String ADVANCE_MECHANICAL = "--advance-mechanical";
 	private static final String ADVANCE_POLICY_FAMILY = "--advance-policy-family";
 
-	private record Order(Stage stage, Execution execution, Objective objective, String fixture, int replicate, long seed, int seconds, String units) { }
+	record Order(Stage stage, Execution execution, Objective objective, String fixture, int replicate, long seed, int seconds, String units) { }
 	private record Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank)
 	{
 		Block(Order order, Recipe recipe, String preparedInitial) { this(order, recipe, preparedInitial, null); }
@@ -211,6 +217,8 @@ public final class AcademyInitialCurriculumFit072
 		final String recoveryFile = AcademyInitialCurriculum072.POLICY_RECOVERY;
 		final var policyRecovery = summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + recoveryFile + "\t"))
 			? table(plan, summary, recoveryFile) : null;
+		final var recipeBook = summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + RECIPES + "\t"))
+			? readRecipeBook(table(plan, summary, RECIPES)) : Map.<String, RecipeEntry>of();
 		final var preparedRanks = AcademyInitialEvidence072.rankSource(summary).isEmpty() ? Map.<String, AcademyNativeWorkWave072.RankOrder>of()
 			: readPreparedRanks(table(plan, summary, AcademyInitialCurriculum072.PREPARED_RANKS));
 		final var strata = assessment || advanceFamily || policyFrontier || postFit ? table(plan, summary, "initial-strata.tsv") : null;
@@ -221,7 +229,7 @@ public final class AcademyInitialCurriculumFit072
 		final String fitPin = postFit ? args[12] : "-";
 		final String qualPin = qualified == null ? "-" : args[14];
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
-			preparedRanks, representatives, policyRepresentatives, policyRecovery, AcademyInitialCurriculum072.witnessesFirst(summary));
+			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary));
 		final String evidenceScope = guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
@@ -528,7 +536,7 @@ public final class AcademyInitialCurriculumFit072
 
 	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
-		Path representatives, Path policyRepresentatives, Path policyRecovery, boolean witnessesFirst)
+		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, boolean witnessesFirst)
 	{
 		List<Order> orders(Stage stage) throws IOException
 		{
@@ -543,7 +551,7 @@ public final class AcademyInitialCurriculumFit072
 			final var combined = new ArrayList<>(primary);
 			combined.addAll(recovery.orders());
 			if (stage != Stage.FIT) { requireIndependentPolicyOrders(combined, stage); }
-			return new WorkBlocks(boundBlocks(program, index, combined, pvpFrames, preparedRanks, representatives, policyRepresentatives),
+			return new WorkBlocks(resolve(combined),
 				Map.of(), orders.size(), recovery.alternatives());
 		}
 
@@ -563,7 +571,7 @@ public final class AcademyInitialCurriculumFit072
 		WorkBlocks blocks(List<Order> orders, MechanicalAdmission guard) throws IOException
 		{
 			if (guard == null || guard.reserves().isEmpty())
-			{ return new WorkBlocks(boundBlocks(program, index, orders, pvpFrames, preparedRanks, representatives, policyRepresentatives), Map.of()); }
+			{ return new WorkBlocks(resolve(orders), Map.of()); }
 			final var combined = new ArrayList<>(orders);
 			final var primary = new ArrayList<String>();
 			for (var order : orders)
@@ -575,10 +583,25 @@ public final class AcademyInitialCurriculumFit072
 				combined.add(reserve);
 			}
 			requireMechanicalOrders(combined);
-			final var resolved = boundBlocks(program, index, combined, pvpFrames, preparedRanks, representatives, policyRepresentatives);
+			final var resolved = resolve(combined);
 			final var reserves = new HashMap<String, Block>();
 			for (int i = 0; i < primary.size(); i++) { reserves.put(primary.get(i), resolved.get(orders.size() + i)); }
 			return new WorkBlocks(resolved.subList(0, orders.size()), reserves);
+		}
+
+		private List<Block> resolve(List<Order> orders) throws IOException
+		{
+			if (recipeBook.isEmpty())
+			{ return boundBlocks(program, index, orders, pvpFrames, preparedRanks, representatives, policyRepresentatives); }
+			final var result = new ArrayList<Block>(orders.size());
+			for (var order : orders)
+			{
+				final var entry = recipeBook.get(order.objective().id());
+				require(entry != null && entry.stage() == order.stage() && entry.executions().contains(order.execution()),
+					"order is a member of the sealed native recipe book");
+				result.add(block(order, entry.originalRecipe(), preparedRanks));
+			}
+			return List.copyOf(result);
 		}
 	}
 
@@ -1432,6 +1455,66 @@ public final class AcademyInitialCurriculumFit072
 		return Map.copyOf(ranks);
 	}
 
+	private record RecipeEntry(Stage stage, Set<Execution> executions, String encoded)
+	{
+		Recipe originalRecipe() throws IOException
+		{
+			// Some private recipe constructors consult stock handlers when decoded.
+			final var job = Job.decode(encoded);
+			require(job.phase() == null && !job.baseline() && job.index() == 0 && job.round() == 0 && job.stratum() == 0
+				&& job.objectiveId().isEmpty() && !job.recipe().holdout(), "sealed original input without a phase receipt");
+			return job.recipe();
+		}
+	}
+
+	static void sealRecipes(Path program, String index, Path plan, List<Order> reservations) throws IOException
+	{
+		final var selected = new TreeMap<String, Order>();
+		final var modes = new HashMap<String, EnumSet<Execution>>();
+		for (var order : reservations)
+		{
+			final var earlier = selected.putIfAbsent(order.objective().id(), order);
+			require(earlier == null || earlier.stage() == order.stage()
+				&& (earlier.execution() == Execution.PVP_COMPARISON) == (order.execution() == Execution.PVP_COMPARISON)
+				&& earlier.fixture().equals(order.fixture()) && earlier.seconds() == order.seconds(),
+				"one phase and recipe for every reserved source");
+			modes.computeIfAbsent(order.objective().id(), unused -> EnumSet.noneOf(Execution.class)).add(order.execution());
+		}
+		final var blocks = boundBlocks(program, index, List.copyOf(selected.values()), plan.resolve("pvp-frames.tsv"), Map.of(),
+			plan.resolve(AcademyInitialRepresentative072.FILE), plan.resolve(AcademyInitialPolicyFixtures072.FILE));
+		try (var out = new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(plan.resolve(RECIPES),
+			StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)), StandardCharsets.UTF_8)))
+		{
+			row(out, (Object[]) RECIPE_COLUMNS);
+			for (var block : blocks)
+			{
+				final var order = block.order();
+				final var executions = modes.get(order.objective().id()).stream().map(Enum::name).toList();
+				row(out, order.objective().id(), order.stage(), String.join(",", executions), new Job(0, 0, 0, false, block.recipe()).encode());
+			}
+		}
+	}
+
+	private static Map<String, RecipeEntry> readRecipeBook(Path path) throws IOException
+	{
+		final var recipes = new HashMap<String, RecipeEntry>();
+		try (var in = reader(path))
+		{
+			header(in, RECIPE_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var fields = line.split("\t", 4);
+				require(fields.length == RECIPE_COLUMNS.length, "sealed native recipe columns");
+				final var modes = EnumSet.noneOf(Execution.class);
+				for (String mode : fields[2].split(",", -1)) { require(modes.add(Execution.valueOf(mode)), "unique sealed execution"); }
+				require(recipes.putIfAbsent(fields[0], new RecipeEntry(Stage.valueOf(fields[1]), Set.copyOf(modes), fields[3])) == null,
+					"unique sealed original input");
+			}
+		}
+		require(!recipes.isEmpty(), "sealed recipe book must cover the reserved agenda");
+		return Map.copyOf(recipes);
+	}
+
 	private static List<Block> boundBlocks(Path program, String index, List<Order> orders, Path pvpFrames,
 		Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks, Path representatives, Path policyRepresentatives) throws IOException
 	{
@@ -1493,14 +1576,18 @@ public final class AcademyInitialCurriculumFit072
 		final var result = new ArrayList<Block>();
 		for (var order : orders)
 		{
-			final var recipe = recipes.get(order.objective().id());
-			require(recipe != null && !recipe.holdout() && Job.fixturePin(recipe).equals(order.fixture())
-				&& recipe.durationSeconds() == order.seconds(), "exact native recipe with the reserved duration");
-			final var ranks = order.execution() == Execution.PRIMITIVE ? preparedRanks.get(order.objective().id()) : null;
-			require(ranks == null || ranks.fixture().equals(order.fixture()), "prepared ranks bind the exact scheduled primitive");
-			result.add(new Block(order, recipe, "", ranks));
+			result.add(block(order, recipes.get(order.objective().id()), preparedRanks));
 		}
 		return List.copyOf(result);
+	}
+
+	private static Block block(Order order, Recipe recipe, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks) throws IOException
+	{
+		require(recipe != null && !recipe.holdout() && Job.fixturePin(recipe).equals(order.fixture())
+			&& recipe.durationSeconds() == order.seconds(), "exact native recipe with the reserved duration");
+		final var ranks = order.execution() == Execution.PRIMITIVE ? preparedRanks.get(order.objective().id()) : null;
+		require(ranks == null || ranks.fixture().equals(order.fixture()), "prepared ranks bind the exact scheduled primitive");
+		return new Block(order, recipe, "", ranks);
 	}
 
 	private static Map<String, List<AcademyInitialRepresentative072.Input>> representativeSources(Path table, Map<String, Order> selected)

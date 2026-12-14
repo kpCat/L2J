@@ -74,7 +74,7 @@ public final class AcademyInitialCurriculum072
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
 		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
-		POLICY_RECOVERY);
+		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 	private static final int OPPONENT_TEMPLATE_LIMIT = 8;
@@ -548,7 +548,7 @@ public final class AcademyInitialCurriculum072
 		final var afterMechanical = reserveRepresentatives(programme, coverage.residual());
 		final var uncovered = reserveOpponentRepresentatives(programme, afterMechanical);
 		final var deficitReasons = writePhaseDeficits(uncovered);
-		final var budget = schedule();
+		final var budget = schedule(programme);
 		try (var findings = writer(out.resolve("retained-feedback.tsv")))
 		{
 			row(findings, "driver", "fixture", "outcome", "observedMilestone", "previousObligation", "nativeObservation");
@@ -1335,7 +1335,7 @@ public final class AcademyInitialCurriculum072
 		return work == Work.APPLICABILITY || work == Work.COMPOSITION || work == Work.MECHANICAL_LAW || work == Work.PRIVATE_EXECUTOR;
 	}
 
-	private Budget schedule() throws IOException
+	private Budget schedule(Path programme) throws IOException
 	{
 		final var reservations = units.values().stream()
 			.sorted(Comparator.comparingDouble((Unit unit) -> unit.pool.size() / (double) Math.max(1, unit.minimum))
@@ -1357,6 +1357,7 @@ public final class AcademyInitialCurriculum072
 		final var reserveJobs = new TreeSet<OrderKey>();
 		final RollBudget rollBudget;
 		final PolicyRecoveryBudget policyRecovery;
+		final var allReservations = new TreeSet<OrderKey>();
 		long reserveLinks = 0;
 		long separate = 0, shortage = 0, uncoveredSlots = 0, original = 0, history = 0, repeats = 0;
 		try (var work = writer(out.resolve("initial-units.tsv")); var strata = writer(out.resolve("initial-strata.tsv"));
@@ -1523,11 +1524,15 @@ public final class AcademyInitialCurriculum072
 				require(seeds.add(orderSeed(index, reserve.stage(), reserve.execution(), reserve.fixture(), reserve.driver(), 0)),
 					"independent admission reserve seed");
 			}
-			final var used = new HashSet<>(orders.keySet());
-			used.addAll(reserveJobs);
-			policyRecovery = writePolicyRecovery(policyPanels, used, seeds);
+			allReservations.addAll(orders.keySet());
+			allReservations.addAll(reserveJobs);
+			policyRecovery = writePolicyRecovery(policyPanels, allReservations, seeds);
 		}
 		writePreparedRanks(orders.keySet(), reserveJobs);
+		final var requests = allReservations.stream().map(key -> new AcademyInitialCurriculumFit072.Order(key.stage(), key.execution(),
+			AcademyObjectivePlan.decode(key.driver()), key.fixture(), key.replicate(),
+			orderSeed(index, key.stage(), key.execution(), key.fixture(), key.driver(), key.replicate()), secondsByFixture.get(key.fixture()), "")).toList();
+		AcademyInitialCurriculumFit072.sealRecipes(programme, index, out, requests);
 		return new Budget(separate + rollBudget.sharedOrders() + rollBudget.addedOrders(),
 			jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
 			jobs, seconds, executablePolicy, openPolicy, policyInputDeferred, primitive, mechanicalAdmission, composition, privateExecutor,
