@@ -106,6 +106,11 @@ final class AcademyDiscoveryCohorts072
 
 	private Family family(Objective objective, Recipe recipe) throws IOException
 	{
+		return family(objective, recipe, null);
+	}
+
+	private Family family(Objective objective, Recipe recipe, List<String> obligations) throws IOException
+	{
 		if (recipe == null || recipe.setup() == null || recipe.holdout() || !objective.single()
 			|| objective.itemId() != 0 || !objective.linkedSource().isEmpty() || objective.distance() < 1)
 		{ return null; }
@@ -131,6 +136,9 @@ final class AcademyDiscoveryCohorts072
 		}
 		else { return null; }
 		final var prep = new ArrayList<String>();
+		final String encounter = Character.toString(objective.domain()) + "/" + setup.encounter();
+		final String formation = (objective.leftSize() == 1 ? "SOLO" : "PARTY") + "/"
+			+ (objective.rightSize() == 1 ? "ONE_TARGET" : "MULTIPLE_TARGETS");
 		for (var step : setup.statuses())
 		{
 			final var rank = SkillData.getInstance().getExactSkill(step.id(), step.rank());
@@ -139,11 +147,29 @@ final class AcademyDiscoveryCohorts072
 				: step.itemId() != 0 ? "ITEM" : step.acquire() ? "ACQUISITION" : "NATIVE_BOOK";
 			prep.add(String.join(":", provider, role(objective, recipe, step.source()), role(objective, recipe, step.recipient()),
 				step.recipientLink() == null ? "DIRECT" : "LINKED", Boolean.toString(step.retain()), program(rank)));
+			if (obligations != null) { obligations.add(String.join("/", "STATUS_STEP", encounter, formation, prep.getLast())); }
 		}
 		final String paperdolls = Stream.concat(setup.left().stream(), setup.right().stream())
 			.map(seat -> seat.loadout() + '/' + (seat.gear() == null ? "PRESET" : "EXACT") + '/' + (seat.beastShots() == null ? "NONE" : "BEAST"))
 			.collect(Collectors.joining(","));
 		// These are challenge boundaries. The exact state remains the input of any proposed law.
+		if (obligations != null)
+		{
+			final String providers = java.util.Arrays.stream(paperdolls.split(",")).distinct().sorted().collect(Collectors.joining(","));
+			if (!prep.isEmpty())
+			{
+				// Individual attachments do not establish retention after the entire ordered preparation.
+				final String sources = setup.statuses().stream().map(step -> step.sourceLink() != null || step.recipientLink() != null
+					? "LINKED" : step.agathionId() != 0 ? "AGATHION" : step.itemId() != 0 ? "ITEM"
+						: step.acquire() ? "ACQUISITION" : "BOOK").distinct().sorted().collect(Collectors.joining(","));
+				obligations.add(String.join("/", "STATUS_COMPOSITION", encounter, formation, sources,
+					prep.size() == 1 ? "SINGLE_STEP" : "ORDERED_CHAIN", providers));
+			}
+			obligations.add(String.join("/", "OPENING_ADMISSION", encounter, formation, route.name(),
+				route == Route.OWNER_CAST ? action : "BASIC", providers));
+			obligations.add(String.join("/", "OPENING_PRODUCTS", encounter, formation, route.name(), action,
+				prep.isEmpty() ? "INITIAL" : "AFTER_STATUS"));
+		}
 		return new Family(route, String.join("/", Character.toString(objective.domain()), objective.leftSize() + "x" + objective.rightSize(),
 			String.valueOf(objective.weaponFamily()), paperdolls, action, String.join(",", prep)));
 	}
@@ -153,6 +179,14 @@ final class AcademyDiscoveryCohorts072
 		if (seat == 0) { return "LEAD"; }
 		if (seat < objective.leftSize()) { return "ALLY"; }
 		return recipe.npcCount() == 0 ? "ENEMY_PLAYER" : "NPC";
+	}
+
+	List<String> obligations(Objective objective, Recipe recipe, String expectedFamily) throws IOException
+	{
+		final var obligations = new ArrayList<String>();
+		final var family = family(objective, recipe, obligations);
+		require(family != null && (expectedFamily == null || key(family).equals(expectedFamily)), "same source discovery family");
+		return obligations;
 	}
 
 	private String program(Skill skill)
@@ -279,7 +313,12 @@ final class AcademyDiscoveryCohorts072
 
 	public static void main(String[] args) throws Exception
 	{
-		try { challenge(args); }
+		try
+		{
+			if (args.length > 0 && args[0].equals("--obligation-plan")) { AcademyDiscoveryObligations072.plan(args); }
+			else if (args.length > 0 && args[0].equals("--obligation")) { AcademyDiscoveryObligations072.challenge(args); }
+			else { challenge(args); }
+		}
 		finally { ThreadPool.shutdown(); }
 	}
 
