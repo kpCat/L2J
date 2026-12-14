@@ -91,11 +91,12 @@ public final class AcademyNativeWorkWave072
 						.map(line -> line.substring("rootAttackFamilyWork\t".length())).findFirst().orElse(directParent);
 				require(List.of(AcademyBasicFixtureFamily072.STOCK_CONTACT_LAW, AcademyBasicFixtureFamily072.PVE_STOCK_CONTACT_LAW,
 					AcademyBasicFixtureFamily072.STOCK_SETTLEMENT_LAW, AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW,
-					AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW, AcademyBasicFixtureFamily072.DIRECTIONAL_REACTION_LAW).contains(rule)
+					AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW, AcademyBasicFixtureFamily072.DIRECTIONAL_REACTION_LAW,
+					AcademyStatusChain072.VERSION).contains(rule)
 						&& rootFamily.equals(args[11] + "\t" + cast.basicTrainer()),
 						"stock contact must extend the same historical attack families");
 					if (List.of(AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW, AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW,
-						AcademyBasicFixtureFamily072.DIRECTIONAL_REACTION_LAW).contains(rule))
+					AcademyBasicFixtureFamily072.DIRECTIONAL_REACTION_LAW, AcademyStatusChain072.VERSION).contains(rule))
 					{ require(field(proof, "conditioned").equals(args[5]), "same prepared status rank work"); }
 					final var extended = AcademyBasicFixtureFamily072.read(cumulative, proof, index, environment, args[3],
 						passive ? args[19] : AcademyCampaign.trainerPin());

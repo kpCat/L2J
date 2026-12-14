@@ -608,8 +608,15 @@ public final class AcademyBasicFixtureFamily072
 	{
 		if (!band.startsWith("COMPONENTS:STOCK_CONTACT:")) { return AcademyOpeningHitPlan.candidate(driver); }
 		final String rule = field(proof, "componentsRule");
-		final boolean directional = rule.equals(DIRECTIONAL_REACTION_LAW);
+		final boolean chain = rule.equals(AcademyStatusChain072.VERSION);
+		final boolean directional = rule.equals(DIRECTIONAL_REACTION_LAW) || chain;
 		final boolean partyStatus = rule.equals(STOCK_PARTY_STATUS_LAW) || directional;
+		if (band.startsWith("COMPONENTS:STOCK_CONTACT:STATUS_CHAIN:"))
+		{
+			return chain && stockContactCandidate(driver)
+				&& band.matches("COMPONENTS:STOCK_CONTACT:STATUS_CHAIN:(OWNED|PREPARED):(SINGLE|CHAIN):(TRAIT|NO_TRAIT):"
+					+ "(IMMOBILE|MOBILE):(ON_LEAD|ON_ALLIES):(PVE|PVP):(SOLO|PARTY):.*");
+		}
 		if (band.startsWith("COMPONENTS:STOCK_CONTACT:DIRECTIONAL:"))
 		{
 			return directional && stockContactCandidate(driver);
@@ -651,7 +658,7 @@ public final class AcademyBasicFixtureFamily072
 	private static Map<String, ComponentMember> componentMembers(Path path, List<String> proof) throws IOException
 	{
 		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW,
-			STOCK_STATUS_OPENING_LAW, STOCK_PARTY_STATUS_LAW, DIRECTIONAL_REACTION_LAW)
+			STOCK_STATUS_OPENING_LAW, STOCK_PARTY_STATUS_LAW, DIRECTIONAL_REACTION_LAW, AcademyStatusChain072.VERSION)
 			.contains(field(proof, "componentsRule")),
 			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();
