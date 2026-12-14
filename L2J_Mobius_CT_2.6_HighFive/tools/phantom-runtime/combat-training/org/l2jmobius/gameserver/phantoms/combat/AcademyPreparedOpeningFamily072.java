@@ -80,12 +80,13 @@ public final class AcademyPreparedOpeningFamily072
 		STATUS_CHAIN(AcademyStatusChain072.VERSION, "components"),
 		OPPONENT_STATUS(AcademyStatusChain072.OPPONENT_VERSION, "components"),
 		EXTENDED_OPPONENT_STATUS(AcademyStatusChain072.EXTENDED_OPPONENT_VERSION, "components"),
-		OPTION_REACTION(AcademyOptionContact072.VERSION, "components");
+		OPTION_REACTION(AcademyOptionContact072.VERSION, "components"),
+		FRESH_AUGMENT(AcademyBasicFixtureFamily072.FRESH_AUGMENT_LAW, "components");
 
 		final String law, name;
 		Mode(String law, String name) { this.law = law; this.name = name; }
 		boolean components() { return this == COMPONENTS || inspectReactions(); }
-		boolean inspectReactions() { return this == IMPACT || this == OPTION_REACTION || stockContact(); }
+		boolean inspectReactions() { return this == IMPACT || this == OPTION_REACTION || this == FRESH_AUGMENT || stockContact(); }
 		boolean stockContact() { return this == STOCK || settlement(); }
 		boolean settlement() { return this == SETTLEMENT || this == DIRECTIONAL || projectsStatus() || projectsChain(); }
 		boolean projectsStatus() { return this == STATUS || this == PARTY_STATUS; }
@@ -140,10 +141,10 @@ public final class AcademyPreparedOpeningFamily072
 			this.commonLaws = commonLaws;
 		}
 
-		void add(Candidate candidate, List<Forecast> laws, List<Set<Integer>> footprints, AcademyOptionContact072.Trigger option)
+		void add(Candidate candidate, List<Forecast> laws, List<Set<Integer>> footprints, AcademyOptionContact072.Trigger option, boolean challenge)
 		{
 			members.add(candidate);
-			if (commonLaws != null) { return; }
+			if (commonLaws != null || !challenge) { return; }
 			final var day = laws.getFirst();
 			final var edge = new Boundary(candidate, laws, day.hitChance() * day.expectedRawDamage().upper(), footprints, option);
 			if (leastDamage == null || BOUNDARY_ORDER.compare(edge, leastDamage) < 0) { leastDamage = edge; }
@@ -155,6 +156,7 @@ public final class AcademyPreparedOpeningFamily072
 			if (members.size() < 2) { return null; }
 			if (commonLaws == null)
 			{
+				if (leastDamage == null || leastDamage.member().id().equals(mostDamage.member().id())) { return null; }
 				if ((leastDamage.member().status() != null || leastDamage.member().chain() != null || leastDamage.option() != null)
 					&& leastDamage.member().objective().fixturePin().equals(mostDamage.member().objective().fixturePin())) { return null; }
 				return new Pair(leastDamage, mostDamage);
@@ -171,7 +173,7 @@ public final class AcademyPreparedOpeningFamily072
 	}
 	private record AugmentedVariant(List<Candidate> members, String kind) { }
 	private record Capture(Mode mode, Set<String> previousRefusals, Map<String, Group> groups, Map<String, Profile> profiles, Map<String, String> refused,
-		Map<Integer, Monster> targets, Map<String, AcademyOptionContact072.Trigger> options)
+		Map<Integer, Monster> targets, Map<String, AcademyOptionContact072.Trigger> options, List<String> retiredControls, Map<String, Boundary> replay)
 	{
 		void project(Player owner, Candidate member, String augmentKind) throws Exception
 		{
@@ -186,7 +188,8 @@ public final class AcademyPreparedOpeningFamily072
 
 		void project(Player owner, Creature target, Candidate member, String augmentKind, List<Player> left, List<Player> right) throws Exception
 		{
-			if (mode.components() && previousRefusals.contains("AUGMENT:" + member.objective().weaponFamily() + ":" + augmentKind))
+			if (mode.components() && mode != Mode.FRESH_AUGMENT
+				&& previousRefusals.contains("AUGMENT:" + member.objective().weaponFamily() + ":" + augmentKind))
 			{
 				refused.put(member.id(), "PRIOR_NATIVE_COUNTEREXAMPLE");
 				return;
@@ -254,7 +257,8 @@ public final class AcademyPreparedOpeningFamily072
 						+ (target instanceof Monster npc && npc.isAggressive() ? "AUTONOMOUS:" : "STATIONARY:");
 					default -> "";
 				};
-				final String band = (option != null ? "COMPONENTS:OPTION_REACTION:" + option.event() + ":"
+				final String band = (mode == Mode.FRESH_AUGMENT ? AcademyBasicFixtureFamily072.FRESH_AUGMENT_BAND
+					: option != null ? "COMPONENTS:OPTION_REACTION:" + option.event() + ":"
 					: mode.stockContact() ? "COMPONENTS:STOCK_CONTACT:" + stockPath
 					+ (target.isPlayer() ? "PVP:" : "PVE:")
 					+ (objective.leftSize() == 1 && objective.rightSize() == 1 ? "SOLO:" : "PARTY:") : "COMPONENTS:")
@@ -294,7 +298,9 @@ public final class AcademyPreparedOpeningFamily072
 				: laws + "\n" + footprints.stream().map(seats -> seats.stream().sorted().toList()).toList());
 			require(group.projection.equals(projection) && profiles.putIfAbsent(member.id(), new Profile(key, forecast)) == null,
 				"exact unique prepared opening projection");
-			group.add(member, laws, footprints, option);
+			final boolean replayControl = retiredControls.contains(member.id());
+			group.add(member, laws, footprints, option, !replayControl);
+			if (replayControl) { replay.put(member.id(), new Boundary(member, laws, 0, footprints, option)); }
 			if (option != null) { options.put(member.id(), option); }
 		}
 
@@ -325,13 +331,14 @@ public final class AcademyPreparedOpeningFamily072
 			: args.length == 12 && args[9].equals("--opponent-status") ? Mode.OPPONENT_STATUS
 			: args.length == 12 && args[9].equals("--extended-opponent-status") ? Mode.EXTENDED_OPPONENT_STATUS
 			: args.length == 10 && args[9].equals("--option-reactions") ? Mode.OPTION_REACTION
+			: args.length == 10 && args[9].equals("--fresh-augment") ? Mode.FRESH_AUGMENT
 			: args.length == 10 && args[9].equals("--directional-reactions") ? Mode.DIRECTIONAL : null;
 		require(mode != null && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone")
 			&& Boolean.getBoolean("phantom.academy.basicAudit"),
 			"<owned run> <output> <frontier> <SHA> <programme> <owned Geo> <prior families> <SHA> <prior trainer SHA>"
 				+ " [--augment|--components|--impact-conditions|--stock-contact|--melee-settlement|--prepared-status <ranks> <SHA>"
 				+ "|--party-status <ranks> <SHA>|--directional-reactions|--status-chain <ranks> <SHA>"
-				+ "|--opponent-status <ranks> <SHA>|--extended-opponent-status <ranks> <SHA>|--option-reactions]");
+				+ "|--opponent-status <ranks> <SHA>|--extended-opponent-status <ranks> <SHA>|--option-reactions|--fresh-augment]");
 		final boolean support = mode.components();
 		final boolean cumulative = mode.inspectReactions();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), stock = AcademyCampaign.plain(Path.of("."));
@@ -356,6 +363,8 @@ public final class AcademyPreparedOpeningFamily072
 		{ require(field(priorSummary, "componentsRule").equals(AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW), "same historical party status work"); }
 		if (mode == Mode.OPTION_REACTION)
 		{ require(field(priorSummary, "componentsRule").equals(AcademyStatusChain072.EXTENDED_OPPONENT_VERSION), "same historical status work"); }
+		if (mode == Mode.FRESH_AUGMENT)
+		{ require(field(priorSummary, "componentsRule").equals(AcademyOptionContact072.VERSION), "same historical option work"); }
 		final Map<String, RankOrder> orders;
 		if (mode.projectsStatus() || mode.projectsChain())
 		{
@@ -378,14 +387,21 @@ public final class AcademyPreparedOpeningFamily072
 		}
 		else { orders = Map.of(); }
 		final var priorRefusals = new HashSet<String>();
+		final var retiredControls = new ArrayList<String>();
 		try (var previous = reader(table(priorPath, priorSummary, AcademyBasicFixtureFamily072.WITNESSES)))
 		{
 			previous.readLine();
 			for (String line; (line = previous.readLine()) != null;)
 			{
 				if (line.endsWith("\tKEEP_EXACT")) { priorRefusals.add(line.split("\t", 2)[0]); }
+				if (mode == Mode.FRESH_AUGMENT && AcademyBasicFixtureFamily072.augmentRefusal(line.split("\t", -1)))
+				{
+					final var fields = line.split("\t", -1);
+					retiredControls.addAll(List.of(fields[2], fields[3]));
+				}
 			}
 		}
+		require(mode != Mode.FRESH_AUGMENT || retiredControls.size() == 2, "one historical sword augmentation counterexample pair");
 		final var fresh = AcademyBasicFixtureFamily072.fresh(frontier, front, AcademyProgram070.observedDriversAt(programme, index));
 		require(fresh.containsAll(prior.keySet()) && fresh.containsAll(prior.values()), "keep all existing native family addresses");
 		final var priorMembers = new HashSet<>(prior.keySet());
@@ -398,6 +414,7 @@ public final class AcademyPreparedOpeningFamily072
 		final var geometry = new HashMap<String, MeleeContact>();
 		final var baseline = AcademyProgram070.visitDriverRecipes(programme, o -> fresh.contains(o.id()) && !priorMembers.contains(o.id())
 			&& (mode != Mode.HENNA || o.weaponFamily() == WeaponType.NONE)
+			&& (mode != Mode.FRESH_AUGMENT || o.weaponFamily() == WeaponType.SWORD)
 			&& (mode.stockContact() ? AcademyBasicFixtureFamily072.stockContactCandidate(o) : AcademyOpeningHitPlan.candidate(o)), (objective, recipe) ->
 		{
 			if (recipe == null || !objective.matchesFixture(recipe)) { return; }
@@ -437,10 +454,11 @@ public final class AcademyPreparedOpeningFamily072
 		final var refused = new HashMap<String, String>();
 		final var targets = new HashMap<Integer, Monster>();
 		final var options = new TreeMap<String, AcademyOptionContact072.Trigger>();
+		final var replay = new HashMap<String, Boundary>();
 		try
 		{
 			final var routes = new AugmentRoutes();
-			final var capture = new Capture(mode, priorRefusals, groups, profiles, refused, targets, options);
+			final var capture = new Capture(mode, priorRefusals, groups, profiles, refused, targets, options, retiredControls, replay);
 			for (var base : bases.values())
 			{
 				switch (base.getFirst().type())
@@ -465,6 +483,21 @@ public final class AcademyPreparedOpeningFamily072
 		}
 		final Path out = Files.createDirectory(root.resolve(args[1]));
 		final var qualified = new HashSet<String>();
+		final boolean controlMatched;
+		if (mode == Mode.FRESH_AUGMENT)
+		{
+			final var first = replay.get(retiredControls.getFirst());
+			final var second = replay.get(retiredControls.getLast());
+			final Probe a = first == null ? new Probe("PROJECTION_REFUSED", false) : observe(mode, index, first, "", false);
+			final Probe b = second == null ? new Probe("PROJECTION_REFUSED", false) : observe(mode, index, second, "", true);
+			controlMatched = a.outcome().equals("MATCHED") && b.outcome().equals("MATCHED") && (a.hit() || b.hit());
+			try (var log = writer(out.resolve(AcademyBasicFixtureFamily072.AUGMENT_REPLAY)))
+			{
+				row(log, "first", "second", "firstOutcome", "secondOutcome", "firstHit", "secondHit");
+				row(log, retiredControls.getFirst(), retiredControls.getLast(), a.outcome(), b.outcome(), a.hit(), b.hit());
+			}
+		}
+		else { controlMatched = true; }
 		final var selected = mode.projectsStatus() || mode.directional() || mode.projectsChain() || mode == Mode.OPTION_REACTION ? witnesses.entrySet().stream()
 			.sorted(Comparator.<Map.Entry<String, Map.Entry<String, Group>>>comparingInt(entry -> entry.getValue().getValue().members.size())
 				.reversed().thenComparing(Map.Entry::getKey)).limit(mode.projectsChain() ? 6 : 12).toList() : List.copyOf(witnesses.entrySet());
@@ -483,7 +516,7 @@ public final class AcademyPreparedOpeningFamily072
 				final Pair pair = group.pair();
 				final Probe a = observe(mode, index, pair.first(), band, false);
 				final Probe b = observe(mode, index, pair.second(), band, mode != Mode.HENNA && !mode.stockContact());
-				final boolean passed = a.outcome().equals("MATCHED") && b.outcome().equals("MATCHED") && (a.hit() || b.hit())
+				final boolean passed = controlMatched && a.outcome().equals("MATCHED") && b.outcome().equals("MATCHED") && (a.hit() || b.hit())
 					&& (optionWitnesses == null || a.optionRolls() + b.optionRolls() > 0);
 				if (passed) { qualified.add(band); }
 				if (optionWitnesses != null)
@@ -571,6 +604,11 @@ public final class AcademyPreparedOpeningFamily072
 				}
 			}
 		}
+		if (mode == Mode.FRESH_AUGMENT)
+		{
+			for (String file : List.of(AcademyOptionContact072.WORK, AcademyOptionContact072.WITNESSES))
+			{ Files.copy(table(priorPath, priorSummary, file), out.resolve(file)); }
+		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		final int before = Integer.parseInt(field(front, "candidateEligibleNativeObjectives"));
 		final int deferred = prior.size() + added.size();
@@ -586,9 +624,11 @@ public final class AcademyPreparedOpeningFamily072
 			row(log, mode.name + "Rule", mode.law);
 			row(log, "priorFamilyWork", args[7], args[8]);
 			if (extendStock) { row(log, "rootAttackFamilyWork", field(priorSummary, "priorFamilyWork")); }
-			if (mode.settlement() || mode == Mode.OPTION_REACTION) { row(log, "rootAttackFamilyWork", field(priorSummary, "rootAttackFamilyWork")); }
+			if (mode.settlement() || mode == Mode.OPTION_REACTION || mode == Mode.FRESH_AUGMENT)
+			{ row(log, "rootAttackFamilyWork", field(priorSummary, "rootAttackFamilyWork")); }
 			if (mode.projectsStatus() || mode.projectsChain()) { row(log, "conditioned", args[11]); }
-			if (mode == Mode.DIRECTIONAL || mode == Mode.OPTION_REACTION) { row(log, "conditioned", field(priorSummary, "conditioned")); }
+			if (mode == Mode.DIRECTIONAL || mode == Mode.OPTION_REACTION || mode == Mode.FRESH_AUGMENT)
+			{ row(log, "conditioned", field(priorSummary, "conditioned")); }
 			row(log, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
 			row(log, "independentBlind", AcademyProgram070.HOLDOUT_COUNT);
 			row(log, "retainedPendingStates", field(front, "retainedPendingStates"));
@@ -600,7 +640,7 @@ public final class AcademyPreparedOpeningFamily072
 			refused.values().forEach(reason -> refusals.merge(reason, 1, Integer::sum));
 			for (var refusal : refusals.entrySet()) { row(log, "stockOpeningRefusal", refusal.getKey(), refusal.getValue()); }
 			row(log, support ? "distinctComponentFamilies" : "distinctOpeningLaws", groups.size());
-			row(log, "nativeWitnessJobs", selected.size() * 2);
+			row(log, "nativeWitnessJobs", selected.size() * 2 + replay.size());
 			row(log, "qualified" + (support ? "Component" : mode == Mode.AUGMENT ? "Augment" : "Henna") + "Bands", qualified.size());
 			row(log, "qualifiedRepresentativeStarts", reps.size());
 			row(log, "deferredDuplicateStarts", deferred);
@@ -612,20 +652,34 @@ public final class AcademyPreparedOpeningFamily072
 			row(log, "fullCourseEta", "UNAVAILABLE");
 			for (String file : List.of(AcademyBasicFixtureFamily072.WITNESSES, AcademyBasicFixtureFamily072.ALIASES, projections))
 			{ row(log, "fileSha256", file, digest(out.resolve(file))); }
-			if (mode == Mode.OPTION_REACTION)
+			if (mode == Mode.OPTION_REACTION || mode == Mode.FRESH_AUGMENT)
 			{
 				for (String file : List.of(AcademyOptionContact072.WORK, AcademyOptionContact072.WITNESSES))
 				{ row(log, "fileSha256", file, digest(out.resolve(file))); }
 			}
+			if (mode == Mode.FRESH_AUGMENT)
+			{
+				row(log, "inheritedOptionWitnessJobs", field(priorSummary, "nativeWitnessJobs"));
+				row(log, "inheritedOptionProjections", field(priorSummary, "newStockOpeningProjections"));
+				row(log, "fileSha256", AcademyBasicFixtureFamily072.AUGMENT_REPLAY, digest(out.resolve(AcademyBasicFixtureFamily072.AUGMENT_REPLAY)));
+			}
 		}
 		Files.move(pending, out.resolve("summary.tsv"), StandardCopyOption.ATOMIC_MOVE);
 		System.out.printf("ACADEMY_PREPARED_OPENING_FAMILY %s projections=%d laws=%d native=%d additionalDeferred=%d ready=%d elapsedNs=%d%n",
-			mode.name, profiles.size(), groups.size(), selected.size() * 2, added.size(), before - deferred, System.nanoTime() - start);
+			mode.name, profiles.size(), groups.size(), selected.size() * 2 + replay.size(), added.size(), before - deferred, System.nanoTime() - start);
 	}
 
 	private static Preparation preparation(Mode mode, Recipe recipe)
 	{
 		if (mode == Mode.OPTION_REACTION) { return AcademyActors.detachedAugmentFixture(recipe) ? Preparation.AUGMENT : null; }
+		if (mode == Mode.FRESH_AUGMENT)
+		{
+			if (!AcademyActors.detachedAugmentFixture(recipe)) { return null; }
+			final var augment = recipe.setup().left().getFirst().gear().pieces().getFirst().augment();
+			final var options = AcademyEquipment066.stockAugmentOptions(augment);
+			return options.size() == 2 && options.stream().anyMatch(option -> option.hasActiveSkill())
+				&& options.stream().noneMatch(option -> option.hasPassiveSkill() || option.hasActivationSkills()) ? Preparation.AUGMENT : null;
+		}
 		if (mode.stockContact())
 		{ return AcademyActors.stockContactFixture(recipe, mode.settlement(), mode.opponentStatus()) ? Preparation.STOCK : null; }
 		if (mode != Mode.HENNA && AcademyActors.detachedAugmentFixture(recipe)) { return Preparation.AUGMENT; }
@@ -920,6 +974,14 @@ public final class AcademyPreparedOpeningFamily072
 			variants.computeIfAbsent(candidate.augment(), unused -> new ArrayList<>()).add(candidate);
 		}
 		final var base = candidates.getFirst();
+		if (capture.mode() == Mode.FRESH_AUGMENT)
+		{
+			for (var members : variants.values())
+			{
+				captureAugmentedVariant(new AugmentedVariant(members, "ACTIVE"), capture, routes, null);
+			}
+			return;
+		}
 		final var fresh = new ArrayList<AugmentedVariant>();
 		try
 		{
