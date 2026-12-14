@@ -174,6 +174,9 @@ public final class AcademyInitialCurriculumFit072
 		}
 		else if (postFit) { requireIndependentPolicyOrders(orders, stage); }
 		final var pvpFrames = table(plan, summary, "pvp-frames.tsv");
+		final String representativeTable = AcademyInitialRepresentative072.FILE;
+		final var representatives = summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + representativeTable + "\t"))
+			? table(plan, summary, representativeTable) : null;
 		final var preparedRanks = AcademyInitialEvidence072.rankSource(summary).isEmpty() ? Map.<String, AcademyNativeWorkWave072.RankOrder>of()
 			: readPreparedRanks(table(plan, summary, AcademyInitialCurriculum072.PREPARED_RANKS));
 		final var strata = assessment || postFit ? table(plan, summary, "initial-strata.tsv") : null;
@@ -184,7 +187,7 @@ public final class AcademyInitialCurriculumFit072
 		final String fitPin = postFit ? args[12] : "-";
 		final String qualPin = qualified == null ? "-" : args[14];
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
-			preparedRanks);
+			preparedRanks, representatives);
 		final String evidenceScope = guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
@@ -336,7 +339,8 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
-		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks)
+		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
+		Path representatives)
 	{
 		List<Order> orders(Stage stage) throws IOException
 		{
@@ -346,7 +350,7 @@ public final class AcademyInitialCurriculumFit072
 		WorkBlocks blocks(List<Order> orders, MechanicalAdmission guard) throws IOException
 		{
 			if (guard == null || guard.reserves().isEmpty())
-			{ return new WorkBlocks(boundBlocks(program, index, orders, pvpFrames, preparedRanks), Map.of()); }
+			{ return new WorkBlocks(boundBlocks(program, index, orders, pvpFrames, preparedRanks, representatives), Map.of()); }
 			final var combined = new ArrayList<>(orders);
 			final var primary = new ArrayList<String>();
 			for (var order : orders)
@@ -358,7 +362,7 @@ public final class AcademyInitialCurriculumFit072
 				combined.add(reserve);
 			}
 			requireMechanicalOrders(combined);
-			final var resolved = boundBlocks(program, index, combined, pvpFrames, preparedRanks);
+			final var resolved = boundBlocks(program, index, combined, pvpFrames, preparedRanks, representatives);
 			final var reserves = new HashMap<String, Block>();
 			for (int i = 0; i < primary.size(); i++) { reserves.put(primary.get(i), resolved.get(orders.size() + i)); }
 			return new WorkBlocks(resolved.subList(0, orders.size()), reserves);
@@ -1011,7 +1015,7 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private static List<Block> boundBlocks(Path program, String index, List<Order> orders, Path pvpFrames,
-		Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks) throws IOException
+		Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks, Path representatives) throws IOException
 	{
 		final var selected = new HashMap<String, Order>();
 		final var recipes = new HashMap<String, Recipe>();
@@ -1022,14 +1026,25 @@ public final class AcademyInitialCurriculumFit072
 				&& (prior.execution() == Execution.PVP_COMPARISON) == (order.execution() == Execution.PVP_COMPARISON),
 				"one recipe source for the exact fixture");
 		}
+		final var derived = representativeSources(representatives, selected);
 		final var observed = AcademyProgram070.observedDriversAt(program, index);
 		final var baseline = AcademyProgram070.visitDriverRecipes(program, objective ->
-			selected.containsKey(objective.id()) && selected.get(objective.id()).execution() != Execution.PVP_COMPARISON,
+			derived.containsKey(objective.id()) || selected.containsKey(objective.id())
+				&& selected.get(objective.id()).execution() != Execution.PVP_COMPARISON,
 			(objective, recipe) ->
 			{
 				if (recipe == null) { return; }
 				require(!observed.contains(objective.id()), "accepted legacy visits are retained and protected");
-				recipes.put(objective.id(), recipe);
+				if (selected.containsKey(objective.id())) { recipes.put(objective.id(), recipe); }
+				final var variants = derived.get(objective.id());
+				if (variants == null) { return; }
+				require(AcademyInitialRepresentative072.supports(objective, recipe), "exact ordinary PvE representative source");
+				for (var variant : variants)
+				{
+					final var derivedRecipe = AcademyInitialRepresentative072.recipe(recipe, variant.hp());
+					require(variant.driver().equals(AcademyInitialRepresentative072.driver(objective, derivedRecipe))
+						&& recipes.putIfAbsent(variant.driver(), derivedRecipe) == null, "exact independent representative recipe");
+				}
 			});
 		require(baseline.index().equals(index), "accepted boundary while assembling requests");
 		if (orders.stream().anyMatch(order -> order.execution() == Execution.PVP_COMPARISON))
@@ -1058,6 +1073,32 @@ public final class AcademyInitialCurriculumFit072
 			result.add(new Block(order, recipe, "", ranks));
 		}
 		return List.copyOf(result);
+	}
+
+	private static Map<String, List<AcademyInitialRepresentative072.Input>> representativeSources(Path table, Map<String, Order> selected)
+		throws IOException
+	{
+		final var sources = new HashMap<String, List<AcademyInitialRepresentative072.Input>>();
+		if (table == null) { return sources; }
+		final var unique = new HashSet<String>();
+		try (var in = reader(table))
+		{
+			header(in, AcademyInitialRepresentative072.COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 4 && unique.add(f[0]) && !f[0].equals(f[1]), "unique prospective representative");
+				final var order = selected.get(f[0]);
+				if (order == null) { continue; }
+				final var stage = Stage.valueOf(f[2]);
+				final int hp = Integer.parseInt(f[3]);
+				require(order.stage() == stage && order.execution() == Execution.PRIMITIVE
+					&& AcademyInitialRepresentative072.hitPools(stage).contains(hp), "immutable representative phase and combat input");
+				sources.computeIfAbsent(f[1], unused -> new ArrayList<>())
+					.add(new AcademyInitialRepresentative072.Input(f[0], f[1], stage, hp));
+			}
+		}
+		return sources;
 	}
 
 	private record Forecast(String status, String delta, String pressure)

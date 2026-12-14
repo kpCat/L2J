@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -32,10 +33,11 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 public final class AcademyInitialContinuations072
 {
 	static final String FILE = "initial-retained-continuations.tsv";
+	static final String SCENES = "initial-retained-scenes.tsv";
 	private static final String VERSION = "ACADEMY_INITIAL_RETAINED_CONTINUATIONS/1";
 
 	record Work(int historicalTrials, int active, int openWithoutState, int firstOrders, long successfulJobs,
-		long cappedJobsToTerminal, int impossibleCurrentMinima, int terminal)
+		long cappedJobsToTerminal, int impossibleCurrentMinima, int terminal, long sharedAttemptCapReduction)
 	{
 		void summarize(BufferedWriter out) throws IOException
 		{
@@ -45,11 +47,18 @@ public final class AcademyInitialContinuations072
 			row(out, "historyContinuationJobs", successfulJobs, cappedJobsToTerminal, impossibleCurrentMinima);
 			row(out, "historyContinuationAssumption", "UNSHARED_FROZEN_TRIAL_BLOCKS", "SUCCESSFUL_PATH_EXCLUDES_OPTIONAL_INCUMBENT",
 				"TERMINAL_CAP_EXCLUDES_NEW_COMPONENTS_AND_REOPENS");
+			row(out, "historySharedSceneContract", "ACADEMY_RETAINED_CURRENT_PHASE_SCENES/1",
+				"ALL_SEALED_COHORT_HEADS_RESTORED", "SAME_EXACT_COMPONENT_FIXTURE_AND_PHASE", "LATER_PHASES_PRICED_SEPARATELY");
+			row(out, "historyCurrentPhaseAttemptCapReduction", sharedAttemptCapReduction);
 		}
 	}
 
 	record Demand(Phase phase, int attempts, int eligibleForCurrentFeature, int successfulJobs, int cappedJobsToTerminal,
 		boolean currentMinimumReachable) { }
+
+	private record Retained(String id, String scene, AcademyContinuation.State state, int attempts) { }
+
+	private record Cohort(String scene, Phase phase, String baseline, String binding) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -102,12 +111,17 @@ public final class AcademyInitialContinuations072
 			row(out, "phaseAwareConditionalInitialJobs", successful, terminal);
 			final double jobsPerDay = 24d * rate[0] * rate[1] / 100d;
 			row(out, "phaseAwareConditionalDaysAtHistoricalRate", successful / jobsPerDay, terminal / jobsPerDay);
+			final long sharedTerminal = terminal - history.sharedAttemptCapReduction();
+			require(sharedTerminal >= successful, "shared current phase cap does not consume successful-path or later phase reservations");
+			row(out, "sharedCurrentPhaseConditionalInitialJobs", successful, sharedTerminal);
+			row(out, "sharedCurrentPhaseConditionalDaysAtHistoricalRate", successful / jobsPerDay, sharedTerminal / jobsPerDay);
 			row(out, "phaseAwareTerms", "NEW_RESERVATIONS_PLUS_KNOWN_GAP_SLOTS_PLUS_RETAINED_HISTORY",
 				"UNPRICED:REFUSALS_IN_NEW_PANELS,NEW_COMPONENTS,REOPENS,OPEN_WITHOUT_CHECKPOINT,UNAVAILABLE_ROUTES");
 			row(out, "rateAssumption", field(initial, "rateAssumption"));
 			row(out, "qualifiedFullCourseEta", "UNAVAILABLE");
 			row(out, "verifiedRows", 0);
 			row(out, "fileSha256", FILE, digest(output.resolve(FILE)));
+			row(out, "fileSha256", SCENES, digest(output.resolve(SCENES)));
 		}
 		require(digest(programme.resolve("index.tsv")).equals(index) && digest(plan.resolve("summary.tsv")).equals(args[3]),
 			"same accepted boundary and native plan when publishing the workload estimate");
@@ -198,6 +212,7 @@ public final class AcademyInitialContinuations072
 		for (String trial : trials.keySet()) { enrolled.add(AcademyProgram070.driver(trial)); }
 		require(enrolled.equals(drivers), "every protected historical driver still has accepted provenance");
 		final var enqueued = firstOrders(wave, source, trials);
+		final var componentHeads = new TreeMap<String, List<Retained>>();
 		int active = 0, missing = 0, terminal = 0, impossible = 0;
 		long successful = 0, capped = 0;
 		try (var out = writer(output.resolve(FILE)))
@@ -225,6 +240,11 @@ public final class AcademyInitialContinuations072
 				if (!demand.currentMinimumReachable()) { impossible++; }
 				successful += demand.successfulJobs();
 				capped += demand.cappedJobsToTerminal();
+				if (objective.component() && !objective.fixturePin().isEmpty() && !objective.transfersMp() && state.hasBaseline())
+				{
+					componentHeads.computeIfAbsent(driver, unused -> new ArrayList<>())
+						.add(new Retained(id, AcademySemantic071.componentScene(objective), state, demand.attempts()));
+				}
 				row(out, driver, id, trial.state(), trial.proof(), demand.phase(), state.baseline(), state.binding(), demand.attempts(),
 					demand.eligibleForCurrentFeature(), demand.currentMinimumReachable(), demand.successfulJobs(), demand.cappedJobsToTerminal(),
 					enqueued.getOrDefault(id, 0), "EXACT_ACCEPTED_CONTINUATION");
@@ -233,7 +253,69 @@ public final class AcademyInitialContinuations072
 		// Original independent holdouts own their records and cannot be absorbed by this work inventory.
 		require(active <= Integer.parseInt(field(source, "retainedPartial")), "accepted continuation count within the source wave");
 		return new Work(trials.size(), active, missing, enqueued.values().stream().mapToInt(Integer::intValue).sum(),
-			successful, capped, impossible, terminal);
+			successful, capped, impossible, terminal, sharedAttemptCap(program, index, componentHeads, output.resolve(SCENES)));
+	}
+
+	private static long sharedAttemptCap(Path program, String index, Map<String, List<Retained>> components, Path output)
+		throws IOException
+	{
+		final var candidates = new TreeMap<String, Map<Cohort, List<Retained>>>();
+		final var boundary = AcademyProgram070.visitDriverRecipes(program,
+			parent -> components.getOrDefault(parent.id(), List.of()).size() > 1, (parent, recipe) ->
+			{
+				if (recipe == null || recipe.holdout() || !parent.matchesFixture(recipe)
+					|| !Job.fixturePin(recipe).equals(parent.fixturePin())) { return; }
+				final var groups = new java.util.LinkedHashMap<Cohort, List<Retained>>();
+				for (var head : components.get(parent.id()))
+				{
+					final var state = head.state();
+					final var fields = state.data().lines().findFirst().orElseThrow().split("\t", -1);
+					final int level = Integer.parseInt(fields[9]);
+					if (fields[11].equals("true") || level > 0 && (level != recipe.level() || !fields[10].equals(recipe.loadout())))
+					{ continue; }
+					groups.computeIfAbsent(new Cohort(head.scene(), state.phase(), state.baseline(), state.binding()),
+						unused -> new ArrayList<>()).add(head);
+				}
+				candidates.put(parent.id(), groups);
+			});
+		require(boundary.index().equals(index), "cohort cap uses the original accepted fixture and checkpoint");
+		long reduction = 0;
+		try (var out = writer(output))
+		{
+			row(out, "driver", "fixture", "phase", "baseline", "binding", "exactTrialHeads", "unsharedCurrentAttemptCap",
+				"sharedCurrentAttemptCap", "nativeCourseCredit");
+			for (var entry : candidates.entrySet())
+			{
+				for (var group : entry.getValue().entrySet())
+				{
+					final var key = group.getKey();
+					final var cohort = group.getValue();
+					if (cohort.size() < 2 || conflictingFrozenRows(cohort)) { continue; }
+					final int limit = AcademyAdaptivePlanner.discoveryAttemptLimit();
+					final int individual = cohort.stream().mapToInt(head -> limit - head.attempts()).sum();
+					final int shared = cohort.stream().mapToInt(head -> limit - head.attempts()).max().orElseThrow();
+					// The planner advances every same-phase cohort member on every attempt, including refusals.
+					// When a member advances, later work remains individually budgeted.
+					reduction += individual - shared;
+					row(out, entry.getKey(), AcademyObjectivePlan.decode(entry.getKey()).fixturePin(), key.phase(), key.baseline(),
+						key.binding(), String.join(",", cohort.stream().map(Retained::id).toList()), individual, shared, "NONE");
+				}
+			}
+		}
+		return reduction;
+	}
+
+	private static boolean conflictingFrozenRows(List<Retained> cohort)
+	{
+		final var fixed = new HashMap<String, String>();
+		for (var head : cohort)
+		{
+			final var fields = head.state().data().lines().findFirst().orElseThrow().split("\t", -1);
+			if (fields[3].isEmpty()) { continue; }
+			final String previous = fixed.putIfAbsent(fields[2], fields[3]);
+			if (previous != null && !previous.equals(fields[3])) { return true; }
+		}
+		return false;
 	}
 
 	private static Map<String, Integer> firstOrders(Path wave, List<String> source, Map<String, AcademyProgram070.Trial> trials) throws IOException

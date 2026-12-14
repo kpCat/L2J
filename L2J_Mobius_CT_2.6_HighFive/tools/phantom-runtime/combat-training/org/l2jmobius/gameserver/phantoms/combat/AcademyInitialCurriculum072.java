@@ -66,7 +66,7 @@ public final class AcademyInitialCurriculum072
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
-		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS);
+		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 
@@ -521,7 +521,8 @@ public final class AcademyInitialCurriculum072
 			"original scope and prior stock decisions unchanged");
 		final var pvpFrames = pvp(table(catalogue, original, "pvp-decision-plan.tsv"), programme);
 		final var coverage = repairCoverage(units.values(), fixedPhaseFixtures, repairedPhases);
-		final var deficitReasons = writePhaseDeficits(coverage.residual());
+		final var uncovered = reserveRepresentatives(programme, coverage.residual());
+		final var deficitReasons = writePhaseDeficits(uncovered);
 		final var budget = schedule();
 		try (var findings = writer(out.resolve("retained-feedback.tsv")))
 		{
@@ -598,7 +599,9 @@ public final class AcademyInitialCurriculum072
 			row(summary, "issuedFixturesRetained", issuedFixtures.size());
 			row(summary, "issuedIndependentFixturesExcludedFromNewOrders", issuedFixtures.values().stream().filter(i -> i.stage() != Stage.FIT).count());
 			row(summary, "phaseAssignmentsRepaired", repairedPhases.size());
-			row(summary, "uncoveredRequirementsBeforeAndAfterRepair", coverage.before(), coverage.residual().size());
+			row(summary, "uncoveredRequirementsBeforeAndAfterRepair", coverage.before(), uncovered.size());
+			row(summary, "mechanicalRepresentativeContract", AcademyInitialRepresentative072.CONTRACT);
+			row(summary, "mechanicalRepresentativeDeficitsBeforeAndAfter", coverage.residual().size(), uncovered.size());
 			row(summary, "phaseCoverageAfterSingleMovesAndPairedMoves", coverage.afterSingleMoves(), coverage.residual().size(), coverage.exchanges());
 			for (var reason : deficitReasons.entrySet()) { row(summary, "remainingPhaseDeficit", reason.getKey(), reason.getValue()); }
 			row(summary, "pvpDecisionFrames", pvpFrames.original());
@@ -1141,6 +1144,94 @@ public final class AcademyInitialCurriculum072
 			}
 		}
 		return reasons;
+	}
+
+	private List<Need> reserveRepresentatives(Path programme, List<Need> residual) throws IOException
+	{
+		final var wanted = new TreeMap<String, Set<Stage>>();
+		for (var need : residual)
+		{
+			if (!representativeWork(need.unit().work)) { continue; }
+			need.unit().pool.values().stream().filter(need::admits)
+				.filter(p -> p.execution() == Execution.PRIMITIVE && scenes.get(p.fixture()).policyContext().equals("PVE")
+					&& scenes.get(p.fixture()).ordinaryCast() && !fixedPhaseFixtures.contains(p.fixture())
+					&& !qualifiedRanks.containsKey(p.id()))
+				.limit(8).forEach(p -> wanted.computeIfAbsent(p.id(), unused -> java.util.EnumSet.noneOf(Stage.class)).add(need.stage()));
+		}
+		final var members = new HashMap<String, List<Membership>>();
+		for (var unit : units.values())
+		{
+			if (!representativeWork(unit.work)) { continue; }
+			for (var probe : unit.pool.values())
+			{
+				if (wanted.containsKey(probe.id()))
+				{ members.computeIfAbsent(probe.id(), unused -> new ArrayList<>()).add(new Membership(unit, probe)); }
+			}
+		}
+		final var candidates = new TreeMap<String, Recipe>();
+		if (!wanted.isEmpty())
+		{
+			final var baseline = AcademyProgram070.visitDriverRecipes(programme, objective -> members.containsKey(objective.id()),
+				(objective, recipe) ->
+				{
+					if (recipe != null && AcademyInitialRepresentative072.supports(objective, recipe)) { candidates.put(objective.id(), recipe); }
+				});
+			require(baseline.index().equals(index), "representative inputs use the accepted stock fixture source");
+		}
+		final var authored = new HashSet<String>();
+		int added = 0;
+		try (var out = writer(this.out.resolve(AcademyInitialRepresentative072.FILE)))
+		{
+			row(out, (Object[]) AcademyInitialRepresentative072.COLUMNS);
+			for (var entry : candidates.entrySet())
+			{
+				final String source = entry.getKey();
+				final var edges = members.get(source);
+				final var parent = AcademyObjectivePlan.decode(source);
+				for (Stage stage : wanted.get(source))
+				{
+					for (int hp : AcademyInitialRepresentative072.hitPools(stage))
+					{
+						if (edges.stream().noneMatch(edge -> lacksWitness(edge, stage))) { break; }
+						final var variant = AcademyInitialRepresentative072.recipe(entry.getValue(), hp);
+						final String id = AcademyInitialRepresentative072.driver(parent, variant);
+						final String fixture = Job.fixturePin(variant);
+						final var shell = new Probe(id, fixture, stage, Execution.PRIMITIVE, List.of());
+						if (scenes.containsKey(fixture) || protectedFixtures.contains(fixture)
+							|| fixedPhaseFixtures.contains(fixture) && !reusableFixture(shell)
+							|| !authored.add(AcademyInitialRepresentative072.state(variant))) { continue; }
+						require(AcademyObjectivePlan.decode(id).matchesFixture(variant)
+							&& scene(variant).equals(scenes.get(parent.fixturePin())), "representative preserves the declared family strata");
+						fixedPhaseFixtures.add(fixture);
+						scenes.put(fixture, scenes.get(parent.fixturePin()));
+						secondsByFixture.put(fixture, (short) variant.durationSeconds());
+						dispatchByDriver.put(id, dispatchByDriver.get(source));
+						if (traceableCompositionDrivers.contains(source)) { traceableCompositionDrivers.add(id); }
+						for (var edge : edges)
+						{
+							final var probe = shell.within(edge.probe().strata());
+							edge.unit().pool.put(fixture, probe);
+							edge.unit().count(probe, stage, 1);
+						}
+						row(out, id, source, stage, hp);
+						added++;
+					}
+				}
+			}
+		}
+		counts.put("mechanicalRepresentativesReserved", added);
+		return residual.stream().filter(Need::open).toList();
+	}
+
+	private static boolean lacksWitness(Membership edge, Stage stage)
+	{
+		return edge.unit().count(stage, "") < edge.unit().distinctMinimum()
+			|| edge.probe().strata().stream().anyMatch(feature -> edge.unit().count(stage, feature) == 0);
+	}
+
+	private static boolean representativeWork(Work work)
+	{
+		return work == Work.APPLICABILITY || work == Work.COMPOSITION || work == Work.MECHANICAL_LAW;
 	}
 
 	private Budget schedule() throws IOException
