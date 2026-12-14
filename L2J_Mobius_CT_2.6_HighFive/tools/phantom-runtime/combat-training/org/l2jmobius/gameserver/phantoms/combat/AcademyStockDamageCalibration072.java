@@ -329,12 +329,12 @@ public final class AcademyStockDamageCalibration072
 		return EnumSet.complementOf(refused);
 	}
 
-	static Set<Shape> read(Path path, String pin, String index, String environment, String family, Map<String, OpeningBoundary> candidates)
-		throws IOException
+	static Set<Shape> read(Path path, String pin, String index, String environment, String family, Map<String, OpeningBoundary> candidates,
+		String trainer) throws IOException
 	{
 		final var proof = manifest(path, pin, SCHEMA);
 		require(field(proof, "index").equals(index) && field(proof, "environment").equals(environment)
-			&& field(proof, "trainer").equals(AcademyCampaign.trainerPin()) && field(proof, "openingFamily").equals(family)
+			&& field(proof, "trainer").equals(trainer) && field(proof, "openingFamily").equals(family)
 			&& field(proof, "drawsPerCondition").equals(Integer.toString(DRAWS))
 			&& field(proof, "margin").equals(MARGIN + "\t" + RADIUS), "same calibrated formula, source scope and fixed sample gate");
 		final var controls = new ArrayList<Control>();

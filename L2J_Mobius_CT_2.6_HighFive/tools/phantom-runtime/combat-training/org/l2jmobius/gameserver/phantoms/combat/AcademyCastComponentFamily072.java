@@ -61,6 +61,8 @@ public final class AcademyCastComponentFamily072
 	private static final String POOL_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/4";
 	private static final String AREA_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/5";
 	private static final String CONTINUOUS_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/6";
+	private static final String CONTRAST_SCHEMA = "ACADEMY_CAST_DISCOVERY_FAMILY/7";
+	private static final String CONTRAST_RULE = "ACADEMY_CONTINUOUS_BOUNDARY_CONTINUATION/1";
 	private static final String POOL_RULE = "STOCK_FIRST_DAMAGE_WITH_DEPLETION/1";
 	private static final String MEMBERS = "cast-members.tsv.gz", PAIRS = "native-cast-pairs.tsv";
 	private static final String RESIDUAL = "KEEP_ADMISSION_COMPLETION_AND_NATIVE_QUALIFICATION";
@@ -85,7 +87,11 @@ public final class AcademyCastComponentFamily072
 	private record Projected(Candidate candidate, Forecast forecast) { }
 	private record Probe(String outcome, int observed) { }
 	private record Witness(String first, String second) { }
-	private record Link(String family, String representative, boolean deferred) { }
+	private record Link(String family, String representative, boolean deferred, String forecast) { }
+	private record PriorPair(String first, String second, int observed) { }
+	private record Contrast(Map<String, PriorPair> pairs, Map<String, Link> members, Set<String> usedFixtures) { }
+	private static final int CONTRAST_ATTEMPTS = 4;
+	private static final String[] CONTRAST_COLUMNS = { "family", "driver", "fixture", "forecast", "outcome", "payload" };
 	record Work(String basicTrainer, Map<String, String> aliases) { }
 
 	public static void main(String[] args) throws Exception
@@ -99,14 +105,15 @@ public final class AcademyCastComponentFamily072
 		final boolean status = args.length == 15 && args[14].equals("--status-program");
 		final boolean pool = args.length == 15 && args[14].equals("--pool-projection");
 		final boolean area = args.length == 15 && args[14].equals("--area-impact");
-		final boolean continuous = args.length == 15 && args[14].equals("--continuous-status");
+		final boolean contrast = args.length == 15 && args[14].equals("--complete-continuous-boundaries");
+		final boolean continuous = contrast || args.length == 15 && args[14].equals("--continuous-status");
 		final boolean settlement = args.length == 14 || status || pool || area || continuous;
 		final boolean qualifiedProgram = status || pool || area || continuous;
-		final String schema = continuous ? CONTINUOUS_SCHEMA : area ? AREA_SCHEMA : pool ? POOL_SCHEMA : status ? STATUS_SCHEMA
+		final String schema = contrast ? CONTRAST_SCHEMA : continuous ? CONTINUOUS_SCHEMA : area ? AREA_SCHEMA : pool ? POOL_SCHEMA : status ? STATUS_SCHEMA
 			: settlement ? SETTLEMENT_SCHEMA : SCHEMA;
 		require((args.length == 11 || settlement) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <output> <frontier> <SHA> <conditioned ranks> <SHA> <programme> <owned geo> <basic family> <SHA> <basic trainer>"
-				+ " [<prior cast family> <SHA> <cast trainer> [--status-program|--pool-projection|--area-impact|--continuous-status]]");
+				+ " [<prior cast family> <SHA> <cast trainer> [--status-program|--pool-projection|--area-impact|--continuous-status|--complete-continuous-boundaries]]");
 		final long started = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), stock = AcademyCampaign.plain(Path.of("."));
 		final Path frontier = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
@@ -126,6 +133,7 @@ public final class AcademyCastComponentFamily072
 		final var inherited = settlement ? readVersion(prior, args[12], index, environment, args[3], args[5], args[9], args[13],
 			parentSchema(schema)).aliases() : Map.<String, String>of();
 		require(fresh.containsAll(inherited.keySet()) && fresh.containsAll(inherited.values()), "preserve original shared cast work");
+		final var previous = contrast ? readContrast(prior, args[12]) : null;
 		final var retained = new HashSet<>(inherited.values());
 		final var orders = AcademyNativeWorkWave072.readRanks(conditioned, rankManifest);
 		System.setProperty("phantom.academy.root", root.toString());
@@ -151,6 +159,7 @@ public final class AcademyCastComponentFamily072
 					protectedFixtures.add(objective.blindFixturePin());
 					holdouts.add(objective.id());
 				}
+				if (previous != null && !previous.members().containsKey(objective.id())) { return; }
 				if (recipe == null || pool && (recipe.npcCount() > 1 || recipe.npcCount() == 1
 					&& !quietPoolFixture(recipe))
 					|| !(area || continuous ? areaFixture(objective, recipe, npcIds)
@@ -213,6 +222,9 @@ public final class AcademyCastComponentFamily072
 								objective.weaponFamily(), (left, right) -> projectDetachedContinuous(member, frame, left, right, targets));
 						}
 						if (projected == null) { refused.put(member.id(), "CONTINUOUS_GATE_OR_ATTACHMENT_UNAVAILABLE"); }
+						else if (previous != null && (!previous.members().get(member.id()).forecast().equals(projected.pin())
+							|| !previous.members().get(member.id()).family().equals(projected.family())))
+						{ refused.put(member.id(), "HISTORICAL_PROJECTION_CHANGED"); }
 						else { groups.computeIfAbsent(projected.family(), unused -> new ArrayList<>()).add(new Projected(member, projected)); }
 					}
 					else if (status)
@@ -278,7 +290,11 @@ public final class AcademyCastComponentFamily072
 		}
 		final var qualified = new HashSet<String>();
 		int witnessJobs = 0;
-		try (var rows = writer(out.resolve(PAIRS)))
+		if (previous != null)
+		{
+			witnessJobs = completeBoundaries(index, groups, previous, out.resolve(PAIRS), qualified);
+		}
+		else try (var rows = writer(out.resolve(PAIRS)))
 		{
 			row(rows, "family", "first", "second", "firstOutcome", "secondOutcome", "firstPayload", "secondPayload", "finding");
 			final var idle = AcademyActors.idleBaseline();
@@ -355,7 +371,7 @@ public final class AcademyCastComponentFamily072
 				row(rows, "priorCastFamily", args[12]);
 				row(rows, "priorCastTrainer", args[13]);
 				row(rows, "inheritedDuplicateStarts", inherited.size());
-				row(rows, "newRule", continuous ? AcademyContinuousStatusProgram072.VERSION : area ? AcademyAreaImpact072.VERSION : pool ? POOL_RULE
+				row(rows, "newRule", contrast ? CONTRAST_RULE : continuous ? AcademyContinuousStatusProgram072.VERSION : area ? AcademyAreaImpact072.VERSION : pool ? POOL_RULE
 					: status ? AcademyStatusCastProgram072.VERSION : "STOCK_FIRST_DAMAGE_AND_POOL_SETTLEMENT");
 			}
 			row(rows, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
@@ -389,10 +405,136 @@ public final class AcademyCastComponentFamily072
 			.thenComparingInt(item -> item.forecast().requestedMaximum()).thenComparing(item -> item.candidate().id());
 	}
 
+	private static Contrast readContrast(Path prior, String pin) throws IOException
+	{
+		final var summary = manifest(prior, pin, CONTINUOUS_SCHEMA);
+		final var pairs = new TreeMap<String, PriorPair>();
+		final var used = new HashSet<String>();
+		Path source = prior;
+		for (String schema = CONTINUOUS_SCHEMA; !schema.isEmpty(); schema = parentSchema(schema))
+		{
+			try (var rows = reader(AcademyCampaign.plain(source.resolve(PAIRS))))
+			{
+				header(rows, "family", "first", "second", "firstOutcome", "secondOutcome", "firstPayload", "secondPayload", "finding");
+				for (String line; (line = rows.readLine()) != null;)
+				{
+					final var f = line.split("\t", -1);
+					final var first = AcademyObjectivePlan.decode(f[1]);
+					final var second = AcademyObjectivePlan.decode(f[2]);
+					used.add(first.fixturePin());
+					used.add(second.fixturePin());
+					if (!schema.equals(CONTINUOUS_SCHEMA) || !f[7].equals("KEEP_ORIGINAL") || !f[0].contains(":ROLL:")
+						|| !f[3].equals("MATCHED") || !f[4].equals("MATCHED") || !f[5].equals(f[6]) || !Set.of("1", "2").contains(f[5])) { continue; }
+					require(!first.fixturePin().equals(second.fixturePin()) && first.blindFixturePin().isEmpty() && second.blindFixturePin().isEmpty()
+						&& pairs.putIfAbsent(f[0], new PriorPair(f[1], f[2], Integer.parseInt(f[5]))) == null, "prior independent partial boundary");
+				}
+			}
+			source = source.resolve("prior");
+		}
+		final var members = new HashMap<String, Link>();
+		try (var rows = reader(table(prior, summary, MEMBERS)))
+		{
+			header(rows, "driver", "fixture", "rank", "payload", "family", "stockForecast", "representative", "work", "residual", "reason", "nativeCredit");
+			for (String line; (line = rows.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				if (pairs.containsKey(f[4]) && f[7].equals("KEEP_ORIGINAL") && f[9].equals("NATIVE_BOUNDARY_NOT_QUALIFIED"))
+				{ require(members.putIfAbsent(f[0], new Link(f[4], "-", false, f[5])) == null, "one previously projected driver"); }
+			}
+		}
+		for (var entry : pairs.entrySet())
+		{
+			for (String id : List.of(entry.getValue().first(), entry.getValue().second()))
+			{ require(members.containsKey(id) && members.get(id).family().equals(entry.getKey()), "prior pair belongs to same admitted projection"); }
+		}
+		return new Contrast(Map.copyOf(pairs), Map.copyOf(members), used);
+	}
+
+	private static int completeBoundaries(String index, Map<String, List<Projected>> groups, Contrast prior, Path file,
+		Set<String> qualified) throws Exception
+	{
+		final var used = new HashSet<>(prior.usedFixtures());
+		final var idle = AcademyActors.idleBaseline();
+		int jobs = 0;
+		try (var rows = writer(file))
+		{
+			row(rows, (Object[]) CONTRAST_COLUMNS);
+			for (var entry : groups.entrySet())
+			{
+				final String family = entry.getKey();
+				final int observed = prior.pairs().get(family).observed();
+				// Select the best worst-case chance of the missing branch over legal shot and time-of-day states.
+				final var order = Comparator.<Projected>comparingDouble(p -> observed == 2 ? p.forecast().continuous().high()
+					: -p.forecast().continuous().low()).thenComparing(p -> p.candidate().id());
+				int attempts = 0;
+				for (var item : entry.getValue().stream().sorted(order).toList())
+				{
+					final var candidate = item.candidate();
+					final String fixture = candidate.objective().fixturePin();
+					if (!used.add(fixture)) { continue; }
+					final var result = observe(index, item, true);
+					AcademyActors.requireIdle(idle);
+					row(rows, family, candidate.id(), fixture, item.forecast().pin(), result.outcome(), result.observed());
+					jobs++;
+					if (!result.outcome().equals("MATCHED")) { break; }
+					if (AcademyContinuousStatusProgram072.witnessesMatch(family, observed, result.observed()))
+					{
+						qualified.add(family);
+						break;
+					}
+					if (++attempts == CONTRAST_ATTEMPTS) { break; }
+				}
+			}
+		}
+		return jobs;
+	}
+
+	private static Set<String> readCompletedBoundaries(Path file, Contrast prior, Map<String, Link> current, int jobs) throws IOException
+	{
+		for (var entry : current.entrySet())
+		{
+			final var old = prior.members().get(entry.getKey());
+			require(old != null && old.family().equals(entry.getValue().family()) && old.forecast().equals(entry.getValue().forecast()),
+				"unchanged proven numeric projection");
+		}
+		final var fixtures = new HashSet<>(prior.usedFixtures());
+		final var stopped = new HashSet<String>();
+		final var qualified = new HashSet<String>();
+		final var counts = new HashMap<String, Integer>();
+		int actual = 0;
+		try (var rows = reader(file))
+		{
+			header(rows, CONTRAST_COLUMNS);
+			for (String line; (line = rows.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == CONTRAST_COLUMNS.length, "complete contrast shape");
+				final var link = current.get(f[1]);
+				final var objective = AcademyObjectivePlan.decode(f[1]);
+				require(link != null && link.family().equals(f[0]) && link.forecast().equals(f[3])
+					&& objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(f[2]) && fixtures.add(f[2])
+					&& !stopped.contains(f[0]) && counts.merge(f[0], 1, Integer::sum) <= CONTRAST_ATTEMPTS, "fresh bounded contrast");
+				final int mask = Integer.parseInt(f[5]);
+				final boolean matched = f[4].equals("MATCHED");
+				require(matched ? mask > 0 && mask <= 3 : mask == 0, "native branch mask");
+				if (matched && AcademyContinuousStatusProgram072.witnessesMatch(f[0], prior.pairs().get(f[0]).observed(), mask))
+				{
+					qualified.add(f[0]);
+					stopped.add(f[0]);
+				}
+				else if (!matched) { stopped.add(f[0]); }
+				actual++;
+			}
+		}
+		require(actual == jobs, "all attempted native contrast jobs");
+		return qualified;
+	}
+
 	private static String parentSchema(String schema)
 	{
 		return switch (schema)
 		{
+			case CONTRAST_SCHEMA -> CONTINUOUS_SCHEMA;
 			case CONTINUOUS_SCHEMA -> AREA_SCHEMA;
 			case AREA_SCHEMA -> POOL_SCHEMA;
 			case POOL_SCHEMA -> STATUS_SCHEMA;
@@ -991,7 +1133,7 @@ public final class AcademyCastComponentFamily072
 		final String schema;
 		try (var summary = reader(AcademyCampaign.plain(path.resolve("summary.tsv"))))
 		{ schema = summary.readLine(); }
-		require(schema != null && List.of(SCHEMA, SETTLEMENT_SCHEMA, STATUS_SCHEMA, POOL_SCHEMA, AREA_SCHEMA, CONTINUOUS_SCHEMA).contains(schema),
+		require(schema != null && List.of(SCHEMA, SETTLEMENT_SCHEMA, STATUS_SCHEMA, POOL_SCHEMA, AREA_SCHEMA, CONTINUOUS_SCHEMA, CONTRAST_SCHEMA).contains(schema),
 			"cast discovery schema");
 		return readVersion(path, pin, index, environment, frontier, conditioned, basic, trainer, schema);
 	}
@@ -1000,7 +1142,8 @@ public final class AcademyCastComponentFamily072
 		String basic, String trainer, String schema) throws IOException
 	{
 		final boolean status = STATUS_SCHEMA.equals(schema), pool = POOL_SCHEMA.equals(schema), area = AREA_SCHEMA.equals(schema), settlement = !SCHEMA.equals(schema);
-		final boolean continuous = CONTINUOUS_SCHEMA.equals(schema);
+		final boolean contrast = CONTRAST_SCHEMA.equals(schema);
+		final boolean continuous = contrast || CONTINUOUS_SCHEMA.equals(schema);
 		final boolean qualifiedProgram = status || pool || area || continuous;
 		final var proof = manifest(path, pin, schema);
 		final String basicTrainer = field(proof, "basicTrainer");
@@ -1016,14 +1159,14 @@ public final class AcademyCastComponentFamily072
 				frontier, conditioned, basic, field(proof, "priorCastTrainer"), parentSchema(schema));
 			inherited = prior.aliases();
 			require(prior.basicTrainer().equals(basicTrainer) && inherited.size() == Integer.parseInt(field(proof, "inheritedDuplicateStarts"))
-				&& field(proof, "newRule").equals(continuous ? AcademyContinuousStatusProgram072.VERSION : area ? AcademyAreaImpact072.VERSION : pool ? POOL_RULE
+				&& field(proof, "newRule").equals(contrast ? CONTRAST_RULE : continuous ? AcademyContinuousStatusProgram072.VERSION : area ? AcademyAreaImpact072.VERSION : pool ? POOL_RULE
 					: status ? AcademyStatusCastProgram072.VERSION : "STOCK_FIRST_DAMAGE_AND_POOL_SETTLEMENT"),
 				"same historical cast aliases and stock inputs");
 		}
 		else { inherited = Map.of(); }
 		final var witnesses = new HashMap<String, Witness>();
 		final var witnessFixtures = new HashSet<String>();
-		try (var rows = reader(table(path, proof, PAIRS)))
+		if (!contrast) try (var rows = reader(table(path, proof, PAIRS)))
 		{
 			header(rows, "family", "first", "second", "firstOutcome", "secondOutcome", "firstPayload", "secondPayload", "finding");
 			for (String line; (line = rows.readLine()) != null;)
@@ -1059,7 +1202,6 @@ public final class AcademyCastComponentFamily072
 				else { require(f[7].equals("KEEP_ORIGINAL"), "cast witness disposition"); }
 			}
 		}
-		require(witnesses.size() == Integer.parseInt(field(proof, "qualifiedFamilies")), "exact cast witness membership");
 		final var members = new HashMap<String, Link>();
 		final var unique = new HashSet<String>();
 		try (var rows = reader(table(path, proof, MEMBERS)))
@@ -1089,13 +1231,17 @@ public final class AcademyCastComponentFamily072
 							+ (pool ? ":(SURVIVES|MAY_DEPLETE|ALWAYS_DEPLETES)" : ""));
 					require(family
 						&& f[5].matches("[a-f0-9]{64}"), "exact parameterized stock cast forecast");
-					members.put(f[0], new Link(f[4], f[6], deferred));
+					members.put(f[0], new Link(f[4], f[6], deferred, f[5]));
 				}
 				else { require(!deferred && f[5].equals("-"), "unsupported cast stays native"); }
 			}
 		}
 		require(unique.size() == Integer.parseInt(field(proof, "candidateFixtures"))
 			&& members.size() == Integer.parseInt(field(proof, "stockProjections")), "one cast disposition per original candidate");
+		final var qualified = contrast ? readCompletedBoundaries(table(path, proof, PAIRS),
+			readContrast(path.resolve("prior"), field(proof, "priorCastFamily")), members, Integer.parseInt(field(proof, "nativeWitnessJobs")))
+			: witnesses.keySet();
+		require(qualified.size() == Integer.parseInt(field(proof, "qualifiedFamilies")), "exact cast witness membership");
 		for (var anchor : witnesses.entrySet())
 		{
 			final var first = members.get(anchor.getValue().first());
@@ -1109,7 +1255,7 @@ public final class AcademyCastComponentFamily072
 			final var link = item.getValue();
 			if (!link.deferred()) { continue; }
 			final var representative = members.get(link.representative());
-			require(witnesses.containsKey(link.family()) && representative != null && !representative.deferred()
+			require(qualified.contains(link.family()) && representative != null && !representative.deferred()
 				&& item.getKey().compareTo(link.representative()) > 0 && link.family().equals(representative.family()),
 				"same witnessed cast family and retained representative");
 			aliases.put(item.getKey(), link.representative());

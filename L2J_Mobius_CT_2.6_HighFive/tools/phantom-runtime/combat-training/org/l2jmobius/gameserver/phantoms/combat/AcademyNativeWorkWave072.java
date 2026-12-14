@@ -43,7 +43,8 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		final boolean stockDamage = args.length == 29 && args[26].equals("--stock-damage") && args[28].matches("[a-f0-9]{64}");
+		final boolean historicalDamage = args.length == 30 && args[29].matches("[a-f0-9]{64}");
+		final boolean stockDamage = (args.length == 29 || historicalDamage) && args[26].equals("--stock-damage") && args[28].matches("[a-f0-9]{64}");
 		final boolean stockOpenings = (args.length == 26 || stockDamage) && args[22].equals("--complete-stock-openings") && args[24].matches("[a-f0-9]{64}");
 		final boolean discoveryCohorts = (args.length == 22 || stockOpenings) && args[20].equals("--discovery-cohorts") && args[21].matches("[a-f0-9]{64}");
 		final boolean passive = args.length == 20 || discoveryCohorts;
@@ -54,7 +55,7 @@ public final class AcademyNativeWorkWave072
 			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>"
 				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>"
 				+ " [complete passive families <SHA> <historical contact trainer SHA> [--discovery-cohorts <passive trainer SHA>"
-				+ " [--complete-stock-openings <roll binding> <SHA> <admissions> [--stock-damage <proof> <SHA>]]]]]]]");
+				+ " [--complete-stock-openings <roll binding> <SHA> <admissions> [--stock-damage <proof> <SHA> [<proof trainer SHA>]]]]]]]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -143,7 +144,8 @@ public final class AcademyNativeWorkWave072
 				&& !completeOpeningCandidates.isEmpty(), "exact opening scope and roll binding on the accepted index");
 			rollRules = AcademyRollFitBinding072.load(admissions, raw, game, geo, new ArrayList<>(completeOpeningCandidates.keySet()));
 			damageShapes = stockDamage ? AcademyStockDamageCalibration072.read(AcademyCampaign.plain(Path.of(args[27])), args[28],
-				index, environment, args[15], completeOpeningCandidates) : Set.of();
+				index, environment, args[15], completeOpeningCandidates,
+				historicalDamage ? args[29] : AcademyCampaign.trainerPin()) : Set.of();
 		}
 		else
 		{
@@ -306,6 +308,7 @@ public final class AcademyNativeWorkWave072
 				if (stockDamage)
 				{
 					row(out, "stockDamageCalibration", args[28]);
+					if (historicalDamage) { row(out, "stockDamageTrainer", args[29]); }
 					row(out, "stockDamageShapes", damageShapes.stream().sorted().map(Enum::name).collect(java.util.stream.Collectors.joining(",")));
 				}
 				row(out, "fileSha256", STOCK_OPENINGS, digest(output.resolve(STOCK_OPENINGS)));
