@@ -6861,3 +6861,30 @@ D5, K0, K5, K7. Выбрана Academy 071, `seg000003`, `COURSE_NATIVE_QUARANTI
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+## Механическое семейство проходит три фазы за одну загрузку
+
+D2–D4, K1–K4. `--advance-mechanical` запускает готовую панель по точным SHA плана, движка и исполнителя в изолированной JVM под одной эксклюзивной арендой. Вызов ограничен числом новых нативных попыток и использует запечатанные наблюдения при продолжении. Перед допуском следующей фазы сохраняется каноническое доказательство текущей. Сопротивление, отказ или неполная панель сохраняются в банке и оставляют фазу открытой. В штатном проходе новый BLIND выдаётся только после воспроизводимых FIT и QUAL. Расчётное обязательство остаётся привязано к своему фазовому контракту.
+
+Для семейства `PARTY_CLAN/GENERAL/Buff` с 613 ссылками исходного каталога выбраны шесть постановок на различных штатных умениях и рангах. Два FIT, два QUAL и два новых BLIND дали `CALLBACK_ORDER_WITNESSED`. Проверены шесть разных fixture и SHA всех нативных квитанций. Нативный reader отдельным процессом воспроизвёл оба допуска и получил побайтно то же доказательство BLIND. Свидетельство относится к порядку вызовов в заявленной области. Ссылки на семейство сохраняют остальные обязательства, credit курса равен нулю. Все 26 исходных BLIND и 319 108 исходных ID сохранены побайтно по прежним отпечаткам.
+
+D1, D6, K3, K6. План сохраняет 19 735 основных нативных работ и 32 538–43 427 работ в условном общем сценарии. Из 489 полностью зарезервированных механических семейств 476 помещаются в ограничение 12 новых попыток для одного прохода при успешных наблюдениях. Изолированные JDK25/Ant055 и `jar --validate` прошли. Полный экспорт занял 105,23 с wall, смета 6,32 с. Нативная панель из шести постановок заняла 69,29 с wall вместе с одной загрузкой окружения и тремя фазовыми проверками. Дополнительная независимая сверка reader заняла 26,21 с wall, нативные постановки она не запускала. Использован один логический CPU BelowNormal. Замер показывает экономию загрузок в готовых механических панелях. Темп всей смешанной очереди и цена оставшихся отказов всё ещё открыты.
+
+D5, K0, K5, K7. 071 сохраняет принятую границу `seg000003` и 40 фактических закрытий. Принятый индекс и единственный действующий `ACADEMY-PROGRESS.html` имеют прежние SHA. Handoff не выполнялся. Academy OFF, NO_DEPLOY, GS, LS и SQL не запускались, 073 не начата.
+
+| Артефакт в `adaptive-discovery-admission` | SHA-256 |
+| --- | --- |
+| `mechanical-batch-plan/summary.tsv` | `94e707228eded1bbf03d99eb6fed79ee0056ee94797dbc135247ad0b351aadea` |
+| `mechanical-batch-cost/summary.tsv` | `39798665f022b057124980961b2fccbe42c2e0e81cd220203bb1793d755aef66` |
+| `build/InitialMechanicalBatchTrainer.jar` | `088c467e6823bf2530fdcdd26be4535b401fe211386d3e52a6b426716256af96` |
+| `mechanical-batch-native` | `ee5faf7ed1cc579b1ff0842fda1f39bd7effb67baed7e5d1f74c205a7057ccec` |
+| FIT в `initial-mechanical-proofs` | `f0ab83c019652e15d640b33436cbd0d4deef70253fc01a59f9ffd4e57191d349` |
+| QUAL в `initial-mechanical-proofs` | `4c0dcbd8bb4dfd8b2c8220c27c043d07433346464999d2c465ae06a9c98e6d30` |
+| BLIND и `mechanical-batch-rechecked` | `21403aefa6c5fa4e46442ef1b82a12ba706e195f12e4f6435281838ff3714d07` |
+
+В собственном scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` оставлены план и смета на 67 528 486 байт, закреплённый trainer, фазовые сертификаты и 91 сырая квитанция общего банка. Из `mechanical-batch-build` удалены 22 файла на 4 034 879 байт после проверки маркера, путей, ссылок, процессов и файлов. Активных процессов этого прогона и backup нет.
+
+Git scope ограничен `AcademyInitialCurriculumFit072.java` и отчётом. Использованы `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Advance Academy mechanical proof phases under one native lease" -- <paths>`, `git push origin HEAD:feature/phantom-world` и отдельная `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
