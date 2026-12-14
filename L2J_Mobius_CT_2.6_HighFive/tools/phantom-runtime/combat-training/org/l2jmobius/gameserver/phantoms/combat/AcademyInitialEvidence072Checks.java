@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 
@@ -48,6 +49,18 @@ public final class AcademyInitialEvidence072Checks
 		}
 		require(issued.equals(AcademyInitialEvidence072.issued(root)) && issued.get(fixture).plan().equals(first),
 			"the first claim remains intact across retries and refused phase changes");
+		final var namedRefusal = new AcademyCampaign.Result("UNSUPPORTED_EXACT_STATUS_NOT_APPLIED", List.of(), 0, 0, 0);
+		final var marker = Map.of(AcademyInitialEvidence072.STATUS_PREPARATION_REFUSAL, 1d);
+		final var tracedRefusal = new AcademyCampaign.Result(namedRefusal.outcome(), List.of(), 0, 0, 0, marker);
+		final var observed = new AcademyCampaign.Result("WIN", List.of(), 1, 0, 0, marker);
+		require(AcademyInitialEvidence072.mayUseAdmissionReserve(tracedRefusal)
+			&& !AcademyInitialEvidence072.mayUseAdmissionReserve(namedRefusal)
+			&& !AcademyInitialEvidence072.mayUseAdmissionReserve(observed), "only the native pre-action preparation boundary releases a reserve");
+		require(AcademyInitialEvidence072.permitsPreparationReserve("setup/o/loadout=ordinary")
+			&& !AcademyInitialEvidence072.permitsPreparationReserve("setup/o/status=CHAIN")
+			&& !AcademyInitialEvidence072.permitsPreparationReserve("setup/o/statusProvider=ACQUIRED")
+			&& !AcademyInitialEvidence072.permitsPreparationReserve("dispatch/o/ACTION/SELF/true/true/false"),
+			"status and dispatch claims cannot substitute a failed preparation witness");
 		System.out.println("ACADEMY_INITIAL_EVIDENCE_OK");
 	}
 

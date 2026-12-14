@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stag
 /** A scene stays in its first issued phase, including when its claim did not settle. */
 final class AcademyInitialEvidence072
 {
+	static final String STATUS_PREPARATION_REFUSAL = "initialStatusPreparationRefusal";
 	private static final String FIT_SCHEMA = "ACADEMY_INITIAL_FIT_EVIDENCE/1";
 	private static final String ISSUE_SCHEMA = "ACADEMY_INITIAL_FIXTURE_ISSUE/1";
 	private static final String FIELD = "fitEvidenceScope";
@@ -23,6 +24,25 @@ final class AcademyInitialEvidence072
 	private static final int ISSUE_LIMIT = 512;
 
 	record Issue(Stage stage, String plan, String scope) { }
+
+	static boolean permitsPreparationReserve(String contract)
+	{
+		final var parts = contract.split("/", 3);
+		if (parts.length != 3 || !parts[0].equals("setup")) { return false; }
+		final int separator = parts[2].indexOf('=');
+		if (separator < 0) { return false; }
+		return switch (parts[2].substring(0, separator))
+		{
+			case "encounter", "venue", "loadout", "paperdoll", "raid" -> true;
+			default -> false;
+		};
+	}
+
+	static boolean mayUseAdmissionReserve(AcademyCampaign.Result result)
+	{
+		return result.metrics().getOrDefault(STATUS_PREPARATION_REFUSAL, 0d) == 1d && result.outcome().startsWith("UNSUPPORTED_")
+			&& result.opening() == null && result.actions().isEmpty() && result.atoms().isEmpty();
+	}
 
 	static String fitScope(String index, String environment, String trainer)
 	{

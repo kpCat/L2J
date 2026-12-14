@@ -206,9 +206,23 @@ public final class AcademyScenario066
 		return runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, true, null, null, true);
 	}
 
+	static AcademyCampaign.Result observeInitialPrimitive(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective)
+		throws Exception
+	{
+		return runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, true, null, null, false, true);
+	}
+
 	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
 		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
 		java.util.function.Consumer<AcademyActors> entryState, AcademyEnchantWork072.PassiveEntry entry, boolean programPassive) throws Exception
+	{
+		return runBootstrapped(recipe, objective, petControl, knowledge, cancelled, stockPassive, entryState, entry, programPassive, false);
+	}
+
+	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
+		java.util.function.Consumer<AcademyActors> entryState, AcademyEnchantWork072.PassiveEntry entry, boolean programPassive,
+		boolean capturePreparationRefusal) throws Exception
 	{
 		checkStop(cancelled);
 		final int skillId = objective.first(), rank = objective.firstRank(), itemId = objective.itemId();
@@ -306,7 +320,13 @@ public final class AcademyScenario066
 			if (AcademyVenomRaid068.exercise(recipe.setup())) { return AcademyVenomRaid068.measure(scene, recipe, skill, cancelled); }
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
 			if (entryState != null) { entryState.accept(scene); }
-			applyStatusProgram(scene, recipe, cancelled);
+			try { applyStatusProgram(scene, recipe, cancelled); }
+			catch (AcademyActors.Unsupported refusal)
+			{
+				if (!capturePreparationRefusal || refusal.getSuppressed().length != 0) { throw refusal; }
+				return new AcademyCampaign.Result("UNSUPPORTED_" + refusal.getMessage().split(":", 2)[0], List.of(), 0, 0, 0,
+					Map.of(AcademyInitialEvidence072.STATUS_PREPARATION_REFUSAL, 1d));
+			}
 			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }
 			if (pailakaKeg) { return AcademyPailakaPowderKeg068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (beastExercise) { return AcademyBeastFeeding068.measure(scene, recipe, skill, itemId, cancelled); }

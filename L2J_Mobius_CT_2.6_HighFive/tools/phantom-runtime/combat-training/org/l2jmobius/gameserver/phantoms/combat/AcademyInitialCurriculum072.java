@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -47,12 +48,14 @@ public final class AcademyInitialCurriculum072
 	static final String ORDERS = "stage\texecution\tdriver\tfixture\treplicate\tseed\tarms\trecipeSeconds\tunits";
 	static final String[] UNIT_COLUMNS = { "unit", "work", "contract", "members", "minimumPerPhase", "arms", "stage",
 		"distinctReservedFixtures", "reservedJobsPerArm", "missingMinimum", "unsampledStrata", "status", "admission" };
+	static final String ADMISSION_RESERVE = "initial-admission-reserves.tsv";
+	static final String[] RESERVE_COLUMNS = { "unit", "stage", "primaryFixture", "driver", "fixture", "seed", "recipeSeconds" };
 	private static final String[] DRIVER_COLUMNS = { "driver", "fixture", "levelMin", "levelMax", "distance", "source",
 		"firstRank", "secondRank", "definitionObligation", "contextObligation", "candidateRules", "nativeObligation",
 		"diagnosticFamily", "geometryWitness" };
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
-		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv");
+		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 
@@ -102,7 +105,8 @@ public final class AcademyInitialCurriculum072
 	private record Budget(long separate, long joint, long repeats, long missing, long strata, long originalBlind, long historyReserve,
 		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
 		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> reservedPrimitive,
-		Map<Stage, Long> reservedMechanicalAdmission, int mechanicalAdmissionPanels) { }
+		Map<Stage, Long> reservedMechanicalAdmission, int mechanicalAdmissionPanels, long additionalReserveJobs,
+		long additionalReserveSeconds, long reserveLinks, long preparationExposedJobs, long statusCasts) { }
 
 	private static final class Unit
 	{
@@ -181,7 +185,7 @@ public final class AcademyInitialCurriculum072
 	private long discoveries, comparisons, modelOnly, accepted, nativeHistoryCandidates, stockCompositionDrivers;
 	private int coverageBeforeRepair, coverageAfterRepair;
 
-	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast) { }
+	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast, int statusCasts) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
 		List<AcademyMechanisticModel.Rule> rules, String directComposition) { }
 
@@ -344,7 +348,7 @@ public final class AcademyInitialCurriculum072
 		final String policy = AcademyNativeEpisode.stockPolicyContext(setup);
 		final boolean ordinaryCast = (policy.equals("PVE") || policy.equals("PVP") || policy.equals("red") || policy.equals("blue"))
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
-		return new Scene(List.copyOf(features), setup.encounter(), policy, ordinaryCast);
+		return new Scene(List.copyOf(features), setup.encounter(), policy, ordinaryCast, setup.statuses().size());
 	}
 
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
@@ -471,6 +475,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "historicalCandidatesExcludedFromResampling", nativeHistoryCandidates);
 			row(summary, "previousInitialFitFramesRetained", nativeFit.size());
 			row(summary, "issuedFixturesRetained", issuedFixtures.size());
+			row(summary, "issuedIndependentFixturesExcludedFromNewOrders", issuedFixtures.values().stream().filter(i -> i.stage() != Stage.FIT).count());
 			row(summary, "phaseAssignmentsRepaired", repairedPhases.size());
 			row(summary, "uncoveredRequirementsBeforeAndAfterRepair", coverageBeforeRepair, coverageAfterRepair);
 			row(summary, "pvpDecisionFrames", pvpFrames);
@@ -490,11 +495,17 @@ public final class AcademyInitialCurriculum072
 			row(summary, "missingNamedStratumWitnessSlots", budget.strata());
 			row(summary, "originalBlindFullCycleReserve", budget.originalBlind());
 			row(summary, "historyFullCycleReserveExcludingOriginalBlind", budget.historyReserve());
+			row(summary, "primaryOrdersWithStatusPreparation", budget.preparationExposedJobs());
+			row(summary, "statusCastsBeforePrimaryOrders", budget.statusCasts());
+			row(summary, "admissionReserveLinks", budget.reserveLinks());
+			row(summary, "additionalAdmissionReserveJobsAndSceneSeconds", budget.additionalReserveJobs(), budget.additionalReserveSeconds());
 			final long planned = budget.joint() + budget.originalBlind();
 			row(summary, "conditionalInitialJobsBeforeOpenTerms", planned);
 			row(summary, "conditionalInitialDaysAtHistoricalRate", planned * 100d / (24L * JOBS_PER_HOUR * UTILIZATION_PERCENT));
 			row(summary, "conditionalWithMinimumFixtureDeficitAndFullHistoryReserve", planned + budget.missing() + budget.historyReserve());
 			row(summary, "conditionalIfEveryMissingStratumNeedsANewJob", planned + budget.missing() + budget.historyReserve() + budget.strata());
+			row(summary, "conditionalIncludingAllAdditionalAdmissionReserves",
+				planned + budget.missing() + budget.historyReserve() + budget.strata() + budget.additionalReserveJobs());
 			row(summary, "capacity14Days", 14L * 24 * JOBS_PER_HOUR * UTILIZATION_PERCENT / 100);
 			row(summary, "rateAssumption", JOBS_PER_HOUR, UTILIZATION_PERCENT, "HISTORICAL_MIX_ONLY");
 			row(summary, "requiredFurtherWork", "MISSING_FIXTURES,GUARD_PARITY,MECHANICAL_AND_POLICY_QUALIFICATION,REFUSALS,RETRIES,UNSUPPORTED_MODEL_INPUTS,UNAVAILABLE_EXECUTORS");
@@ -685,7 +696,7 @@ public final class AcademyInitialCurriculum072
 		final boolean nativeOrders = work.needsNativeOrders();
 		final var unit = units.computeIfAbsent(work + "\n" + contract, unused -> new Unit(work, contract, minimum, nativeOrders ? probe.arms() : 0));
 		unit.include(probe, !nativeOrders || protectedFixtures.contains(probe.fixture()) || historicalDrivers.contains(probe.id())
-			|| unavailableNativeDrivers.contains(probe.id()));
+			|| unavailableNativeDrivers.contains(probe.id()) || issuedFixtures.containsKey(probe.fixture()) && !reusableFixture(probe));
 		proof.add(unit.id);
 	}
 
@@ -713,7 +724,9 @@ public final class AcademyInitialCurriculum072
 				final var previous = compositions.putIfAbsent(fields[5], stage);
 				require(previous == null || previous == stage, "opponent roster never reused across phases");
 				final var features = new ArrayList<>(strata(objective));
-				features.addAll(scene(recipe).strata());
+				final var profile = scene(recipe);
+				scenes.putIfAbsent(objective.fixturePin(), profile);
+				features.addAll(profile.strata());
 				features.add("layout=" + fields[1]);
 				final var probe = new Probe(objective.id(), objective.fixturePin(), stage, Execution.PVP_COMPARISON, List.copyOf(features));
 				fixedPhaseFixtures.add(probe.fixture());
@@ -794,13 +807,16 @@ public final class AcademyInitialCurriculum072
 	{
 		final var orders = new TreeMap<OrderKey, Order>();
 		final var reservedGuardUnits = new HashSet<String>();
+		final var reserveJobs = new TreeSet<OrderKey>();
+		long reserveLinks = 0;
 		long separate = 0, shortage = 0, uncoveredSlots = 0, original = 0, history = 0, repeats = 0;
 		try (var work = writer(out.resolve("initial-units.tsv")); var strata = writer(out.resolve("initial-strata.tsv"));
-			var holdouts = writer(out.resolve("original-blind.tsv")))
+			var holdouts = writer(out.resolve("original-blind.tsv")); var reserves = writer(out.resolve(ADMISSION_RESERVE)))
 		{
 			row(work, (Object[]) UNIT_COLUMNS);
 			row(strata, "unit", "stage", "stratum", "witness");
 			row(holdouts, "driver", "fitFixture", "blindFixture", "jobsPerStage");
+			row(reserves, (Object[]) RESERVE_COLUMNS);
 			for (var blind : originalBlind)
 			{
 				final int jobs = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyObjectivePlan.decode(blind[0]).product());
@@ -824,7 +840,8 @@ public final class AcademyInitialCurriculum072
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, "-"); }
 						continue;
 					}
-					final var chosen = reserve(unit, stage, orders.keySet());
+					final var candidates = stageCandidates(unit, stage);
+					final var chosen = reserve(unit, orders.keySet(), candidates);
 					final var witnesses = new HashMap<String, String>();
 					for (var p : chosen.values())
 					{
@@ -850,6 +867,11 @@ public final class AcademyInitialCurriculum072
 						final var order = orders.computeIfAbsent(key(p), unused -> new Order(p, new TreeSet<>()));
 						order.units().add(unit.id);
 					}
+					if (unit.work == Work.APPLICABILITY && missing == 0 && uncovered == 0
+						&& AcademyInitialEvidence072.permitsPreparationReserve(unit.contract))
+					{
+						reserveLinks += reserveAdmission(reserves, unit, chosen, candidates, reserveJobs);
+					}
 					if (repeatsForUnit == 0) { continue; }
 					final var fixtures = List.copyOf(chosen.values());
 					for (int i = 0; i < repeatsForUnit; i++)
@@ -869,6 +891,7 @@ public final class AcademyInitialCurriculum072
 		final var openPolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var primitive = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var mechanicalAdmission = new java.util.EnumMap<Stage, Long>(Stage.class);
+		long preparationExposed = 0, statusCasts = 0;
 		try (var work = writer(out.resolve("initial-orders.tsv")))
 		{
 			work.write(ORDERS);
@@ -884,6 +907,9 @@ public final class AcademyInitialCurriculum072
 					secondsByFixture.get(p.fixture()), String.join(",", entry.getValue().units()));
 				jobs.merge(p.execution(), (long) p.arms(), Long::sum);
 				seconds.merge(p.execution(), (long) p.arms() * secondsByFixture.get(p.fixture()), Long::sum);
+				final int casts = statusCasts(p);
+				if (casts > 0) { preparationExposed += p.arms(); }
+				statusCasts += (long) p.arms() * casts;
 				if (p.stage() == Stage.FIT) { continue; }
 				if (p.execution() == Execution.PRIMITIVE)
 				{
@@ -896,16 +922,30 @@ public final class AcademyInitialCurriculum072
 					? executablePolicy : openPolicy;
 				route.merge(p.stage(), (long) p.arms(), Long::sum);
 			}
+			reserveJobs.removeAll(orders.keySet());
+			for (var reserve : reserveJobs)
+			{
+				require(seeds.add(orderSeed(index, reserve.stage(), reserve.execution(), reserve.fixture(), reserve.driver(), 0)),
+					"independent admission reserve seed");
+			}
 		}
 		return new Budget(separate, jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
-			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, reservedGuardUnits.size());
+			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, reservedGuardUnits.size(), reserveJobs.size(),
+			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts);
 	}
 
-	private Map<String, Probe> reserve(Unit unit, Stage stage, Set<OrderKey> alreadyOrdered)
+	private List<Probe> stageCandidates(Unit unit, Stage stage)
+	{
+		return unit.pool.values().stream().filter(p -> repairedPhases.getOrDefault(p.fixture(), p.stage()) == stage)
+			.map(p -> p.stage() == stage ? p : new Probe(p.id(), p.fixture(), stage, p.execution(), p.strata()))
+			.sorted(Comparator.comparingInt(this::statusCasts)).toList();
+	}
+
+	private int statusCasts(Probe probe) { return scenes.get(probe.fixture()).statusCasts(); }
+
+	private Map<String, Probe> reserve(Unit unit, Set<OrderKey> alreadyOrdered, List<Probe> remaining)
 	{
 		final var chosen = new TreeMap<String, Probe>();
-		final var remaining = unit.pool.values().stream().filter(p -> repairedPhases.getOrDefault(p.fixture(), p.stage()) == stage)
-			.map(p -> p.stage() == stage ? p : new Probe(p.id(), p.fixture(), stage, p.execution(), p.strata())).toList();
 		final var uncovered = new HashSet<>(unit.scope);
 		while (!uncovered.isEmpty())
 		{
@@ -929,7 +969,7 @@ public final class AcademyInitialCurriculum072
 			chosen.put(next.fixture(), next);
 			uncovered.removeAll(next.strata());
 		}
-		// The input pool is already in fixture order. Fill from reusable orders before reserving new episodes.
+		// Reuse evidence and orders first, preferring fewer status casts within each equal-cost option.
 		for (var candidate : remaining)
 		{
 			if (chosen.size() >= unit.minimum) { break; }
@@ -946,6 +986,28 @@ public final class AcademyInitialCurriculum072
 			chosen.putIfAbsent(candidate.fixture(), candidate);
 		}
 		return chosen;
+	}
+
+	private int reserveAdmission(BufferedWriter out, Unit unit, Map<String, Probe> chosen, List<Probe> candidates,
+		Set<OrderKey> reserveJobs) throws IOException
+	{
+		final var used = new HashSet<>(chosen.keySet());
+		int count = 0;
+		for (var primary : chosen.values())
+		{
+			if (statusCasts(primary) == 0) { continue; }
+			for (var alternate : candidates)
+			{
+				if (!alternate.strata().containsAll(primary.strata()) || !used.add(alternate.fixture())) { continue; }
+				final var order = key(alternate);
+				row(out, unit.id, order.stage(), primary.fixture(), order.driver(), order.fixture(),
+					orderSeed(index, order.stage(), order.execution(), order.fixture(), order.driver(), 0), secondsByFixture.get(order.fixture()));
+				reserveJobs.add(order);
+				count++;
+				break;
+			}
+		}
+		return count;
 	}
 
 	private boolean reusableFixture(Probe probe)
