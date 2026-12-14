@@ -68,7 +68,8 @@ public final class AcademyBasicFixtureFamily072
 	private record ContactPair(AcademyOrdinaryGeometry.MeleeContact forward, AcademyOrdinaryGeometry.MeleeContact reverse) { }
 	private record State(Map<String, Double> stats, Map<Integer, Skill> skills, List<AcademyBasicAttackModel.Forecast> frame) { }
 	private record Probe(State state, String result, boolean hit) { }
-	private record ComponentMember(String fixture, String family, boolean waiting) { }
+	private record ComponentMember(String fixture, String family, String forecast, boolean waiting) { }
+	record OpeningBoundary(String fixture, String representative, String family, String forecast) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -593,6 +594,46 @@ public final class AcademyBasicFixtureFamily072
 		return Map.copyOf(aliases);
 	}
 
+	/** A member of the validated component-support proof whose entire opening has no pool or supply writes. */
+	static Map<String, OpeningBoundary> zeroDamageOpenings(Path path, List<String> proof, Map<String, String> validated) throws IOException
+	{
+		require(proof.getFirst().equals(COMPONENT_SCHEMA), "component support proof for complete stock openings");
+		final var members = componentMembers(path, proof);
+		final var result = new HashMap<String, OpeningBoundary>();
+		try (var in = reader(table(path, proof, ALIASES)))
+		{
+			header(in, "alias", "representative", "family", "band", "aliasPreparation", "representativePreparation", "nativeCredit");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 7 && validated.containsKey(f[0]), "previously validated basic family member");
+				if (!f[3].startsWith("COMPONENTS:") || !zeroDamageSupport(f[3])) { continue; }
+				final var objective = AcademyObjectivePlan.decode(f[0]);
+				if (objective.domain() != 'o' || objective.leftSize() != 1 || objective.rightSize() != 1) { continue; }
+				final var model = members.get(f[0]);
+				require(model != null && model.waiting() && model.family().equals(f[2]) && model.fixture().equals(objective.fixturePin())
+					&& f[1].equals(validated.get(f[0])), "exact uncomposed member and stock state");
+				result.put(f[0], new OpeningBoundary(model.fixture(), f[1], f[2], model.forecast()));
+			}
+		}
+		return result;
+	}
+
+	private static boolean zeroDamageSupport(String band)
+	{
+		final var pulses = band.substring(band.lastIndexOf(':') + 1).split("/", -1);
+		if (pulses.length != 4) { return false; }
+		final var known = Set.of("CONTACT", "CRITICAL", "HIT", "MISS");
+		final var all = new HashSet<String>();
+		for (String pulse : pulses)
+		{
+			final var states = List.of(pulse.split("\\+", -1));
+			if (!states.contains("HIT") || !known.containsAll(states)) { return false; }
+			all.addAll(states);
+		}
+		return all.equals(known);
+	}
+
 	static boolean stockContactCandidate(Objective driver)
 	{
 		return (driver.domain() == 'p' || driver.domain() == 'o' && driver.rightSize() == 1) && driver.distance() > 0
@@ -676,7 +717,7 @@ public final class AcademyBasicFixtureFamily072
 					continue;
 				}
 				require(f[2].matches("[a-f0-9]{64}") && f[3].matches("[a-f0-9]{64}") && f[6].equals("-")
-					&& members.putIfAbsent(f[0], new ComponentMember(f[1], f[2], f[4].equals("WAIT_FOR_SHARED_OPENING"))) == null,
+					&& members.putIfAbsent(f[0], new ComponentMember(f[1], f[2], f[3], f[4].equals("WAIT_FOR_SHARED_OPENING"))) == null,
 					"unique calculated first-discovery member");
 			}
 		}

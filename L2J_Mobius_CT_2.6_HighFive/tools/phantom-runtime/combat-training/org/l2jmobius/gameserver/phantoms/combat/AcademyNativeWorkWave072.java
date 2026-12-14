@@ -4,6 +4,7 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.*
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.field;
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.manifest;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -27,6 +29,7 @@ public final class AcademyNativeWorkWave072
 	private static final String SCHEMA = "ACADEMY_NATIVE_WORK_WAVE/1";
 	private static final String NATIVE = "native-work.tsv.gz", MODEL = "model-exclusions.tsv.gz";
 	private static final String BATCH = "native-orders.tsv", SHARDS = "shards.tsv";
+	private static final String STOCK_OPENINGS = "stock-complete-openings.tsv";
 	private static final int CAPACITY = 4;
 
 	private record Frontier(List<List<String>> nativeIds, List<Set<String>> stockIds) { }
@@ -40,7 +43,8 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		final boolean discoveryCohorts = args.length == 22 && args[20].equals("--discovery-cohorts") && args[21].matches("[a-f0-9]{64}");
+		final boolean stockOpenings = args.length == 26 && args[22].equals("--complete-stock-openings") && args[24].matches("[a-f0-9]{64}");
+		final boolean discoveryCohorts = (args.length == 22 || stockOpenings) && args[20].equals("--discovery-cohorts") && args[21].matches("[a-f0-9]{64}");
 		final boolean passive = args.length == 20 || discoveryCohorts;
 		final boolean contact = args.length == 17 || passive;
 		final boolean casts = args.length == 14 || contact;
@@ -48,7 +52,8 @@ public final class AcademyNativeWorkWave072
 		require((args.length == 10 || shared) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>"
 				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>"
-				+ " [complete passive families <SHA> <historical contact trainer SHA> [--discovery-cohorts <passive trainer SHA>]]]]]");
+				+ " [complete passive families <SHA> <historical contact trainer SHA> [--discovery-cohorts <passive trainer SHA>"
+				+ " [--complete-stock-openings <roll binding> <SHA> <admissions>]]]]]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -120,6 +125,27 @@ public final class AcademyNativeWorkWave072
 		final var completePassives = passive ? passiveSupplement(Path.of(args[17]), args[18], args[3], field(front, "stockCataloguePin"),
 			index, environment, passiveTrainer) : new HashMap<String, AcademyPassivePaperdoll072.Opening>();
 		final int passiveCount = completePassives.size();
+		final Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> completeOpeningCandidates;
+		final AcademyHitFamilyFit072 rollRules;
+		if (stockOpenings)
+		{
+			final Path family = AcademyCampaign.plain(Path.of(args[14]));
+			completeOpeningCandidates = AcademyBasicFixtureFamily072.zeroDamageOpenings(family,
+				AcademyBasicFixtureFamily072.summary(family, args[15]), waiting);
+			final Path binding = AcademyCampaign.plain(Path.of(args[23])), admissions = AcademyCampaign.plain(Path.of(args[25]));
+			require(binding.startsWith(root) && admissions.startsWith(root)
+				&& binding.getFileName().toString().equals(AcademyRollFitBinding072.FILE) && digest(binding).equals(args[24]),
+				"own pinned roll binding and admissions");
+			final String raw = AcademyRollFitBinding072.snapshot(binding.getParent());
+			require(raw != null && raw.lines().findFirst().orElseThrow().matches("ACADEMY_ROLL_FIT_BINDING/[12]\\t" + index)
+				&& !completeOpeningCandidates.isEmpty(), "exact opening scope and roll binding on the accepted index");
+			rollRules = AcademyRollFitBinding072.load(admissions, raw, game, geo, new ArrayList<>(completeOpeningCandidates.keySet()));
+		}
+		else
+		{
+			completeOpeningCandidates = Map.of();
+			rollRules = AcademyHitFamilyFit072.NONE;
+		}
 		if (shared)
 		{
 			final var fresh = AcademyBasicFixtureFamily072.fresh(frontierRoot, front, observed);
@@ -132,10 +158,17 @@ public final class AcademyNativeWorkWave072
 		Files.createDirectory(output);
 		final var discovery = discoveryCohorts ? new AcademyDiscoveryCohorts072(index, output) : null;
 		int control = 0, candidate = 0, preserved = 0, blind = 0, jobs = 0, prepared = 0, partial = 0, deferred = 0;
-		try (var batch = writer(output.resolve(BATCH)); var shards = writer(output.resolve(SHARDS)))
+		int completedOpenings = 0;
+		try (var batch = writer(output.resolve(BATCH)); var shards = writer(output.resolve(SHARDS));
+			var openingWork = stockOpenings ? writer(output.resolve(STOCK_OPENINGS)) : null)
 		{
 			row(batch, "shard", "job", "driver", "phase", "initialState", "rankInputs", "rankLaws", "nativeCourseCredit");
 			row(shards, "shard", "catalogue", "nativeBefore", "nativeAfter", "partialRetained", "pendingScheduled", "firstJobs", "preparedRankJobs");
+			if (openingWork != null)
+			{
+				row(openingWork, "shard", "driver", "fixture", "representative", "openingFamily", "stockForecast",
+					"rollPlan", "rollEvidence", "rollInputScope", "knownProducts", "nativeCourseCredit");
+			}
 			for (int shard = 0; shard < catalogue.size(); shard++)
 			{
 				final var slice = catalogue.slice(shard);
@@ -148,6 +181,11 @@ public final class AcademyNativeWorkWave072
 				require(after.eligible().equals(frontier.nativeIds().get(shard)) && after.eligible().containsAll(pending.keySet())
 					&& before.eligible().size() - after.eligible().size() == sealed.size(), "same sealed candidate native work");
 				final var excluded = passive ? supplementalExclusions(slice, sealed, after.eligible(), completePassives) : sealed;
+				if (stockOpenings)
+				{
+					completedOpenings += settleStockOpenings(shard, slice, after.eligible(), excluded, waiting, completeOpeningCandidates,
+						rollRules, openingWork);
+				}
 				final var seed = limits.forCourse("072-wave-" + args[3] + "-" + shard);
 				final String baseline = AcademyContinuation.baseline(pending, seed);
 				final var compatible = new TreeMap<>(pending);
@@ -209,7 +247,8 @@ public final class AcademyNativeWorkWave072
 			&& candidate == Integer.parseInt(field(front, "candidateEligibleNativeObjectives"))
 			&& deferred == waiting.size() && preserved == Integer.parseInt(field(front, "retainedPendingStates")), "whole original native frontier and history");
 		StockCombatTrainingCapture.requireDatabaseFree();
-		if (discovery != null) { discovery.seal(control, candidate - passiveCount - deferred); }
+		final int stockComplete = passiveCount + completedOpenings;
+		if (discovery != null) { discovery.seal(control, candidate - stockComplete - deferred); }
 		final Path summary = output.resolve("summary.pending.tsv");
 		try (var out = writer(summary))
 		{
@@ -222,8 +261,8 @@ public final class AcademyNativeWorkWave072
 			row(out, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
 			row(out, "independentBlind", blind);
 			row(out, "nativeBefore", control);
-			row(out, "nativeAfter", candidate - passiveCount);
-			row(out, "modelStartsRemoved", control - candidate + passiveCount);
+			row(out, "nativeAfter", candidate - stockComplete);
+			row(out, "modelStartsRemoved", control - candidate + stockComplete);
 			if (shared)
 			{
 				row(out, "familyWork", args[11]);
@@ -233,7 +272,7 @@ public final class AcademyNativeWorkWave072
 					row(out, "waitingForSharedCastDiscovery", castWaiting);
 				}
 				row(out, "waitingForSharedDiscovery", deferred);
-				row(out, "readyNativeStarts", candidate - passiveCount - deferred);
+				row(out, "readyNativeStarts", candidate - stockComplete - deferred);
 				row(out, "sharedDiscoveryCourseCredit", "NONE");
 			}
 			if (contact)
@@ -252,6 +291,14 @@ public final class AcademyNativeWorkWave072
 			row(out, "firstNativeJobOrders", jobs);
 			row(out, "preparedRankOrders", prepared);
 			row(out, "nativeReceipts", 0);
+			if (stockOpenings)
+			{
+				row(out, "completeStockOpenings", completedOpenings);
+				row(out, "openingCandidates", completeOpeningCandidates.size());
+				row(out, "stockOpeningRollBinding", args[24]);
+				row(out, "stockOpeningRule", "CALIBRATED_FIRST_ROLL_WITH_ZERO_DAMAGE_SETTLEMENT/1");
+				row(out, "fileSha256", STOCK_OPENINGS, digest(output.resolve(STOCK_OPENINGS)));
+			}
 			if (discovery != null)
 			{
 				row(out, "discoveryCohorts", digest(output.resolve(AcademyDiscoveryCohorts072.SUMMARY)));
@@ -264,7 +311,34 @@ public final class AcademyNativeWorkWave072
 		}
 		Files.move(summary, output.resolve("summary.tsv"), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
 		System.out.printf("ACADEMY_NATIVE_WORK_WAVE eligible=%d->%d firstOrders=%d preparedRank=%d retainedPartial=%d scheduledPartial=%d%n",
-			control, candidate - passiveCount, jobs, prepared, preserved, partial);
+			control, candidate - stockComplete, jobs, prepared, preserved, partial);
+	}
+
+	private static int settleStockOpenings(int shard, AcademyProgram070.CandidateSlice slice, List<String> eligible, Set<String> excluded,
+		Map<String, String> waiting, Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> candidates,
+		AcademyHitFamilyFit072 rolls, BufferedWriter work) throws IOException
+	{
+		int completed = 0;
+		for (String id : eligible)
+		{
+			final var boundary = candidates.get(id);
+			if (boundary == null) { continue; }
+			final var objective = AcademyObjectivePlan.decode(id);
+			final var recipe = slice.target().fixtures().get(boundary.fixture());
+			require(recipe != null && !recipe.holdout() && objective.blindFixturePin().isEmpty() && objective.selector().isEmpty()
+				&& objective.matchesFixture(recipe) && !excluded.contains(id), "exact fresh opening fixture");
+			final var gear = recipe.setup().left().getFirst().gear();
+			if (!recipe.setup().statuses().isEmpty() || gear != null && (gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty()))
+			{ continue; }
+			final var calibration = rolls.completeOpeningRolls(objective, recipe);
+			if (calibration == null) { continue; }
+			require(Objects.equals(waiting.remove(id), boundary.representative()) && excluded.add(id),
+				"replace only the applicable shared discovery with its complete stock obligation");
+			row(work, shard, id, boundary.fixture(), boundary.representative(), boundary.family(), boundary.forecast(),
+				calibration.plan(), calibration.nativeEvidence(), calibration.inputScope(), "HIT,CRITICAL,CONTACT,MISS", "NONE");
+			completed++;
+		}
+		return completed;
 	}
 
 	private static HashMap<String, AcademyPassivePaperdoll072.Opening> passiveSupplement(Path path, String pin, String frontier,

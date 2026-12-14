@@ -13,6 +13,7 @@ import java.util.Set;
 
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicCalibration072.Gate;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicHitWork072.Branch;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
@@ -29,6 +30,7 @@ final class AcademyHitFamilyFit072
 	record Source(Path result, String pin) { }
 	record Match(double probability, String proof) { }
 	record Route(String driver, String fixture, String unit, String plan, String result, boolean kernel) { }
+	record OpeningRollProof(String plan, String nativeEvidence, String inputScope) { }
 	@FunctionalInterface
 	interface RouteVisitor { void accept(Route route) throws IOException; }
 	private record Member(AcademyBasicCalibration072.SealedPlan plan, String fixture, String unit, Branch branch, String resultPin,
@@ -169,11 +171,23 @@ final class AcademyHitFamilyFit072
 	boolean eligible(Job job, Objective objective)
 	{
 		if (!AcademyBasicAudit072.eligible(job, objective)) { return false; }
+		return applicable(objective, job.recipe()) != null;
+	}
+
+	OpeningRollProof completeOpeningRolls(Objective objective, Recipe recipe)
+	{
+		final var member = applicable(objective, recipe);
+		return member != null && member.criticalCalibrated()
+			? new OpeningRollProof(member.plan().pin(), member.resultPin(), member.unit()) : null;
+	}
+
+	private Member applicable(Objective objective, Recipe recipe)
+	{
 		final var member = admitted.get(AcademyProgram070.driver(objective.id()));
-		if (member == null || !member.fixture().equals(objective.fixturePin()) || !objective.matchesFixture(job.recipe())
-			|| !member.fixture().equals(Job.fixturePin(job.recipe()))) { return false; }
-		try { return member.unit().equals(AcademyBasicCalibration072.launchScope(objective, job.recipe(), member.plan())); }
-		catch (IOException unavailable) { return false; }
+		if (member == null || !member.fixture().equals(objective.fixturePin()) || !objective.matchesFixture(recipe)
+			|| !member.fixture().equals(Job.fixturePin(recipe))) { return null; }
+		try { return member.unit().equals(AcademyBasicCalibration072.launchScope(objective, recipe, member.plan())) ? member : null; }
+		catch (IOException unavailable) { return null; }
 	}
 
 	Match match(Job job, Objective objective, Result result, String component, double observed)
