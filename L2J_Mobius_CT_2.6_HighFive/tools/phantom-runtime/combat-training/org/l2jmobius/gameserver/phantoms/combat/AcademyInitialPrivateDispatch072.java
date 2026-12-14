@@ -9,6 +9,7 @@ import org.l2jmobius.gameserver.handler.EffectHandler;
 import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
 import org.l2jmobius.gameserver.handler.TargetHandler;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
+import org.l2jmobius.gameserver.model.actor.PailakaPowderKeg;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -32,7 +33,8 @@ final class AcademyInitialPrivateDispatch072
 		LOCKPICK("OpenDoor", "OpenChest"),
 		INSTANCE_KEY("OpenDoor", "OpenChest"),
 		EQUIPPED_ESCAPE("Escape", ""),
-		NPC_TEMPLATE_ELEMENT("Intrinsic", "");
+		NPC_TEMPLATE_ELEMENT("Intrinsic", ""),
+		STOCK_EVENT("Intrinsic", "");
 
 		final String binding;
 		final String inactiveBinding;
@@ -43,8 +45,6 @@ final class AcademyInitialPrivateDispatch072
 			this.inactiveBinding = inactiveBinding;
 		}
 
-		String contract() { return VERSION + "/" + name(); }
-
 		boolean witnesses(Atom atom)
 		{
 			return switch (this)
@@ -54,11 +54,19 @@ final class AcademyInitialPrivateDispatch072
 				case LOCKPICK, INSTANCE_KEY -> atom.handler().equals(binding) && atom.operation().equals("DOOR_UNLOCK");
 				case EQUIPPED_ESCAPE -> atom.handler().equals("Cast") && atom.operation().equals("ESCAPE_TIME_MS") && atom.after() > 0;
 				case NPC_TEMPLATE_ELEMENT -> atom.handler().equals("NpcTemplateElement") && atom.operation().equals("ATTRIBUTE_FACTOR");
+				case STOCK_EVENT -> atom.ordinal() == -1 && atom.scope().equals("INTRINSIC") && !atom.handler().equals("Cast");
 			};
 		}
 	}
 
-	record Boundary(Route route, String stockRefusal) { }
+	record Boundary(Route route, String stockRefusal, String event)
+	{
+		Boundary(Route route, String stockRefusal) { this(route, stockRefusal, ""); }
+
+		String family() { return route.name() + (event.isEmpty() ? "" : "/" + event); }
+
+		String contract() { return VERSION + "/" + family(); }
+	}
 
 	static void loadStockTargetGuard(Path game) throws Exception
 	{
@@ -96,6 +104,12 @@ final class AcademyInitialPrivateDispatch072
 				&& AcademyNpcElement068.gear(skill).equals(setup.left().get(cast.recipient()).gear()))
 			{ return new Boundary(Route.NPC_TEMPLATE_ELEMENT, ""); }
 		}
+		final var bindings = AcademyMechanics.bindings(skill);
+		if (bindings.stream().anyMatch(binding -> binding.handler().equals("Intrinsic") && !binding.researchable()))
+		{
+			final String event = stockEvent(recipe, skill);
+			if (!event.isEmpty()) { return new Boundary(Route.STOCK_EVENT, "", event); }
+		}
 		if (!AcademyInitialComposition072.ordinaryScene(setup)) { return null; }
 		final var unlock = TargetHandler.getInstance().getHandler(TargetType.UNLOCKABLE);
 		if (skill.getTargetType() == TargetType.UNLOCKABLE && unlock != null
@@ -108,7 +122,6 @@ final class AcademyInitialPrivateDispatch072
 		{ return new Boundary(null, STOCK_GUARD + "/UNLOCKABLE_WITHOUT_DOOR_OR_CHEST"); }
 		if (objective.domain() == 'p' && skill.getTargetType() == TargetType.ONE && !setup.right().isEmpty())
 		{
-			final var bindings = AcademyMechanics.bindings(skill);
 			if (bindings.stream().anyMatch(b -> b.handler().equals("Spoil"))
 				&& bindings.stream().allMatch(b -> b.handler().equals("Spoil") || b.handler().equals("EffectPoint")))
 			{ return new Boundary(null, STOCK_GUARD + "/SPOIL_WITHOUT_MONSTER_TARGET"); }
@@ -116,10 +129,41 @@ final class AcademyInitialPrivateDispatch072
 		return null;
 	}
 
+	private static String stockEvent(Recipe recipe, Skill skill)
+	{
+		final var setup = recipe.setup();
+		final var cast = setup.npcCast();
+		if (cast != null)
+		{
+			if (cast.id() != skill.getId() || cast.rank() != skill.getLevel() || cast.reflectWeapon() != null
+				|| cast.absorbProbe() || cast.fieldSupport()) { return ""; }
+			final var template = NpcData.getInstance().getTemplate(setup.npcs().get(cast.source()).id());
+			if (template == null) { return ""; }
+			if (AcademyQuietField068.exercise(setup) && AcademyQuietField068.supplies(template, skill)) { return "FIELD_AI_CAST"; }
+			if (AcademySummonThreat068.designated(recipe, skill) && template.getSkills().get(skill.getId()) == skill)
+			{ return "SUMMON_OWNER_THREAT"; }
+			if (AcademyMushroom068.stockSource(recipe, skill, template)) { return "FIELD_LURE"; }
+			if (template.isType("RaidBoss"))
+			{
+				if (AcademyRaidReinforcement068.periodicSource(recipe, skill, template)) { return "RAID_PERIODIC_WAVE"; }
+				if (AcademyRaidReinforcement068.reinforcementSource(recipe, skill, template.getId())) { return "RAID_REINFORCEMENT"; }
+			}
+			return "";
+		}
+		if (AcademyGustavWindow068.admits(setup, skill)) { return "LOW_HP_SELF_CAST"; }
+		if (AcademyPailakaDragon068.admits(setup, skill)) { return "DRAGON_OPENING"; }
+		if (AcademyPailakaPowderKeg068.template(setup.encounter()) > 0 && skill == PailakaPowderKeg.rank()
+			&& AcademyPailakaPowderKeg068.roster(setup.left(), setup.npcs())) { return "POWDER_KEG"; }
+		if (setup.pairedRaidRecovery() && AcademyRaidPairRecovery068.rank(skill)) { return "RAID_PAIR_RECOVERY"; }
+		final var chamber = AcademyChamberTreasure068.stage(setup.encounter());
+		return chamber != null && skill == chamber.rank() && AcademyChamberTreasure068.roster(chamber, setup.left(), setup.npcs())
+			? "TREASURE_PEER_EVENT" : "";
+	}
+
 	static String assess(Objective objective, Recipe recipe, String contract, Result result)
 	{
 		final var boundary = boundary(objective, recipe, AcademyMechanisticModel.rank(objective.first(), objective.firstRank()));
-		if (boundary == null || boundary.route() == null || !boundary.route().contract().equals(contract)) { return "WRONG_PRIVATE_DISPATCH"; }
+		if (boundary == null || boundary.route() == null || !boundary.contract().equals(contract)) { return "WRONG_PRIVATE_DISPATCH"; }
 		if (!result.outcome().equals("MEASURED")) { return result.outcome(); }
 		final var opening = result.opening();
 		final var metrics = result.metrics();
@@ -127,6 +171,7 @@ final class AcademyInitialPrivateDispatch072
 			|| !AcademyKnowledge.validComponentContext(opening.relation())) { return "PRIVATE_DISPATCH_UNATTRIBUTED"; }
 		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d), epoch = metrics.getOrDefault("primitiveOwnerEpoch", -1d);
 		final double source = metrics.getOrDefault("primitiveSourceId", -1d), instance = metrics.getOrDefault("primitiveInstanceId", -1d);
+		if (!(owner > 0 && source > 0 && epoch > 0 && instance > 0)) { return "PRIVATE_DISPATCH_UNATTRIBUTED"; }
 		if (result.atoms().stream().anyMatch(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
 			&& atom.ownerId() == owner && atom.sourceId() == source && atom.ownerEpoch() == epoch && atom.instanceId() == instance
 			&& boundary.route().witnesses(atom))) { return MATCHED; }

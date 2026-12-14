@@ -13,6 +13,7 @@ import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
@@ -23,12 +24,17 @@ final class AcademyMushroom068
 
 	static boolean designated(AcademyCampaign.Recipe recipe, Skill rank, Monster source)
 	{
+		return stockSource(recipe, rank, source.getTemplate()) && source.getKnownSkill(rank.getId()) == rank;
+	}
+
+	static boolean stockSource(AcademyCampaign.Recipe recipe, Skill rank, NpcTemplate template)
+	{
 		final var cast = recipe.setup().npcCast();
-		return source.getId() == LizardmenMushroom.NPC && cast.source() == 0 && cast.recipient() == 0
+		return template.getId() == LizardmenMushroom.NPC && cast.source() == 0 && cast.recipient() == 0
 			&& recipe.setup().encounter().equals("ordinary") && !cast.raidRecovery() && !cast.reinforcementDefense()
 			&& !cast.absorbProbe() && cast.reflectWeapon() == null && rank != null && rank.getId() == LizardmenMushroom.PRESENTATION_ID
 			&& cast.id() == rank.getId() && cast.rank() == LizardmenMushroom.RANK && rank.getLevel() == cast.rank()
-			&& source.getKnownSkill(rank.getId()) == rank && source.getTemplate().getSkills().get(rank.getId()) == rank;
+			&& template.getSkills().get(rank.getId()) == rank;
 	}
 
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Monster mushroom, Skill rank,

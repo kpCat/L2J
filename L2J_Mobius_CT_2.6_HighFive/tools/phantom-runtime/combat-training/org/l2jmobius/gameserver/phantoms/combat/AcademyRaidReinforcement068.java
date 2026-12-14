@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed;
 import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
+import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -35,18 +36,25 @@ final class AcademyRaidReinforcement068
 
 	static boolean periodic(AcademyCampaign.Recipe recipe, Skill marker, Monster boss)
 	{
+		return boss instanceof RaidBoss && periodicSource(recipe, marker, boss.getTemplate())
+			&& boss.getKnownSkill(marker.getId()) == marker;
+	}
+
+	static boolean periodicSource(AcademyCampaign.Recipe recipe, Skill marker, NpcTemplate boss)
+	{
 		final var cast = recipe.setup().npcCast();
-		return marker != null && boss instanceof RaidBoss && cast.source() == 0 && cast.recipient() == 0
+		return marker != null && cast.source() == 0 && cast.recipient() == 0
 			&& cast.reflectWeapon() == null && !cast.absorbProbe() && !cast.reinforcementDefense() && !cast.raidRecovery()
 			&& recipe.setup().encounter().equals("raid:stock") && marker.isPassive() && marker.getLevel() == 1
 			&& marker.getId() == EpidosRaidWave.bookMarker(boss.getId())
-			&& boss.getTemplate().getSkills().get(marker.getId()) == marker && boss.getKnownSkill(marker.getId()) == marker;
+			&& boss.getSkills().get(marker.getId()) == marker;
 	}
 
 	static AcademyCampaign.Result measurePeriodic(AcademyActors scene, AcademyCampaign.Recipe recipe, Monster boss, Skill marker,
 		AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
 	{
 		final var observer = scene.left().getFirst();
+		final var initialEnemies = scene.monsters();
 		final String key = AcademyTactics.opponentComponentKey(observer, boss, boss, marker);
 		final long start = System.nanoTime(), pulse = start + TimeUnit.MILLISECONDS.toNanos(EpidosRaidWave.PERIOD_MS);
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
@@ -100,22 +108,28 @@ final class AcademyRaidReinforcement068
 		final var atom = new AcademyEffectTrace.Atom(observer.getObjectId(), observer.getNativeWorkOwner().epoch(), boss.getObjectId(),
 			boss.getObjectId(), boss.getInstanceId(), marker.getId(), marker.getLevel(), -1, "INTRINSIC", "EpidosRaidWave", "OBSERVE",
 			"ADDS", existing, existing + adds.size());
+		metrics.put("nativeRaidWaveLivingAdds", (double) wave.stream().filter(member -> !member.isDead()).count());
 		return new AcademyCampaign.Result("MEASURED", actions, (int) scene.left().stream().filter(player -> !player.isDead()).count(),
-			(int) roster.stream().filter(enemy -> !enemy.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+			(int) initialEnemies.stream().filter(enemy -> !enemy.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 			metrics, opening, List.of(atom), Map.of());
 	}
 
 	static boolean designated(AcademyCampaign.Recipe recipe, Skill marker, Monster source)
 	{
+		return source instanceof RaidBoss && reinforcementSource(recipe, marker, source.getId());
+	}
+
+	static boolean reinforcementSource(AcademyCampaign.Recipe recipe, Skill marker, int source)
+	{
 		final var cast = recipe.setup().npcCast();
-		if (marker == null || !(source instanceof RaidBoss) || !recipe.setup().encounter().equals("raid:stock")
+		if (marker == null || !recipe.setup().encounter().equals("raid:stock")
 			|| cast.source() != 0 || cast.recipient() < 0 || cast.id() != marker.getId() || cast.rank() != marker.getLevel()
 			|| cast.reflectWeapon() != null || cast.absorbProbe()) { return false; }
-		if (RaidReinforcements.suppliesCastSpeed(source.getId(), marker))
+		if (RaidReinforcements.suppliesCastSpeed(source, marker))
 		{ return cast.recipient() == 0 && !cast.reinforcementDefense() && AcademyScenario066.nativeStatus(marker); }
 		return marker.getLevel() == 1 && marker.isPassive()
-			&& (cast.recipient() == 0 || source.getId() == RaidReinforcements.SHADOW_QUARTER.boss())
-			&& RaidReinforcements.describes(source.getId(), marker.getId());
+			&& (cast.recipient() == 0 || source == RaidReinforcements.SHADOW_QUARTER.boss())
+			&& RaidReinforcements.describes(source, marker.getId());
 	}
 
 	static boolean attackSpeedPhase(AcademyCampaign.Recipe recipe, Skill rank, Monster source)
@@ -187,7 +201,8 @@ final class AcademyRaidReinforcement068
 		{ throw new AcademyActors.Unsupported("EXACT_RAID_REINFORCEMENT_CONTEXT"); }
 		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
 			marker.getId(), -1, false, false);
-		final int before = scene.monsters().size();
+		final var initialEnemies = scene.monsters();
+		final int before = initialEnemies.size();
 		final long start = System.nanoTime(), deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final var actions = new ArrayList<AcademyCampaign.Action>();
 		final var atoms = new ArrayList<AcademyEffectTrace.Atom>();
@@ -269,6 +284,7 @@ final class AcademyRaidReinforcement068
 		metrics.put("nativeRaidReinforcementPartyActions", (double) actions.size());
 		metrics.put("nativeRaidReinforcementResponseActions", (double) (actions.size() - actionsBeforeContact));
 		metrics.put("nativeRaidReinforcementMembers", (double) (roster.size() - before));
+		metrics.put("nativeRaidReinforcementLivingAdds", (double) roster.subList(before, roster.size()).stream().filter(member -> !member.isDead()).count());
 		if (!accelerated)
 		{
 			atoms.add(new AcademyEffectTrace.Atom(observer.getObjectId(), observer.getNativeWorkOwner().epoch(), boss.getObjectId(), boss.getObjectId(),
@@ -276,7 +292,7 @@ final class AcademyRaidReinforcement068
 				before, roster.size()));
 		}
 		return new AcademyCampaign.Result("MEASURED", actions, (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
-			(int) roster.stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+			(int) initialEnemies.stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 			metrics, opening, atoms, Map.of());
 	}
 

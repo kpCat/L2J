@@ -837,15 +837,15 @@ public final class AcademyInitialCurriculum072
 				continue;
 			}
 			final boolean blocked = unavailable.contains(operation);
-			final String contract = scoped.contains(operation) ? route.contract() + "/" + operation : operation;
+			final String contract = scoped.contains(operation) ? boundary.contract() + "/" + operation : operation;
 			add(blocked ? Work.UNAVAILABLE_EXECUTOR : Work.MECHANICAL_LAW, contract, lawProbe, blocked ? 0 : minimum, proof);
 		}
 		if (route != null)
 		{
 			final var routeFeatures = new ArrayList<>(lawFeatures);
 			routeFeatures.add("encounter=" + scene.encounter());
-			add(Work.PRIVATE_EXECUTOR, route.contract(), probe.within(List.copyOf(routeFeatures)), PARITY_FIXTURES, proof);
-			counts.merge("privateExecutor/" + route.name(), 1, Integer::sum);
+			add(Work.PRIVATE_EXECUTOR, boundary.contract(), probe.within(List.copyOf(routeFeatures)), PARITY_FIXTURES, proof);
+			counts.merge("privateExecutor/" + boundary.family(), 1, Integer::sum);
 		}
 		if (program.continuousRank() != null && scene.ordinaryCast() && fields[5].equals("ACTION")
 			&& objective.itemId() == 0 && objective.linkedSource().isEmpty())
@@ -878,7 +878,7 @@ public final class AcademyInitialCurriculum072
 			if (program.nativeComposition() && scene.ordinaryCallbackTrace() && fields[5].equals("ACTION")
 				&& AcademyInitialComposition072.ordinarySource(objective)) { traceableCompositionDrivers.add(objective.id()); }
 		}
-		final String executor = route == null ? scene.executor() : "PRIVATE/" + route.name();
+		final String executor = route == null ? scene.executor() : "PRIVATE/" + boundary.family();
 		final String dispatch = "dispatch/" + objective.domain() + "/" + fields[5] + "/" + target + "/executor/" + executor;
 		dispatchByDriver.put(objective.id(), add(Work.APPLICABILITY, dispatch, guardProbe, PARITY_FIXTURES, proof));
 		final var setup = scene.strata().stream().filter(f -> !f.startsWith("opponentLevel=")).toList();
@@ -1542,7 +1542,7 @@ public final class AcademyInitialCurriculum072
 		final var boundary = privateBoundaries.get(driver);
 		if (boundary != null && boundary.route() != null)
 		{
-			final var panel = units.get(Work.PRIVATE_EXECUTOR + "\n" + boundary.route().contract());
+			final var panel = units.get(Work.PRIVATE_EXECUTOR + "\n" + boundary.contract());
 			if (panel != null && reservedPrivate.contains(panel.id)) { return panel.id; }
 		}
 		final String dispatch = dispatchByDriver.get(driver);
