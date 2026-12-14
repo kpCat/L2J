@@ -386,7 +386,8 @@ public final class AcademyScenario066
 			if (pinnedPet > 0 && (summoned == null || !summoned.isPet() || summoned.asPet().getControlItem().getId() != pinnedPet)
 				|| summoning != null && (!(summoned instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor servitor)
 					|| servitor.getReferenceSkill() != summoning.getId() || servitor.getReferenceSkillRank() != summoning.getLevel())) { return refused("LINKED_SOURCE_UNAVAILABLE"); }
-			return measure(scene, recipe, skill, target(skill), itemId, !link.isEmpty(), knowledge, cancelled, null, passiveForecast);
+			return measure(scene, recipe, skill, target(skill), itemId, !link.isEmpty(), knowledge, cancelled, null, passiveForecast,
+				capturePreparationRefusal);
 		}
 		catch (AcademyActors.Unsupported refusal)
 		{
@@ -488,6 +489,13 @@ public final class AcademyScenario066
 	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
 		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Creature preparedTarget,
 		AcademyPassiveExact072.Prediction passiveForecast) throws InterruptedException
+	{
+		return measure(scene, recipe, skill, selector, itemId, pinnedLink, knowledge, cancelled, preparedTarget, passiveForecast, false);
+	}
+
+	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
+		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Creature preparedTarget,
+		AcademyPassiveExact072.Prediction passiveForecast, boolean initialCurriculum) throws InterruptedException
 	{
 		checkStop(cancelled);
 		final Trap counterTarget = preparedTarget instanceof Trap trap ? trap : null;
@@ -690,6 +698,7 @@ public final class AcademyScenario066
 		List<AcademyEffectTrace.Atom> atoms;
 		Map<String, Double> castTiming = Map.of();
 		final Map<String, Double> buffStatForecasts = new TreeMap<>();
+		double stockRoll = -1;
 		String passiveMetric = "";
 		final var recipients = new TreeMap<Integer, AcademyCampaign.Recipient>();
 		final var roster = new HashSet<Creature>();
@@ -771,6 +780,10 @@ public final class AcademyScenario066
 					? actor.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1) : 0;
 				final var clock = item == null && linked == null && !guideCubic ? AcademyMechanisticModel.castTiming(actor, skill)
 					: java.util.Optional.<AcademyCastTiming072.Forecast>empty();
+				if (initialCurriculum && item == null && linked == null && !guideCubic && selected.equals(List.of(target)))
+				{
+					stockRoll = AcademyInitialRoll072.forecast(actor, target, skill).orElse(-1);
+				}
 				PlayerNativeWork.run(actor, "ACADEMY_PRIMITIVE", () ->
 				{
 					if (item != null) { issued[0] = org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.use(actor, item); }
@@ -951,6 +964,7 @@ public final class AcademyScenario066
 		final String equipmentProof = AcademyStockEquipment072.settle(equipmentBefore, actor, recipe, skill, atoms);
 		if (!equipmentProof.isEmpty() && metrics.size() < 64) { metrics.put(equipmentProof, 1d); }
 		if (metrics.size() + buffStatForecasts.size() <= 64) { metrics.putAll(buffStatForecasts); }
+		if (stockRoll >= 0 && metrics.size() < 64) { metrics.put(AcademyInitialRoll072.PROBABILITY, stockRoll); }
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
 			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
 	}

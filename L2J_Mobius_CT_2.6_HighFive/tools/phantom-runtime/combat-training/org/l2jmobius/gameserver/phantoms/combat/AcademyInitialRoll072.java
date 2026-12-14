@@ -1,0 +1,75 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.util.HashSet;
+import java.util.OptionalDouble;
+
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.BaseStat;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+
+/** Calibration of a shared stock roll, measured once per admitted cast and recipient. */
+final class AcademyInitialRoll072
+{
+	static final String VERSION = "STOCK_CONTINUOUS_ROLL/1";
+	static final String PROBABILITY = "initialStockContinuousProbability";
+	static final double PLANNED_BALANCED_POWER = .90;
+	static final int PANEL = AcademyBasicCalibration072.poweredRollPanel(PLANNED_BALANCED_POWER);
+
+	record Draw(double probability, boolean succeeded) implements AcademyBasicCalibration072.Roll { }
+
+	static boolean supports(Skill skill)
+	{
+		return skill != null && skill.getTargetType() == TargetType.ONE && skill.hasNegativeEffect()
+			// Screen the explicit XML inputs even on engines predating hasFixedContinuousGate.
+			&& skill.getBasicProperty() != BaseStat.NONE && skill.getActivateRate() >= 0 && skill.getActivateRate() < 100
+			&& !AcademyContinuousGate072.fixedRank(skill) && AcademyContinuousStatusProgram072.supports(skill);
+	}
+
+	static String family(Objective objective, Skill skill)
+	{
+		return VERSION + "/" + objective.domain() + "/" + (skill.isMagic() ? "MAGIC" : "PHYSICAL") + "/" + skill.getBasicProperty().name();
+	}
+
+	static OptionalDouble forecast(Player actor, Creature recipient, Skill skill)
+	{
+		if (!supports(skill) || !AcademyActors.current(actor) || !AcademyActors.opponents(actor, recipient))
+		{ return OptionalDouble.empty(); }
+		final double ordinary = AcademyTactics.stockEffectChance(actor, recipient, skill, false);
+		final double blessed = AcademyTactics.stockEffectChance(actor, recipient, skill, true);
+		// The actual charge can change between preparation and the gate. Admit only a common prediction.
+		return ordinary > 0 && ordinary < 1 && ordinary == blessed ? OptionalDouble.of(ordinary) : OptionalDouble.empty();
+	}
+
+	static Draw read(Objective objective, Result result)
+	{
+		final var metrics = result.metrics();
+		final double probability = metrics.getOrDefault(PROBABILITY, -1d);
+		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d), target = metrics.getOrDefault("primitiveTargetId", -1d);
+		final double epoch = metrics.getOrDefault("primitiveOwnerEpoch", -1d), instance = metrics.getOrDefault("primitiveInstanceId", -1d);
+		if (!result.outcome().equals("MEASURED") || result.opening() == null || result.opening().compared()
+			|| result.opening().skillId() != objective.first() || !AcademyKnowledge.validComponentContext(result.opening().relation())
+			|| !(probability > 0 && probability < 1)
+			|| owner <= 0 || owner != metrics.getOrDefault("primitiveSourceId", -1d) || target <= 0 || target == owner
+			|| epoch <= 0 || instance <= 0) { return null; }
+		double resisted = -1;
+		final var bindings = new HashSet<Integer>();
+		for (var atom : result.atoms())
+		{
+			if (!atom.phase().equals("TRIAL") || !atom.operation().equals("RESIST") || atom.skillId() != objective.first()
+				|| atom.rank() != objective.firstRank()) { continue; }
+			if (atom.ownerId() != owner || atom.sourceId() != owner || atom.targetId() != target
+				|| atom.ownerEpoch() != epoch || atom.instanceId() != instance || atom.before() != 0
+				|| atom.after() != 0 && atom.after() != 1 || resisted >= 0 && resisted != atom.after()
+				|| !bindings.add(atom.ordinal())) { return null; }
+			resisted = atom.after();
+		}
+		return resisted < 0 ? null : new Draw(probability, resisted == 0);
+	}
+
+	private AcademyInitialRoll072() { }
+}

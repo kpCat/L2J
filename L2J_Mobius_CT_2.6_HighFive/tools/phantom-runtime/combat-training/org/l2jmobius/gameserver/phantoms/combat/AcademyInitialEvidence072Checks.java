@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 
 /** Issue and replay boundary without stock bootstrap or native dispatch. */
@@ -61,7 +62,33 @@ public final class AcademyInitialEvidence072Checks
 			&& !AcademyInitialEvidence072.permitsPreparationReserve("setup/o/statusProvider=ACQUIRED")
 			&& !AcademyInitialEvidence072.permitsPreparationReserve("dispatch/o/ACTION/SELF/true/true/false"),
 			"status and dispatch claims cannot substitute a failed preparation witness");
+		checkSharedRoll();
 		System.out.println("ACADEMY_INITIAL_EVIDENCE_OK");
+	}
+
+	private static void checkSharedRoll() throws IOException
+	{
+		final var objective = AcademyObjectivePlan.decode("n-1_90_84_84_6825_1_6825_1_22_sword@t61^" + pin("roll fixture"));
+		final String relation = "K@6825:1@90:84@1:0:0:0:0:0:" + pin("frame") + "@NPC:20432:84:0:0:0:0:0:0";
+		final var opening = new AcademyCampaign.Opening(relation, pin("state"), 6825, -1, false, false);
+		final var metrics = Map.of(AcademyInitialRoll072.PROBABILITY, .65, "primitiveOwnerId", 1d, "primitiveSourceId", 1d,
+			"primitiveTargetId", 2d, "primitiveOwnerEpoch", 3d, "primitiveInstanceId", 4d);
+		final var first = new Atom(1, 3, 1, 2, 4, 6825, 1, 0, "GENERAL", "Slow", "TRIAL", "RESIST", 0, 0);
+		final var second = new Atom(1, 3, 1, 2, 4, 6825, 1, 1, "GENERAL", "Weakness", "TRIAL", "RESIST", 0, 0);
+		final var contradictory = new Atom(1, 3, 1, 2, 4, 6825, 1, 1, "GENERAL", "Weakness", "TRIAL", "RESIST", 0, 1);
+		final var result = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 1, metrics, opening, List.of(first, second));
+		final var duplicate = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 1, metrics, opening, List.of(first, first));
+		final var conflict = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 1, metrics, opening, List.of(first, contradictory));
+		require(new AcademyInitialRoll072.Draw(.65, true).equals(AcademyInitialRoll072.read(objective, result))
+			&& AcademyInitialRoll072.read(objective, duplicate) == null && AcademyInitialRoll072.read(objective, conflict) == null,
+			"multiple callbacks of the same roll are one observation; duplicate or conflicting traces cannot calibrate it");
+		final var balanced = java.util.stream.IntStream.range(0, AcademyInitialRoll072.PANEL)
+			.mapToObj(i -> new AcademyInitialRoll072.Draw(.5, i % 2 == 0)).toList();
+		require(AcademyInitialRoll072.PANEL == 72
+			&& AcademyBasicCalibration072.balancedRollPower(AcademyInitialRoll072.PANEL) >= AcademyInitialRoll072.PLANNED_BALANCED_POWER
+			&& AcademyBasicCalibration072.independentRollGate(balanced) == AcademyBasicCalibration072.Gate.MATCHED_RESERVED_SAMPLE
+			&& AcademyBasicCalibration072.independentRollGate(balanced.subList(0, 24)) != AcademyBasicCalibration072.Gate.MATCHED_RESERVED_SAMPLE,
+			"the panel remains attainable near a balanced roll without weakening the gate");
 	}
 
 	private static String pin(String value) { return PhantomCombatScenarioGenerator.digest(value); }

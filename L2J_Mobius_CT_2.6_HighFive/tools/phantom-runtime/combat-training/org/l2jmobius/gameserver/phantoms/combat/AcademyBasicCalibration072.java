@@ -941,6 +941,39 @@ public final class AcademyBasicCalibration072
 		return measure(rolls, rolls.size(), MINIMUM_SAMPLE, Gate.MATCHED_RESERVED_SAMPLE).gate();
 	}
 
+	/** Smallest whole panel with attainable bounds and the requested power at a balanced stock roll. */
+	static int poweredRollPanel(double power)
+	{
+		for (int n = MINIMUM_SAMPLE; n <= 4 * MINIMUM_SAMPLE; n += MINIMUM_SAMPLE)
+		{
+			double covered = 0;
+			for (int successes = 0; successes <= n; successes++)
+			{
+				final double observed = successes / (double) n;
+				final double first = bound(observed, n, 1d) - MARGIN;
+				final double last = bound(observed, n, 0d) + MARGIN;
+				if (first <= covered && first <= last) { covered = Math.max(covered, last); }
+			}
+			if (covered >= 1d && balancedRollPower(n) >= power) { return n; }
+		}
+		throw new IllegalStateException("ACADEMY_STOCK_ROLL_NO_ATTAINABLE_PANEL");
+	}
+
+	static double balancedRollPower(int n)
+	{
+		double probability = Math.scalb(1d, -n), accepted = 0;
+		for (int successes = 0; successes <= n; successes++)
+		{
+			final double observed = successes / (double) n;
+			if (bound(observed, n, 0d) >= .5 - MARGIN && bound(observed, n, 1d) <= .5 + MARGIN)
+			{
+				accepted += probability;
+			}
+			probability *= (n - successes) / (successes + 1d);
+		}
+		return accepted;
+	}
+
 	private static Hit readHit(String[] f) throws IOException
 	{
 		final int threshold = Integer.parseInt(f[6]), roll = Integer.parseInt(f[7]), accuracy = Integer.parseInt(f[8]), evasion = Integer.parseInt(f[9]);

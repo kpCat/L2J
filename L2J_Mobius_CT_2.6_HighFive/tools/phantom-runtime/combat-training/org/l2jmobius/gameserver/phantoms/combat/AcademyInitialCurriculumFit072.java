@@ -44,6 +44,7 @@ public final class AcademyInitialCurriculumFit072
 	static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM_FIT/2";
 	private static final String POLICY = "ACADEMY_INITIAL_POLICY_FIT/2";
 	private static final String MECHANICAL_ADMISSION = "ACADEMY_INITIAL_MECHANICAL_ADMISSION/2";
+	private static final String STOCK_ROLL = "ACADEMY_INITIAL_STOCK_ROLL/1";
 	private static final String PREPARED = "ACADEMY_INITIAL_PVP_PREPARED/1";
 	private static final int POLICY_BLOCKS = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
 
@@ -89,14 +90,16 @@ public final class AcademyInitialCurriculumFit072
 	private static void run(String[] args, boolean nativeRun) throws Exception
 	{
 		final String mode = args.length == 0 ? "" : args[0];
-		final boolean mechanicalAssessment = List.of("--fit-mechanical-admission", "--check-mechanical-qualification",
+		final boolean rollAssessment = List.of("--fit-stock-roll", "--check-stock-roll-qualification", "--check-stock-roll-blind").contains(mode);
+		final boolean mechanicalAssessment = rollAssessment || List.of("--fit-mechanical-admission", "--check-mechanical-qualification",
 			"--check-mechanical-blind").contains(mode);
 		final boolean policyAssessment = List.of("--fit-policy", "--check-policy-qualification", "--check-policy-blind").contains(mode);
 		final boolean assessment = mechanicalAssessment || policyAssessment;
 		final Stage stage = switch (mode)
 		{
-			case "--read-qualification", "--observe-qualification", "--check-policy-qualification", "--check-mechanical-qualification" -> Stage.QUALIFICATION;
-			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind", "--check-mechanical-blind" -> Stage.BLIND;
+			case "--read-qualification", "--observe-qualification", "--check-policy-qualification", "--check-mechanical-qualification",
+				"--check-stock-roll-qualification" -> Stage.QUALIFICATION;
+			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind", "--check-mechanical-blind", "--check-stock-roll-blind" -> Stage.BLIND;
 			default -> Stage.FIT;
 		};
 		final boolean postFit = stage != Stage.FIT;
@@ -139,7 +142,8 @@ public final class AcademyInitialCurriculumFit072
 		final var guard = guarded ? mechanicalAdmission(table(plan, summary, "initial-units.tsv"),
 			summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 				? table(plan, summary, reserveTable) : null, args[7], index) : null;
-		require((!mechanicalAssessment || guard != null) && (!policyAssessment || guard == null), "separate mechanical and policy assessments");
+		require((!mechanicalAssessment || guard != null && guard.roll() == rollAssessment) && (!policyAssessment || guard == null),
+			"use the matching assessment for policy, applicability or the stock roll");
 		if (guard != null)
 		{
 			require(producer.equals(args[6]), "mechanical admission uses the evaluator frozen by the plan");
@@ -354,9 +358,13 @@ public final class AcademyInitialCurriculumFit072
 	private static Assessment assess(ProofInput input, MechanicalAdmission guard, Stage stage, String fitPin, String qualPin,
 		WorkBlocks blocks) throws IOException
 	{
-		return guard != null ? assessMechanicalAdmission(input, guard, stage, fitPin, qualPin, blocks)
-			: assessPolicy(input.root(), input.plan(), input.index(), input.producer(), input.reader(), input.unit(),
+		if (guard == null)
+		{
+			return assessPolicy(input.root(), input.plan(), input.index(), input.producer(), input.reader(), input.unit(),
 				stage, fitPin, qualPin, blocks.primary(), input.strata());
+		}
+		return guard.roll() ? assessStockRoll(input, guard, stage, fitPin, qualPin, blocks.primary())
+			: assessMechanicalAdmission(input, guard, stage, fitPin, qualPin, blocks);
 	}
 
 	// An admission claim is fixed by the plan before any independent result. The run
@@ -366,13 +374,14 @@ public final class AcademyInitialCurriculumFit072
 		return PhantomCombatScenarioGenerator.digest(MECHANICAL_ADMISSION + "\n" + plan + "\n" + stage);
 	}
 
-	private record MechanicalAdmission(String contract, EnumSet<Stage> ready, Map<String, Order> reserves) { }
+	private record MechanicalAdmission(String contract, boolean roll, EnumSet<Stage> ready, Map<String, Order> reserves) { }
 
 	private static MechanicalAdmission mechanicalAdmission(Path table, Path reserveTable, String unit, String index) throws IOException
 	{
 		final var declared = EnumSet.noneOf(Stage.class);
 		final var ready = EnumSet.noneOf(Stage.class);
 		String contract = "";
+		boolean roll = false;
 		try (var in = reader(table))
 		{
 			header(in, AcademyInitialCurriculum072.UNIT_COLUMNS);
@@ -380,12 +389,15 @@ public final class AcademyInitialCurriculumFit072
 			{
 				final var f = line.split("\t", -1);
 				require(f.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "initial unit columns");
-				if (!f[0].equals(unit) || !f[1].equals("APPLICABILITY")) { continue; }
-				require((contract.isEmpty() || contract.equals(f[2]))
+				if (!f[0].equals(unit) || !f[1].equals("APPLICABILITY") && !f[1].equals("STOCK_ROLL")) { continue; }
+				final boolean rowRoll = f[1].equals("STOCK_ROLL");
+				final int minimum = rowRoll ? AcademyInitialRoll072.PANEL : AcademyInitialCurriculum072.PARITY_FIXTURES;
+				final String rule = rowRoll ? "NATIVE_FIRST_RECIPIENT_ROLL_CALIBRATION" : "STOCK_GUARD_AND_NATIVE_ADMISSION";
+				require((contract.isEmpty() || contract.equals(f[2]) && roll == rowRoll)
 					&& PhantomCombatScenarioGenerator.digest(f[1] + "\n" + f[2]).equals(unit)
-					&& f[4].equals(Integer.toString(AcademyInitialCurriculum072.PARITY_FIXTURES)) && f[5].equals("1")
-					&& f[12].equals("STOCK_GUARD_AND_NATIVE_ADMISSION"), "exact native mechanical admission contract");
+					&& f[4].equals(Integer.toString(minimum)) && f[5].equals("1") && f[12].equals(rule), "exact native mechanical contract");
 				contract = f[2];
+				roll = rowRoll;
 				final var stage = Stage.valueOf(f[6]);
 				require(declared.add(stage), "one admission panel per stage");
 				if (f[9].equals("0") && f[10].equals("0")) { ready.add(stage); }
@@ -394,9 +406,9 @@ public final class AcademyInitialCurriculumFit072
 		if (contract.isEmpty()) { return null; }
 		require(declared.equals(EnumSet.allOf(Stage.class)), "all three admission phases declared");
 		final var reserves = reserveTable == null ? Map.<String, Order>of() : admissionReserves(reserveTable, unit, index);
-		require(reserves.isEmpty() || AcademyInitialEvidence072.permitsPreparationReserve(contract),
+		require(reserves.isEmpty() || !roll && AcademyInitialEvidence072.permitsPreparationReserve(contract),
 			"a reserve may replace incidental preparation only");
-		return new MechanicalAdmission(contract, ready, reserves);
+		return new MechanicalAdmission(contract, roll, ready, reserves);
 	}
 
 	private static Map<String, Order> admissionReserves(Path table, String unit, String index) throws IOException
@@ -477,6 +489,53 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "reserved", blocks.primary().size(), "nativeAdmitted", admitted, "requiredWitnesses", required,
 				"pendingWitnesses", witness.fixtures().size(), "strataWithoutFixture", witness.withoutFixture());
 			row(out, "conclusion", accepted ? "ADMISSION_WITNESSED" : "OPEN", "nativeCourseCredit", "NONE");
+			out.write(evidence.toString());
+		}
+		return new Assessment(buffer.toString(), accepted);
+	}
+
+	private static Assessment assessStockRoll(ProofInput input, MechanicalAdmission panel, Stage stage, String fitPin,
+		String qualPin, List<Block> blocks) throws IOException
+	{
+		requireMechanicalOrders(blocks.stream().map(Block::order).toList());
+		final var bank = input.root().resolve("initial-fit-observations");
+		if (Files.exists(bank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(bank); }
+		final var witness = witnesses(input.strata(), input.unit(), stage);
+		final String scope = stage == Stage.FIT ? input.fitScope() : mechanicalScope(input.plan(), stage);
+		final var draws = new ArrayList<AcademyInitialRoll072.Draw>();
+		final var evidence = new StringWriter();
+		try (var out = new BufferedWriter(evidence))
+		{
+			row(out, "driver", "fixture", "seed", "nativeEvidence", "stockProbability", "nativeLanded", "observation");
+			for (var block : blocks)
+			{
+				final var order = block.order();
+				final var skill = AcademyMechanisticModel.rank(order.objective().first(), order.objective().firstRank());
+				require(AcademyInitialRoll072.supports(skill) && AcademyInitialRoll072.family(order.objective(), skill).equals(panel.contract()),
+					"stock roll reader preserves the exact registered branch");
+				final var observed = readObservation(bank, scope, block, block.stockFirst());
+				final var draw = observed == null ? null : AcademyInitialRoll072.read(order.objective(), observed.result());
+				if (draw != null)
+				{
+					draws.add(draw);
+					witness.fixtures().remove(order.fixture());
+				}
+				row(out, order.objective().id(), order.fixture(), order.seed(), observed == null ? "-" : observed.pin(),
+					draw == null ? "-" : Double.toHexString(draw.probability()), draw == null ? "-" : draw.succeeded(),
+					observed == null ? "AWAITING_RESERVED_SCENE" : draw == null ? "NO_ATTRIBUTED_STOCK_ROLL" : "NATIVE_ROLL");
+			}
+		}
+		final var gate = AcademyBasicCalibration072.independentRollGate(draws);
+		final boolean accepted = panel.ready().contains(stage) && witness.withoutFixture() == 0 && witness.fixtures().isEmpty()
+			&& draws.size() == blocks.size() && gate == AcademyBasicCalibration072.Gate.MATCHED_RESERVED_SAMPLE;
+		final var buffer = new StringWriter();
+		try (var out = new BufferedWriter(buffer))
+		{
+			row(out, STOCK_ROLL, input.plan(), input.index(), input.reader(), input.unit(), fitPin, qualPin);
+			row(out, "stage", stage, "contract", panel.contract(), "scope", scope);
+			row(out, "reserved", blocks.size(), "nativeRolls", draws.size(), "pendingWitnesses", witness.fixtures().size(),
+				"strataWithoutFixture", witness.withoutFixture(), "calibrationGate", gate);
+			row(out, "conclusion", accepted ? "STOCK_ROLL_CALIBRATED_IN_PANEL" : "OPEN", "nativeCourseCredit", "NONE");
 			out.write(evidence.toString());
 		}
 		return new Assessment(buffer.toString(), accepted);
