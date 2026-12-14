@@ -5,11 +5,17 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.r
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Execution;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Probe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Unit;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work;
 
 /** Issue and replay boundary without stock bootstrap or native dispatch. */
 public final class AcademyInitialEvidence072Checks
@@ -70,7 +76,39 @@ public final class AcademyInitialEvidence072Checks
 			"status and dispatch claims cannot substitute a failed preparation witness");
 		checkSharedRoll();
 		checkContinuationWork();
+		checkPhaseExchange(false);
+		checkPhaseExchange(true);
 		System.out.println("ACADEMY_INITIAL_EVIDENCE_OK");
+	}
+
+	private static void checkPhaseExchange(boolean lockReplacement) throws IOException
+	{
+		final var target = new Unit(Work.MECHANICAL_LAW, "target", 24, 1);
+		final var other = new Unit(Work.MECHANICAL_LAW, "shared", 24, 1);
+		target.include(coverageProbe("moving", Stage.FIT, "rare"), false);
+		other.include(coverageProbe("moving", Stage.FIT, "anchor"), false);
+		target.include(coverageProbe("keep-fit", Stage.FIT, "rare"), false);
+		target.include(coverageProbe("keep-qualification", Stage.QUALIFICATION, "common"), false);
+		target.include(coverageProbe("keep-fit-common", Stage.FIT, "common"), false);
+		target.include(coverageProbe("held", Stage.BLIND, "rare", "common"), false);
+		other.include(coverageProbe("held", Stage.BLIND, "anchor"), false);
+		other.include(coverageProbe("replacement", Stage.QUALIFICATION, "anchor"), false);
+		final var fixed = new java.util.HashSet<>(Set.of("keep-fit", "keep-fit-common", "keep-qualification", "held"));
+		if (lockReplacement) { fixed.add("replacement"); }
+		final var phases = new HashMap<String, Stage>();
+		final var repaired = AcademyInitialCurriculum072.repairCoverage(List.of(target, other), fixed, phases);
+		require(repaired.before() == 1 && repaired.afterSingleMoves() == 1
+			&& other.count(Stage.FIT, "anchor") == 1 && other.count(Stage.QUALIFICATION, "anchor") == 1
+			&& target.count(Stage.BLIND, "rare") == 1, "phase repair retains the shared witness and the locked holdout");
+		require(lockReplacement ? repaired.residual().size() == 1 && repaired.exchanges() == 0 && phases.isEmpty()
+			: repaired.residual().isEmpty() && repaired.exchanges() == 1
+				&& phases.equals(Map.of("moving", Stage.QUALIFICATION, "replacement", Stage.FIT)),
+			"an exact replacement completes the sparse phase only when both fixtures may move");
+	}
+
+	private static Probe coverageProbe(String fixture, Stage stage, String... strata)
+	{
+		return new Probe(fixture, fixture, stage, Execution.PRIMITIVE, List.of(strata));
 	}
 
 	private static void checkContinuationWork() throws IOException

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -12,7 +13,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiPredicate;
 
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -193,20 +196,77 @@ final class AcademyPvpDecisionPlan
 		return builder.build(baseline.index(), engine, stock);
 	}
 
+	/** Keep the actor and opening fixed, and replace only a retired FIT opponent roster. */
+	static Map<String, Trial> fitReserves(Path programme, String index, List<Trial> retired, Set<String> reservedCompositions,
+		BiPredicate<Trial, Trial> admissible) throws IOException
+	{
+		if (retired.isEmpty()) { return Map.of(); }
+		final var used = new HashSet<>(reservedCompositions);
+		final var pools = new HashMap<Pool, List<Opponents>>();
+		for (Trial trial : retired)
+		{
+			if (trial.stage() != Stage.FIT) { throw new IOException("ACADEMY_PVP_RESERVE_OUTSIDE_FIT"); }
+			pools.computeIfAbsent(new Pool(trial.fixture().arena(), trial.objective().rightSize(), Stage.FIT), unused -> new ArrayList<>());
+		}
+		final var baseline = AcademyProgram070.visitDriverRecipes(programme, AcademyPvpDecisionPlan::source, (objective, recipe) ->
+		{
+			if (!ordinary(recipe) || !objective.matchesFixture(recipe)) { return; }
+			final var pool = pools.get(new Pool(recipe.arena(), objective.rightSize(), Stage.FIT));
+			if (pool == null) { return; }
+			final String roster = composition(recipe);
+			if (used.contains(roster) || partition(roster) != Stage.FIT) { return; }
+			pool.add(new Opponents(new Scene(objective, recipe), recipe.setup().right().getFirst().level(),
+				roster, digest("OPPONENT_ORDER", roster, objective.id())));
+		});
+		if (!baseline.index().equals(index)) { throw new IOException("ACADEMY_PVP_RESERVE_INDEX"); }
+		final var replacements = new HashMap<String, Trial>();
+		for (Trial original : retired)
+		{
+			final var pool = pools.get(new Pool(original.fixture().arena(), original.objective().rightSize(), Stage.FIT));
+			pool.sort(Comparator.comparingInt((Opponents donor) -> Math.abs(donor.level() - original.fixture().level()))
+				.thenComparing(Opponents::order));
+			for (Opponents donor : pool)
+			{
+				if (used.contains(donor.composition())) { continue; }
+				final String opponent = donor.source().source().id();
+				final var fixture = fixture(original.fixture(), donor.source().recipe(), Stage.FIT, original.actorSource(), opponent);
+				final var prior = original.objective();
+				final var objective = AcademyObjectivePlan.decode(prior.id().substring(0, prior.id().indexOf('^') + 1) + Job.fixturePin(fixture));
+				final var candidate = checkedTrial(original.layout(), Stage.FIT, original.actorSource(), opponent, donor, objective, fixture);
+				if (!admissible.test(original, candidate)) { continue; }
+				used.add(donor.composition());
+				replacements.put(prior.fixturePin(), candidate);
+				break;
+			}
+		}
+		return replacements;
+	}
+
 	private static Trial trial(String layout, Stage stage, Prospect prospect, Opponents donor)
 	{
 		final var left = prospect.source().recipe();
 		final var right = donor.source().recipe();
 		final String actorSource = prospect.source().source().id(), opponentSource = donor.source().source().id();
 		final var skill = prospect.skill();
-		final long fixtureSeed = Long.parseUnsignedLong(digest("PLACEMENT", stage.name(), actorSource, opponentSource).substring(0, 16), 16);
-		final var fixture = new Recipe(left.arena(), left.leftClasses(), right.rightClasses(), left.level(), 0, 0L, left.loadout(), SECONDS,
-			false, fixtureSeed, new AcademyScenarioSpec(left.setup().left(), right.setup().right(), List.of()));
+		final var fixture = fixture(left, right, stage, actorSource, opponentSource);
 		final var source = prospect.source().source();
 		final String type = source.leftSize() == 1 ? "cb" : "gb";
 		final var objective = AcademyObjectivePlan.decode(AcademyObjectivePlan.id(type, left.leftClasses()[0], left.level(), left.level(),
 			0, 0, skill.getId(), skill.getLevel(), source.distance(), source.weaponFamily())
 			+ "@p" + source.leftSize() + source.rightSize() + "^" + Job.fixturePin(fixture));
+		return checkedTrial(layout, stage, actorSource, opponentSource, donor, objective, fixture);
+	}
+
+	private static Recipe fixture(Recipe left, Recipe right, Stage stage, String actorSource, String opponentSource)
+	{
+		final long seed = Long.parseUnsignedLong(digest("PLACEMENT", stage.name(), actorSource, opponentSource).substring(0, 16), 16);
+		return new Recipe(left.arena(), left.leftClasses(), right.rightClasses(), left.level(), 0, 0L, left.loadout(), SECONDS,
+			false, seed, new AcademyScenarioSpec(left.setup().left(), right.setup().right(), List.of()));
+	}
+
+	private static Trial checkedTrial(String layout, Stage stage, String actorSource, String opponentSource, Opponents donor,
+		Objective objective, Recipe fixture)
+	{
 		if (!objective.matchesFixture(fixture) || !composition(fixture).equals(donor.composition()) || partition(donor.composition()) != stage)
 		{ throw new IllegalStateException("ACADEMY_PVP_DERIVED_FIXTURE"); }
 		return new Trial(layout, stage, actorSource, opponentSource, donor.composition(), objective, fixture);

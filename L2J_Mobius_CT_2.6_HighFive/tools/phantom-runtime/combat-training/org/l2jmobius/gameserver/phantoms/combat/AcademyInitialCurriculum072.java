@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -53,12 +54,14 @@ public final class AcademyInitialCurriculum072
 	static final String[] RESERVE_COLUMNS = { "unit", "stage", "primaryFixture", "driver", "fixture", "seed", "recipeSeconds" };
 	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
 	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
+	private static final String PHASE_DEFICITS = "initial-phase-deficits.tsv";
+	private static final String PVP_FIT_RESERVES = "initial-pvp-fit-reserves.tsv";
 	private static final String[] DRIVER_COLUMNS = { "driver", "fixture", "levelMin", "levelMax", "distance", "source",
 		"firstRank", "secondRank", "definitionObligation", "contextObligation", "candidateRules", "nativeObligation",
 		"diagnosticFamily", "geometryWitness" };
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
-		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS);
+		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS, PVP_FIT_RESERVES);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 
@@ -83,7 +86,7 @@ public final class AcademyInitialCurriculum072
 	}
 
 	private record Lane(String fixture, String work) { }
-	private record Probe(String id, String fixture, Stage stage, Execution execution, List<String> strata)
+	record Probe(String id, String fixture, Stage stage, Execution execution, List<String> strata)
 	{
 		int arms() { return execution.arms(); }
 
@@ -102,9 +105,18 @@ public final class AcademyInitialCurriculum072
 		}
 	}
 	private record Order(Probe probe, Set<String> units) { }
-	private record Need(Unit unit, Stage stage, String stratum) { }
+	record Need(Unit unit, Stage stage, String stratum)
+	{
+		int required() { return stratum.isEmpty() ? unit.distinctMinimum() : 1; }
+
+		boolean open() { return unit.count(stage, stratum) < required(); }
+
+		boolean admits(Probe probe) { return probe != null && (stratum.isEmpty() || probe.strata().contains(stratum)); }
+	}
 	private record Membership(Unit unit, Probe probe) { }
+	record PhaseRepair(int before, int afterSingleMoves, int exchanges, List<Need> residual) { }
 	private record NativeFit(String source, String driver, String fixture, String first, String second) { }
+	private record PvpPanel(int original, int retiredFit, int additionalFit) { }
 	private record Budget(long separate, long joint, long repeats, long missing, long strata, long originalBlind, long historyReserve,
 		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
 		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> reservedPrimitive,
@@ -112,7 +124,7 @@ public final class AcademyInitialCurriculum072
 		long additionalReserveSeconds, long reserveLinks, long preparationExposedJobs, long statusCasts, RollBudget rollBudget) { }
 	private record RollBudget(int panels, int fullyReserved, int sharedOrders, int addedOrders, long missingSamples, long missingStrata) { }
 
-	private static final class Unit
+	static final class Unit
 	{
 		final Work work;
 		final String contract;
@@ -167,10 +179,13 @@ public final class AcademyInitialCurriculum072
 			return counts == null ? 0 : counts[stage.ordinal()];
 		}
 
-		boolean canRelease(Probe probe, Stage stage)
+		boolean canReplace(Probe probe, Probe incoming, Stage stage)
 		{
-			if (count(stage, "") <= distinctMinimum()) { return false; }
-			for (String feature : probe.strata()) { if (count(stage, feature) <= 1) { return false; } }
+			if (incoming == null && count(stage, "") <= distinctMinimum()) { return false; }
+			for (String feature : probe.strata())
+			{
+				if (count(stage, feature) <= 1 && (incoming == null || !incoming.strata().contains(feature))) { return false; }
+			}
 			return true;
 		}
 	}
@@ -198,7 +213,6 @@ public final class AcademyInitialCurriculum072
 	private final Path out;
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
 	private long discoveries, comparisons, modelOnly, accepted, nativeHistoryCandidates, stockCompositionDrivers;
-	private int coverageBeforeRepair, coverageAfterRepair;
 
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast, int statusCasts) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
@@ -249,8 +263,9 @@ public final class AcademyInitialCurriculum072
 				compiler.protectNativeFit(fit, args[i + 1]);
 			}
 			AcademyCampaign.loadCatalogueStock(game, true);
-			compiler.bindScenes(AcademyCampaign.plain(Path.of(args[5])));
-			compiler.compile(catalogue, original, source, args[2], args[4], args[8]);
+			final var programme = AcademyCampaign.plain(Path.of(args[5]));
+			compiler.bindScenes(programme);
+			compiler.compile(catalogue, original, source, args[2], args[4], args[8], programme);
 			StockCombatTrainingCapture.requireDatabaseFree();
 		}
 		finally { ThreadPool.shutdown(); }
@@ -426,8 +441,8 @@ public final class AcademyInitialCurriculum072
 		}
 	}
 
-	private void compile(Path catalogue, List<String> original, List<String> source, String cataloguePin, String wavePin, String feedbackPin)
-		throws IOException
+	private void compile(Path catalogue, List<String> original, List<String> source, String cataloguePin, String wavePin,
+		String feedbackPin, Path programme) throws IOException
 	{
 		Files.createDirectory(out);
 		try (var in = reader(table(catalogue, original, "drivers.tsv.gz"));
@@ -441,8 +456,9 @@ public final class AcademyInitialCurriculum072
 		require(lanes.isEmpty() && discoveries == 310397 && comparisons == 8711
 			&& originalBlind.size() == AcademyProgram070.HOLDOUT_COUNT && modelOnly == Long.parseLong(field(source, "modelStartsRemoved")),
 			"original scope and prior stock decisions unchanged");
-		final var pvpFrames = pvp(table(catalogue, original, "pvp-decision-plan.tsv"));
-		repairCoverage();
+		final var pvpFrames = pvp(table(catalogue, original, "pvp-decision-plan.tsv"), programme);
+		final var coverage = repairCoverage(units.values(), fixedPhaseFixtures, repairedPhases);
+		final var deficitReasons = writePhaseDeficits(coverage.residual());
 		final var budget = schedule();
 		try (var findings = writer(out.resolve("retained-feedback.tsv")))
 		{
@@ -512,8 +528,11 @@ public final class AcademyInitialCurriculum072
 			row(summary, "issuedFixturesRetained", issuedFixtures.size());
 			row(summary, "issuedIndependentFixturesExcludedFromNewOrders", issuedFixtures.values().stream().filter(i -> i.stage() != Stage.FIT).count());
 			row(summary, "phaseAssignmentsRepaired", repairedPhases.size());
-			row(summary, "uncoveredRequirementsBeforeAndAfterRepair", coverageBeforeRepair, coverageAfterRepair);
-			row(summary, "pvpDecisionFrames", pvpFrames);
+			row(summary, "uncoveredRequirementsBeforeAndAfterRepair", coverage.before(), coverage.residual().size());
+			row(summary, "phaseCoverageAfterSingleMovesAndPairedMoves", coverage.afterSingleMoves(), coverage.residual().size(), coverage.exchanges());
+			for (var reason : deficitReasons.entrySet()) { row(summary, "remainingPhaseDeficit", reason.getKey(), reason.getValue()); }
+			row(summary, "pvpDecisionFrames", pvpFrames.original());
+			row(summary, "pvpRetiredFitFramesAndAdditionalReservations", pvpFrames.retiredFit(), pvpFrames.additionalFit());
 			row(summary, "hypothesizedProofUnits", units.size());
 			row(summary, "stockCompositionContract", AcademyMechanisticModel.DIRECT_COMPOSITION_SCHEMA);
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
@@ -751,13 +770,15 @@ public final class AcademyInitialCurriculum072
 		proof.add(unit.id);
 	}
 
-	private int pvp(Path source) throws IOException
+	private PvpPanel pvp(Path source, Path programme) throws IOException
 	{
 		int frames = 0;
 		final var layouts = new HashSet<String>();
 		final var distinctFrames = new HashSet<String>();
 		final var compositions = new HashMap<String, Stage>();
-		try (var in = reader(source); var out = writer(this.out.resolve("pvp-frames.tsv")))
+		final var retired = new ArrayList<AcademyPvpDecisionPlan.Trial>();
+		try (var in = reader(source); var out = writer(this.out.resolve("pvp-frames.tsv"));
+			var reserveLog = writer(this.out.resolve(PVP_FIT_RESERVES)))
 		{
 			require(AcademyPvpDecisionPlan.SCHEMA.equals(in.readLine()) && ("index\t" + index).equals(in.readLine()), "pinned PvP panel source");
 			row(out, "driver", "fixture", "stage", "actorSource", "opponentSource", "opponentComposition", "fixtureJob");
@@ -774,29 +795,69 @@ public final class AcademyInitialCurriculum072
 					&& layouts.add(stage + "/" + fields[1]) && distinctFrames.add(objective.fixturePin()), "unique independent PvP frame");
 				final var previous = compositions.putIfAbsent(fields[5], stage);
 				require(previous == null || previous == stage, "opponent roster never reused across phases");
-				final var features = new ArrayList<>(strata(objective));
-				final var profile = scene(recipe);
-				scenes.putIfAbsent(objective.fixturePin(), profile);
-				features.addAll(profile.strata());
-				features.add("layout=" + fields[1]);
-				final var probe = new Probe(objective.id(), objective.fixturePin(), stage, Execution.PVP_COMPARISON, List.copyOf(features));
-				fixedPhaseFixtures.add(probe.fixture());
-				secondsByFixture.putIfAbsent(probe.fixture(), (short) recipe.durationSeconds());
-				final int minimum = AcademyAdaptivePlanner.eligibleJobsPerStage(objective.product()) / probe.arms();
-				add(Work.POLICY, "p/" + objective.product() + "/DIRECT_OPENING", probe, minimum, new ArrayList<>());
+				final var probe = bindPvp(fields[1], objective, stage, recipe);
+				if (stage == Stage.FIT && !units.get(pvpUnit(objective)).pool.containsKey(probe.fixture()))
+				{
+					retired.add(new AcademyPvpDecisionPlan.Trial(fields[1], AcademyPvpDecisionPlan.Stage.FIT,
+						fields[3], fields[4], fields[5], objective, recipe));
+				}
 				row(out, objective.id(), probe.fixture(), stage, fields[3], fields[4], fields[5], fields[9]);
 				frames++;
 			}
+			require(frames == 81 * Stage.values().length, "all directed PvP layouts");
+			row(reserveLog, "layout", "retiredDriver", "reservedDriver", "opponentSource", "opponentComposition", "status");
+			final var reserves = AcademyPvpDecisionPlan.fitReserves(programme, index, retired, compositions.keySet(), (prior, candidate) ->
+			{
+				final String fixture = candidate.objective().fixturePin();
+				final var scope = units.get(pvpUnit(prior.objective())).scope;
+				return !protectedFixtures.contains(fixture) && !fixedPhaseFixtures.contains(fixture)
+					&& !scenes.containsKey(fixture) && scope.containsAll(strata(candidate.objective()))
+					&& scope.containsAll(scene(candidate.fixture()).strata());
+			});
+			for (var original : retired)
+			{
+				final var replacement = reserves.get(original.objective().fixturePin());
+				if (replacement == null)
+				{
+					row(reserveLog, original.layout(), original.objective().id(), "-", "-", "-", "NO_ELIGIBLE_FIT_RESERVE");
+					continue;
+				}
+				final var probe = bindPvp(replacement.layout(), replacement.objective(), Stage.FIT, replacement.fixture());
+				require(units.get(pvpUnit(replacement.objective())).pool.containsKey(probe.fixture()), "new FIT fixture is eligible");
+				row(out, probe.id(), probe.fixture(), Stage.FIT, replacement.actorSource(), replacement.opponentSource(), replacement.composition(),
+					new Job(0, 0, 0, false, replacement.fixture()).encode());
+				row(reserveLog, replacement.layout(), original.objective().id(), probe.id(), replacement.opponentSource(),
+					replacement.composition(), "RESERVED_NO_CREDIT");
+			}
+			return new PvpPanel(frames, retired.size(), reserves.size());
 		}
-		require(frames == 81 * Stage.values().length, "all directed PvP layouts");
-		return frames;
 	}
 
-	/** Repair coverage through unissued fixtures, without reducing a previously available witness. */
-	private void repairCoverage()
+	private Probe bindPvp(String layout, Objective objective, Stage stage, Recipe recipe) throws IOException
+	{
+		final var features = new ArrayList<>(strata(objective));
+		final var profile = scene(recipe);
+		scenes.putIfAbsent(objective.fixturePin(), profile);
+		features.addAll(profile.strata());
+		features.add("layout=" + layout);
+		final var probe = new Probe(objective.id(), objective.fixturePin(), stage, Execution.PVP_COMPARISON, List.copyOf(features));
+		require(fixedPhaseFixtures.add(probe.fixture()) || issuedFixtures.containsKey(probe.fixture()), "distinct PvP fixture");
+		secondsByFixture.putIfAbsent(probe.fixture(), (short) recipe.durationSeconds());
+		final int minimum = AcademyAdaptivePlanner.eligibleJobsPerStage(objective.product()) / probe.arms();
+		add(Work.POLICY, "p/" + objective.product() + "/DIRECT_OPENING", probe, minimum, new ArrayList<>());
+		return probe;
+	}
+
+	private static String pvpUnit(Objective objective)
+	{
+		return Work.POLICY + "\np/" + objective.product() + "/DIRECT_OPENING";
+	}
+
+	/** Reassign unissued fixtures while preserving each phase's existing witness capacity. */
+	static PhaseRepair repairCoverage(Collection<Unit> units, Set<String> fixed, Map<String, Stage> assignments)
 	{
 		final var shortages = new ArrayList<Need>();
-		for (var unit : units.values())
+		for (var unit : units)
 		{
 			if (!unit.work.needsNativeOrders()) { continue; }
 			for (var probe : unit.pool.values()) { unit.count(probe, probe.stage(), 1); }
@@ -809,18 +870,16 @@ public final class AcademyInitialCurriculum072
 				}
 			}
 		}
-		coverageBeforeRepair = shortages.size();
 		final var eligible = new HashMap<Need, List<Probe>>();
 		final var membership = new HashMap<String, List<Membership>>();
 		for (var need : shortages)
 		{
 			final var candidates = need.unit().pool.values().stream()
-				.filter(probe -> !fixedPhaseFixtures.contains(probe.fixture()) && (need.stratum().isEmpty() || probe.strata().contains(need.stratum())))
-				.toList();
+				.filter(probe -> !fixed.contains(probe.fixture()) && need.admits(probe)).toList();
 			eligible.put(need, candidates);
 			for (var probe : candidates) { membership.computeIfAbsent(probe.fixture(), unused -> new ArrayList<>()); }
 		}
-		for (var unit : units.values())
+		for (var unit : units)
 		{
 			for (var probe : unit.pool.values())
 			{
@@ -830,28 +889,117 @@ public final class AcademyInitialCurriculum072
 		}
 		for (var need : shortages)
 		{
-			final int required = need.stratum().isEmpty() ? need.unit().distinctMinimum() : 1;
 			for (var candidate : eligible.get(need))
 			{
-				if (need.unit().count(need.stage(), need.stratum()) >= required) { break; }
-				final Stage prior = repairedPhases.getOrDefault(candidate.fixture(), candidate.stage());
+				if (!need.open()) { break; }
+				final Stage prior = assignments.getOrDefault(candidate.fixture(), candidate.stage());
 				if (prior == need.stage()) { continue; }
 				final var affected = membership.get(candidate.fixture());
-				if (affected.stream().anyMatch(edge -> !edge.unit().canRelease(edge.probe(), prior))) { continue; }
-				for (var edge : affected)
-				{
-					edge.unit().count(edge.probe(), prior, -1);
-					edge.unit().count(edge.probe(), need.stage(), 1);
-				}
-				if (candidate.stage() == need.stage()) { repairedPhases.remove(candidate.fixture()); }
-				else { repairedPhases.put(candidate.fixture(), need.stage()); }
+				if (!permitsMove(affected, prior, null)) { continue; }
+				move(candidate, affected, prior, need.stage(), assignments);
 			}
 		}
-		for (var need : shortages)
+		final var remaining = shortages.stream().filter(Need::open).toList();
+		int exchanges = 0;
+		for (var need : remaining)
 		{
-			final int required = need.stratum().isEmpty() ? need.unit().distinctMinimum() : 1;
-			if (need.unit().count(need.stage(), need.stratum()) < required) { coverageAfterRepair++; }
+			for (var candidate : eligible.get(need))
+			{
+				if (!need.open()) { break; }
+				final Stage prior = assignments.getOrDefault(candidate.fixture(), candidate.stage());
+				if (prior == need.stage()) { continue; }
+				final var affected = membership.get(candidate.fixture());
+				if (permitsMove(affected, prior, null))
+				{
+					move(candidate, affected, prior, need.stage(), assignments);
+					continue;
+				}
+				final var replacement = replacement(affected, candidate, prior, need, units, fixed, assignments, membership);
+				if (replacement == null) { continue; }
+				final Stage donor = assignments.getOrDefault(replacement.fixture(), replacement.stage());
+				// Both changes were checked against the same counts before either was applied.
+				move(candidate, affected, prior, need.stage(), assignments);
+				move(replacement, membership.get(replacement.fixture()), donor, prior, assignments);
+				exchanges++;
+			}
 		}
+		return new PhaseRepair(shortages.size(), remaining.size(), exchanges, remaining.stream().filter(Need::open).toList());
+	}
+
+	private static Probe replacement(List<Membership> outgoing, Probe candidate, Stage prior, Need need, Collection<Unit> units,
+		Set<String> fixed, Map<String, Stage> assignments, Map<String, List<Membership>> membership)
+	{
+		final var pivot = outgoing.stream().filter(edge -> !edge.unit().canReplace(edge.probe(), null, prior))
+			.map(Membership::unit).min(Comparator.comparingInt(unit -> unit.pool.size())).orElse(null);
+		if (pivot == null) { return null; }
+		for (var backup : pivot.pool.values())
+		{
+			if (fixed.contains(backup.fixture())) { continue; }
+			final Stage from = assignments.getOrDefault(backup.fixture(), backup.stage());
+			if (from == prior || from == need.stage() && need.admits(need.unit().pool.get(backup.fixture()))) { continue; }
+			if (!permitsMove(outgoing, prior, backup)) { continue; }
+			final var members = membership.computeIfAbsent(backup.fixture(), fixture ->
+			{
+				final var list = new ArrayList<Membership>();
+				for (var unit : units)
+				{
+					final var probe = unit.pool.get(fixture);
+					if (probe != null) { list.add(new Membership(unit, probe)); }
+				}
+				return list;
+			});
+			if (permitsMove(members, from, from == need.stage() ? candidate : null)) { return backup; }
+		}
+		return null;
+	}
+
+	private static boolean permitsMove(List<Membership> affected, Stage from, Probe incoming)
+	{
+		for (var edge : affected)
+		{
+			if (!edge.unit().canReplace(edge.probe(), incoming == null ? null : edge.unit().pool.get(incoming.fixture()), from))
+			{ return false; }
+		}
+		return true;
+	}
+
+	private static void move(Probe probe, List<Membership> affected, Stage from, Stage to, Map<String, Stage> assignments)
+	{
+		for (var edge : affected)
+		{
+			edge.unit().count(edge.probe(), from, -1);
+			edge.unit().count(edge.probe(), to, 1);
+		}
+		if (probe.stage() == to) { assignments.remove(probe.fixture()); }
+		else { assignments.put(probe.fixture(), to); }
+	}
+
+	private Map<String, Integer> writePhaseDeficits(List<Need> residual) throws IOException
+	{
+		final var reasons = new TreeMap<String, Integer>();
+		try (var out = writer(this.out.resolve(PHASE_DEFICITS)))
+		{
+			row(out, "unit", "work", "stage", "stratum", "requiredDistinct", "availableInStage", "availableAcrossStages",
+				"maximumWithMovableFixtures", "status");
+			for (var need : residual)
+			{
+				final int inPhase = need.unit().count(need.stage(), need.stratum());
+				int total = 0, movableElsewhere = 0;
+				for (var probe : need.unit().pool.values())
+				{
+					if (!need.admits(probe)) { continue; }
+					total++;
+					if (!fixedPhaseFixtures.contains(probe.fixture()) && repairedPhases.getOrDefault(probe.fixture(), probe.stage()) != need.stage())
+					{ movableElsewhere++; }
+				}
+				final String reason = total == 0 ? "NO_ELIGIBLE_FIXTURE" : inPhase + movableElsewhere < need.required() ? "PHASE_INPUT_CAPACITY"
+					: total < Stage.values().length * need.required() ? "TOTAL_DISTINCT_INPUT_CAPACITY" : "OPEN_PHASE_ASSIGNMENT";
+				reasons.merge(need.unit().work + "/" + reason, 1, Integer::sum);
+				row(out, need.unit().id, need.unit().work, need.stage(), need.stratum().isEmpty() ? "-" : need.stratum(),
+					need.required(), inPhase, total, inPhase + movableElsewhere, reason);
+			}
+		}
+		return reasons;
 	}
 
 	private Budget schedule() throws IOException
