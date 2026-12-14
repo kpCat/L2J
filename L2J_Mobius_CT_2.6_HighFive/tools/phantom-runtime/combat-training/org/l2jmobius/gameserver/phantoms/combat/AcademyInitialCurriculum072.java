@@ -51,12 +51,14 @@ public final class AcademyInitialCurriculum072
 		"distinctReservedFixtures", "reservedJobsPerArm", "missingMinimum", "unsampledStrata", "status", "admission" };
 	static final String ADMISSION_RESERVE = "initial-admission-reserves.tsv";
 	static final String[] RESERVE_COLUMNS = { "unit", "stage", "primaryFixture", "driver", "fixture", "seed", "recipeSeconds" };
+	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
+	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
 	private static final String[] DRIVER_COLUMNS = { "driver", "fixture", "levelMin", "levelMax", "distance", "source",
 		"firstRank", "secondRank", "definitionObligation", "contextObligation", "candidateRules", "nativeObligation",
 		"diagnosticFamily", "geometryWitness" };
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
-		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE);
+		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 
@@ -191,6 +193,8 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> historicalDrivers = new HashSet<>();
 	private final String index;
 	private final String fitScope;
+	private final String rankSource;
+	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
 	private final Path out;
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
 	private long discoveries, comparisons, modelOnly, accepted, nativeHistoryCandidates, stockCompositionDrivers;
@@ -202,15 +206,31 @@ public final class AcademyInitialCurriculum072
 
 	public static void main(String[] args) throws Exception
 	{
-		require(args.length >= 9 && (args.length - 9) % 2 == 0,
+		final boolean rankPlan = args.length > 9 && args[9].equals("--rank-plan");
+		final int firstFit = rankPlan ? 12 : 9;
+		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
 			"<owned run> <catalogue> <catalogue SHA> <source wave> <wave SHA> <programme> <new output name>"
-				+ " <applicability feedback plan> <feedback plan SHA> [<sealed initial FIT result> <FIT SHA>]...");
+				+ " <applicability feedback plan> <feedback plan SHA> [--rank-plan <qualified rank plan> <rank plan SHA>]"
+				+ " [<sealed initial FIT result> <FIT SHA>]...");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var catalogue = AcademyCampaign.plain(Path.of(args[1]));
 		final var wave = AcademyCampaign.plain(Path.of(args[3]));
 		require(args[6].matches("[a-z][a-z0-9-]{0,39}"), "new curriculum name");
 		final var original = manifest(catalogue, args[2], "ACADEMY_FACTORIZED_PLAN/25");
 		final var source = manifest(wave, args[4], "ACADEMY_NATIVE_WORK_WAVE/1");
+		final String rankSource = rankPlan ? args[11] : "";
+		final Map<String, AcademyNativeWorkWave072.RankOrder> ranks;
+		if (rankPlan)
+		{
+			final var rankRoot = AcademyCampaign.plain(Path.of(args[10]));
+			final var rankManifest = manifest(rankRoot, rankSource, "ACADEMY_QUALIFIED_CONDITIONED_DISCOVERY/1");
+			require(field(source, "conditioned").equals(rankSource) && field(rankManifest, "index").equals(field(source, "index"))
+				&& field(rankManifest, "environment").equals(field(source, "environment"))
+				&& field(rankManifest, "sourceNativeFrontier").equals(field(source, "frontier"))
+				&& field(rankManifest, "verifiedRows").equals("0"), "same qualified rank source as the sealed wave");
+			ranks = AcademyNativeWorkWave072.readRanks(rankRoot, rankManifest);
+		}
+		else { ranks = Map.of(); }
 		final var game = AcademyCampaign.plain(Path.of("."));
 		final var environment = field(source, "environment").split("\t", -1);
 		require(Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live")
@@ -220,9 +240,9 @@ public final class AcademyInitialCurriculum072
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
-				AcademyInitialEvidence072.issued(root));
+				AcademyInitialEvidence072.issued(root), rankSource, ranks);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
-			for (int i = 9; i < args.length; i += 2)
+			for (int i = firstFit; i < args.length; i += 2)
 			{
 				final var fit = AcademyCampaign.plain(Path.of(args[i]));
 				require(fit.startsWith(root) && !fit.equals(root), "owned initial FIT provenance");
@@ -363,11 +383,14 @@ public final class AcademyInitialCurriculum072
 	}
 
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
-		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures) throws IOException
+		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks)
+		throws IOException
 	{
 		this.out = out;
 		index = field(source, "index");
-		fitScope = AcademyInitialEvidence072.fitScope(index, field(source, "environment"), AcademyCampaign.trainerPin());
+		fitScope = AcademyInitialEvidence072.fitScope(index, field(source, "environment"), AcademyCampaign.trainerPin(), rankSource);
+		this.rankSource = rankSource;
+		this.qualifiedRanks = qualifiedRanks;
 		this.issuedFixtures = issuedFixtures;
 		fixedPhaseFixtures.addAll(issuedFixtures.keySet());
 		final var workload = Files.readAllLines(table(catalogue, original, "workload.tsv"));
@@ -470,6 +493,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "environment", field(source, "environment"));
 			row(summary, "compiler", AcademyCampaign.trainerPin());
 			row(summary, "fitEvidenceScope", fitScope);
+			if (!rankSource.isEmpty()) { row(summary, "preparedRankSource", rankSource); }
 			row(summary, "catalogue", cataloguePin);
 			row(summary, "sourceWave", wavePin);
 			row(summary, "applicabilityFeedback", feedbackPin, feedback.size());
@@ -959,10 +983,48 @@ public final class AcademyInitialCurriculum072
 					"independent admission reserve seed");
 			}
 		}
+		writePreparedRanks(orders.keySet(), reserveJobs);
 		return new Budget(separate + rollBudget.sharedOrders() + rollBudget.addedOrders(),
 			jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
 			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, reservedGuardUnits.size(), reserveJobs.size(),
 			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts, rollBudget);
+	}
+
+	private void writePreparedRanks(Set<OrderKey> primary, Set<OrderKey> reserve) throws IOException
+	{
+		final var bound = new TreeMap<String, AcademyNativeWorkWave072.RankOrder>();
+		final var jobs = new java.util.EnumMap<Stage, Integer>(Stage.class);
+		int lowChance = 0, additionalReserves = 0;
+		for (var orders : List.of(primary, reserve))
+		{
+			for (var order : orders)
+			{
+				if (order.execution() != Execution.PRIMITIVE) { continue; }
+				final var rank = qualifiedRanks.get(order.driver());
+				if (rank == null) { continue; }
+				require(rank.fixture().equals(order.fixture()) && !protectedFixtures.contains(order.fixture()), "exact prepared primitive fixture");
+				bound.put(order.driver(), rank);
+				if (orders == primary)
+				{
+					jobs.merge(order.stage(), 1, Integer::sum);
+					if (rank.successUpperBound() <= .5) { lowChance++; }
+				}
+				else { additionalReserves++; }
+			}
+		}
+		try (var out = writer(this.out.resolve(PREPARED_RANKS)))
+		{
+			row(out, (Object[]) PREPARED_RANK_COLUMNS);
+			for (var entry : bound.entrySet())
+			{
+				final var rank = entry.getValue();
+				row(out, entry.getKey(), rank.fixture(), rank.inputs(), String.join(",", rank.laws()), rank.successUpperBound());
+			}
+		}
+		for (var stage : Stage.values()) { counts.put("preparedRankPrimary/" + stage, jobs.getOrDefault(stage, 0)); }
+		counts.put("preparedRankPrimaryAtMostHalf", lowChance);
+		counts.put("preparedRankAdditionalReserves", additionalReserves);
+		counts.put("preparedRankBoundDrivers", bound.size());
 	}
 
 	private RollBudget shareRollOrders(BufferedWriter work, BufferedWriter strata, Map<OrderKey, Order> orders) throws IOException

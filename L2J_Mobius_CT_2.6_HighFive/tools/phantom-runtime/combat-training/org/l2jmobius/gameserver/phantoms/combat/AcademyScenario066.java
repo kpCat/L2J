@@ -108,19 +108,35 @@ public final class AcademyScenario066
 	static ConditionedObservation observePhaseWithSealedRanks(Job job, AcademyObjectivePlan.Objective objective,
 		AcademyNativeWorkWave072.RankOrder order, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
 	{
+		return observePhaseWithSealedRanks(job, objective, order, knowledge, cancelled, false);
+	}
+
+	static ConditionedObservation observeInitialPreparedPrimitive(Job job, AcademyObjectivePlan.Objective objective,
+		AcademyNativeWorkWave072.RankOrder order) throws Exception
+	{
+		if (!Boolean.getBoolean("phantom.academy.standalone") || Boolean.getBoolean("phantom.academy.live")
+			|| !objective.selector().isEmpty() || objective.transfersMp())
+		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_INITIAL_PRIMITIVE_REQUIRED"); }
+		return observePhaseWithSealedRanks(job, objective, order, AcademyKnowledge.empty(), () -> false, true);
+	}
+
+	private static ConditionedObservation observePhaseWithSealedRanks(Job job, AcademyObjectivePlan.Objective objective,
+		AcademyNativeWorkWave072.RankOrder order, AcademyKnowledge knowledge, BooleanSupplier cancelled,
+		boolean initialCurriculum) throws Exception
+	{
 		final var phase = job.phase();
 		if (phase == null || job.baseline() || !job.objectiveId().equals(objective.id()) || !objective.component()
 			|| !objective.blindFixturePin().isEmpty() || objective.fixturePin().isEmpty()
 			|| !objective.matchesFixture(job.recipe()) || !objective.fixturePin().equals(Job.fixturePin(job.recipe()))
 			|| !objective.fixturePin().equals(order.fixture())
 			|| job.recipe().holdout() != (phase != AcademyObjectivePlan.Phase.FIT)
-			|| phase != AcademyObjectivePlan.Phase.FIT && (objective.selector().isEmpty() || objective.transfersMp()
+			|| phase != AcademyObjectivePlan.Phase.FIT && (!initialCurriculum && objective.selector().isEmpty() || objective.transfersMp()
 				|| phase != AcademyObjectivePlan.Phase.QUALIFICATION && phase != AcademyObjectivePlan.Phase.BLIND_EFFECT))
 		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_EXACT_COMBAT_PHASE_REQUIRED"); }
 		final var ranks = AcademyEnchantWork072.initialRanks(objective, job.recipe(), order.inputs());
 		if (ranks.size() != order.laws().size() || order.laws().stream().anyMatch(pin -> !pin.matches("[0-9a-f]{64}")))
 		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_RANK_LAW_BINDING"); }
-		return observePreparedBook(job.recipe(), objective, ranks, order.laws(), knowledge, cancelled);
+		return observePreparedBook(job.recipe(), objective, ranks, order.laws(), knowledge, cancelled, initialCurriculum);
 	}
 
 	private static ConditionedObservation observeWithInitialRanks(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
@@ -128,11 +144,11 @@ public final class AcademyScenario066
 	{
 		if (ranks.isEmpty() || !objective.blindFixturePin().isEmpty() || recipe.holdout() || !objective.matchesFixture(recipe))
 		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_PRIMARY_FIXTURE_REQUIRED"); }
-		return observePreparedBook(recipe, objective, ranks, laws, AcademyKnowledge.empty(), () -> false);
+		return observePreparedBook(recipe, objective, ranks, laws, AcademyKnowledge.empty(), () -> false, false);
 	}
 
 	private static ConditionedObservation observePreparedBook(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
-		List<InitialRank> ranks, List<String> laws, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
+		List<InitialRank> ranks, List<String> laws, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean initialCurriculum) throws Exception
 	{
 		final int[] initialized = { 0 };
 		final AcademyCampaign.Result result = runBootstrapped(recipe, objective, 0, knowledge, cancelled, false, arena ->
@@ -156,7 +172,7 @@ public final class AcademyScenario066
 				{ throw new AcademyActors.Unsupported("CONDITIONED_ENCHANT_SEALED_LAW_CHANGED"); }
 				initialized[0]++;
 			}
-		});
+		}, null, false, initialCurriculum);
 		return new ConditionedObservation(result, initialized[0], AcademyBasicCalibration072.openingHit(objective, result),
 			AcademyBasicCalibration072.openingCritical(objective, result));
 	}

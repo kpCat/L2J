@@ -49,10 +49,25 @@ final class AcademyInitialEvidence072
 		return PhantomCombatScenarioGenerator.digest(String.join("\n", FIT_SCHEMA, index, environment, trainer));
 	}
 
+	static String fitScope(String index, String environment, String trainer, String preparedRankSource)
+	{
+		final String original = fitScope(index, environment, trainer);
+		return preparedRankSource.isEmpty() ? original
+			: PhantomCombatScenarioGenerator.digest("ACADEMY_INITIAL_PREPARED_FIT/1\n" + original + "\n" + preparedRankSource);
+	}
+
+	static String rankSource(List<String> manifest) throws IOException
+	{
+		if (manifest.stream().noneMatch(line -> line.startsWith("preparedRankSource\t"))) { return ""; }
+		final String pin = field(manifest, "preparedRankSource");
+		require(pin(pin), "exact prepared rank source SHA");
+		return pin;
+	}
+
 	static String fitScope(List<String> manifest, String plan) throws IOException
 	{
 		if (manifest.stream().noneMatch(line -> line.startsWith(FIELD + "\t"))) { return plan; }
-		final String expected = fitScope(field(manifest, "index"), field(manifest, "environment"), field(manifest, "compiler"));
+		final String expected = fitScope(field(manifest, "index"), field(manifest, "environment"), field(manifest, "compiler"), rankSource(manifest));
 		require(field(manifest, FIELD).equals(expected), "FIT evidence uses the exact accepted inputs and trainer");
 		return expected;
 	}

@@ -35,6 +35,12 @@ public final class AcademyInitialEvidence072Checks
 		require(AcademyInitialEvidence072.fitScope(List.of(), first).equals(first), "legacy FIT remains plan scoped");
 		require(AcademyInitialEvidence072.fitScope(List.of("index\t" + index, "environment\t" + environment,
 			"compiler\t" + trainer, "fitEvidenceScope\t" + scope), revised).equals(scope), "replan keeps the exact FIT evidence scope");
+		final String rankSource = pin("qualified prepared ranks");
+		final String prepared = AcademyInitialEvidence072.fitScope(index, environment, trainer, rankSource);
+		require(!prepared.equals(scope) && !prepared.equals(AcademyInitialEvidence072.fitScope(index, environment, trainer, pin("other ranks")))
+			&& AcademyInitialEvidence072.fitScope(List.of("index\t" + index, "environment\t" + environment,
+				"compiler\t" + trainer, "preparedRankSource\t" + rankSource, "fitEvidenceScope\t" + prepared), revised).equals(prepared),
+			"prepared ranks cannot replay unconditioned FIT observations or another acquisition proof");
 
 		AcademyInitialEvidence072.issue(root, fixture, Stage.FIT, first, scope);
 		final var issued = AcademyInitialEvidence072.issued(root);

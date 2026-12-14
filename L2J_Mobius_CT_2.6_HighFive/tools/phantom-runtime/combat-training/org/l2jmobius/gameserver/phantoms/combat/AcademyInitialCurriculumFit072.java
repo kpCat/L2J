@@ -46,11 +46,14 @@ public final class AcademyInitialCurriculumFit072
 	private static final String MECHANICAL_ADMISSION = "ACADEMY_INITIAL_MECHANICAL_ADMISSION/2";
 	private static final String STOCK_ROLL = "ACADEMY_INITIAL_STOCK_ROLL/1";
 	private static final String PREPARED = "ACADEMY_INITIAL_PVP_PREPARED/1";
+	private static final String PREPARED_RANK = "PREPARED_RANK";
 	private static final int POLICY_BLOCKS = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
 
 	private record Order(Stage stage, Execution execution, Objective objective, String fixture, int replicate, long seed, int seconds, String units) { }
-	private record Block(Order order, Recipe recipe, String preparedInitial)
+	private record Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank)
 	{
+		Block(Order order, Recipe recipe, String preparedInitial) { this(order, recipe, preparedInitial, null); }
+
 		Job job(boolean first)
 		{
 			final var stage = switch (order.stage())
@@ -152,6 +155,8 @@ public final class AcademyInitialCurriculumFit072
 		}
 		else if (postFit) { requireIndependentPolicyOrders(orders, stage); }
 		final var pvpFrames = table(plan, summary, "pvp-frames.tsv");
+		final var preparedRanks = AcademyInitialEvidence072.rankSource(summary).isEmpty() ? Map.<String, AcademyNativeWorkWave072.RankOrder>of()
+			: readPreparedRanks(table(plan, summary, AcademyInitialCurriculum072.PREPARED_RANKS));
 		final var strata = assessment || postFit ? table(plan, summary, "initial-strata.tsv") : null;
 		final var output = root.resolve(args[10]);
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new initial FIT result");
@@ -159,7 +164,8 @@ public final class AcademyInitialCurriculumFit072
 		final var qualified = stage == Stage.BLIND ? phaseProof(root, args[13], args[14]) : null;
 		final String fitPin = postFit ? args[12] : "-";
 		final String qualPin = qualified == null ? "-" : args[14];
-		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope);
+		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
+			preparedRanks);
 		final String evidenceScope = guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
@@ -288,7 +294,7 @@ public final class AcademyInitialCurriculumFit072
 	{
 		final var order = block.order();
 		row(out, order.objective().id(), order.fixture(), order.units(), observation.pin(), "-",
-			observation.result().outcome(), "-", "-", "-", "-", "NONE", order.execution());
+			observation.result().outcome(), "-", observation.forecast().status(), "-", "-", "NONE", order.execution());
 	}
 
 	private static Path phaseProof(Path root, String name, String pin) throws IOException
@@ -310,7 +316,7 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
-		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope)
+		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks)
 	{
 		List<Order> orders(Stage stage) throws IOException
 		{
@@ -319,7 +325,8 @@ public final class AcademyInitialCurriculumFit072
 
 		WorkBlocks blocks(List<Order> orders, MechanicalAdmission guard) throws IOException
 		{
-			if (guard == null || guard.reserves().isEmpty()) { return new WorkBlocks(boundBlocks(program, index, orders, pvpFrames), Map.of()); }
+			if (guard == null || guard.reserves().isEmpty())
+			{ return new WorkBlocks(boundBlocks(program, index, orders, pvpFrames, preparedRanks), Map.of()); }
 			final var combined = new ArrayList<>(orders);
 			final var primary = new ArrayList<String>();
 			for (var order : orders)
@@ -331,7 +338,7 @@ public final class AcademyInitialCurriculumFit072
 				combined.add(reserve);
 			}
 			requireMechanicalOrders(combined);
-			final var resolved = boundBlocks(program, index, combined, pvpFrames);
+			final var resolved = boundBlocks(program, index, combined, pvpFrames, preparedRanks);
 			final var reserves = new HashMap<String, Block>();
 			for (int i = 0; i < primary.size(); i++) { reserves.put(primary.get(i), resolved.get(orders.size() + i)); }
 			return new WorkBlocks(resolved.subList(0, orders.size()), reserves);
@@ -890,7 +897,31 @@ public final class AcademyInitialCurriculumFit072
 		return List.copyOf(selected);
 	}
 
-	private static List<Block> boundBlocks(Path program, String index, List<Order> orders, Path pvpFrames) throws IOException
+	private static Map<String, AcademyNativeWorkWave072.RankOrder> readPreparedRanks(Path path) throws IOException
+	{
+		final var ranks = new HashMap<String, AcademyNativeWorkWave072.RankOrder>();
+		try (var in = reader(path))
+		{
+			header(in, AcademyInitialCurriculum072.PREPARED_RANK_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var fields = line.split("\t", -1);
+				require(fields.length == AcademyInitialCurriculum072.PREPARED_RANK_COLUMNS.length, "exact prepared ranks schema");
+				final var objective = AcademyObjectivePlan.decode(fields[0]);
+				final var laws = List.of(fields[3].split(",", -1));
+				final double upper = Double.parseDouble(fields[4]);
+				require(objective.component() && objective.selector().isEmpty() && objective.blindFixturePin().isEmpty()
+					&& !objective.transfersMp() && objective.fixturePin().equals(fields[1]) && !fields[2].isEmpty()
+					&& laws.stream().allMatch(law -> law.matches("[a-f0-9]{64}")) && upper > 0 && upper <= 1
+					&& ranks.putIfAbsent(fields[0], new AcademyNativeWorkWave072.RankOrder(fields[1], fields[2], laws, upper)) == null,
+					"exact prepared combat ranks without course credit");
+			}
+		}
+		return Map.copyOf(ranks);
+	}
+
+	private static List<Block> boundBlocks(Path program, String index, List<Order> orders, Path pvpFrames,
+		Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks) throws IOException
 	{
 		final var selected = new HashMap<String, Order>();
 		final var recipes = new HashMap<String, Recipe>();
@@ -932,7 +963,9 @@ public final class AcademyInitialCurriculumFit072
 			final var recipe = recipes.get(order.objective().id());
 			require(recipe != null && !recipe.holdout() && Job.fixturePin(recipe).equals(order.fixture())
 				&& recipe.durationSeconds() == order.seconds(), "exact native recipe with the reserved duration");
-			result.add(new Block(order, recipe, ""));
+			final var ranks = order.execution() == Execution.PRIMITIVE ? preparedRanks.get(order.objective().id()) : null;
+			require(ranks == null || ranks.fixture().equals(order.fixture()), "prepared ranks bind the exact scheduled primitive");
+			result.add(new Block(order, recipe, "", ranks));
 		}
 		return List.copyOf(result);
 	}
@@ -984,8 +1017,19 @@ public final class AcademyInitialCurriculumFit072
 			String policyInitial = "";
 			if (block.order().execution() == Execution.PRIMITIVE)
 			{
-				result = AcademyScenario066.observeInitialPrimitive(recipe, objective);
-				forecast = new Forecast("-", "-", "-");
+				if (block.preparedRank() == null)
+				{
+					result = AcademyScenario066.observeInitialPrimitive(recipe, objective);
+					forecast = new Forecast("-", "-", "-");
+				}
+				else
+				{
+					final var prepared = AcademyScenario066.observeInitialPreparedPrimitive(job, objective, block.preparedRank());
+					result = prepared.nativeResult();
+					require(!result.outcome().equals("MEASURED") || prepared.initializedRanks() == block.preparedRank().laws().size(),
+						"measured opening requires its sealed prepared ranks");
+					forecast = new Forecast(PREPARED_RANK, "-", "-");
+				}
 			}
 			else if (block.order().execution() == Execution.POLICY_EPISODE)
 			{
@@ -1036,6 +1080,7 @@ public final class AcademyInitialCurriculumFit072
 		require((prediction.length == 4 || prediction.length == 5) && prediction[0].equals("projection"), "sealed projection columns");
 		final String policyInitial = prediction.length == 5 ? prediction[4] : "";
 		require(policyInitial.isEmpty() || prediction[1].equals("STOCK_POLICY") && policyInitial.matches("[a-f0-9]{64}"), "native policy initial frame");
+		require(prediction[1].equals(PREPARED_RANK) == (block.preparedRank() != null), "exact native preparation route");
 		final var result = AcademyCampaignWorker.decode(raw.substring(newline + 1), plan, job);
 		return new Observation(digest(sealed), result, new Forecast(prediction[1], prediction[2], prediction[3]), policyInitial);
 	}
