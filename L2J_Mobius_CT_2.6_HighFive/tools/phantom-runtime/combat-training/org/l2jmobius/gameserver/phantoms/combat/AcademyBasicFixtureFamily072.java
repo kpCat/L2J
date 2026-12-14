@@ -63,6 +63,8 @@ public final class AcademyBasicFixtureFamily072
 	static final String DIRECTIONAL_REACTION_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/8";
 	static final String FRESH_AUGMENT_LAW = "ACADEMY_INACTIVE_AUGMENT_CONTACT/1";
 	static final String FRESH_AUGMENT_BAND = "COMPONENTS:FRESH_AUGMENT:";
+	static final String COMPOSED_STATUS_CHAIN_LAW = "ACADEMY_COMPOSED_STATUS_CHAIN_CONTACT/1";
+	private static final String COMPOSED_STATUS_CHAIN_BAND = "COMPONENTS:STOCK_CONTACT:COMPOSED_STATUS_CHAIN:";
 	static final String AUGMENT_REPLAY = "augment-counterexample-replay.tsv";
 	static final String COMPONENT_MEMBERS = "components-opening-members.tsv.gz";
 	static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
@@ -506,12 +508,15 @@ public final class AcademyBasicFixtureFamily072
 		final var supportedFamilies = new HashMap<String, String>();
 		final var statusWitnesses = new HashMap<String, String>();
 		final var statusFixtures = new HashSet<String>();
-		final boolean freshAugment = componentSchema && field(proof, "componentsRule").equals(FRESH_AUGMENT_LAW);
+		final boolean composedStatus = componentSchema && field(proof, "componentsRule").equals(COMPOSED_STATUS_CHAIN_LAW);
+		final boolean freshAugment = composedStatus || componentSchema && field(proof, "componentsRule").equals(FRESH_AUGMENT_LAW);
 		final boolean optionProof = freshAugment || componentSchema && field(proof, "componentsRule").equals(AcademyOptionContact072.VERSION);
 		final var optionWitnesses = optionProof ? optionWitnesses(path, proof) : new HashMap<String, List<String>>();
 		final var optionControls = new HashSet<String>();
 		final var retiredAugment = new ArrayList<String>();
 		final var freshControls = new HashSet<String>();
+		final var priorFixtures = new HashSet<String>();
+		final var composedFixtures = new HashSet<String>();
 		try (var in = reader(table(path, proof, WITNESSES)))
 		{
 			header(in, "band", "family", "first", "second", "firstOutcome", "secondOutcome", "firstHit", "secondHit",
@@ -520,6 +525,26 @@ public final class AcademyBasicFixtureFamily072
 			{
 				final var f = line.split("\t", -1);
 				require(f.length == 10, "native witness format");
+				if (composedStatus)
+				{
+					for (String id : List.of(f[2], f[3]))
+					{
+						final var objective = AcademyObjectivePlan.decode(id);
+						final String fixture = objective.fixturePin();
+						if (f[0].startsWith(COMPOSED_STATUS_CHAIN_BAND))
+						{
+							require(approvedCandidate(proof, f[0], objective) && !priorFixtures.contains(fixture)
+								&& composedFixtures.add(fixture), "independent status and attack boundary fixture");
+							if (f[9].equals("MATCHED"))
+							{ require(statusWitnesses.putIfAbsent(id, f[1]) == null, "one composed status family per native witness"); }
+						}
+						else
+						{
+							require(!composedFixtures.contains(fixture), "no prior fixture reused for composed status proof");
+							priorFixtures.add(fixture);
+						}
+					}
+				}
 				if (freshAugment && augmentRefusal(f)) { retiredAugment.addAll(List.of(f[2], f[3])); }
 				if (f[0].startsWith(FRESH_AUGMENT_BAND))
 				{
@@ -684,7 +709,7 @@ public final class AcademyBasicFixtureFamily072
 					&& result.putIfAbsent(f[0], List.of(f[1], f[2], f[3], f[4])) == null, "one sealed option witness pair");
 			}
 		}
-		final String count = field(proof, "componentsRule").equals(FRESH_AUGMENT_LAW) ? "inheritedOptionWitnessJobs" : "nativeWitnessJobs";
+		final String count = hasInheritedOptionProof(proof) ? "inheritedOptionWitnessJobs" : "nativeWitnessJobs";
 		require(result.size() * 2 == Integer.parseInt(field(proof, count)), "complete native option attempts");
 		return result;
 	}
@@ -708,9 +733,14 @@ public final class AcademyBasicFixtureFamily072
 					"stock option and native child have the same fixture");
 			}
 		}
-		final String count = field(proof, "componentsRule").equals(FRESH_AUGMENT_LAW) ? "inheritedOptionProjections" : "newStockOpeningProjections";
+		final String count = hasInheritedOptionProof(proof) ? "inheritedOptionProjections" : "newStockOpeningProjections";
 		require(result.size() == Integer.parseInt(field(proof, count)), "one residual per stock option projection");
 		return result;
+	}
+
+	private static boolean hasInheritedOptionProof(List<String> proof) throws IOException
+	{
+		return List.of(FRESH_AUGMENT_LAW, COMPOSED_STATUS_CHAIN_LAW).contains(field(proof, "componentsRule"));
 	}
 
 	/** All reachable products in the validated ordinary solo PvE opening, excluding special writes and costs. */
@@ -853,23 +883,30 @@ public final class AcademyBasicFixtureFamily072
 	{
 		if (optionBand(band))
 		{
-			return List.of(AcademyOptionContact072.VERSION, FRESH_AUGMENT_LAW).contains(field(proof, "componentsRule"))
+			return List.of(AcademyOptionContact072.VERSION, FRESH_AUGMENT_LAW, COMPOSED_STATUS_CHAIN_LAW).contains(field(proof, "componentsRule"))
 				&& AcademyOpeningHitPlan.candidate(driver)
 				&& band.matches("COMPONENTS:OPTION_REACTION:(ATTACK|CRITICAL):(SINGLE|DUAL):AUGMENT:TRIGGER:IMPACT:[_NC]{2}:.*");
 		}
 		if (band.startsWith(FRESH_AUGMENT_BAND))
 		{
-			return field(proof, "componentsRule").equals(FRESH_AUGMENT_LAW) && driver.weaponFamily() == WeaponType.SWORD
+			return List.of(FRESH_AUGMENT_LAW, COMPOSED_STATUS_CHAIN_LAW).contains(field(proof, "componentsRule"))
+				&& driver.weaponFamily() == WeaponType.SWORD
 				&& AcademyOpeningHitPlan.candidate(driver) && band.matches(FRESH_AUGMENT_BAND + "SINGLE:AUGMENT:ACTIVE:IMPACT:[_NC]{2}:.*");
 		}
 		if (!band.startsWith("COMPONENTS:STOCK_CONTACT:")) { return AcademyOpeningHitPlan.candidate(driver); }
 		final String rule = field(proof, "componentsRule");
 		final boolean extendedOpponent = List.of(AcademyStatusChain072.EXTENDED_OPPONENT_VERSION, AcademyOptionContact072.VERSION,
-			FRESH_AUGMENT_LAW).contains(rule);
+			FRESH_AUGMENT_LAW, COMPOSED_STATUS_CHAIN_LAW).contains(rule);
 		final boolean opponent = rule.equals(AcademyStatusChain072.OPPONENT_VERSION) || extendedOpponent;
 		final boolean chain = rule.equals(AcademyStatusChain072.VERSION) || opponent;
 		final boolean directional = rule.equals(DIRECTIONAL_REACTION_LAW) || chain;
 		final boolean partyStatus = rule.equals(STOCK_PARTY_STATUS_LAW) || directional;
+		if (band.startsWith(COMPOSED_STATUS_CHAIN_BAND))
+		{
+			return rule.equals(COMPOSED_STATUS_CHAIN_LAW) && driver.domain() == 'p' && stockContactCandidate(driver)
+				&& band.matches(COMPOSED_STATUS_CHAIN_BAND + "(OWNED|PREPARED):(SINGLE|CHAIN):(TRAIT|NO_TRAIT):"
+					+ "(IMMOBILE|MOBILE):(ON_LEAD|ON_ALLIES):PVP:(SOLO|PARTY):.*");
+		}
 		if (band.startsWith("COMPONENTS:STOCK_CONTACT:OPPONENT_STATUS:"))
 		{
 			return opponent && stockContactCandidate(driver)
@@ -925,7 +962,8 @@ public final class AcademyBasicFixtureFamily072
 	{
 		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW,
 			STOCK_STATUS_OPENING_LAW, STOCK_PARTY_STATUS_LAW, DIRECTIONAL_REACTION_LAW, AcademyStatusChain072.VERSION,
-			AcademyStatusChain072.OPPONENT_VERSION, AcademyStatusChain072.EXTENDED_OPPONENT_VERSION, AcademyOptionContact072.VERSION, FRESH_AUGMENT_LAW)
+			AcademyStatusChain072.OPPONENT_VERSION, AcademyStatusChain072.EXTENDED_OPPONENT_VERSION, AcademyOptionContact072.VERSION,
+			FRESH_AUGMENT_LAW, COMPOSED_STATUS_CHAIN_LAW)
 			.contains(field(proof, "componentsRule")),
 			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();

@@ -109,13 +109,14 @@ public final class AcademyNativeWorkWave072
 					AcademyBasicFixtureFamily072.STOCK_SETTLEMENT_LAW, AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW,
 					AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW, AcademyBasicFixtureFamily072.DIRECTIONAL_REACTION_LAW,
 					AcademyStatusChain072.VERSION, AcademyStatusChain072.OPPONENT_VERSION, AcademyStatusChain072.EXTENDED_OPPONENT_VERSION,
-					AcademyOptionContact072.VERSION, AcademyBasicFixtureFamily072.FRESH_AUGMENT_LAW).contains(rule)
+					AcademyOptionContact072.VERSION, AcademyBasicFixtureFamily072.FRESH_AUGMENT_LAW,
+					AcademyBasicFixtureFamily072.COMPOSED_STATUS_CHAIN_LAW).contains(rule)
 						&& rootFamily.equals(args[11] + "\t" + cast.basicTrainer()),
 						"stock contact must extend the same historical attack families");
 					if (List.of(AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW, AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW,
 					AcademyBasicFixtureFamily072.DIRECTIONAL_REACTION_LAW, AcademyStatusChain072.VERSION, AcademyStatusChain072.OPPONENT_VERSION,
 					AcademyStatusChain072.EXTENDED_OPPONENT_VERSION, AcademyOptionContact072.VERSION,
-					AcademyBasicFixtureFamily072.FRESH_AUGMENT_LAW).contains(rule))
+					AcademyBasicFixtureFamily072.FRESH_AUGMENT_LAW, AcademyBasicFixtureFamily072.COMPOSED_STATUS_CHAIN_LAW).contains(rule))
 					{ require(field(proof, "conditioned").equals(args[5]), "same prepared status rank work"); }
 					final var extended = AcademyBasicFixtureFamily072.read(cumulative, proof, index, environment, args[3],
 						passive ? args[19] : AcademyCampaign.trainerPin());

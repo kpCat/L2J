@@ -5551,3 +5551,46 @@ Git scope ограничен `AcademyBasicFixtureFamily072.java`, `AcademyNative
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+
+## D1–D6. Композиция программы статусов и направленного контакта
+
+| Пункт | Результат |
+| --- | --- |
+| D1 | Исходный знаменатель составляет 319 108 ID, включая 310 397 discovery. На предыдущей волне в готовой очереди находилось 242 815 первых запусков. В неё входили 93 725 ударов после статусов. |
+| D2 | `ACADEMY_COMPOSED_STATUS_CHAIN_CONTACT/1` связывает существующий расчёт последовательного применения статусов с моделью первого PvP-удара. Штатный движок вычисляет броски и урон при действующих эффектах отдельно для дня и ночи. Допуск проверяет отсутствие отражения, передачи урона и поглощения по фактическим статам, отсутствие начатого ответного действия и слушателей достижимых событий. Проверка использует те же входы после реальной подготовки нативной сцены. Связанные атакующие источники и другие виды реакции сохраняют прежний путь. |
+| D3 | Из 7 583 кандидатов рассчитаны 770 профилей. Независимые контроли подтвердили шесть семейств. Готовая очередь сократилась на 558 первых запусков, включая 495 solo PvP с подготовленным рангом и 63 party PvP со штатной книгой. Все 558 теперь ожидают результат одного из шести представителей. Нативный остаток с учётом этих зависимостей составляет 272 296 позиций. |
+| D4 | Все 12 нативных контрольных сцен совпали с прогнозом на закреплённых границах. Другие 31 семейство из 37 вычисленных семейств осталось за пределами переноса. Читатель отклонил корректно закреплённый контрпример с одним fixture в обеих контрольных строках до создания очереди. |
+| D5 | Построчная сверка 319 108 ID подтвердила сохранность 26 исходных BLIND, 181 строки с нативной историей, 98 partial, четырёх продолжений и 46 729 позиций со штатным расчётом. В окне 4 988 заказов число работ с подготовленным рангом изменилось с 2 175 до 2 164. Выбрана 071 с `seg000003`, `COURSE_NATIVE_QUARANTINE_LIMIT` и `BLOCKED_ERROR`. На принятой границе 40 фактических закрытий. SHA-256 `ACADEMY-PROGRESS.html` равен `2435d91e3833c65e79153eaa295f4008dd2ebdc4d65eff141377c774d3cf7b5e`. |
+| D6 | JDK 25.0.4.1, Ant055 `compile` и `jar --validate` прошли в изоляции. Расчёт профилей с 12 нативными контролями занял 382,690 с wall и 230,031 с sampled CPU. Полный пересчёт очереди занял 163,317 с wall и 146,984 с CPU при прежних 121,687 с и 117,922 с. Контрпример отклонён с кодом 1 за 8,355 с. Один логический CPU BelowNormal. |
+
+В готовом фронте **242 257 первых запусков**, включая 93 167 ударов после статусов, 76 893 каста владельца и 25 236 ударов без статусов. Сокращение готовой очереди относительно предыдущей волны составляет 0,23%. При 206 jobs/h и 80% полезного времени один запуск на каждую готовую позицию занимает 61,25 суток. Ёмкость 14 суток равна 55 372 работам, разрыв составляет 186 885 до дальнейших стадий. Даже при допуске всех 1 484 зарезервированных семейств расчёт первого фронта даёт 151 230 работ. ETA полного курса остаётся неизвестной.
+
+| Gate | Результат |
+| --- | --- |
+| K0 | Сверены origin и ancestry, исходные ID, индекс, JAR, stock, Geo, пин предшествующего семейства и граница подготовленных рангов. |
+| K1 | Повторно использованы штатные эффекты, функции контакта и состав продуктов. Проверены входы реакции при действующих статусах и целостность предыдущих доказательств. |
+| K2 | Двенадцать независимых нативных сцен для границы переноса совпали. Повтор контрольного fixture отклонён до планирования. |
+| K3 | Полная машинная карта подтвердила перевод 558 готовых позиций из `COHORT_CANDIDATE` в `SHARED_DISCOVERY` без других переходов между категориями. Доказанные штатные позиции и тактические проверки сохранены. |
+| K4 | Новых квитанций курса, verified rows и фактических закрытий 0. FIT, QUAL и BLIND для стохастики, решений и нативного остатка сохранены. |
+| K5 | Выбрана 071 на карантинном checkpoint. Смена релиза не проводилась. |
+| K6 | Целевой бюджет остаётся открытым. Подготовка статусов, активные реакции и допуск кастов составляют существенный нативный остаток. |
+| K7 | `PARTIAL`, Academy OFF, NO_DEPLOY. GS, LS и SQL не запускались. 073 не начата. |
+
+| Доказательство в `composed-status-contact-proof` | SHA-256 |
+| --- | --- |
+| `build/PhantomCombatTrainer.jar` | `99c96f35cdbc4c1299305ea37293f082a96ec29b4aeeba7f829e45325317a698` |
+| `status-contact/summary.tsv` | `0fa15f974b1b642e49595de282dff5400c1d58818b3f8f43dfef7b74d9978985` |
+| `status-contact/native-pairs.tsv` | `b27dbbe04a4612fad4efe520b18413faf526b12b3fa99ed9ebc3a79973d559b0` |
+| `status-contact-wave/summary.tsv` | `4557f03490bdbf9c94408c1cc5b9e66912f836c04d6824d9d6dcf094b785a0ad` |
+| `status-contact-wave/discovery-members.tsv.gz` | `b1285f07734da0a6839ece74aeb3a9a6aa1c6ce9ee6c402f3d6c64679b9b3d51` |
+| `status-contact-wave/native-orders.tsv` | `6870a5dc67300a92cb03f9868f5d9aab1a3cfd778e339600bbe43c159d99c878` |
+| `duplicate-composed-control/summary.tsv` | `c7cf7839c8dc75dafb66684b574a9bbb12b96fd627662ca3d2c00f84569f7784` |
+| `budget-assumptions.json` | `8792e3f565a9bba4f79c4fc2aaf26c40abb91757cb5d6f9c03e0a308c5248f2a` |
+
+Команды изоляции включали `ant -f <run>/AcademyTrainerFirst.xml -Dacademy.run=<run> -Dacademy.oldTrainer=<trainer> compile`, `jar --validate --file <trainer>`, `AcademyPreparedOpeningFamily072 … --compose-status-chain <ranks> <SHA>` и `AcademyNativeWorkWave072 … --compose-stock-openings --inherit-exact-openings <henna proof> <SHA> <augment proof> <SHA>`. В собственном `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/composed-status-contact-proof` создано 328 766 721 байт итоговых и промежуточных файлов. После проверки маркера, канонического пути, reparse points, процессов и файловых блокировок удалено 3 099 промежуточных файлов на 266 797 075 байт. Оставлены 27 файлов на 61 969 646 байт с точным trainer, полным планом, бюджетом, нативными контролями и контрпримером. Активных процессов проверки, backup и блокеров уборки нет.
+
+Git scope ограничен `AcademyPreparedOpeningFamily072.java`, `AcademyBasicFixtureFamily072.java`, `AcademyNativeWorkWave072.java` и отчётом. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Share Academy status openings with proven reaction bounds" -- <paths>`, обычный `git push origin HEAD:feature/phantom-world` и отдельный `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
