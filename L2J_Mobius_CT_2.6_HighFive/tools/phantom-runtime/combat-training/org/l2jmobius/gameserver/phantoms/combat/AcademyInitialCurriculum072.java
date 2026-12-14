@@ -61,6 +61,12 @@ public final class AcademyInitialCurriculum072
 		PRIMITIVE, EFFECT_OBSERVATION, COMPARISON, PVP_COMPARISON, POLICY_EPISODE;
 
 		int arms() { return this == PRIMITIVE || this == EFFECT_OBSERVATION ? 1 : 2; }
+
+		boolean hasIndependentPolicyRoute(Objective objective, Stage stage)
+		{
+			return this == POLICY_EPISODE || (this == COMPARISON || this == PVP_COMPARISON)
+				&& AcademyNativeEpisode.independentProjectionAvailable(objective, stage == Stage.BLIND);
+		}
 	}
 
 	private record Lane(String fixture, String work) { }
@@ -87,7 +93,8 @@ public final class AcademyInitialCurriculum072
 	private record Membership(Unit unit, Probe probe) { }
 	private record NativeFit(String source, String driver, String fixture, String first, String second) { }
 	private record Budget(long separate, long joint, long repeats, long missing, long strata, long originalBlind, long historyReserve,
-		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute) { }
+		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
+		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy) { }
 
 	private static final class Unit
 	{
@@ -483,6 +490,11 @@ public final class AcademyInitialCurriculum072
 				row(summary, "nativeJobsAndConfiguredSceneSeconds", mode, budget.scheduledByRoute().getOrDefault(mode, 0L),
 					budget.recipeSecondsByRoute().getOrDefault(mode, 0L));
 			}
+			for (var stage : List.of(Stage.QUALIFICATION, Stage.BLIND))
+			{
+				row(summary, "nativePolicyPhaseRoute", stage, budget.executablePolicy().getOrDefault(stage, 0L),
+					budget.openPolicy().getOrDefault(stage, 0L));
+			}
 			for (var entry : counts.entrySet()) { row(summary, "memberWork", entry.getKey(), entry.getValue()); }
 			for (String file : FILES) { row(summary, "fileSha256", file, digest(out.resolve(file))); }
 		}
@@ -820,6 +832,8 @@ public final class AcademyInitialCurriculum072
 		}
 		final var jobs = new java.util.EnumMap<Execution, Long>(Execution.class);
 		final var seconds = new java.util.EnumMap<Execution, Long>(Execution.class);
+		final var executablePolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
+		final var openPolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
 		try (var work = writer(out.resolve("initial-orders.tsv")))
 		{
 			work.write(ORDERS);
@@ -835,9 +849,16 @@ public final class AcademyInitialCurriculum072
 					secondsByFixture.get(p.fixture()), String.join(",", entry.getValue().units()));
 				jobs.merge(p.execution(), (long) p.arms(), Long::sum);
 				seconds.merge(p.execution(), (long) p.arms() * secondsByFixture.get(p.fixture()), Long::sum);
+				if (p.stage() != Stage.FIT && p.execution() != Execution.PRIMITIVE)
+				{
+					final var route = p.execution().hasIndependentPolicyRoute(AcademyObjectivePlan.decode(p.id()), p.stage())
+						? executablePolicy : openPolicy;
+					route.merge(p.stage(), (long) p.arms(), Long::sum);
+				}
 			}
 		}
-		return new Budget(separate, jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history, jobs, seconds);
+		return new Budget(separate, jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
+			jobs, seconds, executablePolicy, openPolicy);
 	}
 
 	private Map<String, Probe> reserve(Unit unit, Stage stage, Set<OrderKey> alreadyOrdered)

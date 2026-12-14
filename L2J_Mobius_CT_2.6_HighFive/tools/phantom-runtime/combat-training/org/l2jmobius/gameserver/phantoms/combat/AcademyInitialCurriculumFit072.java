@@ -39,7 +39,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyInitialCurriculumFit072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM_FIT/2";
-	private static final String POLICY = "ACADEMY_INITIAL_POLICY_FIT/1";
+	private static final String POLICY = "ACADEMY_INITIAL_POLICY_FIT/2";
 	private static final String PREPARED = "ACADEMY_INITIAL_PVP_PREPARED/1";
 	private static final int POLICY_BLOCKS = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
 
@@ -126,6 +126,7 @@ public final class AcademyInitialCurriculumFit072
 		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit"),
 			"only the initial FIT agenda may share a batch across proof units");
 		final var orders = orders(orderTable, index, stage, args[7], offset, assessment ? Integer.MAX_VALUE : limit);
+		if (postFit) { requireIndependentPolicyOrders(orders, stage); }
 		final var pvpFrames = table(plan, summary, "pvp-frames.tsv");
 		final var strata = assessment || postFit ? table(plan, summary, "initial-strata.tsv") : null;
 		final var output = root.resolve(args[10]);
@@ -142,6 +143,7 @@ public final class AcademyInitialCurriculumFit072
 			{
 				requireFrozenPolicy(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata,
 					frozen, fitPin, qualified);
+				if (!assessment) { requireIndependentPanel(strata, args[7], stage); }
 			}
 			final var blocks = boundBlocks(program, index, orders, pvpFrames);
 			if (assessment)
@@ -166,6 +168,7 @@ public final class AcademyInitialCurriculumFit072
 		}
 
 		System.setProperty("phantom.academy.root", root.toString());
+		if (postFit) { requireIndependentPanel(strata, args[7], stage); }
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
@@ -178,8 +181,6 @@ public final class AcademyInitialCurriculumFit072
 			AcademyActors.bootstrap(game, geo);
 			if (postFit)
 			{
-				require(orders.stream().allMatch(order -> order.execution() == Execution.POLICY_EPISODE),
-					"native qualification here enacts a frozen whole-episode stock policy");
 				requireFrozenPolicy(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata,
 					frozen, fitPin, qualified);
 			}
@@ -279,13 +280,25 @@ public final class AcademyInitialCurriculumFit072
 		if (qualified != null)
 		{
 			final var qual = orders(orderTable, index, Stage.QUALIFICATION, unit, 0, Integer.MAX_VALUE);
-			require(qual.stream().allMatch(order -> order.execution() == Execution.POLICY_EPISODE),
-				"the new blind lane is restricted to frozen whole-episode policies");
+			requireIndependentPolicyOrders(qual, Stage.QUALIFICATION);
 			final var confirmed = assessPolicy(root, plan, index, producer, reader, unit, Stage.QUALIFICATION, fitPin, "-",
 				boundBlocks(program, index, qual, pvpFrames), strata);
 			require(confirmed.canonical().equals(Files.readString(qualified)) && confirmed.followProjection(),
 				"blind evaluation requires reproducible independent qualification of the frozen policy");
 		}
+	}
+
+	private static void requireIndependentPolicyOrders(List<Order> orders, Stage stage) throws IOException
+	{
+		require(orders.stream().allMatch(order -> order.execution().hasIndependentPolicyRoute(order.objective(), stage)),
+			"this phase requires a stock policy or a projection for the decision the native episode can enact");
+	}
+
+	private static void requireIndependentPanel(Path strata, String unit, Stage stage) throws IOException
+	{
+		final var panel = witnesses(strata, unit, stage);
+		require(panel.withoutFixture() == 0 && !panel.fixtures().isEmpty(),
+			"reserve all independent strata before issuing this phase");
 	}
 
 	private record FittedPolicy(String canonical, boolean followProjection) { }
@@ -295,6 +308,7 @@ public final class AcademyInitialCurriculumFit072
 	{
 		require(blocks.stream().allMatch(block -> block.order().execution().arms() == 2), "policy FIT needs matched comparisons");
 		final boolean stockVariant = blocks.getFirst().order().execution() == Execution.POLICY_EPISODE;
+		final boolean projectedBlind = stage == Stage.BLIND && !stockVariant;
 		require(blocks.stream().allMatch(block -> (block.order().execution() == Execution.POLICY_EPISODE) == stockVariant),
 			"one meaning of the intervention for the entire policy family");
 		final var bank = root.resolve("initial-fit-observations");
@@ -306,6 +320,7 @@ public final class AcademyInitialCurriculumFit072
 		final var witnessPlan = witnesses(strata, unit, stage);
 		final var pendingWitnesses = witnessPlan.fixtures();
 		final int requiredWitnesses = pendingWitnesses.size();
+		int differentOpenings = 0;
 		String boundary = "END_OF_RESERVED_INPUTS";
 		for (var original : blocks)
 		{
@@ -356,7 +371,9 @@ public final class AcademyInitialCurriculumFit072
 				if (stockVariant || forecast.admitsDirection())
 				{
 					pendingWitnesses.remove(block.order().fixture());
-					final double prediction = stockVariant ? 1d : Double.parseDouble(forecast.delta());
+					if (fixedSample && projectedBlind && first.result().opening().skillId() != second.result().opening().skillId())
+					{ differentOpenings++; }
+					final double prediction = stockVariant || projectedBlind ? 1d : Double.parseDouble(forecast.delta());
 					final double value = Math.copySign(1d, prediction) * delta;
 					if (fixedSample) { orientation.add(value); }
 					oriented = Double.toHexString(value);
@@ -364,6 +381,14 @@ public final class AcademyInitialCurriculumFit072
 			}
 			evidence.add(new String[] { objective.id(), block.order().fixture(), Long.toString(block.order().seed()),
 				first.pin(), second.pin(), gate.isEmpty() ? "MATCHED" : gate, raw, oriented });
+			final boolean reachable = stage == Stage.BLIND ? AcademyAdaptivePlanner.policyBlindReachable(orientation)
+				: AcademyAdaptivePlanner.preferenceReachable(1, orientation);
+			if (margins.size() != orientation.size() || !reachable
+				|| projectedBlind && margins.size() == POLICY_BLOCKS && differentOpenings == 0)
+			{
+				boundary = "FIXED_SAMPLE_CANNOT_PASS";
+				break;
+			}
 			if (margins.size() == POLICY_BLOCKS && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0)
 			{
 				boundary = "FIXED_SAMPLE_AND_STRATA_COMPLETE";
@@ -373,7 +398,8 @@ public final class AcademyInitialCurriculumFit072
 		final double nativePreference = margins.size() == POLICY_BLOCKS ? AcademyAdaptivePlanner.preference(margins) : Double.NaN;
 		final double stockPreference = orientation.size() == POLICY_BLOCKS ? AcademyAdaptivePlanner.preference(orientation) : Double.NaN;
 		final boolean statisticalGate = stage == Stage.BLIND ? AcademyAdaptivePlanner.policyBlindAccepts(orientation) : stockPreference == 1d;
-		final boolean accepted = statisticalGate && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0;
+		final boolean accepted = statisticalGate && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0
+			&& (!projectedBlind || differentOpenings > 0);
 		final String candidate = !accepted ? "UNFIT_FALLBACK" : stockVariant ? "STOCK_ROLE_VARIANT" : "FOLLOW_CURRENT_STOCK_PROJECTION";
 		final var buffer = new StringWriter();
 		try (var out = new BufferedWriter(buffer))
@@ -383,6 +409,7 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "representativeFixtures", requiredWitnesses, "pending", pendingWitnesses.size(), "strataWithoutFixture", witnessPlan.withoutFixture());
 			row(out, "referenceArmPreference", Double.isNaN(nativePreference) ? "-" : nativePreference,
 				"projectionPreference", Double.isNaN(stockPreference) ? "-" : stockPreference, "candidate", candidate);
+			if (projectedBlind) { row(out, "differentOpeningsInFixedSample", differentOpenings); }
 			final String next = switch (stage)
 			{
 				case FIT -> "QUALIFICATION_THEN_FROZEN_POLICY_BLIND";
@@ -421,7 +448,16 @@ public final class AcademyInitialCurriculumFit072
 	{
 		final var result = sample.result();
 		if (block.order().execution() != Execution.POLICY_EPISODE)
-		{ return AcademyAdaptivePlanner.firstArmRefusal(block.order().objective(), baseline, result); }
+		{
+			final var objective = block.order().objective();
+			if (block.order().stage() != Stage.BLIND) { return AcademyAdaptivePlanner.firstArmRefusal(objective, baseline, result); }
+			if (!sample.forecast().admitsDirection() || result.opening() == null) { return "UNSETTLED_PROJECTED_OPENING"; }
+			final boolean enacted = result.metrics().getOrDefault(AcademyNativeEpisode.PROJECTED_OPENING_ENACTED, 0d) == 1d;
+			if (enacted == baseline) { return "FROZEN_PROJECTED_OPENING_UNUSED"; }
+			final int preferred = Double.parseDouble(sample.forecast().delta()) > 0 ? objective.second() : objective.first();
+			final int expected = baseline ? result.opening().skillId() : preferred;
+			return AcademyAdaptivePlanner.openingArmRefusal(objective.product(), expected, result.outcome(), result.opening());
+		}
 		if (!AcademyAdaptivePlanner.eligibleOutcome(result.outcome()) || sample.policyInitial().isEmpty()
 			|| result.metrics().getOrDefault("leftDispatches", 0d) <= 0) { return "UNSETTLED_POLICY_EPISODE"; }
 		final boolean variantIssued = result.metrics().getOrDefault("initialPolicyCandidateDispatches", 0d) > 0;
@@ -434,6 +470,7 @@ public final class AcademyInitialCurriculumFit072
 		if (!other.isEmpty()) { return other; }
 		if (block.order().execution() == Execution.POLICY_EPISODE)
 		{ return first.policyInitial().equals(second.policyInitial()) ? "" : "UNMATCHED_POLICY_STATE"; }
+		if (first.forecast().admitsDirection() && !first.forecast().equals(second.forecast())) { return "UNMATCHED_PROJECTION_FRAME"; }
 		return first.result().opening().initial().equals(second.result().opening().initial())
 			&& first.result().opening().relation().equals(second.result().opening().relation()) ? "" : "UNMATCHED_PAIR";
 	}
@@ -647,8 +684,8 @@ public final class AcademyInitialCurriculumFit072
 
 		boolean admitsDirection()
 		{
-			return status.equals("PROJECTED") && !delta.equals("-") && Double.parseDouble(delta) != 0d
-				&& (pressure.equals("SINGLE_OPPONENT") || pressure.equals("SAME_ORDER_IN_TESTED_SCENARIOS"));
+			return status.equals("PROJECTED") && AcademyTacticalProjection.admitsDirection(Double.parseDouble(delta),
+				AcademyTacticalProjection.PressureStatus.valueOf(pressure));
 		}
 	}
 
@@ -680,6 +717,12 @@ public final class AcademyInitialCurriculumFit072
 				result = episode.result();
 				policyInitial = episode.initial();
 				forecast = new Forecast("STOCK_POLICY", "-", "-");
+			}
+			else if (block.order().stage() != Stage.FIT)
+			{
+				final var episode = AcademyNativeEpisode.runIndependentProjection(recipe, objective, job.baseline(), block.order().stage() == Stage.BLIND);
+				result = episode.result();
+				forecast = Forecast.of(objective, episode.input());
 			}
 			else
 			{

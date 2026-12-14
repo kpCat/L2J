@@ -50,6 +50,19 @@ final class AcademyTacticalProjection
 		return scope(objective) == Scope.HOSTILE_OPENING && objective.rightSize() > 1;
 	}
 
+	static boolean admitsDirection(double difference, PressureStatus status)
+	{
+		return Double.isFinite(difference) && difference != 0d
+			&& (status == PressureStatus.SINGLE_OPPONENT || status == PressureStatus.SAME_ORDER_IN_TESTED_SCENARIOS);
+	}
+
+	/** Choice consumed by the native opening only after the current frame has been captured. */
+	static int preferredOpening(Objective objective, Comparison projection)
+	{
+		if (projection.status() != Status.PROJECTED || !admitsDirection(projection.difference(), projection.pressure().status())) { return -1; }
+		return projection.difference() > 0 ? objective.second() : objective.first();
+	}
+
 	static Input capture(Objective objective, Player actor, Creature target, List<? extends Creature> opponents)
 	{
 		if (scope(objective) != Scope.HOSTILE_OPENING) { return null; }

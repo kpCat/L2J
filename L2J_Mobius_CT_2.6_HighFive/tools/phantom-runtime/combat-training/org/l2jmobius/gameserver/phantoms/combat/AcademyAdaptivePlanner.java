@@ -1054,6 +1054,12 @@ final class AcademyAdaptivePlanner
 		return values.size() == SAMPLE && exactMajority((int) values.stream().filter(v -> v >= -MARGIN).count());
 	}
 
+	static boolean policyBlindReachable(List<Double> values)
+	{
+		final int compatible = (int) values.stream().filter(v -> v >= -MARGIN).count();
+		return exactMajority(compatible + SAMPLE - values.size());
+	}
+
 	private static boolean equivalent(List<Double> values, double center, double tolerance)
 	{
 		// Zero outside the equivalence margin in 24 independent trials bounds the out-of-margin rate below 12% at 95%.
