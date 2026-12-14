@@ -125,6 +125,13 @@ public final class AcademyScenario066
 		AcademyNativeWorkWave072.RankOrder order, AcademyKnowledge knowledge, BooleanSupplier cancelled,
 		boolean initialCurriculum) throws Exception
 	{
+		return observePhaseWithSealedRanks(job, objective, order, knowledge, cancelled, initialCurriculum, false);
+	}
+
+	private static ConditionedObservation observePhaseWithSealedRanks(Job job, AcademyObjectivePlan.Objective objective,
+		AcademyNativeWorkWave072.RankOrder order, AcademyKnowledge knowledge, BooleanSupplier cancelled,
+		boolean initialCurriculum, boolean rollKernel) throws Exception
+	{
 		final var phase = job.phase();
 		if (phase == null || job.baseline() || !job.objectiveId().equals(objective.id()) || !objective.component()
 			|| !objective.blindFixturePin().isEmpty() || objective.fixturePin().isEmpty()
@@ -137,7 +144,7 @@ public final class AcademyScenario066
 		final var ranks = AcademyEnchantWork072.initialRanks(objective, job.recipe(), order.inputs());
 		if (ranks.size() != order.laws().size() || order.laws().stream().anyMatch(pin -> !pin.matches("[0-9a-f]{64}")))
 		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_RANK_LAW_BINDING"); }
-		return observePreparedBook(job.recipe(), objective, ranks, order.laws(), knowledge, cancelled, initialCurriculum);
+		return observePreparedBook(job.recipe(), objective, ranks, order.laws(), knowledge, cancelled, initialCurriculum, rollKernel);
 	}
 
 	private static ConditionedObservation observeWithInitialRanks(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
@@ -145,11 +152,12 @@ public final class AcademyScenario066
 	{
 		if (ranks.isEmpty() || !objective.blindFixturePin().isEmpty() || recipe.holdout() || !objective.matchesFixture(recipe))
 		{ throw new IllegalArgumentException("CONDITIONED_ENCHANT_PRIMARY_FIXTURE_REQUIRED"); }
-		return observePreparedBook(recipe, objective, ranks, laws, AcademyKnowledge.empty(), () -> false, false);
+		return observePreparedBook(recipe, objective, ranks, laws, AcademyKnowledge.empty(), () -> false, false, false);
 	}
 
 	private static ConditionedObservation observePreparedBook(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
-		List<InitialRank> ranks, List<String> laws, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean initialCurriculum) throws Exception
+		List<InitialRank> ranks, List<String> laws, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean initialCurriculum,
+		boolean rollKernel) throws Exception
 	{
 		final int[] initialized = { 0 };
 		final AcademyCampaign.Result result = runBootstrapped(recipe, objective, 0, knowledge, cancelled, false, arena ->
@@ -173,7 +181,7 @@ public final class AcademyScenario066
 				{ throw new AcademyActors.Unsupported("CONDITIONED_ENCHANT_SEALED_LAW_CHANGED"); }
 				initialized[0]++;
 			}
-		}, null, false, initialCurriculum);
+		}, null, false, initialCurriculum, rollKernel);
 		return new ConditionedObservation(result, initialized[0], AcademyBasicCalibration072.openingHit(objective, result),
 			AcademyBasicCalibration072.openingCritical(objective, result));
 	}
@@ -229,6 +237,43 @@ public final class AcademyScenario066
 		return runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, true, null, null, false, true);
 	}
 
+	private static final class KernelDraw extends RuntimeException
+	{
+		private static final long serialVersionUID = 1L;
+		final AcademyInitialRoll072.KernelObservation sample;
+
+		KernelDraw(AcademyInitialRoll072.KernelObservation sample) { this.sample = sample; }
+	}
+
+	static AcademyInitialRoll072.KernelObservation observeStockRollKernel(Job job, AcademyObjectivePlan.Objective objective,
+		AcademyNativeWorkWave072.RankOrder prepared) throws Exception
+	{
+		final var recipe = job.recipe();
+		final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+		if (!Boolean.getBoolean("phantom.academy.standalone") || Boolean.getBoolean("phantom.academy.live")
+			|| job.phase() == null || job.baseline() || !job.objectiveId().equals(objective.id())
+			|| recipe.holdout() != (job.phase() != AcademyObjectivePlan.Phase.FIT)
+			|| !AcademyInitialComposition072.ordinarySource(objective) || !objective.blindFixturePin().isEmpty()
+			|| !objective.fixturePin().equals(Job.fixturePin(recipe)) || !objective.matchesFixture(recipe)
+			|| recipe.setup() == null || !AcademyInitialComposition072.ordinaryScene(recipe.setup())
+			|| !AcademyInitialRoll072.supports(rank) || target(rank) != Target.ENEMY)
+		{ return new AcademyInitialRoll072.KernelObservation(null, "OUTSIDE_KERNEL_FIXTURE"); }
+		try
+		{
+			final var outcome = prepared == null
+				? runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, false, null, null, false, true, true)
+				: observePhaseWithSealedRanks(job, objective, prepared, AcademyKnowledge.empty(), () -> false, true, true).nativeResult();
+			if (!outcome.outcome().startsWith("UNSUPPORTED_"))
+			{ throw new IllegalStateException("ACADEMY_ROLL_KERNEL_DISPATCHED"); }
+			return new AcademyInitialRoll072.KernelObservation(null, outcome.outcome());
+		}
+		catch (KernelDraw draw)
+		{
+			if (draw.getSuppressed().length != 0) { throw draw; }
+			return draw.sample;
+		}
+	}
+
 	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
 		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
 		java.util.function.Consumer<AcademyActors> entryState, AcademyEnchantWork072.PassiveEntry entry, boolean programPassive) throws Exception
@@ -240,6 +285,15 @@ public final class AcademyScenario066
 		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
 		java.util.function.Consumer<AcademyActors> entryState, AcademyEnchantWork072.PassiveEntry entry, boolean programPassive,
 		boolean capturePreparationRefusal) throws Exception
+	{
+		return runBootstrapped(recipe, objective, petControl, knowledge, cancelled, stockPassive, entryState, entry, programPassive,
+			capturePreparationRefusal, false);
+	}
+
+	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean stockPassive,
+		java.util.function.Consumer<AcademyActors> entryState, AcademyEnchantWork072.PassiveEntry entry, boolean programPassive,
+		boolean capturePreparationRefusal, boolean rollKernel) throws Exception
 	{
 		checkStop(cancelled);
 		final int skillId = objective.first(), rank = objective.firstRank(), itemId = objective.itemId();
@@ -343,6 +397,11 @@ public final class AcademyScenario066
 				if (!capturePreparationRefusal || refusal.getSuppressed().length != 0) { throw refusal; }
 				return new AcademyCampaign.Result("UNSUPPORTED_" + refusal.getMessage().split(":", 2)[0], List.of(), 0, 0, 0,
 					Map.of(AcademyInitialEvidence072.STATUS_PREPARATION_REFUSAL, 1d));
+			}
+			if (rollKernel)
+			{
+				awaitPreparedFormRank(scene.left().getFirst(), recipe, skill, cancelled);
+				return measure(scene, recipe, skill, Target.ENEMY, 0, false, knowledge, cancelled, null, null, true, true);
 			}
 			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }
 			if (pailakaKeg) { return AcademyPailakaPowderKeg068.measure(scene, recipe, skill, knowledge, cancelled); }
@@ -518,6 +577,14 @@ public final class AcademyScenario066
 	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
 		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Creature preparedTarget,
 		AcademyPassiveExact072.Prediction passiveForecast, boolean initialCurriculum) throws InterruptedException
+	{
+		return measure(scene, recipe, skill, selector, itemId, pinnedLink, knowledge, cancelled, preparedTarget, passiveForecast,
+			initialCurriculum, false);
+	}
+
+	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
+		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Creature preparedTarget,
+		AcademyPassiveExact072.Prediction passiveForecast, boolean initialCurriculum, boolean rollKernel) throws InterruptedException
 	{
 		checkStop(cancelled);
 		final Trap counterTarget = preparedTarget instanceof Trap trap ? trap : null;
@@ -810,8 +877,14 @@ public final class AcademyScenario066
 					? actor.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1) : 0;
 				final var clock = item == null && linked == null && !guideCubic ? AcademyMechanisticModel.castTiming(actor, skill)
 					: java.util.Optional.<AcademyCastTiming072.Forecast>empty();
-				if (initialCurriculum && item == null && linked == null && !guideCubic
-					&& (selected.equals(List.of(target)) || observeSpoil && primary == target))
+				final boolean scopedRoll = initialCurriculum && item == null && linked == null && !guideCubic
+					&& (selected.equals(List.of(target)) || observeSpoil && primary == target);
+				if (rollKernel)
+				{
+					throw new KernelDraw(scopedRoll ? AcademyInitialRoll072.kernel(actor, target, skill)
+						: new AcademyInitialRoll072.KernelObservation(null, "OUTSIDE_RESOLVED_TARGET"));
+				}
+				if (scopedRoll)
 				{
 					stockRoll = AcademyInitialRoll072.forecast(actor, target, skill).orElse(-1);
 				}

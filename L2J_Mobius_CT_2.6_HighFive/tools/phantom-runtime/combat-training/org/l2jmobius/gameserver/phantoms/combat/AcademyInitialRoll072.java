@@ -25,6 +25,7 @@ final class AcademyInitialRoll072
 	static final int PANEL = AcademyBasicCalibration072.poweredRollPanel(PLANNED_BALANCED_POWER);
 
 	record Draw(double probability, boolean succeeded) implements AcademyBasicCalibration072.Roll { }
+	record KernelObservation(Draw draw, String status) { }
 
 	static boolean supports(Skill skill)
 	{
@@ -68,6 +69,18 @@ final class AcademyInitialRoll072
 		final double blessed = AcademyTactics.stockEffectChance(actor, recipient, skill, true);
 		// The actual charge can change between preparation and the gate. Admit only a common prediction.
 		return ordinary > 0 && ordinary < 1 && ordinary == blessed ? OptionalDouble.of(ordinary) : OptionalDouble.empty();
+	}
+
+	/** Run the same stock comparison without dispatching the action or applying an effect. */
+	static KernelObservation kernel(Player actor, Creature recipient, Skill skill)
+	{
+		final var probability = forecast(actor, recipient, skill);
+		if (probability.isEmpty()) { return new KernelObservation(null, "OUTSIDE_STABLE_ROLL_INPUT"); }
+		final boolean landed = stockSpoil(skill) ? Formulas.calcMagicSuccess(actor, recipient, skill)
+			: Formulas.calcEffectSuccess(actor, recipient, skill);
+		return probability.equals(forecast(actor, recipient, skill))
+			? new KernelObservation(new Draw(probability.getAsDouble(), landed), "STOCK_KERNEL_DRAW")
+			: new KernelObservation(null, "STOCK_KERNEL_INPUT_DRIFT");
 	}
 
 	static Draw read(Objective objective, Result result, String contract)

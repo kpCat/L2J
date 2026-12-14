@@ -63,6 +63,9 @@ public final class AcademyInitialCurriculumFit072
 	private static final String MIX_BENCHMARK = "--observe-fit-mix";
 	private static final String ADVANCE_MECHANICAL = "--advance-mechanical";
 	private static final String ADVANCE_POLICY_FAMILY = "--advance-policy-family";
+	private static final String ADVANCE_ROLL_KERNEL = "--advance-roll-kernel";
+	private static final String READ_ROLL_KERNEL = "--read-roll-kernel";
+	private static final String ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/2";
 
 	record Order(Stage stage, Execution execution, Objective objective, String fixture, int replicate, long seed, int seconds, String units) { }
 	private record Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank)
@@ -93,7 +96,7 @@ public final class AcademyInitialCurriculumFit072
 
 	public static void main(String[] args)
 	{
-		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY,
+		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY, ADVANCE_ROLL_KERNEL,
 			"--prepare-pvp-fit", "--observe-prepared-fit",
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
 			"--advance-policy-blind").contains(args[0]);
@@ -117,7 +120,8 @@ public final class AcademyInitialCurriculumFit072
 		final boolean benchmark = mode.equals(MIX_BENCHMARK);
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
 		final boolean advancePolicy = mode.equals(ADVANCE_POLICY_FAMILY);
-		final boolean advanceFamily = advanceMechanical || advancePolicy;
+		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
+		final boolean advanceFamily = advanceMechanical || advancePolicy || rollKernel;
 		final long start = benchmark ? System.nanoTime() : 0;
 		final long startCpu = benchmark ? cpuMillis() : -1;
 		final boolean policyFrontier = List.of("--advance-policy-fit", "--advance-policy-qualification", "--advance-policy-blind",
@@ -147,13 +151,14 @@ public final class AcademyInitialCurriculumFit072
 		final boolean preparation = args.length > 0 && args[0].equals("--prepare-pvp-fit");
 		final boolean preparedRun = args.length > 0 && args[0].equals("--observe-prepared-fit");
 		require(args.length == (stage == Stage.BLIND ? 15 : postFit ? 13 : 11)
-			&& (nativeRun || assessment || postFit || policyFrontier || mode.equals("--read-fit"))
+			&& (nativeRun || assessment || postFit || policyFrontier || rollKernel || mode.equals("--read-fit"))
 			&& (args[7].equals("ALL") || args[7].matches("[a-f0-9]{64}")) && args[10].matches("[a-z][a-z0-9-]{0,39}"),
 			"<initial work route> <owned run> <initial plan> <plan SHA> <programme> <Geo>"
 				+ " <exact reader SHA> <unit or ALL for FIT> <offset> <limit> <output> [<frozen FIT assessment> <FIT SHA>] [<QUAL assessment> <QUAL SHA>]");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
 		require(offset >= 0 && limit >= 1 && (assessment
-			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit() : limit <= POLICY_BLOCKS),
+			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit()
+			: limit <= (rollKernel ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
 			"bounded first-stage batch");
 		require(!policyFrontier || offset == 0, "the adaptive policy frontier resumes only from sealed receipts");
 		require(!advanceFamily || !args[7].equals("ALL") && offset == 0, "one proof family resumes from sealed receipts");
@@ -167,10 +172,10 @@ public final class AcademyInitialCurriculumFit072
 		final String index = field(summary, "index");
 		final String producer = field(summary, "compiler");
 		final String fitScope = AcademyInitialEvidence072.fitScope(summary, args[3]);
-		require((assessment || postFit || preparation || preparedRun || policyFrontier && !nativeRun || producer.equals(args[6]))
+		require((assessment || postFit || preparation || preparedRun || rollKernel || policyFrontier && !nativeRun || producer.equals(args[6]))
 			&& producer.matches("[a-f0-9]{64}") && AcademyCampaign.trainerPin().equals(args[6])
 			&& digest(program.resolve("index.tsv")).equals(index), "exact trainer and accepted input");
-		require(!nativeRun || postFit || fitScope.equals(args[3]) || producer.equals(args[6]),
+		require(!nativeRun || postFit || rollKernel || fitScope.equals(args[3]) || producer.equals(args[6]),
 			"reusable FIT observations require the producing trainer");
 		require(!policyFrontier || !nativeRun || producer.equals(args[6]), "adaptive policy execution uses the producing trainer");
 		final var game = AcademyCampaign.plain(Path.of("."));
@@ -180,6 +185,7 @@ public final class AcademyInitialCurriculumFit072
 		require(field(summary, "environment").equals(String.join("\t", AcademyKnowledge.enginePin(),
 			AcademyKnowledge.stockPin(game, true), AcademyOrdinaryGeometry.fingerprint(geo))), "exact FIT environment");
 		final var orderTable = table(plan, summary, "initial-orders.tsv");
+		final var rollCandidates = rollKernel ? table(plan, summary, AcademyInitialCurriculum072.ROLL_CANDIDATES) : null;
 		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit") || benchmark,
 			"only the initial FIT agenda may share a batch across proof units");
 		final boolean guarded = mechanicalAssessment || advanceFamily || policyFrontier || postFit || mode.equals("--observe-fit") && !args[7].equals("ALL");
@@ -193,6 +199,8 @@ public final class AcademyInitialCurriculumFit072
 			"use the assessment for the sealed policy or mechanical proof type");
 		require(!advanceMechanical || guard != null && guard.ready().equals(EnumSet.allOf(Stage.class)),
 			"all mechanical phases must have reserved independent inputs");
+		require(!rollKernel || guard != null && guard.work() == Work.STOCK_ROLL && guard.ready().equals(EnumSet.allOf(Stage.class)),
+			"the stock kernel requires a sealed roll family with three independent panels");
 		require(!reuseDispatch || guard != null && (guard.work() == Work.PRIVATE_EXECUTOR
 			|| guard.work() == Work.APPLICABILITY && guard.contract().startsWith("dispatch/")),
 			"reuse requires the sealed dispatch proof unit");
@@ -202,7 +210,7 @@ public final class AcademyInitialCurriculumFit072
 			assessment || policyFrontier || benchmark ? Integer.MAX_VALUE : limit, dispatchSeeds);
 		if (guard != null)
 		{
-			require(producer.equals(args[6]), "mechanical admission uses the evaluator frozen by the plan");
+			require(rollKernel || producer.equals(args[6]), "mechanical admission uses the evaluator frozen by the plan");
 			if (!reuseDispatch) { requireMechanicalOrders(orders); }
 			if (postFit && !assessment) { require(guard.ready().containsAll(EnumSet.allOf(Stage.class)), "reserve all three mechanical panels before issuing independent work"); }
 		}
@@ -234,6 +242,11 @@ public final class AcademyInitialCurriculumFit072
 		if (!nativeRun)
 		{
 			AcademyCampaign.loadCatalogueStock(game, true);
+			if (rollKernel)
+			{
+				rollKernel(proofInput, guard, rollCandidates, output, 0, null);
+				return;
+			}
 			if (frozen != null)
 			{
 				requireFrozen(proofInput, guard, frozen, fitPin, qualified);
@@ -285,6 +298,11 @@ public final class AcademyInitialCurriculumFit072
 			if (preparation && Files.notExists(preparedBank, NOFOLLOW_LINKS)) { Files.createDirectory(preparedBank); }
 			if (Files.exists(preparedBank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(preparedBank); }
 			AcademyActors.bootstrap(game, geo);
+			if (rollKernel)
+			{
+				rollKernel(proofInput, guard, rollCandidates, output, limit, AcademyActors.idleBaseline());
+				return;
+			}
 			if (postFit)
 			{
 				requireFrozen(proofInput, guard, frozen, fitPin, qualified);
@@ -507,6 +525,139 @@ public final class AcademyInitialCurriculumFit072
 	private static Path proofPath(ProofInput input, Path directory, Stage stage)
 	{
 		return directory.resolve(PhantomCombatScenarioGenerator.digest(input.plan() + "\n" + input.unit() + "\n" + stage) + ".tsv");
+	}
+
+	private record KernelCandidate(Order order, Set<String> strata) { }
+
+	private static Map<Stage, List<KernelCandidate>> kernelCandidates(ProofInput input, Path table) throws IOException
+	{
+		final var stages = new java.util.EnumMap<Stage, List<KernelCandidate>>(Stage.class);
+		final var fixtures = new HashSet<String>();
+		final var seeds = new HashSet<Long>();
+		try (var in = reader(table))
+		{
+			header(in, AcademyInitialCurriculum072.ROLL_CANDIDATE_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 7, "stock kernel candidate columns");
+				if (!f[0].equals(input.unit())) { continue; }
+				final var stage = Stage.valueOf(f[1]);
+				final var objective = AcademyObjectivePlan.decode(f[2]);
+				final long seed = Long.parseLong(f[4]);
+				require(objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(f[3]) && fixtures.add(f[3])
+					&& seeds.add(seed) && seed == AcademyInitialCurriculum072.orderSeed(input.index(), stage, Execution.PRIMITIVE, f[3], f[2], 0),
+					"independent phase-local stock kernel input");
+				final var order = new Order(stage, Execution.PRIMITIVE, objective, f[3], 0, seed, Integer.parseInt(f[5]), input.unit());
+				final var strata = Set.copyOf(List.of(f[6].split("\\|", -1)));
+				require(!strata.contains(""), "stock kernel candidate strata");
+				stages.computeIfAbsent(stage, unused -> new ArrayList<>()).add(new KernelCandidate(order, strata));
+			}
+		}
+		return stages;
+	}
+
+	private static void rollKernel(ProofInput input, MechanicalAdmission guard, Path candidates, Path output, int limit,
+		AcademyActors.WorldBaseline idle) throws Exception
+	{
+		final var agenda = kernelCandidates(input, candidates);
+		final var phaseStrata = new java.util.EnumMap<Stage, Set<String>>(Stage.class);
+		for (Stage stage : Stage.values())
+		{
+			final var required = witnesses(input.strata(), input.unit(), stage).strata();
+			final var available = agenda.getOrDefault(stage, List.of());
+			final var covered = new HashSet<String>();
+			for (var candidate : available) { covered.addAll(candidate.strata()); }
+			require(!required.isEmpty() && available.size() >= AcademyInitialRoll072.PANEL && required.equals(covered),
+				"independent stock kernel candidate coverage");
+			phaseStrata.put(stage, required);
+		}
+		final var root = input.root().resolve("initial-roll-kernel");
+		if (idle != null && Files.notExists(root, NOFOLLOW_LINKS)) { Files.createDirectory(root); }
+		if (Files.exists(root, NOFOLLOW_LINKS)) { AcademyCampaign.plain(root); }
+		final String binding = PhantomCombatScenarioGenerator.digest(String.join("\n", ROLL_KERNEL, input.plan(), input.reader(), input.unit(), guard.contract()));
+		final var report = new StringWriter();
+		int consumed = 0;
+		String prior = "-";
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, ROLL_KERNEL + "/BATCH", input.plan(), input.index(), input.reader(), input.unit(), guard.contract(), "NO_COURSE_CREDIT");
+			row(out, "stage", "boundary", "freshPreparations", "attempted", "stockRolls", "reservations", "missingStrata", "gate", "proofSha256");
+			for (Stage stage : Stage.values())
+			{
+				final String phase = PhantomCombatScenarioGenerator.digest(binding + "\n" + stage + "\n" + prior);
+				final var pending = new HashSet<>(phaseStrata.get(stage));
+				final var stageCandidates = agenda.get(stage);
+				final var work = input.resolve(stageCandidates.stream().map(KernelCandidate::order).toList());
+				final var samples = new ArrayList<AcademyInitialRoll072.Draw>();
+				final var evidence = new StringWriter();
+				final int before = consumed;
+				int attempted = 0;
+				try (var detail = new BufferedWriter(evidence))
+				{
+					row(detail, ROLL_KERNEL, binding, stage, prior, "CONDITIONAL_STOCK_KERNEL_ONLY");
+					for (int position = 0; position < work.size(); position++)
+					{
+						final var strata = stageCandidates.get(position).strata();
+						// The full panel and its stopping point depend on lawful inputs, never on successes.
+						if (samples.size() >= AcademyInitialRoll072.PANEL && java.util.Collections.disjoint(strata, pending)) { continue; }
+						final var block = work.get(position);
+						final var order = block.order();
+						final var skill = AcademyMechanisticModel.rank(order.objective().first(), order.objective().firstRank());
+						require(AcademyInitialRoll072.supports(skill)
+							&& AcademyInitialRoll072.family(order.objective(), skill).equals(guard.contract()), "same stock roll branch");
+						final var path = root.resolve(PhantomCombatScenarioGenerator.digest(phase + "\n" + block.job(false).encode()) + ".tsv");
+						if (idle != null && consumed < limit && Files.notExists(path, NOFOLLOW_LINKS))
+						{
+							AcademyInitialEvidence072.issue(input.root(), order.fixture(), stage, input.plan(), phase);
+							Files.createFile(path.resolveSibling(path.getFileName() + ".claim"));
+							final var observed = AcademyScenario066.observeStockRollKernel(block.job(false), order.objective(), block.preparedRank());
+							AcademyActors.requireIdle(idle);
+							StockCombatTrainingCapture.requireDatabaseFree();
+							final var draw = observed.draw();
+							final String record = String.join("\t", phase, order.fixture(), Long.toString(order.seed()), observed.status(),
+								draw == null ? "-" : Double.toHexString(draw.probability()), draw == null ? "-" : Boolean.toString(draw.succeeded()));
+							AcademyCourseStorage.seal(path, CombatTrainingCourseLedger.seal(record + "\n"), 1024);
+							consumed++;
+						}
+						if (Files.notExists(path, NOFOLLOW_LINKS)) { break; }
+						attempted++;
+						final var recorded = AcademyCampaign.plain(path);
+						require(Files.size(recorded) <= 1024, "bounded stock kernel receipt");
+						final var fields = CombatTrainingCourseLedger.checked(Files.readString(recorded)).stripTrailing().split("\t", -1);
+						require(fields.length == 6 && fields[0].equals(phase) && fields[1].equals(order.fixture())
+							&& fields[2].equals(Long.toString(order.seed())) && fields[3].matches("[A-Z0-9_]{1,112}"), "sealed stock kernel input");
+						if (fields[3].equals("STOCK_KERNEL_DRAW"))
+						{
+							final double probability = Double.parseDouble(fields[4]);
+							require(probability > 0 && probability < 1 && Double.toHexString(probability).equals(fields[4])
+								&& (fields[5].equals("true") || fields[5].equals("false")), "one native kernel draw");
+							samples.add(new AcademyInitialRoll072.Draw(probability, Boolean.parseBoolean(fields[5])));
+							pending.removeAll(strata);
+						}
+						else { require(fields[4].equals("-") && fields[5].equals("-"), "refusal cannot count as a stock draw"); }
+						row(detail, order.fixture(), order.seed(), digest(recorded), fields[3], fields[4], fields[5]);
+					}
+					row(detail, "samples", samples.size(), "attempted", attempted, "reservations", work.size());
+				}
+				final var gate = AcademyBasicCalibration072.independentRollGate(samples);
+				final boolean accepted = samples.size() >= AcademyInitialRoll072.PANEL && pending.isEmpty()
+					&& gate == AcademyBasicCalibration072.Gate.MATCHED_RESERVED_SAMPLE;
+				final var proof = root.resolve(phase + ".proof.tsv");
+				if (!accepted)
+				{
+					require(Files.notExists(proof, NOFOLLOW_LINKS), "sealed stock kernel lost its evidence");
+					row(out, stage, "OPEN", consumed - before, attempted, samples.size(), work.size(), pending.size(), gate, "-");
+					break;
+				}
+				if (idle != null) { AcademyCourseStorage.seal(proof, evidence.toString(), 2 * 1024 * 1024); }
+				require(Files.readString(AcademyCampaign.plain(proof)).equals(evidence.toString()), "reproducible independent stock kernel proof");
+				prior = digest(proof);
+				row(out, stage, "CALIBRATED_CONDITIONAL_STOCK_ROLL", consumed - before, attempted, samples.size(), work.size(), pending.size(), gate, prior);
+			}
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+		AcademyCourseStorage.seal(output, report.toString(), 4096);
 	}
 
 	private static void writePrimitive(BufferedWriter out, Block block, Observation observation) throws IOException
@@ -1166,11 +1317,12 @@ public final class AcademyInitialCurriculumFit072
 			allowGuaranteedPrefix ? AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES : POLICY_BLOCKS);
 	}
 
-	private record WitnessPlan(java.util.Set<String> fixtures, int withoutFixture) { }
+	private record WitnessPlan(Set<String> fixtures, Set<String> strata, int withoutFixture) { }
 
 	private static WitnessPlan witnesses(Path table, String unit, Stage stage) throws IOException
 	{
 		final var fixtures = new java.util.HashSet<String>();
+		final var strata = new HashSet<String>();
 		int absent = 0;
 		try (var in = reader(table))
 		{
@@ -1180,11 +1332,12 @@ public final class AcademyInitialCurriculumFit072
 				final var f = line.split("\t", -1);
 				require(f.length == 4, "planned policy strata");
 				if (!f[0].equals(unit) || !f[1].equals(stage.name())) { continue; }
+				strata.add(f[2]);
 				if (f[3].equals("-")) { absent++; }
 				else { fixtures.add(f[3]); }
 			}
 		}
-		return new WitnessPlan(fixtures, absent);
+		return new WitnessPlan(fixtures, strata, absent);
 	}
 
 	private static String armRefusal(Block block, boolean baseline, Observation sample)

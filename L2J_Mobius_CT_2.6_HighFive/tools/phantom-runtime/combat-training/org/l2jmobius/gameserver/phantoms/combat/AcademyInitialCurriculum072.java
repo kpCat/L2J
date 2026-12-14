@@ -57,6 +57,8 @@ public final class AcademyInitialCurriculum072
 	static final String[] RESERVE_COLUMNS = { "unit", "stage", "primaryFixture", "driver", "fixture", "seed", "recipeSeconds" };
 	static final String DISPATCH_ORDERS = "initial-dispatch-orders.tsv";
 	static final String[] DISPATCH_ORDER_COLUMNS = { "stage", "seed", "dispatchProofUnit" };
+	static final String ROLL_CANDIDATES = "initial-roll-candidates.tsv";
+	static final String[] ROLL_CANDIDATE_COLUMNS = { "unit", "stage", "driver", "fixture", "seed", "recipeSeconds", "strata" };
 	private static final String CONSOLIDATION = "initial-shared-law-orders.tsv";
 	static final String EFFECT_PROGRAMS = "stock-effect-programs.tsv";
 	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
@@ -75,7 +77,7 @@ public final class AcademyInitialCurriculum072
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
 		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
-		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION);
+		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION, ROLL_CANDIDATES);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 	private static final int OPPONENT_TEMPLATE_LIMIT = 8;
@@ -1579,7 +1581,9 @@ public final class AcademyInitialCurriculum072
 			allReservations.addAll(reserveJobs);
 			policyRecovery = writePolicyRecovery(policyPanels, allReservations, seeds);
 		}
-		writePreparedRanks(orders.keySet(), reserveJobs);
+		final var rollCandidates = writeRollCandidates(reservedRollUnits, orders.keySet());
+		writePreparedRanks(orders.keySet(), reserveJobs, rollCandidates);
+		allReservations.addAll(rollCandidates);
 		final var requests = allReservations.stream().map(key -> new AcademyInitialCurriculumFit072.Order(key.stage(), key.execution(),
 			AcademyObjectivePlan.decode(key.driver()), key.fixture(), key.replicate(),
 			orderSeed(index, key.stage(), key.execution(), key.fixture(), key.driver(), key.replicate()), secondsByFixture.get(key.fixture()), "")).toList();
@@ -1807,12 +1811,40 @@ public final class AcademyInitialCurriculum072
 		return dispatch != null && reservedDispatch.contains(dispatch) ? dispatch : null;
 	}
 
-	private void writePreparedRanks(Set<OrderKey> primary, Set<OrderKey> reserve) throws IOException
+	private Set<OrderKey> writeRollCandidates(Set<String> ready, Set<OrderKey> ordered) throws IOException
+	{
+		final var result = new TreeSet<OrderKey>();
+		try (var out = writer(this.out.resolve(ROLL_CANDIDATES)))
+		{
+			row(out, (Object[]) ROLL_CANDIDATE_COLUMNS);
+			for (var unit : units.values())
+			{
+				if (!ready.contains(unit.id)) { continue; }
+				for (Stage stage : Stage.values())
+				{
+					final var candidates = stageCandidates(unit, stage).stream()
+						.sorted(Comparator.comparing(p -> !ordered.contains(key(p)))).toList();
+					for (var candidate : candidates)
+					{
+						final var key = key(candidate);
+						result.add(key);
+						row(out, unit.id, stage, key.driver(), key.fixture(),
+							orderSeed(index, stage, key.execution(), key.fixture(), key.driver(), 0),
+							secondsByFixture.get(key.fixture()), String.join("|", candidate.strata()));
+					}
+					counts.merge("stockRollConditionalCandidatePreparations/" + stage, candidates.size(), Integer::sum);
+				}
+			}
+		}
+		return result;
+	}
+
+	private void writePreparedRanks(Set<OrderKey> primary, Set<OrderKey> reserve, Set<OrderKey> calibration) throws IOException
 	{
 		final var bound = new TreeMap<String, AcademyNativeWorkWave072.RankOrder>();
 		final var jobs = new java.util.EnumMap<Stage, Integer>(Stage.class);
 		int lowChance = 0, additionalReserves = 0;
-		for (var orders : List.of(primary, reserve))
+		for (var orders : List.of(primary, reserve, calibration))
 		{
 			for (var order : orders)
 			{
@@ -1826,7 +1858,7 @@ public final class AcademyInitialCurriculum072
 					jobs.merge(order.stage(), 1, Integer::sum);
 					if (rank.successUpperBound() <= .5) { lowChance++; }
 				}
-				else { additionalReserves++; }
+				else if (orders == reserve) { additionalReserves++; }
 			}
 		}
 		try (var out = writer(this.out.resolve(PREPARED_RANKS)))
