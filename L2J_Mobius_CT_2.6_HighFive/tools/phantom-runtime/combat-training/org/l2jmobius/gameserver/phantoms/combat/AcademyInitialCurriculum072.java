@@ -128,7 +128,7 @@ public final class AcademyInitialCurriculum072
 	private record PvpPanel(int original, int retiredFit, int additionalFit) { }
 	private record Budget(long separate, long joint, long repeats, long missing, long strata, long originalBlind, long historyReserve,
 		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
-		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> reservedPrimitive,
+		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> policyInputDeferred, Map<Stage, Long> reservedPrimitive,
 		Map<Stage, Long> reservedMechanicalAdmission, Map<Stage, Long> reservedComposition, Map<Stage, Long> reservedPrivateExecutor,
 		Map<Stage, Long> executableMechanical, Map<Stage, Long> contingentDispatch, int mechanicalAdmissionPanels, int compositionPanels,
 		int privateExecutorPanels, long additionalReserveJobs,
@@ -662,6 +662,10 @@ public final class AcademyInitialCurriculum072
 			{
 				row(summary, "nativeJobsAndConfiguredSceneSeconds", mode, budget.scheduledByRoute().getOrDefault(mode, 0L),
 					budget.recipeSecondsByRoute().getOrDefault(mode, 0L));
+			}
+			for (var stage : Stage.values())
+			{
+				row(summary, "nativePolicyWorkDeferredUntilCompletePanel", stage, budget.policyInputDeferred().getOrDefault(stage, 0L));
 			}
 			for (var stage : List.of(Stage.QUALIFICATION, Stage.BLIND))
 			{
@@ -1251,6 +1255,7 @@ public final class AcademyInitialCurriculum072
 		final var reservedCompositionUnits = new HashSet<String>();
 		final var reservedPrivateUnits = new HashSet<String>();
 		final var reservedRollUnits = new HashSet<String>();
+		final var reservedPolicyUnits = new java.util.EnumMap<Stage, Set<String>>(Stage.class);
 		final var reserveJobs = new TreeSet<OrderKey>();
 		final RollBudget rollBudget;
 		long reserveLinks = 0;
@@ -1306,6 +1311,8 @@ public final class AcademyInitialCurriculum072
 					final var repeatsForUnit = statistical && !chosen.isEmpty() ? Math.max(0, unit.minimum - chosen.size()) : 0;
 					final int reserved = chosen.size() + repeatsForUnit;
 					final int missing = Math.max(0, unit.minimum - reserved);
+					if (unit.work == Work.POLICY && missing == 0 && uncovered == 0)
+					{ reservedPolicyUnits.computeIfAbsent(stage, unused -> new HashSet<>()).add(unit.id); }
 					if (unit.work == Work.APPLICABILITY && missing == 0 && uncovered == 0) { guardPanels++; }
 					if (unit.work == Work.PRIVATE_EXECUTOR && missing == 0 && uncovered == 0) { privatePanels++; }
 					if (canCheckComposition) { compositionPanels++; }
@@ -1345,6 +1352,7 @@ public final class AcademyInitialCurriculum072
 		final var seconds = new java.util.EnumMap<Execution, Long>(Execution.class);
 		final var executablePolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var openPolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
+		final var policyInputDeferred = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var primitive = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var mechanicalAdmission = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var composition = new java.util.EnumMap<Stage, Long>(Stage.class);
@@ -1371,6 +1379,11 @@ public final class AcademyInitialCurriculum072
 				final int casts = statusCasts(p);
 				if (casts > 0) { preparationExposed += p.arms(); }
 				statusCasts += (long) p.arms() * casts;
+				if (p.arms() == 2 && java.util.Collections.disjoint(entry.getValue().units(),
+					reservedPolicyUnits.getOrDefault(p.stage(), Set.of())))
+				{
+					policyInputDeferred.merge(p.stage(), (long) p.arms(), Long::sum);
+				}
 				if (p.stage() == Stage.FIT) { continue; }
 				if (p.execution() == Execution.PRIMITIVE)
 				{
@@ -1410,7 +1423,8 @@ public final class AcademyInitialCurriculum072
 		writePreparedRanks(orders.keySet(), reserveJobs);
 		return new Budget(separate + rollBudget.sharedOrders() + rollBudget.addedOrders(),
 			jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
-			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, composition, privateExecutor, executableMechanical, contingentDispatch,
+			jobs, seconds, executablePolicy, openPolicy, policyInputDeferred, primitive, mechanicalAdmission, composition, privateExecutor,
+			executableMechanical, contingentDispatch,
 			reservedGuardUnits.size(), reservedCompositionUnits.size(), reservedPrivateUnits.size(), reserveJobs.size(),
 			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts, rollBudget);
 	}
