@@ -43,13 +43,26 @@ final class AcademyBasicAudit072
 	/** Conditional comparison only. An empty set does not qualify a product or a future launch. */
 	static Set<Difference> compare(Trace trace, AcademyBasicAttackModel.Forecast forecast, boolean shot, boolean cpEligible)
 	{
+		return compare(trace, forecast, shot, cpEligible, false);
+	}
+
+	/** Equipment reactions may change subsequent impacts. Only the primary write is an opening proof. */
+	static Set<Difference> compareFirst(Trace trace, AcademyBasicAttackModel.Forecast forecast, boolean shot, boolean cpEligible)
+	{
+		return compare(trace, forecast, shot, cpEligible, true);
+	}
+
+	private static Set<Difference> compare(Trace trace, AcademyBasicAttackModel.Forecast forecast, boolean shot, boolean cpEligible,
+		boolean firstOnly)
+	{
 		final var differences = EnumSet.noneOf(Difference.class);
 		if (forecast.route() == AcademyBasicAttackModel.Route.NATIVE_ONLY
-			|| trace.parts().size() != (forecast.route() == AcademyBasicAttackModel.Route.DUAL ? 2 : 1))
+			|| trace.parts().isEmpty() || !firstOnly && trace.parts().size() != (forecast.route() == AcademyBasicAttackModel.Route.DUAL ? 2 : 1))
 		{ differences.add(Difference.ROUTE); }
-		for (int i = 0; i < trace.parts().size(); i++)
+		final var parts = firstOnly && !trace.parts().isEmpty() ? List.of(trace.parts().getFirst()) : trace.parts();
+		for (int i = 0; i < parts.size(); i++)
 		{
-			final var part = trace.parts().get(i);
+			final var part = parts.get(i);
 			if (part.order() != i + 1) { differences.add(Difference.COMPLETION_ORDER); }
 			if (!stockConditionMatches(part)) { differences.add(Difference.STOCK_CONDITION); }
 			if (!same((part.hitThreshold() + 1) / 1000d, forecast.hitChance())
@@ -71,7 +84,7 @@ final class AcademyBasicAudit072
 			{ differences.add(Difference.POOL_WRITE); }
 		}
 		double hp = trace.hp(), cp = trace.cp();
-		for (var part : trace.parts().stream().sorted(Comparator.comparingInt(Part::order)).toList())
+		for (var part : parts.stream().sorted(Comparator.comparingInt(Part::order)).toList())
 		{
 			if (!same(hp, part.hpBefore()) || !same(cp, part.cpBefore())) { differences.add(Difference.POOL_DRIFT); }
 			hp = part.hpAfter();

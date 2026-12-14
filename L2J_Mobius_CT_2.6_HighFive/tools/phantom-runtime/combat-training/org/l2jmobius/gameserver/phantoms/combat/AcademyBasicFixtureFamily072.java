@@ -500,6 +500,9 @@ public final class AcademyBasicFixtureFamily072
 		final var supportedFamilies = new HashMap<String, String>();
 		final var statusWitnesses = new HashMap<String, String>();
 		final var statusFixtures = new HashSet<String>();
+		final boolean optionProof = componentSchema && field(proof, "componentsRule").equals(AcademyOptionContact072.VERSION);
+		final var optionWitnesses = optionProof ? optionWitnesses(path, proof) : new HashMap<String, List<String>>();
+		final var optionControls = new HashSet<String>();
 		try (var in = reader(table(path, proof, WITNESSES)))
 		{
 			header(in, "band", "family", "first", "second", "firstOutcome", "secondOutcome", "firstHit", "secondHit",
@@ -508,6 +511,21 @@ public final class AcademyBasicFixtureFamily072
 			{
 				final var f = line.split("\t", -1);
 				require(f.length == 10, "native witness format");
+				if (optionBand(f[0]))
+				{
+					final var option = optionWitnesses.remove(f[0]);
+					require(option != null && option.get(0).equals(f[2]) && option.get(1).equals(f[3])
+						&& (!f[9].equals("MATCHED") || Integer.parseInt(option.get(2)) + Integer.parseInt(option.get(3)) > 0),
+						"native option opportunity observed for the matched family");
+					for (String id : List.of(f[2], f[3]))
+					{
+						final var objective = AcademyObjectivePlan.decode(id);
+						require(approvedCandidate(proof, f[0], objective) && statusFixtures.add(objective.fixturePin())
+							&& optionControls.add(id), "independent original option challenges");
+						if (f[9].equals("MATCHED"))
+						{ require(statusWitnesses.putIfAbsent(id, f[1]) == null, "one observed option family per witness"); }
+					}
+				}
 				if (f[9].equals("MATCHED"))
 				{
 					require(f[4].equals("MATCHED") && f[5].equals("MATCHED") && (f[6].equals("true") || f[7].equals("true"))
@@ -530,7 +548,10 @@ public final class AcademyBasicFixtureFamily072
 				}
 			}
 		}
+		require(optionWitnesses.isEmpty(), "all option challenges bind to the native witness ledger");
 		final var members = componentSchema ? componentMembers(path, proof) : Map.<String, ComponentMember>of();
+		final var options = optionProof ? optionMembers(path, proof, members) : Map.<String, String>of();
+		require(options.keySet().containsAll(optionControls), "option challenge has a sealed stock input");
 		for (var witness : statusWitnesses.entrySet())
 		{
 			final var member = members.get(witness.getKey());
@@ -560,6 +581,12 @@ public final class AcademyBasicFixtureFamily072
 						&& modelAlias.waiting() && !modelRepresentative.waiting() && f[2].equals(modelAlias.family()) && f[2].equals(modelRepresentative.family())
 						&& modelAlias.fixture().equals(alias.fixturePin()) && modelRepresentative.fixture().equals(representative.fixturePin()),
 						"sealed first-discovery support for both fixtures");
+				}
+				if (optionBand(f[3]))
+				{
+					final String event = f[3].split(":", 4)[2];
+					require(event.equals(options.get(f[0])) && event.equals(options.get(f[1])),
+						"both opening members retain the matching native child obligation");
 				}
 				require(f[6].equals("NONE") && f[2].matches("[a-f0-9]{64}") && qualified.contains(f[3])
 					&& f[0].compareTo(f[1]) > 0 && approvedCandidate(proof, f[3], alias)
@@ -598,6 +625,48 @@ public final class AcademyBasicFixtureFamily072
 		return Map.copyOf(aliases);
 	}
 
+	private static boolean optionBand(String band) { return band.startsWith("COMPONENTS:OPTION_REACTION:"); }
+
+	private static HashMap<String, List<String>> optionWitnesses(Path path, List<String> proof) throws IOException
+	{
+		final var result = new HashMap<String, List<String>>();
+		try (var in = reader(table(path, proof, AcademyOptionContact072.WITNESSES)))
+		{
+			header(in, AcademyOptionContact072.WITNESS_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 5 && optionBand(f[0]) && !f[1].equals(f[2]) && f[3].matches("[012]") && f[4].matches("[012]")
+					&& result.putIfAbsent(f[0], List.of(f[1], f[2], f[3], f[4])) == null, "one sealed option witness pair");
+			}
+		}
+		require(result.size() * 2 == Integer.parseInt(field(proof, "nativeWitnessJobs")), "complete native option attempts");
+		return result;
+	}
+
+	private static Map<String, String> optionMembers(Path path, List<String> proof, Map<String, ComponentMember> members) throws IOException
+	{
+		final var result = new HashMap<String, String>();
+		try (var in = reader(table(path, proof, AcademyOptionContact072.WORK)))
+		{
+			header(in, AcademyOptionContact072.WORK_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 8, "stock option input and residual");
+				final var member = members.get(f[0]);
+				final double chance = Double.parseDouble(f[6]);
+				require(member != null && member.fixture().equals(f[1]) && member.family().equals(f[2])
+					&& f[3].matches("[1-9][0-9]{0,8}") && List.of("ATTACK", "CRITICAL").contains(f[4])
+					&& f[5].matches("[1-9][0-9]*:[1-9][0-9]*") && chance > 0d && chance <= 100d
+					&& f[7].equals(AcademyOptionContact072.RESIDUAL) && result.putIfAbsent(f[0], f[4]) == null,
+					"stock option and native child have the same fixture");
+			}
+		}
+		require(result.size() == Integer.parseInt(field(proof, "newStockOpeningProjections")), "one residual per stock option projection");
+		return result;
+	}
+
 	/** All reachable products in the validated ordinary solo PvE opening, excluding special writes and costs. */
 	static Map<String, OpeningBoundary> stockOpenings(Path path, List<String> proof, Map<String, String> validated, boolean withDamage)
 		throws IOException
@@ -612,7 +681,7 @@ public final class AcademyBasicFixtureFamily072
 			{
 				final var f = line.split("\t", -1);
 				require(f.length == 7 && validated.containsKey(f[0]), "previously validated basic family member");
-				if (!f[3].startsWith("COMPONENTS:")) { continue; }
+				if (!f[3].startsWith("COMPONENTS:") || optionBand(f[3])) { continue; }
 				final var products = stockProducts(f[3], withDamage);
 				if (products.isEmpty()) { continue; }
 				final var objective = AcademyObjectivePlan.decode(f[0]);
@@ -656,9 +725,14 @@ public final class AcademyBasicFixtureFamily072
 
 	private static boolean approvedCandidate(List<String> proof, String band, Objective driver) throws IOException
 	{
+		if (optionBand(band))
+		{
+			return field(proof, "componentsRule").equals(AcademyOptionContact072.VERSION) && AcademyOpeningHitPlan.candidate(driver)
+				&& band.matches("COMPONENTS:OPTION_REACTION:(ATTACK|CRITICAL):(SINGLE|DUAL):AUGMENT:TRIGGER:IMPACT:[_NC]{2}:.*");
+		}
 		if (!band.startsWith("COMPONENTS:STOCK_CONTACT:")) { return AcademyOpeningHitPlan.candidate(driver); }
 		final String rule = field(proof, "componentsRule");
-		final boolean extendedOpponent = rule.equals(AcademyStatusChain072.EXTENDED_OPPONENT_VERSION);
+		final boolean extendedOpponent = rule.equals(AcademyStatusChain072.EXTENDED_OPPONENT_VERSION) || rule.equals(AcademyOptionContact072.VERSION);
 		final boolean opponent = rule.equals(AcademyStatusChain072.OPPONENT_VERSION) || extendedOpponent;
 		final boolean chain = rule.equals(AcademyStatusChain072.VERSION) || opponent;
 		final boolean directional = rule.equals(DIRECTIONAL_REACTION_LAW) || chain;
@@ -718,7 +792,7 @@ public final class AcademyBasicFixtureFamily072
 	{
 		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW,
 			STOCK_STATUS_OPENING_LAW, STOCK_PARTY_STATUS_LAW, DIRECTIONAL_REACTION_LAW, AcademyStatusChain072.VERSION,
-			AcademyStatusChain072.OPPONENT_VERSION, AcademyStatusChain072.EXTENDED_OPPONENT_VERSION)
+			AcademyStatusChain072.OPPONENT_VERSION, AcademyStatusChain072.EXTENDED_OPPONENT_VERSION, AcademyOptionContact072.VERSION)
 			.contains(field(proof, "componentsRule")),
 			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();
