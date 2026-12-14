@@ -1418,18 +1418,22 @@ public final class AcademyInitialCurriculumFit072
 		final var unique = new HashSet<String>();
 		try (var in = reader(table))
 		{
-			header(in, AcademyInitialPolicyFixtures072.COLUMNS);
+			final String columns = in.readLine();
+			final boolean legacy = String.join("\t", AcademyInitialPolicyFixtures072.LEGACY_COLUMNS).equals(columns);
+			require(legacy || String.join("\t", AcademyInitialPolicyFixtures072.COLUMNS).equals(columns), "stock representative columns");
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
-				require(f.length == 5 && unique.add(f[0]) && !f[0].equals(f[1]), "unique prospective opponent representative");
+				require(f.length == (legacy ? 5 : 6) && unique.add(f[0]) && !f[0].equals(f[1]), "unique prospective stock representative");
 				final var order = selected.get(f[0]);
 				if (order == null) { continue; }
 				final var stage = Stage.valueOf(f[2]);
 				require(order.stage() == stage && (order.execution() == Execution.COMPARISON || order.execution() == Execution.POLICY_EPISODE
 					|| order.execution() == Execution.PRIMITIVE && AcademyInitialComposition072.ordinarySource(order.objective())),
-					"immutable opponent phase and native intervention");
-				final var choice = new AcademyInitialPolicyFixtures072.Choice(Integer.parseInt(f[3]), Integer.parseInt(f[4]));
+					"immutable representative phase and native intervention");
+				final var choice = legacy ? new AcademyInitialPolicyFixtures072.Choice(Integer.parseInt(f[3]), Integer.parseInt(f[4]))
+					: new AcademyInitialPolicyFixtures072.Choice(AcademyInitialPolicyFixtures072.Variation.valueOf(f[3]),
+						Integer.parseInt(f[4]), Integer.parseInt(f[5]));
 				sources.computeIfAbsent(f[1], unused -> new ArrayList<>())
 					.add(new AcademyInitialPolicyFixtures072.Input(f[0], f[1], stage, choice));
 			}

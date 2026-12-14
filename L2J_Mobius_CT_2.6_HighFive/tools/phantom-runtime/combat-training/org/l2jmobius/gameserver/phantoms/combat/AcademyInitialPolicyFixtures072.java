@@ -13,18 +13,25 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
 
-/** Derive independent policy inputs by substituting stock opponents in an existing exact layout. */
+/** Derive independent policy inputs while retaining the roles and shape of the source scene. */
 final class AcademyInitialPolicyFixtures072
 {
-	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/1";
+	private static final String OPPONENT_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/1";
+	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/2";
 	static final String FILE = "initial-policy-representatives.tsv";
-	static final String[] COLUMNS = { "driver", "sourceDriver", "stage", "opponentSlot", "stockOpponent" };
+	static final String[] LEGACY_COLUMNS = { "driver", "sourceDriver", "stage", "opponentSlot", "stockOpponent" };
+	static final String[] COLUMNS = { "driver", "sourceDriver", "stage", "variation", "slot", "definitionOrOtherSlot" };
 
-	record Choice(int slot, int definition) { }
+	enum Variation { OPPONENT, PARTY_LOADOUT }
+	record Choice(Variation variation, int slot, int value)
+	{
+		Choice(int slot, int definition) { this(Variation.OPPONENT, slot, definition); }
+	}
 	record Input(String driver, String source, Stage stage, Choice choice) { }
 
 	private final Map<Integer, List<Integer>> ordinary = new HashMap<>();
@@ -61,23 +68,35 @@ final class AcademyInitialPolicyFixtures072
 	List<Choice> choices(Recipe source)
 	{
 		final var setup = source.setup();
-		if (setup.encounter().equals("raid:stock"))
-		{ return bossesByWidth.getOrDefault(setup.npcs().size(), List.of()).stream().map(id -> new Choice(0, id)).toList(); }
 		final var choices = new ArrayList<Choice>();
-		// Change the lead opponent first. Later slots provide independent party and group conditions.
-		for (int slot = 0; slot < source.rightClasses().length; slot++)
+		if (setup.encounter().equals("raid:stock"))
 		{
-			final var opponent = setup.right().get(slot);
-			if (opponent.gear() != null || opponent.beastShots() != null) { continue; }
-			for (PlayerClass profession : PlayerClass.values())
+			for (int id : bossesByWidth.getOrDefault(setup.npcs().size(), List.of())) { choices.add(new Choice(0, id)); }
+		}
+		else
+		{
+			// Change the lead opponent first. Later slots provide independent party and group conditions.
+			for (int slot = 0; slot < setup.right().size(); slot++)
 			{
-				if (lawful(profession, opponent.level())) { choices.add(new Choice(slot, profession.getId())); }
+				final var opponent = setup.right().get(slot);
+				if (opponent.gear() != null || opponent.beastShots() != null) { continue; }
+				for (PlayerClass profession : PlayerClass.values())
+				{
+					if (lawful(profession, opponent.level())) { choices.add(new Choice(slot, profession.getId())); }
+				}
+			}
+			for (int slot = 0; slot < setup.npcs().size(); slot++)
+			{
+				for (int id : ordinary.getOrDefault(setup.npcs().get(slot).level(), List.of()))
+				{ choices.add(new Choice(slot, id)); }
 			}
 		}
-		for (int slot = 0; slot < setup.npcs().size(); slot++)
+		for (int first = 1; first < setup.left().size(); first++)
 		{
-			for (int id : ordinary.getOrDefault(setup.npcs().get(slot).level(), List.of()))
-			{ choices.add(new Choice(slot, id)); }
+			for (int second = first + 1; second < setup.left().size(); second++)
+			{
+				if (canSwapLoadouts(source, first, second)) { choices.add(new Choice(Variation.PARTY_LOADOUT, first, second)); }
+			}
 		}
 		return choices;
 	}
@@ -85,11 +104,13 @@ final class AcademyInitialPolicyFixtures072
 	Recipe substitute(Objective parent, Recipe source, Choice choice, Stage phase)
 	{
 		if (!supports(source) || !parent.matchesFixture(source) || !parent.fixturePin().equals(Job.fixturePin(source))
-			|| !parent.blindFixturePin().isEmpty() || choice.slot() < 0 || choice.slot() >= parent.rightSize()) { return null; }
+			|| !parent.blindFixturePin().isEmpty()) { return null; }
+		if (choice.variation() == Variation.PARTY_LOADOUT) { return swapLoadouts(parent, source, choice, phase); }
+		if (choice.slot() < 0 || choice.slot() >= parent.rightSize()) { return null; }
 		final var setup = source.setup();
 		final int[] classes = source.rightClasses();
 		final var npcs = new ArrayList<>(setup.npcs());
-		final int slot = choice.slot(), definition = choice.definition();
+		final int slot = choice.slot(), definition = choice.value();
 		if (setup.encounter().equals("raid:stock"))
 		{
 			final var replacement = raid.get(definition);
@@ -122,6 +143,34 @@ final class AcademyInitialPolicyFixtures072
 		return parent.matchesFixture(recipe) && phase == opponentPhase(recipe) ? recipe : null;
 	}
 
+	private static boolean canSwapLoadouts(Recipe source, int first, int second)
+	{
+		final var left = source.setup().left();
+		if (first < 1 || first >= second || second >= left.size()) { return false; }
+		final var a = left.get(first);
+		final var b = left.get(second);
+		final int[] classes = source.leftClasses();
+		return (classes[first] != classes[second] || a.level() != b.level()) && !a.loadout().equals(b.loadout())
+			&& a.gear() == null && b.gear() == null && a.beastShots() == null && b.beastShots() == null;
+	}
+
+	private static Recipe swapLoadouts(Objective parent, Recipe source, Choice choice, Stage phase)
+	{
+		final int first = choice.slot(), second = choice.value();
+		if (!canSwapLoadouts(source, first, second)) { return null; }
+		final var setup = source.setup();
+		final var left = new ArrayList<>(setup.left());
+		final var a = left.get(first);
+		final var b = left.get(second);
+		left.set(first, new Actor(a.level(), b.loadout()));
+		left.set(second, new Actor(b.level(), a.loadout()));
+		final var variant = new Recipe(source.arena(), source.leftClasses(), source.rightClasses(), source.level(), source.npcCount(),
+			source.seed(), source.loadout(), source.durationSeconds(), false, source.fixtureSeed(),
+			new AcademyScenarioSpec(left, setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
+		final String pin = PhantomCombatScenarioGenerator.digest(CONTRACT + "\n" + Variation.PARTY_LOADOUT + "\n" + statePin(variant));
+		return parent.matchesFixture(variant) && phase == reservedPhase(pin) ? variant : null;
+	}
+
 	private static boolean lawful(PlayerClass profession, int level)
 	{
 		return profession != null && level >= Math.max(1, PhantomProgressionService.minimumProfessionLevel(profession.level()));
@@ -135,7 +184,11 @@ final class AcademyInitialPolicyFixtures072
 		for (int i = 0; i < classes.length; i++) { opponents.add(classes[i] + ":" + setup.right().get(i).encode()); }
 		for (var npc : setup.npcs()) { opponents.add(npc.id() + ":" + npc.level()); }
 		opponents.sort(Comparator.naturalOrder());
-		final String pin = PhantomCombatScenarioGenerator.digest(CONTRACT + "\n" + setup.encounter() + "\n" + String.join(",", opponents));
+		return reservedPhase(PhantomCombatScenarioGenerator.digest(OPPONENT_CONTRACT + "\n" + setup.encounter() + "\n" + String.join(",", opponents)));
+	}
+
+	private static Stage reservedPhase(String pin)
+	{
 		return Stage.values()[Integer.parseInt(pin.substring(0, 6), 16) % Stage.values().length];
 	}
 

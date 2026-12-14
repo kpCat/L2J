@@ -1811,6 +1811,7 @@ public final class AcademyInitialCurriculum072
 		}
 		int policyAdded = 0, mechanicalAdded = 0;
 		int policyFromWithheld = 0, mechanicalFromWithheld = 0;
+		int partyLoadoutAdded = 0;
 		try (var writer = writer(out.resolve(AcademyInitialPolicyFixtures072.FILE)))
 		{
 			row(writer, (Object[]) AcademyInitialPolicyFixtures072.COLUMNS);
@@ -1860,7 +1861,8 @@ public final class AcademyInitialCurriculum072
 								edge.unit().pool.put(fixture, probe);
 								edge.unit().count(probe, stage, 1);
 							}
-							row(writer, id, parent.id(), stage, replacement.slot(), replacement.definition());
+							row(writer, id, parent.id(), stage, replacement.variation(), replacement.slot(), replacement.value());
+							if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.PARTY_LOADOUT) { partyLoadoutAdded++; }
 							contributed++;
 						}
 					}
@@ -1871,6 +1873,7 @@ public final class AcademyInitialCurriculum072
 		counts.put("mechanicalOpponentRepresentativesDerivedFromWithheldPrimary", mechanicalFromWithheld);
 		counts.put("policyRepresentativesReserved", policyAdded);
 		counts.put("policyRepresentativesDerivedFromWithheldPrimary", policyFromWithheld);
+		counts.put("stockPartyLoadoutRepresentativesReserved", partyLoadoutAdded);
 		return residual.stream().filter(Need::open).toList();
 	}
 
