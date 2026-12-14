@@ -57,15 +57,17 @@ public final class AcademyInitialNativeReduction072
 		final var initial = manifest(plan, args[2], AcademyInitialCurriculum072.SCHEMA);
 		final var cost = manifest(owned(root, args[3]), args[4], "ACADEMY_INITIAL_RETAINED_CONTINUATIONS/1");
 		final String index = field(initial, "index");
+		final String engine = field(initial, "environment").split("\t", -1)[0];
 		require(field(cost, "nativePlan").split("\t", -1)[0].equals(args[2]) && field(cost, "index").equals(index),
 			"same priced native agenda");
-		final var stockUnits = units(plan, initial, "STOCK_ROLL").keySet();
+		final var stockUnits = units(plan, initial, "STOCK_ROLL");
 		final var bindings = new HashMap<Key, String>();
 		final var families = new HashSet<String>();
 		for (int i = firstBridge; i < args.length; i += 4)
 		{
-			final String unit = retainBridge(root, bridge(root, args[i], args[i + 1]), bridge(root, args[i + 2], args[i + 3]), args[2], index, bindings);
-			require(stockUnits.contains(unit) && families.add(unit), "one independently calibrated displacement per stock family");
+			final String unit = retainBridge(root, bridge(root, args[i], args[i + 1]), bridge(root, args[i + 2], args[i + 3]),
+				args[2], index, engine, stockUnits, bindings);
+			require(families.add(unit), "one independently admitted displacement per stock family");
 		}
 		final var programs = stockPrograms ? stockPrograms(plan, initial, owned(root, args[7]), args[8])
 			: new Programs(Map.of(), Set.of());
@@ -210,15 +212,19 @@ public final class AcademyInitialNativeReduction072
 		return lines;
 	}
 
-	private static String retainBridge(Path root, List<String> nativeReport, List<String> replay, String plan, String index,
-		Map<Key, String> bindings) throws IOException
+	private static String retainBridge(Path root, List<String> nativeReport, List<String> replay, String plan, String index, String engine,
+		Map<String, String> stockUnits, Map<Key, String> bindings) throws IOException
 	{
 		require(nativeReport.size() == replay.size() && nativeReport.getFirst().equals(replay.getFirst()), "same bridge and replay");
 		final var info = replay.getFirst().split("\t", -1);
 		require(info.length == 8 && info[0].equals(APPLICATION + "/BATCH") && info[1].equals(plan) && info[2].equals(index)
-			&& info[7].equals("NO_COURSE_CREDIT"), "exact admitted stock family and curriculum");
+			&& info[5].equals(stockUnits.get(info[4])) && info[7].equals("NO_COURSE_CREDIT"), "exact admitted stock family and curriculum");
 		final var proofs = proofIndex(root.resolve("initial-roll-application"));
-		final var kernels = proofIndex(root.resolve("initial-roll-kernel"));
+		final boolean exact = info[6].startsWith(AcademyInitialThreshold072.AUTHORITY);
+		final String threshold = exact ? AcademyInitialThreshold072.proof(info[5], engine) : "";
+		require(exact ? info[6].equals(AcademyInitialThreshold072.AUTHORITY + threshold) : info[6].matches("[a-f0-9]{64}"),
+			"exact stock threshold authority or pinned empirical evaluator");
+		final var kernels = exact ? Map.<String, Path>of() : proofIndex(root.resolve("initial-roll-kernel"));
 		String prior = "-";
 		long expected = 0;
 		for (Stage stage : Stage.values())
@@ -237,7 +243,8 @@ public final class AcademyInitialNativeReduction072
 			{
 				final var f = in.readLine().split("\t", -1);
 				require(f.length == 6 && f[0].equals(APPLICATION) && f[2].equals(stage.name()) && f[4].equals(prior)
-					&& f[5].equals("ATTRIBUTION_ONLY") && kernels.containsKey(f[3]), "chain of application witnesses");
+					&& f[5].equals("ATTRIBUTION_ONLY") && (exact ? f[3].equals(threshold) : kernels.containsKey(f[3])),
+					"chain of application witnesses");
 				final String scope = PhantomCombatScenarioGenerator.digest(String.join("\n", APPLICATION, plan, info[3], info[4],
 					stage.name(), f[3], prior));
 				require(f[1].equals(scope) && proof.getFileName().toString().equals(scope + ".proof.tsv")

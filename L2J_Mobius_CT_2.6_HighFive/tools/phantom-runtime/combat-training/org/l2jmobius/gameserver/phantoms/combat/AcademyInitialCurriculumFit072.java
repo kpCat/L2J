@@ -68,8 +68,11 @@ public final class AcademyInitialCurriculumFit072
 	private static final String READ_ROLL_KERNEL = "--read-roll-kernel";
 	private static final String ADVANCE_ROLL_BRIDGE = "--advance-roll-bridge";
 	private static final String READ_ROLL_BRIDGE = "--read-roll-bridge";
+	private static final String ADVANCE_THRESHOLD_BRIDGE = "--advance-threshold-bridge";
+	private static final String READ_THRESHOLD_BRIDGE = "--read-threshold-bridge";
 	private static final String ADVANCE_ROLL_FRONTIER = "--advance-roll-frontier";
 	private static final String READ_ROLL_FRONTIER = "--read-roll-frontier";
+	private static final String READ_THRESHOLD_FRONTIER = "--read-threshold-frontier";
 	private static final String READ_REDUCED_FIT = "--read-reduced-fit";
 	private static final String ROLL_BRIDGE = "ACADEMY_STOCK_ROLL_APPLICATION/1";
 	private static final String LEGACY_ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/2";
@@ -104,7 +107,8 @@ public final class AcademyInitialCurriculumFit072
 
 	public static void main(String[] args)
 	{
-		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY, ADVANCE_ROLL_KERNEL, ADVANCE_ROLL_BRIDGE, ADVANCE_ROLL_FRONTIER,
+		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY,
+			ADVANCE_ROLL_KERNEL, ADVANCE_ROLL_BRIDGE, ADVANCE_THRESHOLD_BRIDGE, ADVANCE_ROLL_FRONTIER,
 			"--prepare-pvp-fit", "--observe-prepared-fit",
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
 			"--advance-policy-blind").contains(args[0]);
@@ -129,8 +133,10 @@ public final class AcademyInitialCurriculumFit072
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
 		final boolean advancePolicy = mode.equals(ADVANCE_POLICY_FAMILY);
 		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
-		final boolean rollBridge = mode.equals(ADVANCE_ROLL_BRIDGE) || mode.equals(READ_ROLL_BRIDGE);
-		final boolean rollFrontier = mode.equals(ADVANCE_ROLL_FRONTIER) || mode.equals(READ_ROLL_FRONTIER);
+		final boolean thresholdBridge = mode.equals(ADVANCE_THRESHOLD_BRIDGE) || mode.equals(READ_THRESHOLD_BRIDGE);
+		final boolean rollBridge = thresholdBridge || mode.equals(ADVANCE_ROLL_BRIDGE) || mode.equals(READ_ROLL_BRIDGE);
+		final boolean thresholdFrontier = mode.equals(READ_THRESHOLD_FRONTIER);
+		final boolean rollFrontier = thresholdFrontier || mode.equals(ADVANCE_ROLL_FRONTIER) || mode.equals(READ_ROLL_FRONTIER);
 		final boolean stockRoll = rollKernel || rollBridge || rollFrontier;
 		final boolean reducedFit = mode.equals(READ_REDUCED_FIT);
 		final boolean advanceFamily = advanceMechanical || advancePolicy || stockRoll;
@@ -162,8 +168,9 @@ public final class AcademyInitialCurriculumFit072
 		final boolean postFit = stage != Stage.FIT;
 		final boolean preparation = args.length > 0 && args[0].equals("--prepare-pvp-fit");
 		final boolean preparedRun = args.length > 0 && args[0].equals("--observe-prepared-fit");
-		final int priorOffset = rollBridge || rollFrontier ? 12 : 11;
-		final boolean retainKernelFit = stockRoll && args.length == priorOffset + 2;
+		final boolean externalKernelReader = rollBridge && !thresholdBridge || rollFrontier && !thresholdFrontier;
+		final int priorOffset = externalKernelReader ? 12 : 11;
+		final boolean retainKernelFit = stockRoll && !thresholdBridge && !thresholdFrontier && args.length == priorOffset + 2;
 		require(args.length == (stage == Stage.BLIND ? 15 : postFit || reducedFit ? 13 : priorOffset + (retainKernelFit ? 2 : 0))
 			&& (nativeRun || assessment || postFit || policyFrontier || stockRoll || reducedFit || mode.equals("--read-fit"))
 			&& (args[7].equals("ALL") || args[7].matches("[a-f0-9]{64}")) && args[10].matches("[a-z][a-z0-9-]{0,39}"),
@@ -172,13 +179,13 @@ public final class AcademyInitialCurriculumFit072
 				+ " [<exact kernel reader SHA for bridge, comma-separated issued reader SHAs for frontier>]"
 				+ " [<previous roll kernel plan> <plan SHA> for conditional kernel FIT]"
 				+ " [<reduced agenda> <agenda SHA> for reduced FIT]");
-		final String kernelReader = rollBridge || rollFrontier ? args[11] : "";
-		require(!rollBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
-		require(!rollFrontier || kernelReader.matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}"), "exact issued kernel evaluators");
+		final String kernelReader = externalKernelReader ? args[11] : "";
+		require(!rollBridge || thresholdBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
+		require(!rollFrontier || thresholdFrontier || kernelReader.matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}"), "exact issued kernel evaluators");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
 		require(offset >= 0 && limit >= 1 && (assessment
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit()
-			: limit <= (stockRoll ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
+			: limit <= (stockRoll && !thresholdBridge ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
 			"bounded first-stage batch");
 		require(!policyFrontier || offset == 0, "the adaptive policy frontier resumes only from sealed receipts");
 		require(!advanceFamily || args[7].equals("ALL") == rollFrontier && offset == 0, "proof agenda resumes from sealed receipts");
@@ -223,6 +230,8 @@ public final class AcademyInitialCurriculumFit072
 			"all mechanical phases must have reserved independent inputs");
 		require(!stockRoll || rollFrontier || guard != null && guard.work() == Work.STOCK_ROLL && guard.ready().equals(EnumSet.allOf(Stage.class)),
 			"the stock kernel requires a sealed roll family with three independent panels");
+		// The exact proof concerns the conditional distribution, not an observed result.
+		final String exactThreshold = thresholdBridge ? AcademyInitialThreshold072.proof(guard.contract(), AcademyKnowledge.enginePin()) : "";
 		require(!reuseDispatch || guard != null && (guard.work() == Work.PRIVATE_EXECUTOR
 			|| guard.work() == Work.APPLICABILITY && guard.contract().startsWith("dispatch/")),
 			"reuse requires the sealed dispatch proof unit");
@@ -274,12 +283,12 @@ public final class AcademyInitialCurriculumFit072
 			}
 			if (rollBridge)
 			{
-				rollBridge(proofInput, guard, rollCandidates, retainedKernel, kernelReader, output, 0, null);
+				rollBridge(proofInput, guard, rollCandidates, retainedKernel, kernelReader, exactThreshold, output, 0, null);
 				return;
 			}
 			if (rollFrontier)
 			{
-				rollFrontier(proofInput, frontierUnits, rollCandidates, retainedKernel, kernelReader, output, 0, null);
+				rollFrontier(proofInput, frontierUnits, rollCandidates, retainedKernel, kernelReader, thresholdFrontier, output, 0, null);
 				return;
 			}
 			if (frozen != null)
@@ -340,12 +349,12 @@ public final class AcademyInitialCurriculumFit072
 			}
 			if (rollBridge)
 			{
-				rollBridge(proofInput, guard, rollCandidates, retainedKernel, kernelReader, output, limit, AcademyActors.idleBaseline());
+				rollBridge(proofInput, guard, rollCandidates, retainedKernel, kernelReader, exactThreshold, output, limit, AcademyActors.idleBaseline());
 				return;
 			}
 			if (rollFrontier)
 			{
-				rollFrontier(proofInput, frontierUnits, rollCandidates, retainedKernel, kernelReader, output, limit, AcademyActors.idleBaseline());
+				rollFrontier(proofInput, frontierUnits, rollCandidates, retainedKernel, kernelReader, false, output, limit, AcademyActors.idleBaseline());
 				return;
 			}
 			if (postFit)
@@ -589,7 +598,7 @@ public final class AcademyInitialCurriculumFit072
 	private record KernelReceipt(String sha, String status, AcademyInitialRoll072.Draw draw) { }
 	private record RetainedKernel(String fixture, long seed, Set<String> strata, KernelReceipt receipt) { }
 	private record KernelRun(Map<Stage, String> proofs, int fresh, int observed) { }
-	private record RollFamily(ProofInput input, MechanicalAdmission guard, int dedicated, int bridgeDedicated) { }
+	private record RollFamily(ProofInput input, MechanicalAdmission guard, int dedicated, int bridgeDedicated, int bridgeWitnesses) { }
 
 	private static KernelSource kernelSource(ProofInput input, Path plan, List<String> current, Path prior, String pin) throws IOException
 	{
@@ -856,7 +865,7 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private static void rollFrontier(ProofInput input, Path units, Path candidates, KernelSource retained, String issuedReaders,
-		Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
+		boolean exact, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
 	{
 		final var ids = new TreeSet<String>();
 		try (var in = reader(units))
@@ -878,6 +887,11 @@ public final class AcademyInitialCurriculumFit072
 		}
 		agenda.sort(java.util.Comparator.<RollFamily>comparingInt(c -> c.dedicated() - c.bridgeDedicated()).reversed()
 			.thenComparing(c -> c.input().unit()));
+		if (exact)
+		{
+			thresholdFrontier(input, agenda, output);
+			return;
+		}
 		final var evaluators = List.of(issuedReaders.split(",", -1));
 		require(Set.copyOf(evaluators).size() == evaluators.size(), "unique issued kernel evaluators");
 		Files.createDirectory(output);
@@ -919,6 +933,32 @@ public final class AcademyInitialCurriculumFit072
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), report.toString(), 128 * 1024);
 	}
 
+	private static void thresholdFrontier(ProofInput input, List<RollFamily> agenda, Path output) throws IOException
+	{
+		final String engine = AcademyKnowledge.enginePin();
+		final var report = new StringWriter();
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, "ACADEMY_STOCK_THRESHOLD_FRONTIER/1", input.plan(), input.index(), input.reader(), engine, "NO_COURSE_CREDIT");
+			row(out, "unit", "contract", "conditionalProbabilityProof", "requiredNativeApplicationWitnesses",
+				"dedicatedApplicationOrders", "dedicatedFullOrders", "potentialFullOrdersAvoided");
+			for (var item : agenda)
+			{
+				final var authority = AcademyInitialThreshold072.proof(item.guard().contract(), engine);
+				row(out, item.input().unit(), item.guard().contract(), AcademyInitialThreshold072.AUTHORITY + authority,
+					item.bridgeWitnesses(), item.bridgeDedicated(), item.dedicated(), item.dedicated() - item.bridgeDedicated());
+			}
+			final int witnesses = agenda.stream().mapToInt(RollFamily::bridgeWitnesses).sum();
+			final int empiricalMinimum = agenda.size() * Stage.values().length * AcademyInitialRoll072.PANEL;
+			row(out, "totals", agenda.size(), empiricalMinimum, 0, witnesses,
+				agenda.stream().mapToInt(item -> item.dedicated() - item.bridgeDedicated()).sum(),
+				"THREE_INDEPENDENT_NATIVE_APPLICATION_PHASES_REQUIRED");
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+		Files.createDirectory(output);
+		AcademyCourseStorage.seal(output.resolve("summary.tsv"), report.toString(), 128 * 1024);
+	}
+
 	private static ProofInput issuedRollReader(ProofInput input, MechanicalAdmission guard, Path candidates,
 		KernelSource retained, List<String> evaluators) throws Exception
 	{
@@ -939,15 +979,16 @@ public final class AcademyInitialCurriculumFit072
 	{
 		require(guard.work() == Work.STOCK_ROLL && guard.ready().equals(EnumSet.allOf(Stage.class)), "all independent stock phases are reserved");
 		final var pool = kernelCandidates(family.index(), family.unit(), candidates);
-		int dedicated = 0, bridgeDedicated = 0;
+		int dedicated = 0, bridgeDedicated = 0, bridgeWitnesses = 0;
 		for (Stage stage : Stage.values())
 		{
 			final var orders = family.orders(stage);
 			dedicated += (int) orders.stream().filter(order -> !reusedStockRollOrder(order)).count();
-			bridgeDedicated += (int) applicationOrders(orders, pool.get(stage), witnesses(family.strata(), family.unit(), stage).strata()).stream()
-				.filter(order -> !reusedStockRollOrder(order)).count();
+			final var application = applicationOrders(orders, pool.get(stage), witnesses(family.strata(), family.unit(), stage).strata());
+			bridgeDedicated += (int) application.stream().filter(order -> !reusedStockRollOrder(order)).count();
+			bridgeWitnesses += application.size();
 		}
-		agenda.add(new RollFamily(family, guard, dedicated, bridgeDedicated));
+		agenda.add(new RollFamily(family, guard, dedicated, bridgeDedicated, bridgeWitnesses));
 	}
 
 	private static List<Order> applicationOrders(List<Order> orders, List<KernelCandidate> candidates, Set<String> strata) throws IOException
@@ -981,10 +1022,12 @@ public final class AcademyInitialCurriculumFit072
 	private static boolean reusedStockRollOrder(Order order) { return order.units().contains(","); }
 
 	private static void rollBridge(ProofInput input, MechanicalAdmission guard, Path candidates, KernelSource retained,
-		String kernelReader, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
+		String kernelReader, String exactThreshold, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
 	{
-		final var kernels = rollKernel(input.withReader(kernelReader), guard, candidates, retained, null, 0, null).proofs();
-		require(kernels.size() == Stage.values().length, "all independent conditional stock kernel phases must reproduce before application");
+		final var kernels = exactThreshold.isEmpty() ? rollKernel(input.withReader(kernelReader), guard, candidates, retained, null, 0, null).proofs()
+			: Map.of(Stage.FIT, exactThreshold, Stage.QUALIFICATION, exactThreshold, Stage.BLIND, exactThreshold);
+		require(kernels.size() == Stage.values().length, "conditional stock kernel proof required before application");
+		final String authority = exactThreshold.isEmpty() ? kernelReader : AcademyInitialThreshold072.AUTHORITY + exactThreshold;
 		final var agenda = kernelCandidates(input.index(), input.unit(), candidates);
 		final var bank = input.root().resolve("initial-roll-application");
 		final var sharedBank = input.root().resolve("initial-fit-observations");
@@ -997,7 +1040,7 @@ public final class AcademyInitialCurriculumFit072
 		int issued = 0, complete = 0;
 		try (var out = new BufferedWriter(report))
 		{
-			row(out, ROLL_BRIDGE + "/BATCH", input.plan(), input.index(), input.reader(), input.unit(), guard.contract(), kernelReader, "NO_COURSE_CREDIT");
+			row(out, ROLL_BRIDGE + "/BATCH", input.plan(), input.index(), input.reader(), input.unit(), guard.contract(), authority, "NO_COURSE_CREDIT");
 			row(out, "stage", "boundary", "freshPreparations", "applicationWitnesses", "reservedApplications",
 				"alreadySharedApplications", "dedicatedOrdersDisplaced", "proofSha256");
 			for (Stage stage : Stage.values())
