@@ -17,6 +17,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stag
 final class AcademyInitialEvidence072
 {
 	static final String STATUS_PREPARATION_REFUSAL = "initialStatusPreparationRefusal";
+	static final String EVENT_NOT_REACHED = "initialEventNotReached";
 	private static final String FIT_SCHEMA = "ACADEMY_INITIAL_FIT_EVIDENCE/1";
 	private static final String ISSUE_SCHEMA = "ACADEMY_INITIAL_FIXTURE_ISSUE/1";
 	private static final String FIELD = "fitEvidenceScope";
@@ -40,7 +41,17 @@ final class AcademyInitialEvidence072
 
 	static boolean mayUseAdmissionReserve(AcademyCampaign.Result result)
 	{
-		return result.metrics().getOrDefault(STATUS_PREPARATION_REFUSAL, 0d) == 1d && result.outcome().startsWith("UNSUPPORTED_")
+		return markedRefusal(result, STATUS_PREPARATION_REFUSAL);
+	}
+
+	static boolean mayUseEventReserve(AcademyCampaign.Result result)
+	{
+		return markedRefusal(result, EVENT_NOT_REACHED);
+	}
+
+	private static boolean markedRefusal(AcademyCampaign.Result result, String marker)
+	{
+		return result.metrics().getOrDefault(marker, 0d) == 1d && result.outcome().startsWith("UNSUPPORTED_")
 			&& result.opening() == null && result.actions().isEmpty() && result.atoms().isEmpty();
 	}
 

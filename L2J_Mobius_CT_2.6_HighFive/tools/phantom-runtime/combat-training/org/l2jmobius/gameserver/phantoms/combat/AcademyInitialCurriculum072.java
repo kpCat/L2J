@@ -1430,10 +1430,11 @@ public final class AcademyInitialCurriculum072
 						final var order = orders.computeIfAbsent(key(p), unused -> new Order(p, new TreeSet<>()));
 						order.units().add(unit.id);
 					}
-					if (unit.work == Work.APPLICABILITY && missing == 0 && uncovered == 0
-						&& AcademyInitialEvidence072.permitsPreparationReserve(unit.contract))
+					final boolean eventReserve = unit.work == Work.PRIVATE_EXECUTOR && AcademyInitialPrivateDispatch072.permitsEventReserve(unit.contract);
+					if (missing == 0 && uncovered == 0
+						&& (eventReserve || unit.work == Work.APPLICABILITY && AcademyInitialEvidence072.permitsPreparationReserve(unit.contract)))
 					{
-						reserveLinks += reserveAdmission(reserves, unit, chosen, candidates, reserveJobs);
+						reserveLinks += reserveAdmission(reserves, unit, chosen, candidates, reserveJobs, eventReserve);
 					}
 					if (repeatsForUnit == 0) { continue; }
 					final var fixtures = List.copyOf(chosen.values());
@@ -1845,13 +1846,13 @@ public final class AcademyInitialCurriculum072
 	}
 
 	private int reserveAdmission(BufferedWriter out, Unit unit, Map<String, Probe> chosen, List<Probe> candidates,
-		Set<OrderKey> reserveJobs) throws IOException
+		Set<OrderKey> reserveJobs, boolean eventReserve) throws IOException
 	{
 		final var used = new HashSet<>(chosen.keySet());
 		int count = 0;
 		for (var primary : chosen.values())
 		{
-			if (statusCasts(primary) == 0) { continue; }
+			if (!eventReserve && statusCasts(primary) == 0) { continue; }
 			for (var alternate : candidates)
 			{
 				if (!alternate.strata().containsAll(primary.strata()) || !used.add(alternate.fixture())) { continue; }

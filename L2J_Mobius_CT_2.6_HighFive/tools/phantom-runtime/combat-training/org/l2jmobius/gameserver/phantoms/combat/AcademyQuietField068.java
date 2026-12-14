@@ -134,7 +134,7 @@ public final class AcademyQuietField068
 		}
 		if (!source.isRooted() || applied == null || applied.getEffector() != actor || applied.getSkill() != root)
 		{
-			if (travel == 0) { throw new AcademyActors.Unsupported("EXACT_FIELD_QUIET_CAST_ROOT_RESISTED"); }
+			if (travel == 0) { throw AcademyActors.Unsupported.beforeEvent("EXACT_FIELD_QUIET_CAST_ROOT_RESISTED"); }
 			metrics.put("nativeQuietNpcRootTargetHp", source.getCurrentHp());
 			metrics.put("nativeQuietNpcRange", source.calculateDistance3D(actor));
 			return new AcademyCampaign.Result(resists > 0 ? "UNSUPPORTED_EXACT_AIR_ROOT_RESISTED" : "UNSUPPORTED_EXACT_AIR_ROOT_UNSETTLED",

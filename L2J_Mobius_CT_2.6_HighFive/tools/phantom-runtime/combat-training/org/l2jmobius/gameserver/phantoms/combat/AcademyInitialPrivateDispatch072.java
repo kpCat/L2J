@@ -77,6 +77,12 @@ final class AcademyInitialPrivateDispatch072
 		String contract() { return VERSION + "/" + family(); }
 	}
 
+	static boolean permitsEventReserve(String contract)
+	{
+		final String events = VERSION + "/" + Route.STOCK_EVENT + "/";
+		return contract.equals(events + "FIELD_LURE") || contract.equals(events + "FIELD_AI_CAST");
+	}
+
 	static void loadStockTargetGuard(Path game) throws Exception
 	{
 		if (TargetHandler.getInstance().getHandler(TargetType.UNLOCKABLE) != null) { return; }

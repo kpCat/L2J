@@ -345,7 +345,7 @@ public final class AcademyInitialCurriculumFit072
 					{
 						writePrimitive(out, block, first);
 						final var reserve = blocks.reserve().get(block.order().fixture());
-						if (reserve != null && AcademyInitialEvidence072.mayUseAdmissionReserve(first.result()))
+						if (reserve != null && guard != null && guard.mayUseReserve(first.result()))
 						{
 							AcademyInitialEvidence072.issue(root, reserve.order().fixture(), stage, args[3], scope);
 							writePrimitive(out, reserve, observe(bank, scope, reserve, reserve.stockFirst(), idle));
@@ -470,7 +470,7 @@ public final class AcademyInitialCurriculumFit072
 						consumed++;
 					}
 					final var reserve = current.reserve().get(block.order().fixture());
-					if (reserve == null || !AcademyInitialEvidence072.mayUseAdmissionReserve(observation.result())
+					if (reserve == null || !guard.mayUseReserve(observation.result())
 						|| readObservation(bank, scope, reserve, reserve.stockFirst()) != null) { continue; }
 					if (consumed == limit) { pending = true; break; }
 					AcademyInitialEvidence072.issue(input.root(), reserve.order().fixture(), stage, input.plan(), scope);
@@ -619,7 +619,18 @@ public final class AcademyInitialCurriculumFit072
 		return PhantomCombatScenarioGenerator.digest(MECHANICAL_ADMISSION + "\n" + plan + "\n" + stage);
 	}
 
-	private record MechanicalAdmission(String contract, Work work, EnumSet<Stage> ready, Map<String, Order> reserves) { }
+	private record MechanicalAdmission(String contract, Work work, EnumSet<Stage> ready, Map<String, Order> reserves)
+	{
+		boolean mayUseReserve(Result result)
+		{
+			return switch (work)
+			{
+				case APPLICABILITY -> AcademyInitialEvidence072.mayUseAdmissionReserve(result);
+				case PRIVATE_EXECUTOR -> AcademyInitialEvidence072.mayUseEventReserve(result);
+				default -> false;
+			};
+		}
+	}
 
 	private static MechanicalAdmission mechanicalAdmission(Path table, Path reserveTable, String unit, String index) throws IOException
 	{
@@ -661,8 +672,9 @@ public final class AcademyInitialCurriculumFit072
 		if (contract.isEmpty()) { return null; }
 		require(declared.equals(EnumSet.allOf(Stage.class)), "all three admission phases declared");
 		final var reserves = reserveTable == null ? Map.<String, Order>of() : admissionReserves(reserveTable, unit, index);
-		require(reserves.isEmpty() || work == Work.APPLICABILITY && AcademyInitialEvidence072.permitsPreparationReserve(contract),
-			"a reserve may replace incidental preparation only");
+		require(reserves.isEmpty() || work == Work.APPLICABILITY && AcademyInitialEvidence072.permitsPreparationReserve(contract)
+			|| work == Work.PRIVATE_EXECUTOR && AcademyInitialPrivateDispatch072.permitsEventReserve(contract),
+			"a reserve needs a named prerequisite and an independent fixture");
 		return new MechanicalAdmission(contract, work, ready, reserves);
 	}
 
@@ -728,7 +740,7 @@ public final class AcademyInitialCurriculumFit072
 				final var order = block.order();
 				String status = writeAdmission(out, guard, block, observation, "PRIMARY");
 				final var reserve = blocks.reserve().get(order.fixture());
-				if (reserve != null && observation != null && AcademyInitialEvidence072.mayUseAdmissionReserve(observation.result()))
+				if (reserve != null && observation != null && guard.mayUseReserve(observation.result()))
 				{
 					final var replacement = readObservation(bank, scope, reserve, reserve.stockFirst());
 					status = writeAdmission(out, guard, reserve, replacement, "RESERVE:" + order.fixture());

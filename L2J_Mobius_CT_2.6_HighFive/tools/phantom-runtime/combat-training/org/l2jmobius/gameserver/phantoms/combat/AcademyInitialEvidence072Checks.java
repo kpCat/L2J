@@ -74,6 +74,16 @@ public final class AcademyInitialEvidence072Checks
 			&& !AcademyInitialEvidence072.permitsPreparationReserve("setup/o/statusProvider=ACQUIRED")
 			&& !AcademyInitialEvidence072.permitsPreparationReserve("dispatch/o/ACTION/SELF/true/true/false"),
 			"status and dispatch claims cannot substitute a failed preparation witness");
+		final var eventRefusal = new AcademyCampaign.Result("UNSUPPORTED_EVENT_BEFORE_TRIGGER", List.of(), 0, 0, 0,
+			Map.of(AcademyInitialEvidence072.EVENT_NOT_REACHED, 1d));
+		final var reached = new AcademyCampaign.Result("UNSUPPORTED_EVENT_AFTER_TRIGGER", List.of(), 0, 0, 0,
+			Map.of(AcademyInitialEvidence072.EVENT_NOT_REACHED, 1d),
+			new AcademyCampaign.Opening("", "f".repeat(64), 6427, -1, false, false));
+		require(AcademyInitialEvidence072.mayUseEventReserve(eventRefusal)
+			&& !AcademyInitialEvidence072.mayUseAdmissionReserve(eventRefusal)
+			&& !AcademyInitialEvidence072.mayUseEventReserve(tracedRefusal)
+			&& !AcademyInitialEvidence072.mayUseEventReserve(namedRefusal)
+			&& !AcademyInitialEvidence072.mayUseEventReserve(reached), "only an unstarted native event releases its own reserve");
 		checkSharedRoll();
 		checkResistedDispatch();
 		checkContinuationWork();

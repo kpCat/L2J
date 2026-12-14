@@ -117,7 +117,19 @@ public final class AcademyActors implements AutoCloseable
 {
 	public static final class Unsupported extends IllegalArgumentException
 	{
-		public Unsupported(String reason) { super(reason); }
+		private final boolean beforeEvent;
+
+		public Unsupported(String reason) { this(reason, false); }
+
+		private Unsupported(String reason, boolean beforeEvent)
+		{
+			super(reason);
+			this.beforeEvent = beforeEvent;
+		}
+
+		public static Unsupported beforeEvent(String reason) { return new Unsupported(reason, true); }
+
+		public boolean beforeEvent() { return beforeEvent; }
 	}
 
 	private static final AtomicInteger IDS = new AtomicInteger(910_000_000);

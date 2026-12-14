@@ -409,6 +409,11 @@ public final class AcademyScenario066
 		catch (AcademyActors.Unsupported refusal)
 		{
 			if (refusal.getSuppressed().length != 0) { throw refusal; }
+			if (capturePreparationRefusal && refusal.beforeEvent())
+			{
+				return new AcademyCampaign.Result("UNSUPPORTED_" + refusal.getMessage().split(":", 2)[0], List.of(), 0, 0, 0,
+					Map.of(AcademyInitialEvidence072.EVENT_NOT_REACHED, 1d));
+			}
 			return refused(refusal.getMessage().split(":", 2)[0]);
 		}
 	}

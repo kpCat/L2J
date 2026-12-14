@@ -7026,3 +7026,26 @@ Git scope включает `AcademyInitialCurriculum072.java`, `AcademyInitialRe
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+## Резерв до начала штатного события
+
+D2–D4, K1–K4. Для двух событий, полевой приманки и штатного самокаста NPC, нативный исполнитель теперь различает отказ предпосылки и исход самого события. Для приманки это отсутствие нативного повреждающего контакта до взведения объекта. Для самокаста это неуспешное подготовительное обездвиживание до передачи управления AI. Отказ при взведении объекта после контакта остаётся обычным отказом. Резерв разрешён только после явного нативного маркера, без первого действия самого события и без его записей. Обычный отказ и контрпример после начала события сохраняют исходный исход. Для замены применяется тот же механизм допуска и те же именованные условия в той же независимой фазе.
+
+Шесть резервов, по одному для каждого семейства в FIT, QUAL и BLIND, используют ровно те физические заявки, которые уже запланированы для других обязательств. Независимо сопоставлены fixture, seed, исполнитель, длительность и фаза. Исходные 26 BLIND совпали побайтно. Номинальный объём остался 19 515 основных работ, а условный общий диапазон 31 844–42 929 при текущем историческом темпе остаётся 8,05–10,85 суток. Резерв предотвращает повторную сборку всей панели при подтверждённом отказе предпосылки. Его нативная частота и экономия времени пока открыты.
+
+D1, D6, K3, K6. JDK25/Ant055, проверка JAR и контракт `AcademyInitialEvidence072Checks` прошли. Контракт проверил, что одну лишь строку отказа, маркер другого типа и запись с уже начавшимся событием использовать для замены нельзя. В первом вызове теста пропущен обязательный изолированный путь, а первая попытка пересчёта из готового JAR не восстановила аргументы прежних квитанций. Обе остановились до проведения боёв. Исправленный экспорт всего каталога завершился за 124,00 с wall, смета за 6,56 с на одном логическом CPU BelowNormal. Новых нативных заданий и verified rows нет. Полный ETA остаётся неизвестным.
+
+D5, K0, K5, K7. Выбрана Academy 071, принято 40 фактических закрытий. SHA индекса и действующего `ACADEMY-PROGRESS.html` сохранены. Academy OFF, NO_DEPLOY, без запуска GS, LS и SQL. 073 не начата.
+
+| Артефакт в `adaptive-discovery-admission` | SHA-256 |
+| --- | --- |
+| `event-prerequisite-plan/summary.tsv` | `82d5822f14ea2d06318df7457d0f560d9f239a653aff6cd3a041209286f2513c` |
+| `event-prerequisite-cost/summary.tsv` | `b06b322e5c3c96c1ebce29d6a819b1e838ee465359ae6a3c29b821539139dc83` |
+| `build/InitialPrivateEventReserveTrainer.jar` | `adcd489dc33bc4101177db42504194a6817a363dc6226938081d5e16c31d72a8` |
+
+В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` оставлены итоговые таблицы и смета на 67 218 722 байта, JAR и логи пересчёта. Из маркированной `event-prerequisite-build` удалены 87 файлов сборки и контрактного теста на 5 004 787 байт после проверки путей, маркера, ссылок и writers. Активных процессов проверки и backup нет.
+
+Использовано ограниченное изменение девяти Java-исходников и этого отчёта, на всём пути от локализованного нативного отказа до планирования и повторного чтения свидетельства. Git scope включает `AcademyActors.java`, `AcademyScenario066.java`, `AcademyMushroom068.java`, `AcademyQuietField068.java`, `AcademyInitialPrivateDispatch072.java`, `AcademyInitialEvidence072.java`, `AcademyInitialEvidence072Checks.java`, `AcademyInitialCurriculum072.java`, `AcademyInitialCurriculumFit072.java` и отчёт. Использованы `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Reuse reserved native orders after unmet event prerequisites" -- <paths>`, `git push origin HEAD:feature/phantom-world` и отдельная `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.

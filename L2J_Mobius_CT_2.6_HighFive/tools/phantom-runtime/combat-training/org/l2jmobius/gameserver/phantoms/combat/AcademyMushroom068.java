@@ -62,7 +62,9 @@ final class AcademyMushroom068
 			}
 			AcademyNpcScenario068.pause(cancelled);
 		}
-		if (hit == null || hit.hp() <= 0 || !LizardmenMushroom.arm(mushroom))
+		if (hit == null || hit.hp() <= 0)
+		{ throw AcademyActors.Unsupported.beforeEvent("EXACT_FIELD_MUSHROOM_TRIGGER"); }
+		if (!LizardmenMushroom.arm(mushroom))
 		{ throw new AcademyActors.Unsupported("EXACT_FIELD_MUSHROOM_TRIGGER"); }
 		final var startDistances = targets.stream().map(mushroom::calculateDistance3D).toList();
 		for (var target : targets)
