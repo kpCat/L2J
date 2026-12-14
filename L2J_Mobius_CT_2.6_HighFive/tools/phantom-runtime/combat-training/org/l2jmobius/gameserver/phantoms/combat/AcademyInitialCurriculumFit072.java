@@ -70,6 +70,8 @@ public final class AcademyInitialCurriculumFit072
 	private static final String READ_ROLL_BRIDGE = "--read-roll-bridge";
 	private static final String ADVANCE_THRESHOLD_BRIDGE = "--advance-threshold-bridge";
 	private static final String READ_THRESHOLD_BRIDGE = "--read-threshold-bridge";
+	private static final String ADVANCE_CONTINUOUS_APPLICATION = "--advance-continuous-application";
+	private static final String READ_CONTINUOUS_APPLICATION = "--read-continuous-application";
 	private static final String ADVANCE_ROLL_FRONTIER = "--advance-roll-frontier";
 	private static final String READ_ROLL_FRONTIER = "--read-roll-frontier";
 	private static final String READ_THRESHOLD_FRONTIER = "--read-threshold-frontier";
@@ -108,7 +110,7 @@ public final class AcademyInitialCurriculumFit072
 	public static void main(String[] args)
 	{
 		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY,
-			ADVANCE_ROLL_KERNEL, ADVANCE_ROLL_BRIDGE, ADVANCE_THRESHOLD_BRIDGE, ADVANCE_ROLL_FRONTIER,
+			ADVANCE_ROLL_KERNEL, ADVANCE_ROLL_BRIDGE, ADVANCE_THRESHOLD_BRIDGE, ADVANCE_ROLL_FRONTIER, ADVANCE_CONTINUOUS_APPLICATION,
 			"--prepare-pvp-fit", "--observe-prepared-fit",
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
 			"--advance-policy-blind").contains(args[0]);
@@ -134,10 +136,11 @@ public final class AcademyInitialCurriculumFit072
 		final boolean advancePolicy = mode.equals(ADVANCE_POLICY_FAMILY);
 		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
 		final boolean thresholdBridge = mode.equals(ADVANCE_THRESHOLD_BRIDGE) || mode.equals(READ_THRESHOLD_BRIDGE);
+		final boolean jointApplication = mode.equals(ADVANCE_CONTINUOUS_APPLICATION) || mode.equals(READ_CONTINUOUS_APPLICATION);
 		final boolean rollBridge = thresholdBridge || mode.equals(ADVANCE_ROLL_BRIDGE) || mode.equals(READ_ROLL_BRIDGE);
 		final boolean thresholdFrontier = mode.equals(READ_THRESHOLD_FRONTIER);
 		final boolean rollFrontier = thresholdFrontier || mode.equals(ADVANCE_ROLL_FRONTIER) || mode.equals(READ_ROLL_FRONTIER);
-		final boolean stockRoll = rollKernel || rollBridge || rollFrontier;
+		final boolean stockRoll = rollKernel || rollBridge || rollFrontier || jointApplication;
 		final boolean reducedFit = mode.equals(READ_REDUCED_FIT);
 		final boolean advanceFamily = advanceMechanical || advancePolicy || stockRoll;
 		final long start = benchmark ? System.nanoTime() : 0;
@@ -170,14 +173,17 @@ public final class AcademyInitialCurriculumFit072
 		final boolean preparedRun = args.length > 0 && args[0].equals("--observe-prepared-fit");
 		final boolean externalKernelReader = rollBridge && !thresholdBridge || rollFrontier && !thresholdFrontier;
 		final int priorOffset = externalKernelReader ? 12 : 11;
-		final boolean retainKernelFit = stockRoll && !thresholdBridge && !thresholdFrontier && args.length == priorOffset + 2;
-		require(args.length == (stage == Stage.BLIND ? 15 : postFit || reducedFit ? 13 : priorOffset + (retainKernelFit ? 2 : 0))
+		final boolean retainKernelFit = stockRoll && !thresholdBridge && !thresholdFrontier && !jointApplication && args.length == priorOffset + 2;
+		require((jointApplication ? args.length >= 11 && args.length <= 33 && (args.length - 11) % 2 == 0
+			: args.length == (stage == Stage.BLIND ? 15 : postFit || reducedFit ? 13 : priorOffset + (retainKernelFit ? 2 : 0)))
 			&& (nativeRun || assessment || postFit || policyFrontier || stockRoll || reducedFit || mode.equals("--read-fit"))
-			&& (args[7].equals("ALL") || args[7].matches("[a-f0-9]{64}")) && args[10].matches("[a-z][a-z0-9-]{0,39}"),
+			&& (jointApplication ? args[7].matches("[op]") : args[7].equals("ALL") || args[7].matches("[a-f0-9]{64}"))
+			&& args[10].matches("[a-z][a-z0-9-]{0,39}"),
 			"<initial work route> <owned run> <initial plan> <plan SHA> <programme> <Geo>"
 				+ " <exact reader SHA> <unit or ALL for FIT> <offset> <limit> <output> [<frozen FIT assessment> <FIT SHA>] [<QUAL assessment> <QUAL SHA>]"
 				+ " [<exact kernel reader SHA for bridge, comma-separated issued reader SHAs for frontier>]"
 				+ " [<previous roll kernel plan> <plan SHA> for conditional kernel FIT]"
+				+ " [<legacy application replay> <SHA> ... for joint continuous application]"
 				+ " [<reduced agenda> <agenda SHA> for reduced FIT]");
 		final String kernelReader = externalKernelReader ? args[11] : "";
 		require(!rollBridge || thresholdBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
@@ -185,7 +191,7 @@ public final class AcademyInitialCurriculumFit072
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
 		require(offset >= 0 && limit >= 1 && (assessment
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit()
-			: limit <= (stockRoll && !thresholdBridge ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
+			: limit <= (stockRoll && !thresholdBridge && !jointApplication ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
 			"bounded first-stage batch");
 		require(!policyFrontier || offset == 0, "the adaptive policy frontier resumes only from sealed receipts");
 		require(!advanceFamily || args[7].equals("ALL") == rollFrontier && offset == 0, "proof agenda resumes from sealed receipts");
@@ -216,7 +222,7 @@ public final class AcademyInitialCurriculumFit072
 		require(!reducedFit || args[7].equals("ALL"), "read the reduced physical FIT agenda across families");
 		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit") || reducedFit || benchmark || rollFrontier,
 			"only declared agendas may share a batch across proof units");
-		final boolean guarded = mechanicalAssessment || advanceFamily && !rollFrontier || policyFrontier || postFit
+		final boolean guarded = mechanicalAssessment || advanceFamily && !rollFrontier && !jointApplication || policyFrontier || postFit
 			|| mode.equals("--observe-fit") && !args[7].equals("ALL");
 		final String reserveTable = AcademyInitialCurriculum072.ADMISSION_RESERVE;
 		final var guard = guarded ? mechanicalAdmission(table(plan, summary, "initial-units.tsv"),
@@ -228,7 +234,8 @@ public final class AcademyInitialCurriculumFit072
 			"use the assessment for the sealed policy or mechanical proof type");
 		require(!advanceMechanical || guard != null && guard.ready().equals(EnumSet.allOf(Stage.class)),
 			"all mechanical phases must have reserved independent inputs");
-		require(!stockRoll || rollFrontier || guard != null && guard.work() == Work.STOCK_ROLL && guard.ready().equals(EnumSet.allOf(Stage.class)),
+		require(!stockRoll || rollFrontier || jointApplication
+			|| guard != null && guard.work() == Work.STOCK_ROLL && guard.ready().equals(EnumSet.allOf(Stage.class)),
 			"the stock kernel requires a sealed roll family with three independent panels");
 		// The exact proof concerns the conditional distribution, not an observed result.
 		final String exactThreshold = thresholdBridge ? AcademyInitialThreshold072.proof(guard.contract(), AcademyKnowledge.enginePin()) : "";
@@ -272,10 +279,21 @@ public final class AcademyInitialCurriculumFit072
 		final var retainedKernel = retainKernelFit
 			? kernelSource(proofInput, plan, summary, Path.of(args[priorOffset]), args[priorOffset + 1]) : null;
 		final var frontierUnits = rollFrontier ? table(plan, summary, "initial-units.tsv") : null;
+		final var applicationFamilies = jointApplication ? continuousFamilies(plan, summary, args[7]) : Map.<String, String>of();
+		final String jointProof = jointApplication
+			? AcademyInitialThreshold072.applicationProof(applicationFamilies, args[7], AcademyKnowledge.enginePin()) : "";
+		final var retainedApplications = jointApplication
+			? AcademyInitialNativeReduction072.retainedApplications(root, args, args[3], index, AcademyKnowledge.enginePin(), applicationFamilies)
+			: Map.<String, AcademyInitialNativeReduction072.ApplicationEvidence>of();
 		final String evidenceScope = guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
 			AcademyCampaign.loadCatalogueStock(game, true);
+			if (jointApplication)
+			{
+				continuousApplication(proofInput, applicationFamilies, jointProof, rollCandidates, retainedApplications, output, 0, null);
+				return;
+			}
 			if (rollKernel)
 			{
 				rollKernel(proofInput, guard, rollCandidates, retainedKernel, output, 0, null);
@@ -342,6 +360,11 @@ public final class AcademyInitialCurriculumFit072
 			if (preparation && Files.notExists(preparedBank, NOFOLLOW_LINKS)) { Files.createDirectory(preparedBank); }
 			if (Files.exists(preparedBank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(preparedBank); }
 			AcademyActors.bootstrap(game, geo);
+			if (jointApplication)
+			{
+				continuousApplication(proofInput, applicationFamilies, jointProof, rollCandidates, retainedApplications, output, limit, AcademyActors.idleBaseline());
+				return;
+			}
 			if (rollKernel)
 			{
 				rollKernel(proofInput, guard, rollCandidates, retainedKernel, output, limit, AcademyActors.idleBaseline());
@@ -1020,6 +1043,209 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private static boolean reusedStockRollOrder(Order order) { return order.units().contains(","); }
+
+	static Map<String, String> continuousFamilies(Path plan, List<String> summary, String domain) throws IOException
+	{
+		final var families = new TreeMap<>(AcademyInitialNativeReduction072.units(plan, summary, "STOCK_ROLL"));
+		families.values().removeIf(contract -> !AcademyInitialThreshold072.continuous(contract, domain));
+		return java.util.Collections.unmodifiableMap(families);
+	}
+
+	private record ApplicationScene(Block block, Set<String> strata, boolean preconditions) { }
+	private record ApplicationObservation(String scope, Observation observation) { }
+
+	private static void continuousApplication(ProofInput input, Map<String, String> families, String authority, Path candidates,
+		Map<String, AcademyInitialNativeReduction072.ApplicationEvidence> evidence, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
+	{
+		final String schema = AcademyInitialThreshold072.APPLICATION;
+		final var bank = input.root().resolve("initial-roll-application");
+		final var sharedBank = input.root().resolve("initial-fit-observations");
+		if (idle != null && Files.notExists(bank, NOFOLLOW_LINKS)) { Files.createDirectory(bank); }
+		if (Files.exists(bank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(bank); }
+		if (Files.exists(sharedBank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(sharedBank); }
+		final var issues = AcademyInitialEvidence072.issued(input.root());
+		final var pools = new ArrayList<Map<Stage, List<KernelCandidate>>>();
+		for (String unit : families.keySet()) { pools.add(kernelCandidates(input.index(), unit, candidates)); }
+		final var retired = new ArrayList<Order>();
+		final var report = new StringWriter();
+		String prior = "-";
+		int issued = 0, complete = 0;
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, schema + "/BATCH", input.plan(), input.index(), input.reader(), input.unit(), schema, authority, "NO_COURSE_CREDIT");
+			row(out, "stage", "boundary", "freshPreparations", "applicationWitnesses", "applicationStrata",
+				"alreadySharedApplications", "dedicatedOrdersDisplaced", "proofSha256");
+			for (Stage stage : Stage.values())
+			{
+				final var pending = new TreeSet<String>();
+				final var orders = new TreeMap<String, Order>();
+				for (String unit : families.keySet())
+				{
+					pending.add("family=" + unit);
+					pending.addAll(witnesses(input.strata(), unit, stage).strata());
+					for (var order : input.withUnit(unit, input.reader()).orders(stage))
+					{
+						final var previous = orders.putIfAbsent(order.fixture(), order);
+						require(previous == null || previous.equals(order), "one physical application per fixture in its reserved phase");
+					}
+				}
+				final String scope = applicationScope(input.plan(), input.reader(), input.unit(), stage, authority, prior);
+				final String gameplayScope = stage == Stage.FIT ? input.fitScope() : mechanicalScope(input.plan(), stage);
+				final var proof = bank.resolve(scope + ".proof.tsv");
+				final var scenes = new TreeMap<String, ApplicationScene>();
+				for (var pool : pools)
+				{
+					for (var candidate : pool.getOrDefault(stage, List.of()))
+					{
+						final var order = candidate.order();
+						final var recipe = input.recipeBook().get(order.objective().id());
+						if (recipe == null || recipe.stage() != stage || !recipe.executions().contains(order.execution())) { continue; }
+						final var rank = AcademyMechanisticModel.rank(order.objective().first(), order.objective().firstRank());
+						require(AcademyInitialRoll072.supports(rank)
+							&& AcademyInitialRoll072.family(order.objective(), rank).equals(families.get(order.units())),
+							"application candidate stays inside the reviewed stock branch");
+						final var features = new TreeSet<>(candidate.strata());
+						features.add("family=" + order.units());
+						final var scene = new ApplicationScene(input.resolve(List.of(order)).getFirst(), features,
+							rank.hasCastPreconditions() || rank.hasItemCastPreconditions());
+						require(scenes.putIfAbsent(order.fixture(), scene) == null,
+							"one independent native recipe per reserved application");
+					}
+				}
+				final int conditions = pending.size(), before = issued;
+				final var retained = new java.util.LinkedHashSet<String>();
+				final var witness = new StringWriter();
+				final boolean frozen = Files.exists(proof, NOFOLLOW_LINKS);
+				try (var detail = new BufferedWriter(witness))
+				{
+					row(detail, schema, scope, stage, authority, prior, "ATTRIBUTION_ONLY");
+					if (frozen)
+					{
+						require(Files.size(AcademyCampaign.plain(proof)) <= 128 * 1024L, "bounded joint application");
+						for (String line : Files.readAllLines(proof).stream().skip(1).toList())
+						{
+							final var f = line.split("\t", -1);
+							require(f.length == 6 && scenes.containsKey(f[0]) && f[5].matches("[a-f0-9]{64}"), "exact retained joint witness");
+							final var scene = scenes.get(f[0]);
+							final var sample = applicationObservation(input, scene, issues.get(f[0]), evidence.get(f[0]),
+								bank, sharedBank, scope, gameplayScope, f[5]);
+							require(sample != null, "sealed joint witness has its exact native observation");
+							recordApplication(detail, scene, sample, families, retained, pending);
+						}
+					}
+					else
+					{
+						final var samples = new TreeMap<String, ApplicationObservation>();
+						final var attempted = new HashSet<String>();
+						for (var entry : scenes.entrySet())
+						{
+							final var sample = applicationObservation(input, entry.getValue(), issues.get(entry.getKey()), evidence.get(entry.getKey()),
+								bank, sharedBank, scope, gameplayScope, "");
+							if (sample != null) { samples.put(entry.getKey(), sample); }
+						}
+						while (!pending.isEmpty())
+						{
+							final var candidate = scenes.entrySet().stream()
+								.filter(entry -> !retained.contains(entry.getKey())
+									&& (samples.containsKey(entry.getKey()) || idle != null && !issues.containsKey(entry.getKey())
+										&& !attempted.contains(entry.getKey()))
+									&& !java.util.Collections.disjoint(entry.getValue().strata(), pending))
+								.min(java.util.Comparator.<Map.Entry<String, ApplicationScene>, Boolean>comparing(entry -> !samples.containsKey(entry.getKey()))
+									.thenComparingLong(entry -> -entry.getValue().strata().stream().filter(pending::contains).count())
+									.thenComparing(entry -> entry.getValue().preconditions())
+									.thenComparing(Map.Entry::getKey)).orElse(null);
+							if (candidate == null) { break; }
+							var sample = samples.get(candidate.getKey());
+							if (sample == null)
+							{
+								if (issued >= limit) { break; }
+								final var block = candidate.getValue().block();
+								attempted.add(candidate.getKey());
+								AcademyInitialEvidence072.issue(input.root(), candidate.getKey(), stage, input.plan(), scope);
+								sample = new ApplicationObservation(scope, observe(bank, scope, block, block.stockFirst(), idle));
+								issued++;
+								if (sample.observation().result().opening() == null
+									&& sample.observation().result().outcome().equals("UNSUPPORTED_PRIMITIVE_CONTEXT_UNAVAILABLE")) { continue; }
+							}
+							recordApplication(detail, candidate.getValue(), sample, families, retained, pending);
+						}
+					}
+				}
+				final long shared = retained.stream().map(orders::get).filter(java.util.Objects::nonNull)
+					.filter(AcademyInitialCurriculumFit072::reusedStockRollOrder).count();
+				if (!pending.isEmpty() || retained.size() < AcademyInitialCurriculum072.PARITY_FIXTURES || !frozen && idle == null)
+				{
+					require(!frozen, "sealed joint application must still cover its exact phase");
+					System.out.println("Pending joint application " + stage + ": " + pending + "; witnesses=" + retained.size());
+					row(out, stage, "APPLICATION_WITNESSES_PENDING", issued - before, retained.size(), conditions, shared, 0, "-");
+					break;
+				}
+				if (idle != null) { AcademyCourseStorage.seal(proof, witness.toString(), 128 * 1024); }
+				require(Files.readString(AcademyCampaign.plain(proof)).equals(witness.toString()), "reproducible joint native application");
+				prior = digest(proof);
+				final var displaced = orders.values().stream().filter(order -> !reusedStockRollOrder(order) && !retained.contains(order.fixture())).toList();
+				retired.addAll(displaced);
+				complete++;
+				row(out, stage, "APPLICATION_ATTRIBUTED", issued - before, retained.size(), conditions, shared, displaced.size(), prior);
+			}
+			final boolean accepted = complete == Stage.values().length;
+			row(out, "admittedDisplacedOrders", accepted ? retired.size() : 0, "CONDITIONAL_STOCK_MODEL_ONLY");
+			if (accepted)
+			{
+				row(out, "displacedStage", "driver", "fixture", "seed", "unit");
+				for (var order : retired) { row(out, order.stage(), order.objective().id(), order.fixture(), order.seed(), order.units()); }
+			}
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+		AcademyCourseStorage.seal(output, report.toString(), 512 * 1024);
+	}
+
+	static String applicationScope(String plan, String trainer, String domain, Stage stage, String authority, String prior)
+	{
+		return PhantomCombatScenarioGenerator.digest(String.join("\n", AcademyInitialThreshold072.APPLICATION, plan, trainer, domain,
+			stage.name(), authority, prior));
+	}
+
+	private static ApplicationObservation applicationObservation(ProofInput input, ApplicationScene scene, AcademyInitialEvidence072.Issue issue,
+		AcademyInitialNativeReduction072.ApplicationEvidence evidence, Path bank, Path sharedBank,
+		String scope, String gameplayScope, String frozenScope) throws IOException
+	{
+		final var block = scene.block();
+		require(issue == null || issue.stage() == block.order().stage(), "application can only reuse the original independent phase");
+		final String issuedScope = issue != null && issue.plan().equals(input.plan()) ? issue.scope() : scope;
+		if (frozenScope.isEmpty() || frozenScope.equals(gameplayScope))
+		{
+			final var observation = readObservation(sharedBank, gameplayScope, block, block.stockFirst());
+			if (observation != null && (observation.result().opening() != null || !frozenScope.isEmpty()))
+			{ return new ApplicationObservation(gameplayScope, observation); }
+		}
+		if (evidence != null && (frozenScope.isEmpty() || frozenScope.equals(evidence.scope())))
+		{
+			require(evidence.stage() == block.order().stage() && evidence.seed() == block.order().seed(), "same independent historical application");
+			final var observation = readObservation(bank, evidence.scope(), block, block.stockFirst());
+			require(observation != null && observation.pin().equals(evidence.pin()), "exact retained native application receipt");
+			return new ApplicationObservation(evidence.scope(), observation);
+		}
+		if (frozenScope.isEmpty() || frozenScope.equals(issuedScope))
+		{
+			final var observation = readObservation(bank, issuedScope, block, block.stockFirst());
+			if (observation != null && (observation.result().opening() != null || !frozenScope.isEmpty()))
+			{ return new ApplicationObservation(issuedScope, observation); }
+		}
+		return null;
+	}
+
+	private static void recordApplication(BufferedWriter detail, ApplicationScene scene, ApplicationObservation sample,
+		Map<String, String> families, Set<String> retained, Set<String> pending) throws IOException
+	{
+		final var order = scene.block().order();
+		final var observation = sample.observation();
+		require(retained.add(order.fixture())
+			&& AcademyInitialRoll072.attributedOutcome(order.objective(), observation.result(), families.get(order.units())) != null,
+			"joint witness must reach the exact attributed native stock invocation");
+		pending.removeAll(scene.strata());
+		row(detail, order.fixture(), order.seed(), observation.pin(), observation.result().outcome(), "STOCK_INVOCATION_WITNESSED", sample.scope());
+	}
 
 	private static void rollBridge(ProofInput input, MechanicalAdmission guard, Path candidates, KernelSource retained,
 		String kernelReader, String exactThreshold, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception

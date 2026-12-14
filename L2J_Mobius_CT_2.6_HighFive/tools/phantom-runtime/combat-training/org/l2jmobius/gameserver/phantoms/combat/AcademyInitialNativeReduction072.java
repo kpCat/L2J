@@ -35,11 +35,42 @@ public final class AcademyInitialNativeReduction072
 	private static final String MEMBERS = "initial-members.tsv.gz";
 	private static final String[] MEMBER_COLUMNS = { "driver", "fixture", "legacyWork", "initialWork", "modelRules",
 		"stockRanks", "proofUnits", "courseCredit" };
-	private static final int MAX_BRIDGE = 128 * 1024;
+	private static final int MAX_BRIDGE = 512 * 1024;
 
 	private record Key(String stage, String driver, String fixture, String seed) { }
 	private record Programs(Map<String, String> byDriver, Set<String> replacedUnits) { }
 	private record Workload(long original, long displaced) { }
+	record ApplicationEvidence(Stage stage, String scope, String pin, long seed) { }
+
+	static Map<String, ApplicationEvidence> retainedApplications(Path root, String[] args, String plan, String index, String engine,
+		Map<String, String> families) throws IOException
+	{
+		final var result = new HashMap<String, ApplicationEvidence>();
+		if (args.length == 11) { return result; }
+		final var directory = root.resolve("initial-roll-application");
+		final var proofs = proofIndex(directory);
+		for (int i = 11; i < args.length; i += 2)
+		{
+			final var replay = bridge(root, args[i], args[i + 1]);
+			require(replay.getFirst().startsWith(APPLICATION + "/BATCH\t"), "retained application uses an independently read legacy bridge");
+			retainBridge(root, replay, replay, plan, index, engine, families, new HashMap<>());
+			for (Stage stage : Stage.values())
+			{
+				final var fields = replay.get(2 + stage.ordinal()).split("\t", -1);
+				try (var in = reader(proofs.get(fields[7])))
+				{
+					final String scope = in.readLine().split("\t", -1)[1];
+					for (String line; (line = in.readLine()) != null;)
+					{
+						final var f = line.split("\t", -1);
+						require(result.putIfAbsent(f[0], new ApplicationEvidence(stage, scope, f[2], Long.parseLong(f[1]))) == null,
+							"one retained application receipt per condition");
+					}
+				}
+			}
+		}
+		return result;
+	}
 
 	public static void main(String[] args) throws IOException
 	{
@@ -65,9 +96,11 @@ public final class AcademyInitialNativeReduction072
 		final var families = new HashSet<String>();
 		for (int i = firstBridge; i < args.length; i += 4)
 		{
-			final String unit = retainBridge(root, bridge(root, args[i], args[i + 1]), bridge(root, args[i + 2], args[i + 3]),
+			final var nativeReport = bridge(root, args[i], args[i + 1]);
+			final var replay = bridge(root, args[i + 2], args[i + 3]);
+			final var admitted = retainBridge(root, nativeReport, replay,
 				args[2], index, engine, stockUnits, bindings);
-			require(families.add(unit), "one independently admitted displacement per stock family");
+			for (String unit : admitted) { require(families.add(unit), "one independently admitted displacement per stock family"); }
 		}
 		final var programs = stockPrograms ? stockPrograms(plan, initial, owned(root, args[7]), args[8])
 			: new Programs(Map.of(), Set.of());
@@ -109,7 +142,7 @@ public final class AcademyInitialNativeReduction072
 		AcademyCourseStorage.seal(destination.resolve("summary.tsv"), summary.toString(), 64 * 1024);
 	}
 
-	private static Map<String, String> units(Path plan, List<String> summary, String work) throws IOException
+	static Map<String, String> units(Path plan, List<String> summary, String work) throws IOException
 	{
 		final var result = new HashMap<String, String>();
 		try (var in = reader(table(plan, summary, "initial-units.tsv")))
@@ -212,19 +245,38 @@ public final class AcademyInitialNativeReduction072
 		return lines;
 	}
 
-	private static String retainBridge(Path root, List<String> nativeReport, List<String> replay, String plan, String index, String engine,
+	private static Set<String> retainBridge(Path root, List<String> nativeReport, List<String> replay, String plan, String index, String engine,
 		Map<String, String> stockUnits, Map<Key, String> bindings) throws IOException
 	{
 		require(nativeReport.size() == replay.size() && nativeReport.getFirst().equals(replay.getFirst()), "same bridge and replay");
 		final var info = replay.getFirst().split("\t", -1);
-		require(info.length == 8 && info[0].equals(APPLICATION + "/BATCH") && info[1].equals(plan) && info[2].equals(index)
-			&& info[5].equals(stockUnits.get(info[4])) && info[7].equals("NO_COURSE_CREDIT"), "exact admitted stock family and curriculum");
+		final String schema = info[0].equals(AcademyInitialThreshold072.APPLICATION + "/BATCH") ? AcademyInitialThreshold072.APPLICATION : APPLICATION;
+		final boolean joint = !schema.equals(APPLICATION);
+		require(info.length == 8 && info[0].equals(schema + "/BATCH") && info[1].equals(plan) && info[2].equals(index)
+			&& info[3].matches("[a-f0-9]{64}") && info[7].equals("NO_COURSE_CREDIT"), "exact stock application and curriculum");
+		final var families = new HashMap<String, String>();
+		if (joint)
+		{
+			require(info[5].equals(schema), "registered joint continuous application");
+			stockUnits.forEach((unit, contract) ->
+			{
+				if (AcademyInitialThreshold072.continuous(contract, info[4])) { families.put(unit, contract); }
+			});
+		}
+		else
+		{
+			require(info[5].equals(stockUnits.get(info[4])), "exact admitted stock family");
+			families.put(info[4], info[5]);
+		}
 		final var proofs = proofIndex(root.resolve("initial-roll-application"));
 		final boolean exact = info[6].startsWith(AcademyInitialThreshold072.AUTHORITY);
-		final String threshold = exact ? AcademyInitialThreshold072.proof(info[5], engine) : "";
-		require(exact ? info[6].equals(AcademyInitialThreshold072.AUTHORITY + threshold) : info[6].matches("[a-f0-9]{64}"),
+		final String threshold = joint ? AcademyInitialThreshold072.applicationProof(families, info[4], engine)
+			: exact ? AcademyInitialThreshold072.proof(info[5], engine) : "";
+		require(joint ? info[6].equals(threshold)
+			: exact ? info[6].equals(AcademyInitialThreshold072.AUTHORITY + threshold) : info[6].matches("[a-f0-9]{64}"),
 			"exact stock threshold authority or pinned empirical evaluator");
-		final var kernels = exact ? Map.<String, Path>of() : proofIndex(root.resolve("initial-roll-kernel"));
+		final var kernels = exact || joint ? Map.<String, Path>of() : proofIndex(root.resolve("initial-roll-kernel"));
+		final var witnessed = new HashSet<String>();
 		String prior = "-";
 		long expected = 0;
 		for (Stage stage : Stage.values())
@@ -234,7 +286,8 @@ public final class AcademyInitialNativeReduction072
 			final var restored = replay.get(position).split("\t", -1);
 			require(restored.length == 8 && applied.length == 8 && restored[0].equals(stage.name())
 				&& restored[1].equals("APPLICATION_ATTRIBUTED") && restored[2].equals("0")
-				&& restored[3].equals(restored[4]), "every application phase independently reproduced");
+				&& (joint ? Integer.parseInt(restored[3]) >= AcademyInitialCurriculum072.PARITY_FIXTURES
+					: restored[3].equals(restored[4])), "every application phase independently reproduced");
 			applied[2] = "0";
 			require(Arrays.equals(applied, restored), "replay preserves native evidence identities and counts");
 			final var proof = proofs.get(restored[7]);
@@ -242,28 +295,38 @@ public final class AcademyInitialNativeReduction072
 			try (var in = reader(proof))
 			{
 				final var f = in.readLine().split("\t", -1);
-				require(f.length == 6 && f[0].equals(APPLICATION) && f[2].equals(stage.name()) && f[4].equals(prior)
-					&& f[5].equals("ATTRIBUTION_ONLY") && (exact ? f[3].equals(threshold) : kernels.containsKey(f[3])),
+				require(f.length == 6 && f[0].equals(schema) && f[2].equals(stage.name()) && f[4].equals(prior)
+					&& f[5].equals("ATTRIBUTION_ONLY") && (exact || joint ? f[3].equals(threshold) : kernels.containsKey(f[3])),
 					"chain of application witnesses");
-				final String scope = PhantomCombatScenarioGenerator.digest(String.join("\n", APPLICATION, plan, info[3], info[4],
-					stage.name(), f[3], prior));
-				require(f[1].equals(scope) && proof.getFileName().toString().equals(scope + ".proof.tsv")
-					&& in.lines().count() == Long.parseLong(restored[3]), "application scope and complete witness receipts");
+				final String scope = joint ? AcademyInitialCurriculumFit072.applicationScope(plan, info[3], info[4], stage, f[3], prior)
+					: PhantomCombatScenarioGenerator.digest(String.join("\n", APPLICATION, plan, info[3], info[4], stage.name(), f[3], prior));
+				require(f[1].equals(scope) && proof.getFileName().toString().equals(scope + ".proof.tsv"), "exact application scope");
+				long count = 0;
+				for (String line; (line = in.readLine()) != null; count++)
+				{
+					final var scene = line.split("\t", -1);
+					require(scene.length == (joint ? 6 : 5) && scene[0].matches("[a-f0-9]{64}") && scene[2].matches("[a-f0-9]{64}")
+						&& scene[3].equals("MEASURED") && scene[4].equals("STOCK_INVOCATION_WITNESSED") && witnessed.add(scene[0]),
+						"separate independently attributed native witness per phase");
+				}
+				require(count == Long.parseLong(restored[3]), "complete native witness receipts");
 			}
 			prior = restored[7];
 			expected += Long.parseLong(restored[6]);
 		}
 		require(expected > 0 && replay.get(5).equals("admittedDisplacedOrders\t" + expected + "\tCONDITIONAL_STOCK_MODEL_ONLY")
-			&& replay.get(6).equals("displacedStage\tdriver\tfixture\tseed") && replay.size() - 7 == expected,
+			&& replay.get(6).equals("displacedStage\tdriver\tfixture\tseed" + (joint ? "\tunit" : "")) && replay.size() - 7 == expected,
 			"one displacement row for each admitted native substitution");
 		for (int i = 7; i < replay.size(); i++)
 		{
 			require(nativeReport.get(i).equals(replay.get(i)), "replay preserves each displaced physical order");
 			final var f = replay.get(i).split("\t", -1);
-			require(f.length == 4 && bindings.putIfAbsent(new Key(f[0], f[1], f[2], f[3]), info[4]) == null,
+			final String unit = joint && f.length == 5 ? f[4] : info[4];
+			require(f.length == (joint ? 5 : 4) && families.containsKey(unit) && !witnessed.contains(f[2])
+				&& bindings.putIfAbsent(new Key(f[0], f[1], f[2], f[3]), unit) == null,
 				"unique displaced physical order");
 		}
-		return info[4];
+		return families.keySet();
 	}
 
 	private static Map<String, Path> proofIndex(Path directory) throws IOException
