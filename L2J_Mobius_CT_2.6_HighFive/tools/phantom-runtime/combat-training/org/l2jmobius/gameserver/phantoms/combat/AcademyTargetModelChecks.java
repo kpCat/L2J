@@ -109,7 +109,7 @@ public final class AcademyTargetModelChecks
 
 	private static void checkDirectComposition(boolean party) throws Exception
 	{
-		final int[] allies = party ? new int[] { PlayerClass.ARCHMAGE.getId(), PlayerClass.DUELIST.getId() }
+		final int[] allies = party ? new int[] { PlayerClass.ARCHMAGE.getId(), PlayerClass.DUELIST.getId(), PlayerClass.HIEROPHANT.getId() }
 			: new int[] { PlayerClass.ARCHMAGE.getId() };
 		final int[] opponents = party ? new int[4] : new int[0];
 		Arrays.fill(opponents, PlayerClass.DUELIST.getId());
@@ -128,9 +128,18 @@ public final class AcademyTargetModelChecks
 				"the registered handler selects the same sole recipient in the actual roster");
 			require(AcademyMechanisticModel.directCompositionRecipient(program, caster, caster).isEmpty(),
 				"the conditional structure does not admit hostile self targeting");
+			final var singleOperator = AcademyTactics.trainingSkills(caster).stream()
+				.filter(skill -> skill.getTargetType() == TargetType.ONE && skill.hasNegativeEffect())
+				.map(AcademyTargetModelChecks::directComposition).flatMap(Optional::stream)
+				.filter(candidate -> candidate.schema().equals(AcademyMechanisticModel.SINGLE_OPERATOR_SCHEMA)).findFirst().orElseThrow();
+			require(singleOperator.skill().getTargetList(caster, false, target).equals(List.of(target))
+				&& AcademyMechanisticModel.directCompositionRecipient(singleOperator, caster, target).orElseThrow() == target,
+				"single operator reuses the stock recipient without a model for its outcome");
+			System.out.printf(Locale.ROOT, "ACADEMY_SINGLE_OPERATOR target=%s skill=%d:%d handler=%s credit=NONE%n",
+				singleOperator.skill().getTargetType(), singleOperator.skill().getId(), singleOperator.skill().getLevel(), singleOperator.effectHandler());
 			if (party)
 			{
-				final var ally = scene.left().getLast();
+				final var ally = scene.left().get(1);
 				require(AcademyMechanisticModel.directCompositionRecipient(program, ally, target).isEmpty(),
 					"an unacquired rank stays outside the local program");
 				final var area = AcademyTactics.trainingSkill(caster, 1296);
@@ -142,6 +151,16 @@ public final class AcademyTargetModelChecks
 					"the self handler selects the caster even with a different object selected");
 				System.out.printf(Locale.ROOT, "ACADEMY_DIRECT_COMPOSITION_SELF skill=%d:%d contract=%s credit=NONE%n",
 					self.skill().getId(), self.skill().getLevel(), self.contract());
+				final var support = scene.left().getLast();
+				final var partyMember = directComposition(AcademyTactics.trainingSkill(support, 1411)).orElseThrow();
+				require(partyMember.schema().equals(AcademyMechanisticModel.SINGLE_OPERATOR_SCHEMA)
+					&& partyMember.skill().getTargetList(support, false, ally).equals(List.of(ally))
+					&& AcademyMechanisticModel.directCompositionRecipient(partyMember, support, ally).orElseThrow() == ally
+					&& partyMember.skill().getTargetList(support, false, target).isEmpty()
+					&& AcademyMechanisticModel.directCompositionRecipient(partyMember, support, target).isEmpty(),
+					"party member reuses the stock selection and rejects a non-member");
+				System.out.printf(Locale.ROOT, "ACADEMY_SINGLE_OPERATOR_PARTY skill=%d:%d handler=%s credit=NONE%n",
+					partyMember.skill().getId(), partyMember.skill().getLevel(), partyMember.effectHandler());
 			}
 			System.out.printf(Locale.ROOT, "ACADEMY_DIRECT_COMPOSITION allies=%d opponents=%d skill=%d:%d contract=%s credit=NONE%n",
 				allies.length, enemies.size(), program.skill().getId(), program.skill().getLevel(), program.contract());

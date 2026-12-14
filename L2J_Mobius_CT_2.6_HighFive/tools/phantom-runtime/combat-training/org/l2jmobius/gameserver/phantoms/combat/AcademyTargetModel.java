@@ -44,12 +44,12 @@ final class AcademyTargetModel
 		return name == null ? "" : PREFIX + name;
 	}
 
-	/** The pinned ONE and SELF handlers take a selected object or the caster, without enumerating a roster. */
+	/** These pinned handlers either reject the selection or return exactly one recipient. */
 	static String singletonHandler(Skill skill)
 	{
 		return switch (skill.getTargetType())
 		{
-			case ONE, SELF -> handler(skill);
+			case ONE, SELF, PARTY_MEMBER, PARTY_OTHER, SUMMON, PET, SERVITOR -> handler(skill);
 			default -> "";
 		};
 	}

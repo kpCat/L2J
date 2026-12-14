@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.qol.PersonalCharacterQoLService;
 final class AcademyMechanisticModel
 {
 	static final String DIRECT_COMPOSITION_SCHEMA = "ACADEMY_STOCK_DIRECT_COMPOSITION/1";
+	static final String SINGLE_OPERATOR_SCHEMA = "ACADEMY_STOCK_SINGLE_OPERATOR/1";
 
 	enum Rule
 	{
@@ -188,15 +189,15 @@ final class AcademyMechanisticModel
 		return List.copyOf(result);
 	}
 
-	record DirectComposition(Skill skill, String targetHandler, String effectHandler)
+	record DirectComposition(String schema, Skill skill, String targetHandler, String effectHandler)
 	{
 		String contract()
 		{
-			return String.join("/", DIRECT_COMPOSITION_SCHEMA, targetHandler, EffectScope.GENERAL.name(), effectHandler);
+			return String.join("/", schema, targetHandler, EffectScope.GENERAL.name(), effectHandler);
 		}
 	}
 
-	/** Exactly one modeled native callback in the admitted recipient's GENERAL scope. */
+	/** One declared operator after native admission. Its result, rolls and lifetime remain separate obligations. */
 	static Optional<DirectComposition> directComposition(Skill skill, List<AcademyMechanics.Binding> bindings, List<Rule> rules)
 	{
 		if (skill == null) { return Optional.empty(); }
@@ -213,7 +214,11 @@ final class AcademyMechanisticModel
 			case DIRECT_HEAL, PHYSICAL_DAMAGE_LAW, MAGICAL_DAMAGE_LAW -> true;
 			default -> false;
 		});
-		return local ? Optional.of(new DirectComposition(skill, target, effect.handler())) : Optional.empty();
+		if (local && (skill.getTargetType() == TargetType.ONE || skill.getTargetType() == TargetType.SELF))
+		{ return Optional.of(new DirectComposition(DIRECT_COMPOSITION_SCHEMA, skill, target, effect.handler())); }
+		if (effect.execution() != AcademyMechanics.Execution.CAST || !skill.getEffects(EffectScope.GENERAL).getFirst().getReferencedSkills().isEmpty())
+		{ return Optional.empty(); }
+		return Optional.of(new DirectComposition(SINGLE_OPERATOR_SCHEMA, skill, target, effect.handler()));
 	}
 
 	/** Resolve the conditional structure on the current private input using the registered native handler. */

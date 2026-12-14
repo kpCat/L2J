@@ -535,6 +535,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "pvpRetiredFitFramesAndAdditionalReservations", pvpFrames.retiredFit(), pvpFrames.additionalFit());
 			row(summary, "hypothesizedProofUnits", units.size());
 			row(summary, "stockCompositionContract", AcademyMechanisticModel.DIRECT_COMPOSITION_SCHEMA);
+			row(summary, "stockSingleOperatorContract", AcademyMechanisticModel.SINGLE_OPERATOR_SCHEMA);
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());
 			row(summary, "stockRollContract", AcademyInitialRoll072.VERSION);
