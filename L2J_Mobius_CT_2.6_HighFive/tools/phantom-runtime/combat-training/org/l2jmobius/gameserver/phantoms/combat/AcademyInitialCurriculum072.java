@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -205,6 +206,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
 	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
+	private final Map<Execution, Map<String, Integer>> reservationShares = new java.util.EnumMap<>(Execution.class);
 	private final Map<String, Lane> lanes;
 	private final Map<String, RankProgram> programs = new TreeMap<>();
 	private final Map<String, Scene> scenes = new HashMap<>();
@@ -223,7 +225,8 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
 	private long discoveries, comparisons, modelOnly, accepted, nativeHistoryCandidates, stockCompositionDrivers;
 
-	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast, boolean ordinaryCallbackTrace, int statusCasts) { }
+	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
+		boolean ordinaryCallbackTrace, String executor, int statusCasts) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
 		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill continuousRank, boolean nativeComposition) { }
 
@@ -414,7 +417,41 @@ public final class AcademyInitialCurriculum072
 		final String policy = AcademyNativeEpisode.stockPolicyContext(setup);
 		final boolean ordinaryCast = (policy.equals("PVE") || policy.equals("PVP") || policy.equals("red") || policy.equals("blue"))
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
-		return new Scene(List.copyOf(features), setup.encounter(), policy, ordinaryCast, AcademyInitialComposition072.ordinaryScene(setup), setup.statuses().size());
+		final boolean ordinaryCallbackTrace = AcademyInitialComposition072.ordinaryScene(setup);
+		return new Scene(List.copyOf(features), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
+			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size());
+	}
+
+	static String receiptExecutor(AcademyScenarioSpec setup, boolean ordinary)
+	{
+		if (AcademyVenomRaid068.exercise(setup)) { return "VENOM_RAID"; }
+		if (ordinary) { return "ACTOR"; }
+		final var cast = setup.npcCast();
+		if (cast != null)
+		{
+			final String recipient = cast.allyRecipient() >= 0 ? "NPC_ALLY" : cast.recipient() < 0 ? "SELF" : "PLAYER";
+			if (cast.reflectWeapon() != null) { return "NPC_CAST/REFLECT/" + cast.reflectWeapon(); }
+			if (cast.absorbProbe()) { return "NPC_CAST/ABSORB"; }
+			if (cast.reinforcementDefense()) { return "NPC_CAST/REINFORCEMENT"; }
+			if (cast.raidRecovery()) { return "NPC_CAST/RAID_RECOVERY"; }
+			if (cast.fieldSupport()) { return "NPC_CAST/SUPPORT/" + (cast.killReward() == null ? "DIRECT" : "KILL_REWARD"); }
+			if (cast.wormState() != null) { return "NPC_CAST/WORM_STATE"; }
+			if (cast.beastTraining() != null) { return "NPC_CAST/BEAST_TRAINING"; }
+			return "NPC_CAST/" + setup.encounter() + "/" + recipient;
+		}
+		if (setup.reagentCast() != null) { return "REAGENT_CAST"; }
+		if (setup.trapCast() != null) { return "TRAP_CAST"; }
+		if (setup.cubicMode() != null) { return "CUBIC/" + setup.cubicMode(); }
+		if (setup.supportGrant() != null) { return "SUPPORT_GRANT"; }
+		if (setup.petMeal() != null) { return "PET_MEAL"; }
+		if (setup.petCall() != null) { return "PET_CALL/" + setup.encounter(); }
+		if (setup.revival() != null) { return setup.revival().delayed() ? "DELAYED_REVIVAL" : "DIRECT_REVIVAL"; }
+		if (setup.fieldPull() != null) { return "FIELD_PULL"; }
+		if (setup.groundHerb() != 0) { return "GROUND_HERB"; }
+		if (setup.maguenPlasma() != null) { return "MAGUEN"; }
+		if (setup.pairedRaidRecovery()) { return "PAIRED_RAID_RECOVERY"; }
+		if (setup.pairedRaid()) { return "PAIRED_RAID"; }
+		return "PRIVATE/" + setup.encounter();
 	}
 
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
@@ -787,7 +824,8 @@ public final class AcademyInitialCurriculum072
 			if (program.nativeComposition() && scene.ordinaryCallbackTrace() && fields[5].equals("ACTION")
 				&& AcademyInitialComposition072.ordinarySource(objective)) { traceableCompositionDrivers.add(objective.id()); }
 		}
-		final String dispatch = "dispatch/" + objective.domain() + "/" + fields[5] + "/" + target;
+		final String executor = route == null ? scene.executor() : "PRIVATE/" + route.name();
+		final String dispatch = "dispatch/" + objective.domain() + "/" + fields[5] + "/" + target + "/executor/" + executor;
 		dispatchByDriver.put(objective.id(), add(Work.APPLICABILITY, dispatch, guardProbe, PARITY_FIXTURES, proof));
 		final var setup = scene.strata().stream().filter(f -> !f.startsWith("opponentLevel=")).toList();
 		for (String condition : setup)
@@ -1083,6 +1121,16 @@ public final class AcademyInitialCurriculum072
 
 	private Budget schedule() throws IOException
 	{
+		final var reservations = units.values().stream()
+			.sorted(Comparator.comparingDouble((Unit unit) -> unit.pool.size() / (double) Math.max(1, unit.minimum))
+				.thenComparing(unit -> unit.work).thenComparing(unit -> unit.contract)).toList();
+		for (var unit : reservations)
+		{
+			for (var probe : unit.pool.values())
+			{
+				reservationShares.computeIfAbsent(probe.execution(), unused -> new HashMap<>()).merge(probe.id(), 1, Integer::sum);
+			}
+		}
 		final var orders = new TreeMap<OrderKey, Order>();
 		final var reservedGuardUnits = new HashSet<String>();
 		final var reservedCompositionUnits = new HashSet<String>();
@@ -1109,7 +1157,7 @@ public final class AcademyInitialCurriculum072
 			{
 				history += (long) AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyObjectivePlan.decode(id).product()) * Stage.values().length;
 			}
-			for (var unit : units.values())
+			for (var unit : reservations)
 			{
 				if (unit.work == Work.STOCK_ROLL) { continue; }
 				int guardPanels = 0, compositionPanels = 0, privatePanels = 0;
@@ -1374,10 +1422,15 @@ public final class AcademyInitialCurriculum072
 	{
 		return unit.pool.values().stream().filter(p -> repairedPhases.getOrDefault(p.fixture(), p.stage()) == stage)
 			.map(p -> p.stage() == stage ? p : new Probe(p.id(), p.fixture(), stage, p.execution(), p.strata()))
-			.sorted(Comparator.comparingInt(this::statusCasts)).toList();
+			.sorted(Comparator.comparingInt(this::statusCasts).thenComparing(Comparator.comparingInt(this::reservationShares).reversed())).toList();
 	}
 
 	private int statusCasts(Probe probe) { return scenes.get(probe.fixture()).statusCasts(); }
+
+	private int reservationShares(Probe probe)
+	{
+		return reservationShares.get(probe.execution()).get(probe.id());
+	}
 
 	private Map<String, Probe> reserve(Unit unit, Set<OrderKey> alreadyOrdered, List<Probe> remaining)
 	{
@@ -1387,6 +1440,12 @@ public final class AcademyInitialCurriculum072
 	}
 
 	private void fillReservations(Unit unit, Set<OrderKey> alreadyOrdered, List<Probe> remaining, Map<String, Probe> chosen)
+	{
+		fillReservations(unit, probe -> alreadyOrdered.contains(key(probe)), this::reusableFixture, remaining, chosen);
+	}
+
+	static void fillReservations(Unit unit, Predicate<Probe> alreadyOrdered, Predicate<Probe> retained,
+		List<Probe> remaining, Map<String, Probe> chosen)
 	{
 		final var uncovered = new HashSet<>(unit.scope);
 		for (var selected : chosen.values()) { uncovered.removeAll(selected.strata()); }
@@ -1399,9 +1458,10 @@ public final class AcademyInitialCurriculum072
 			{
 				int gain = 0;
 				for (String feature : candidate.strata()) { if (uncovered.contains(feature)) { gain++; } }
-				if (gain == 0 || gain < best) { continue; }
-				final int reuse = alreadyOrdered.contains(key(candidate)) ? 2 : reusableFixture(candidate) ? 1 : 0;
-				if (gain > best || reuse > bestReuse)
+				if (gain == 0) { continue; }
+				final int reuse = alreadyOrdered.test(candidate) ? 2 : retained.test(candidate) ? 1 : 0;
+				// Cover named conditions at the lowest incremental physical cost before adding a new job.
+				if (reuse > bestReuse || reuse == bestReuse && gain > best)
 				{
 					next = candidate;
 					best = gain;
@@ -1416,12 +1476,12 @@ public final class AcademyInitialCurriculum072
 		for (var candidate : remaining)
 		{
 			if (chosen.size() >= unit.minimum) { break; }
-			if (alreadyOrdered.contains(key(candidate))) { chosen.putIfAbsent(candidate.fixture(), candidate); }
+			if (alreadyOrdered.test(candidate)) { chosen.putIfAbsent(candidate.fixture(), candidate); }
 		}
 		for (var candidate : remaining)
 		{
 			if (chosen.size() >= unit.minimum) { break; }
-			if (reusableFixture(candidate)) { chosen.putIfAbsent(candidate.fixture(), candidate); }
+			if (retained.test(candidate)) { chosen.putIfAbsent(candidate.fixture(), candidate); }
 		}
 		for (var candidate : remaining)
 		{

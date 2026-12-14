@@ -78,7 +78,37 @@ public final class AcademyInitialEvidence072Checks
 		checkContinuationWork();
 		checkPhaseExchange(false);
 		checkPhaseExchange(true);
+		checkReservationReuse();
+		checkReceiptExecutors();
 		System.out.println("ACADEMY_INITIAL_EVIDENCE_OK");
+	}
+
+	private static void checkReservationReuse() throws IOException
+	{
+		final var unit = new Unit(Work.APPLICABILITY, "two requisite conditions", 2, 1);
+		final var both = coverageProbe("new-job", Stage.QUALIFICATION, "first", "second");
+		final var first = coverageProbe("shared-first", Stage.QUALIFICATION, "first");
+		final var second = coverageProbe("shared-second", Stage.QUALIFICATION, "second");
+		final var candidates = List.of(both, first, second);
+		for (var probe : candidates) { unit.include(probe, false); }
+		final var chosen = new HashMap<String, Probe>();
+		final var shared = Set.of(first, second);
+		AcademyInitialCurriculum072.fillReservations(unit, shared::contains, probe -> false, candidates, chosen);
+		require(Set.copyOf(chosen.values()).equals(shared),
+			"two independent named strata reuse existing physical jobs and keep the distinct witness minimum");
+	}
+
+	private static void checkReceiptExecutors() throws IOException
+	{
+		final var team = List.of(new AcademyScenarioSpec.Actor(76, "ordinary"));
+		final var npcs = List.of(new AcademyScenarioSpec.Npc(20001, 76));
+		final var ordinary = new AcademyScenarioSpec(team, List.of(), npcs, "ordinary", List.of());
+		final var first = new AcademyScenarioSpec(team, List.of(), npcs, "ordinary", List.of(), new AcademyScenarioSpec.NpcCast(0, 0, 4999, 1));
+		final var second = new AcademyScenarioSpec(team, List.of(), npcs, "ordinary", List.of(), new AcademyScenarioSpec.NpcCast(0, 0, 4999, 2));
+		final String actor = AcademyInitialCurriculum072.receiptExecutor(ordinary, AcademyInitialComposition072.ordinaryScene(ordinary));
+		final String npc = AcademyInitialCurriculum072.receiptExecutor(first, AcademyInitialComposition072.ordinaryScene(first));
+		require(!actor.equals(npc) && npc.equals(AcademyInitialCurriculum072.receiptExecutor(second, AcademyInitialComposition072.ordinaryScene(second))),
+			"the independent execution family separates an explicit NPC settlement from a player cast across rank inputs");
 	}
 
 	private static void checkPhaseExchange(boolean lockReplacement) throws IOException
