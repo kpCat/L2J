@@ -56,6 +56,7 @@ public final class AcademyInitialCurriculumFit072
 	private static final int POLICY_BLOCKS = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
 	private static final String MIX_BENCHMARK = "--observe-fit-mix";
 	private static final String ADVANCE_MECHANICAL = "--advance-mechanical";
+	private static final String ADVANCE_POLICY_FAMILY = "--advance-policy-family";
 
 	private record Order(Stage stage, Execution execution, Objective objective, String fixture, int replicate, long seed, int seconds, String units) { }
 	private record Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank)
@@ -86,7 +87,8 @@ public final class AcademyInitialCurriculumFit072
 
 	public static void main(String[] args)
 	{
-		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, "--prepare-pvp-fit", "--observe-prepared-fit",
+		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY,
+			"--prepare-pvp-fit", "--observe-prepared-fit",
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
 			"--advance-policy-blind").contains(args[0]);
 		int exit = 1;
@@ -108,6 +110,8 @@ public final class AcademyInitialCurriculumFit072
 		final String mode = args.length == 0 ? "" : args[0];
 		final boolean benchmark = mode.equals(MIX_BENCHMARK);
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
+		final boolean advancePolicy = mode.equals(ADVANCE_POLICY_FAMILY);
+		final boolean advanceFamily = advanceMechanical || advancePolicy;
 		final long start = benchmark ? System.nanoTime() : 0;
 		final long startCpu = benchmark ? cpuMillis() : -1;
 		final boolean policyFrontier = List.of("--advance-policy-fit", "--advance-policy-qualification", "--advance-policy-blind",
@@ -146,7 +150,7 @@ public final class AcademyInitialCurriculumFit072
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit() : limit <= POLICY_BLOCKS),
 			"bounded first-stage batch");
 		require(!policyFrontier || offset == 0, "the adaptive policy frontier resumes only from sealed receipts");
-		require(!advanceMechanical || !args[7].equals("ALL") && offset == 0, "one mechanical family resumes from sealed receipts");
+		require(!advanceFamily || !args[7].equals("ALL") && offset == 0, "one proof family resumes from sealed receipts");
 		require(!benchmark || args[7].equals("ALL") && offset == 0 && limit >= Execution.values().length,
 			"the mixed benchmark requires a bounded FIT agenda across execution routes");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
@@ -172,14 +176,14 @@ public final class AcademyInitialCurriculumFit072
 		final var orderTable = table(plan, summary, "initial-orders.tsv");
 		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit") || benchmark,
 			"only the initial FIT agenda may share a batch across proof units");
-		final boolean guarded = mechanicalAssessment || advanceMechanical || policyFrontier || postFit || mode.equals("--observe-fit") && !args[7].equals("ALL");
+		final boolean guarded = mechanicalAssessment || advanceFamily || policyFrontier || postFit || mode.equals("--observe-fit") && !args[7].equals("ALL");
 		final String reserveTable = AcademyInitialCurriculum072.ADMISSION_RESERVE;
 		final var guard = guarded ? mechanicalAdmission(table(plan, summary, "initial-units.tsv"),
 			summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 				? table(plan, summary, reserveTable) : null, args[7], index) : null;
 		final var expected = rollAssessment ? Work.STOCK_ROLL : compositionAssessment ? Work.COMPOSITION
 			: privateAssessment ? Work.PRIVATE_EXECUTOR : Work.APPLICABILITY;
-		require((!mechanicalAssessment || guard != null && guard.work() == expected) && (!(policyAssessment || policyFrontier) || guard == null),
+		require((!mechanicalAssessment || guard != null && guard.work() == expected) && (!(policyAssessment || policyFrontier || advancePolicy) || guard == null),
 			"use the assessment for the sealed policy or mechanical proof type");
 		require(!advanceMechanical || guard != null && guard.ready().equals(EnumSet.allOf(Stage.class)),
 			"all mechanical phases must have reserved independent inputs");
@@ -188,7 +192,7 @@ public final class AcademyInitialCurriculumFit072
 			"reuse requires the sealed dispatch proof unit");
 		final Set<Long> dispatchSeeds = reuseDispatch
 			? dispatchSeeds(table(plan, summary, AcademyInitialCurriculum072.DISPATCH_ORDERS), stage, args[7]) : null;
-		final var orders = advanceMechanical ? List.<Order>of() : orders(orderTable, index, stage, args[7], offset,
+		final var orders = advanceFamily ? List.<Order>of() : orders(orderTable, index, stage, args[7], offset,
 			assessment || policyFrontier || benchmark ? Integer.MAX_VALUE : limit, dispatchSeeds);
 		if (guard != null)
 		{
@@ -209,7 +213,7 @@ public final class AcademyInitialCurriculumFit072
 			? table(plan, summary, recoveryFile) : null;
 		final var preparedRanks = AcademyInitialEvidence072.rankSource(summary).isEmpty() ? Map.<String, AcademyNativeWorkWave072.RankOrder>of()
 			: readPreparedRanks(table(plan, summary, AcademyInitialCurriculum072.PREPARED_RANKS));
-		final var strata = assessment || advanceMechanical || policyFrontier || postFit ? table(plan, summary, "initial-strata.tsv") : null;
+		final var strata = assessment || advanceFamily || policyFrontier || postFit ? table(plan, summary, "initial-strata.tsv") : null;
 		final var output = root.resolve(args[10]);
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new initial FIT result");
 		final var frozen = postFit ? phaseProof(root, args[11], args[12]) : null;
@@ -280,6 +284,11 @@ public final class AcademyInitialCurriculumFit072
 			if (advanceMechanical)
 			{
 				advanceMechanical(proofInput, guard, bank, output, limit, AcademyActors.idleBaseline());
+				return;
+			}
+			if (advancePolicy)
+			{
+				advancePolicyFamily(proofInput, output, limit, AcademyActors.idleBaseline());
 				return;
 			}
 			final var batchOrders = benchmark ? mixedFitOrders(orders, AcademyInitialEvidence072.issued(root).keySet(), limit) : orders;
@@ -469,17 +478,14 @@ public final class AcademyInitialCurriculumFit072
 					consumed++;
 				}
 				final var assessment = assess(input, guard, stage, fitPin, qualPin, current);
-				final String name = PhantomCombatScenarioGenerator.digest(input.plan() + "\n" + input.unit() + "\n" + stage) + ".tsv";
-				final var proof = proofs.resolve(name);
+				final var proof = proofPath(input, proofs, stage);
 				if (!assessment.accepted())
 				{
 					require(Files.notExists(proof, NOFOLLOW_LINKS), "published mechanical proof lost its evidence");
 					row(out, stage, pending ? "WAITING_FOR_RESERVED_OBSERVATIONS" : "PANEL_NOT_ADMITTED", consumed - before, "-", "-");
 					break;
 				}
-				if (Files.notExists(proof, NOFOLLOW_LINKS)) { AcademyCourseStorage.seal(proof, assessment.canonical(), 128 * 1024); }
-				require(assessment.canonical().equals(Files.readString(AcademyCampaign.plain(proof))),
-					"exact accepted mechanical proof survives continuation");
+				AcademyCourseStorage.seal(proof, assessment.canonical(), 128 * 1024);
 				final String pin = digest(proof);
 				row(out, stage, "ACCEPTED", consumed - before, input.root().relativize(proof), pin);
 				if (stage == Stage.FIT) { fitPin = pin; }
@@ -488,6 +494,11 @@ public final class AcademyInitialCurriculumFit072
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		AcademyCourseStorage.seal(output, report.toString(), 4096);
+	}
+
+	private static Path proofPath(ProofInput input, Path directory, Stage stage)
+	{
+		return directory.resolve(PhantomCombatScenarioGenerator.digest(input.plan() + "\n" + input.unit() + "\n" + stage) + ".tsv");
 	}
 
 	private static void writePrimitive(BufferedWriter out, Block block, Observation observation) throws IOException
@@ -527,13 +538,18 @@ public final class AcademyInitialCurriculumFit072
 		WorkBlocks policyBlocks(List<Order> orders, Stage stage) throws IOException
 		{
 			if (policyRecovery == null) { return blocks(orders, null); }
-			final var witness = witnesses(strata, unit, stage);
-			final var recovery = recoveryOrders(policyRecovery, index, unit, stage, orders, witness.fixtures());
+			final var recovery = policyReserves(orders, stage);
 			final var combined = new ArrayList<>(orders);
 			combined.addAll(recovery.orders());
 			if (stage != Stage.FIT) { requireIndependentPolicyOrders(combined, stage); }
 			return new WorkBlocks(boundBlocks(program, index, combined, pvpFrames, preparedRanks, representatives, policyRepresentatives),
 				Map.of(), orders.size(), recovery.alternatives());
+		}
+
+		PolicyRecovery policyReserves(List<Order> orders, Stage stage) throws IOException
+		{
+			if (policyRecovery == null) { return new PolicyRecovery(List.of(), Map.of()); }
+			return recoveryOrders(policyRecovery, index, unit, stage, orders, witnesses(strata, unit, stage).fixtures());
 		}
 
 		WorkBlocks blocks(List<Order> orders, MechanicalAdmission guard) throws IOException
@@ -840,6 +856,7 @@ public final class AcademyInitialCurriculumFit072
 	private record Assessment(String canonical, boolean accepted) { }
 
 	private record PolicyArm(Block block, boolean stock) { }
+	private record PolicyAdvance(PolicyProgress progress, String boundary, int attempts, int recoveryArms) { }
 
 	private record PolicyProgress(Assessment assessment, String boundary, PolicyArm next, int pairs, Set<String> pendingWitnesses,
 		int missingWitnesses, int consumedReservations)
@@ -864,6 +881,17 @@ public final class AcademyInitialCurriculumFit072
 	private static void policyBatch(ProofInput input, Stage stage, String fitPin, String qualPin, WorkBlocks work,
 		Path output, int maximumArms, AcademyActors.WorldBaseline idle) throws Exception
 	{
+		final var advanced = advancePolicyPhase(input, stage, fitPin, qualPin, work, maximumArms, idle);
+		final var progress = advanced.progress();
+		AcademyCourseStorage.seal(output, progress.assessment().canonical(), 128 * 1024);
+		System.out.printf("ACADEMY_POLICY_BATCH/1\t%s\t%s\tnativeArms=%d\trecoveryArms=%d\tpaired=%d\treservedBlocks=%d\tremainingBlocks=%d\tcredit=NONE%n",
+			stage, advanced.boundary(), advanced.attempts(), advanced.recoveryArms(), progress.pairs(), work.primary().size(),
+			work.primary().size() - progress.consumedReservations());
+	}
+
+	private static PolicyAdvance advancePolicyPhase(ProofInput input, Stage stage, String fitPin, String qualPin, WorkBlocks work,
+		int maximumArms, AcademyActors.WorldBaseline idle) throws Exception
+	{
 		final String scope = phaseScope(input.plan(), stage, fitPin, qualPin);
 		final var bank = input.root().resolve("initial-fit-observations");
 		int observed = 0;
@@ -883,9 +911,68 @@ public final class AcademyInitialCurriculumFit072
 			if (progress.consumedReservations() >= work.ordinaryCount()) { recoveryArms++; }
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
-		AcademyCourseStorage.seal(output, progress.assessment().canonical(), 128 * 1024);
-		System.out.printf("ACADEMY_POLICY_BATCH/1\t%s\t%s\tnativeArms=%d\trecoveryArms=%d\tpaired=%d\treservedBlocks=%d\tremainingBlocks=%d\tcredit=NONE%n",
-			stage, boundary, observed, recoveryArms, progress.pairs(), work.primary().size(), work.primary().size() - progress.consumedReservations());
+		return new PolicyAdvance(progress, boundary, observed, recoveryArms);
+	}
+
+	private static void advancePolicyFamily(ProofInput input, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
+	{
+		final var agenda = new ArrayList<Order>();
+		final var assigned = new HashMap<String, Stage>();
+		final var primaryCounts = new EnumMap<Stage, Integer>(Stage.class);
+		final var reserves = new EnumMap<Stage, PolicyRecovery>(Stage.class);
+		for (Stage stage : Stage.values())
+		{
+			requireIndependentPanel(input.strata(), input.unit(), stage);
+			final var primary = input.orders(stage);
+			final var recovery = input.policyReserves(primary, stage);
+			final var phase = new ArrayList<>(primary);
+			phase.addAll(recovery.orders());
+			if (stage != Stage.FIT) { requireIndependentPolicyOrders(phase, stage); }
+			for (var order : phase)
+			{
+				final var previous = assigned.putIfAbsent(order.fixture(), stage);
+				require(previous == null || previous == stage, "reserved comparison fixture belongs to one independent phase");
+			}
+			primaryCounts.put(stage, primary.size());
+			reserves.put(stage, recovery);
+			agenda.addAll(phase);
+		}
+		final boolean stock = agenda.getFirst().execution() == Execution.POLICY_EPISODE;
+		require(agenda.stream().allMatch(order -> order.execution().arms() == 2 && (order.execution() == Execution.POLICY_EPISODE) == stock),
+			"one paired intervention across all phases");
+		final var blocks = input.blocks(agenda, null).primary();
+		final var proofs = input.root().resolve("initial-policy-proofs");
+		if (Files.notExists(proofs, NOFOLLOW_LINKS)) { Files.createDirectory(proofs); }
+		AcademyCampaign.plain(proofs);
+		String fitPin = "-", qualPin = "-";
+		int attempts = 0;
+		final var report = new StringWriter();
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, "ACADEMY_POLICY_FAMILY_BATCH/1", input.plan(), input.index(), input.reader(), input.unit(), "NO_COURSE_CREDIT");
+			row(out, "stage", "boundary", "freshArms", "recoveryArms", "pairedBlocks", "proof", "proofSha256");
+			for (Stage stage : Stage.values())
+			{
+				final var work = new WorkBlocks(blocks.stream().filter(block -> block.order().stage() == stage).toList(),
+					Map.of(), primaryCounts.get(stage), reserves.get(stage).alternatives());
+				final var current = advancePolicyPhase(input, stage, fitPin, qualPin, work, limit - attempts, idle);
+				attempts += current.attempts();
+				final var progress = current.progress();
+				final var proof = proofPath(input, proofs, stage);
+				if (!progress.assessment().accepted())
+				{
+					require(Files.notExists(proof, NOFOLLOW_LINKS), "published policy proof lost its evidence");
+					row(out, stage, current.boundary(), current.attempts(), current.recoveryArms(), progress.pairs(), "-", "-");
+					break;
+				}
+				AcademyCourseStorage.seal(proof, progress.assessment().canonical(), 128 * 1024);
+				final String pin = digest(proof);
+				row(out, stage, "ACCEPTED", current.attempts(), current.recoveryArms(), progress.pairs(), input.root().relativize(proof), pin);
+				if (stage == Stage.FIT) { fitPin = pin; }
+				if (stage == Stage.QUALIFICATION) { qualPin = pin; }
+			}
+		}
+		AcademyCourseStorage.seal(output, report.toString(), 4096);
 	}
 
 	private static PolicyProgress policyProgress(ProofInput input, Stage stage, String fitPin, String qualPin, WorkBlocks work) throws IOException

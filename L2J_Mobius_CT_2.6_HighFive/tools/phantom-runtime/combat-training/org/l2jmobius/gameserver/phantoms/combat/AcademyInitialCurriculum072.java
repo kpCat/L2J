@@ -630,8 +630,9 @@ public final class AcademyInitialCurriculum072
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());
 			row(summary, "stockEffectProgramContract", AcademyInitialComposition072.STOCK_PROGRAM);
-			row(summary, "stockEffectProgramScope", "PRIMARY_UNREFLECTED_VISITS_AFTER_NATIVE_SELECTION",
-				"ADMISSION,REFLECTION,EVASION,CONDITIONS,VALUES,REACTIONS_AND_TIMERS_REMAIN_SEPARATE");
+			row(summary, "stockEffectProgramScope", "PRIMARY_UNREFLECTED_DECLARATION_AFTER_BOUND_RANK_ENTERS_STOCK_APPLY_EFFECTS",
+				"GENERAL_FOR_NONPLAYABLE_SOURCE_ELSE_NATIVE_RECIPIENT_SCOPE",
+				"DISPATCH,ADMISSION,REFLECTION,EVASION,CONDITIONS,VALUES,REACTIONS_AND_TIMERS_REMAIN_SEPARATE");
 			row(summary, "driversWithStockEffectProgram", stockProgramDrivers);
 			row(summary, "stockEffectProgramUnits", units.values().stream().filter(u -> u.work == Work.STOCK_EFFECT_PROGRAM).count());
 			row(summary, "stockRollContract", AcademyInitialRoll072.VERSION);
@@ -869,9 +870,10 @@ public final class AcademyInitialCurriculum072
 			stockCompositionDrivers++;
 			add(Work.STOCK_COMPOSITION, program.directComposition(), probe.within(List.of()), 0, proof);
 		}
-		else if (route == null && program.effectProgram() != null && scene.executor().equals("ACTOR") && scene.ordinaryCallbackTrace()
-			&& fields[5].equals("ACTION") && AcademyInitialComposition072.ordinarySource(objective))
+		else if (route == null && program.effectProgram() != null && unavailable.isEmpty() && objective.selector().isEmpty())
 		{
+			// The source's admission remains native. Once it enters Skill.applyEffects at this rank,
+			// the stock scopes determine the conditional declaration and callback order.
 			stockProgramDrivers++;
 			add(Work.STOCK_EFFECT_PROGRAM, program.effectProgram().contract(), probe.within(List.of()), 0, proof);
 		}
