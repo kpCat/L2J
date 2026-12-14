@@ -549,9 +549,7 @@ public final class AcademyInitialCurriculumFit072
 		final var result = first.result();
 		// Only refusal before the requested action is a preparation gate. Misses, resistance,
 		// missing numerical components and later failures retain their experimental route.
-		final boolean refused = result.opening() == null && result.actions().isEmpty() && result.atoms().isEmpty()
-			&& (AcademyInitialEvidence072.mayUseAdmissionReserve(result) || result.outcome().equals("UNSUPPORTED_NATIVE_CAST_CONDITION")
-				|| result.outcome().equals("UNSUPPORTED_PRIMITIVE_CONTEXT_UNAVAILABLE"));
+		final boolean refused = beforeApplication(result);
 		return new RepeatGate(refused ? RepeatState.PRIMARY_REFUSED : RepeatState.READY, first.pin(), result.outcome());
 	}
 
@@ -1143,7 +1141,17 @@ public final class AcademyInitialCurriculumFit072
 		return java.util.Collections.unmodifiableMap(families);
 	}
 
-	private record ApplicationScene(Block block, Set<String> strata, boolean preconditions) { }
+	private record ApplicationScene(Block block, Set<String> strata, boolean preconditions)
+	{
+		double coveragePerSecond(Set<String> pending)
+		{
+			final var setup = block.recipe().setup();
+			// Status casts run before the measured action. Prefer a cheaper input only when
+			// it contributes to the same preregistered coverage; the parity gate is unchanged.
+			final int preparation = setup == null ? 0 : 3 * setup.statuses().size();
+			return (double) strata.stream().filter(pending::contains).count() / (block.order().seconds() + preparation);
+		}
+	}
 	private record ApplicationObservation(String scope, Observation observation) { }
 
 	private static void continuousApplication(ProofInput input, Map<String, String> families, String authority, Path candidates,
@@ -1243,8 +1251,13 @@ public final class AcademyInitialCurriculumFit072
 										&& !attempted.contains(entry.getKey()))
 									&& !java.util.Collections.disjoint(entry.getValue().strata(), pending))
 								.min(java.util.Comparator.<Map.Entry<String, ApplicationScene>, Boolean>comparing(entry -> !samples.containsKey(entry.getKey()))
-									.thenComparingLong(entry -> -entry.getValue().strata().stream().filter(pending::contains).count())
+									.thenComparingDouble(entry -> -entry.getValue().coveragePerSecond(pending))
 									.thenComparing(entry -> entry.getValue().preconditions())
+									.thenComparing(entry ->
+									{
+										final var physical = orders.get(entry.getKey());
+										return physical == null || !reusedStockRollOrder(physical);
+									})
 									.thenComparing(Map.Entry::getKey)).orElse(null);
 							if (candidate == null) { break; }
 							var sample = samples.get(candidate.getKey());
@@ -1256,8 +1269,7 @@ public final class AcademyInitialCurriculumFit072
 								AcademyInitialEvidence072.issue(input.root(), candidate.getKey(), stage, input.plan(), scope);
 								sample = new ApplicationObservation(scope, observe(bank, scope, block, block.stockFirst(), idle));
 								issued++;
-								if (sample.observation().result().opening() == null
-									&& sample.observation().result().outcome().equals("UNSUPPORTED_PRIMITIVE_CONTEXT_UNAVAILABLE")) { continue; }
+								if (beforeApplication(sample.observation().result())) { continue; }
 							}
 							recordApplication(detail, candidate.getValue(), sample, families, retained, pending);
 						}
@@ -1290,6 +1302,13 @@ public final class AcademyInitialCurriculumFit072
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		AcademyCourseStorage.seal(output, report.toString(), 512 * 1024);
+	}
+
+	private static boolean beforeApplication(Result result)
+	{
+		return AcademyInitialEvidence072.mayUseAdmissionReserve(result)
+			|| result.opening() == null && result.actions().isEmpty() && result.atoms().isEmpty()
+			&& (result.outcome().equals("UNSUPPORTED_PRIMITIVE_CONTEXT_UNAVAILABLE") || result.outcome().equals("UNSUPPORTED_NATIVE_CAST_CONDITION"));
 	}
 
 	static String applicationScope(String plan, String trainer, String domain, Stage stage, String authority, String prior)
