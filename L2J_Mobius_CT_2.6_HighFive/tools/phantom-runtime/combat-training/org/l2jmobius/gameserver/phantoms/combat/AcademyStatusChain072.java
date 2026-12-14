@@ -12,6 +12,7 @@ import java.util.function.Supplier;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.holders.creature.EffectList.AbnormalSlot;
@@ -24,7 +25,9 @@ import org.l2jmobius.gameserver.model.options.OptionSkillType;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.stats.functions.AbstractFunction;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
@@ -36,21 +39,34 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyPreparedEnchant072;
 final class AcademyStatusChain072
 {
 	static final String VERSION = "ACADEMY_STOCK_STATUS_CHAIN/1";
+	static final String OPPONENT_VERSION = "ACADEMY_STOCK_STATUS_CHAIN/2";
+	static final String EXTENDED_OPPONENT_VERSION = "ACADEMY_STOCK_STATUS_CHAIN/3";
 	private static final Set<String> HANDLERS = Set.of("handlers.skill.effects.Buff", "handlers.skill.effects.DefenceTrait",
 		"handlers.skill.effects.ImmobileBuff");
 	private static final int UNCHARGED_START_ALLOWANCE_MS = 500;
+	private static final Set<Stat> OPPONENT_STATS = Set.of(Stat.POWER_DEFENCE, Stat.MAGIC_DEFENCE, Stat.POWER_ATTACK, Stat.MAGIC_ATTACK,
+		Stat.POWER_ATTACK_SPEED, Stat.MAGIC_ATTACK_SPEED, Stat.EVASION_RATE, Stat.P_SKILL_EVASION, Stat.M_SKILL_EVASION,
+		Stat.SHIELD_RATE, Stat.SHIELD_DEFENCE, Stat.DEFENCE_CRITICAL_RATE, Stat.DEFENCE_CRITICAL_RATE_ADD,
+		Stat.DEFENCE_CRITICAL_DAMAGE, Stat.DEFENCE_CRITICAL_DAMAGE_ADD, Stat.PVP_PHYSICAL_DEF, Stat.PVP_MAGICAL_DEF, Stat.PVP_PHYS_SKILL_DEF);
+	private static final Set<Stat> ADDITIONAL_OPPONENT_STATS = Set.of(
+		Stat.ACCURACY_COMBAT, Stat.CRITICAL_RATE, Stat.CRITICAL_DAMAGE, Stat.MCRITICAL_RATE, Stat.MOVE_SPEED,
+		Stat.FIRE_RES, Stat.WATER_RES, Stat.WIND_RES, Stat.EARTH_RES, Stat.HOLY_RES, Stat.DARK_RES,
+		Stat.FIRE_POWER, Stat.WATER_POWER, Stat.WIND_POWER, Stat.EARTH_POWER, Stat.HOLY_POWER, Stat.DARK_POWER,
+		Stat.HEAL_EFFECT, Stat.P_REUSE, Stat.MAGIC_REUSE_RATE, Stat.REGENERATE_MP_RATE,
+		Stat.PHYSICAL_MP_CONSUME_RATE, Stat.MAGICAL_MP_CONSUME_RATE, Stat.DANCE_MP_CONSUME_RATE);
 
 	record Step(int source, int recipient, Skill skill, String rankLaw) { }
 	record Program(List<Step> steps, String family) { }
 	record Projection<T>(T value, List<Set<Integer>> footprints) { }
-	private record Attachment(Player recipient, BuffInfo state, Queue<BuffInfo> slots, long expiresAtMillis,
+	private record Attachment(Creature recipient, BuffInfo state, Queue<BuffInfo> slots, EffectScope contextualScope, long expiresAtMillis,
 		List<AbstractEffect> started, List<AbstractFunction> functions)
 	{
-		Attachment(Player caster, Player recipient, Skill skill, int duration, long expiresAtMillis)
+		Attachment(Player caster, Creature recipient, Skill skill, EffectScope contextualScope, int duration, long expiresAtMillis)
 		{
 			this(recipient, new BuffInfo(caster, recipient, skill),
-				skill.isDance() ? recipient.getEffectList().getDances() : recipient.getEffectList().getBuffs(),
-				expiresAtMillis, new ArrayList<>(), new ArrayList<>());
+				skill.isDebuff() ? recipient.getEffectList().getDebuffs()
+					: skill.isDance() ? recipient.getEffectList().getDances() : recipient.getEffectList().getBuffs(),
+				contextualScope, expiresAtMillis, new ArrayList<>(), new ArrayList<>());
 			state.setAbnormalTime(duration);
 		}
 
@@ -59,7 +75,8 @@ final class AcademyStatusChain072
 			final var skill = state.getSkill();
 			final var caster = state.getEffector();
 			skill.applyEffectScope(EffectScope.GENERAL, state, false, true);
-			if (state.getEffects().size() != skill.getEffects(EffectScope.GENERAL).size()) { return false; }
+			if (contextualScope != null) { skill.applyEffectScope(contextualScope, state, false, true); }
+			if (state.getEffects().size() != effectCount(skill, EffectScope.GENERAL) + effectCount(skill, contextualScope)) { return false; }
 			state.setInUse(true);
 			slots.add(state);
 			// The stock MP and presence checks read these unpublished slots during the next step.
@@ -84,6 +101,11 @@ final class AcademyStatusChain072
 			for (var effect : started.reversed()) { effect.onExit(state.getEffector(), recipient, state.getSkill()); }
 			functions.reversed().forEach(recipient::removeStatFunc);
 		}
+	}
+
+	private static int effectCount(Skill skill, EffectScope scope)
+	{
+		return scope == null || !skill.hasEffects(scope) ? 0 : skill.getEffects(scope).size();
 	}
 	private record Original(Player actor, double mp, boolean immobilized, float[] defence, int[] defenceCount, int[] immune)
 	{
@@ -142,6 +164,101 @@ final class AcademyStatusChain072
 		}
 		return new Program(List.copyOf(steps), (conditioned ? "PREPARED" : "OWNED") + ":" + (steps.size() == 1 ? "SINGLE" : "CHAIN")
 			+ ":" + (trait ? "TRAIT" : "NO_TRAIT") + ":" + (immobile ? "IMMOBILE" : "MOBILE"));
+	}
+
+	static Program compileOpponent(Objective objective, Recipe recipe, RankOrder ranks, boolean extended) throws IOException
+	{
+		final var setup = recipe.setup();
+		if (recipe.holdout() || setup == null || setup.statuses().size() != 1 || !objective.blindFixturePin().isEmpty()
+			|| !setup.encounter().equals("ordinary")
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses())))
+		{ return null; }
+		final var status = setup.statuses().getFirst();
+		if (status.source() != 0 || status.recipient() != setup.left().size() || !status.retain() || status.sourceLink() != null
+			|| status.recipientLink() != null || status.itemId() != 0 || status.agathionId() != 0) { return null; }
+		final var skill = AcademyMechanisticModel.rank(status.id(), status.rank());
+		final var scope = recipe.npcCount() == 1 ? EffectScope.PVE : EffectScope.PVP;
+		if (!opponentEffects(skill, scope, extended)) { return null; }
+		String law = "";
+		if (status.acquire())
+		{
+			if (ranks == null || !ranks.fixture().equals(Job.fixturePin(recipe)) || ranks.laws().size() != 1
+				|| !AcademyEnchantWork072.initialRanks(objective, recipe, ranks.inputs()).equals(List.of(new AcademyScenario066.InitialRank(0, skill))))
+			{ return null; }
+			law = ranks.laws().getFirst();
+		}
+		return new Program(List.of(new Step(0, status.recipient(), skill, law)), status.acquire() ? "PREPARED" : "OWNED");
+	}
+
+	private static boolean opponentEffects(Skill skill, EffectScope scope, boolean extended)
+	{
+		if (!AcademyCastTiming072.stockDefinition(skill) || !AcademyScenario066.nativeStatus(skill) || !skill.isDebuff()
+			|| skill.getTargetType() != TargetType.ONE || skill.isTransformation() || skill.isSelfContinuous()
+			|| skill.isAbnormalInstant() || skill.isTriggeredSkill() || skill.getAbnormalType().isNone()
+			|| skill.getFlyRadius() != 0 || skill.getFlyType() != null || skill.getHpConsume() != 0
+			|| skill.getChargeConsumeCount() != 0 || skill.getMaxSoulConsumeCount() != 0
+			|| skill.getItemConsumeId() != 0 || skill.getItemConsumeCount() != 0) { return false; }
+		if (effectCount(skill, EffectScope.GENERAL) + effectCount(skill, scope) == 0) { return false; }
+		boolean includesAdditionalStat = false;
+		for (var effectScope : EffectScope.values())
+		{
+			if (!skill.hasEffects(effectScope)) { continue; }
+			if (effectScope == EffectScope.PVP || effectScope == EffectScope.PVE)
+			{
+				if (effectScope != scope) { continue; }
+			}
+			else if (effectScope != EffectScope.GENERAL) { return false; }
+			if (skill.getEffects(effectScope).stream().anyMatch(effect -> effect.isInstant() || effect.getTicks() != 0
+				|| effect.hasAttachCondition() || effect.getEffectFlags() != EffectFlag.NONE.getMask()
+				|| !effect.getClass().getName().equals("handlers.skill.effects.Debuff")
+				|| effect.getFuncTemplates() == null || effect.getFuncTemplates().isEmpty()
+				|| effect.getFuncTemplates().stream().anyMatch(f -> !OPPONENT_STATS.contains(f.getStat())
+					&& !(extended && ADDITIONAL_OPPONENT_STATS.contains(f.getStat()))))) { return false; }
+			includesAdditionalStat |= skill.getEffects(effectScope).stream().flatMap(effect -> effect.getFuncTemplates().stream())
+				.anyMatch(f -> ADDITIONAL_OPPONENT_STATS.contains(f.getStat()));
+		}
+		return includesAdditionalStat == extended;
+	}
+
+	/**
+	 * Calculates the next launch conditional on successful attachment. A resisted cast never reaches
+	 * this state in the native recipe. Engagement, the attachment roll and subsequent reactions stay native.
+	 */
+	static <T> Projection<T> evaluateOpponent(Program program, List<Player> left, Creature recipient, boolean night,
+		int horizon, Supplier<T> compute) throws Exception
+	{
+		final var caster = left.getFirst();
+		final var step = program.steps().getFirst();
+		final var skill = step.skill();
+		if (!AcademyEffectTrace.privateOwner(caster) || caster.isSpawned() || recipient.isSpawned()
+			|| recipient.isPlayer() && !AcademyEffectTrace.privateOwner(recipient.asPlayer())
+			|| caster.hasSummon() || !books(program, left, false)) { return null; }
+		return ConditionGameTime.withStockCaptureNight(night, () ->
+		{
+			if (!castAllowed(caster, recipient, skill) || recipient.isAlikeDead() || recipient.isInvul()
+				|| recipient.isInvulAgainst(skill.getId(), skill.getLevel())
+				|| recipient.getEffectList().inspectAbnormalSlot(skill) != AbnormalSlot.FREE
+				|| recipient.getEffectList().getBuffInfoBySkillId(skill.getId()) != null
+				|| !skill.getTargetList(caster, false, recipient).equals(List.of(recipient))
+				|| !(Formulas.trainingEffectRate(caster, recipient, skill, false) > 0)
+				|| !(Formulas.trainingEffectRate(caster, recipient, skill, true) > 0)) { return null; }
+			final int seconds = Formulas.trainingEffectDuration(caster, recipient, skill).ordinarySeconds();
+			if (seconds <= horizon) { return null; }
+			final var scope = recipient.isAttackable() ? EffectScope.PVE : EffectScope.PVP;
+			final var attachment = new Attachment(caster, recipient, skill, scope, seconds, TimeUnit.SECONDS.toMillis(seconds));
+			final var projected = new ArrayList<Projection<T>>(1);
+			PlayerNativeWork.run(caster, List.of(recipient), "ACADEMY_STOCK_OPPONENT_STATUS", () ->
+			{
+				try
+				{
+					if (!attachment.install()) { return; }
+					final T value = compute.get();
+					if (value != null) { projected.add(new Projection<>(value, List.of(Set.of(step.recipient())))); }
+				}
+				finally { attachment.remove(); }
+			});
+			return projected.isEmpty() ? null : projected.getFirst();
+		});
 	}
 
 	private static boolean supports(Skill skill)
@@ -236,7 +353,7 @@ final class AcademyStatusChain072
 					final var window = Formulas.trainingEffectDuration(caster, recipient, skill);
 					final int duration = window.ordinarySeconds();
 					if (duration <= horizon || window.masteredSeconds() < duration) { return null; }
-					final var attachment = new Attachment(caster, recipient, skill, duration, cursor + TimeUnit.SECONDS.toMillis(duration));
+					final var attachment = new Attachment(caster, recipient, skill, null, duration, cursor + TimeUnit.SECONDS.toMillis(duration));
 					attachments.add(attachment);
 					if (!attachment.install()) { return null; }
 				}
@@ -262,16 +379,21 @@ final class AcademyStatusChain072
 
 	private static List<Player> targets(Player caster, Player target, Skill skill, List<Player> team)
 	{
-		if (EventDispatcher.getInstance().hasListener(EventType.ON_CREATURE_SKILL_USE, caster)
-			|| caster.getTriggerSkills().values().stream().anyMatch(option -> option.getSkillType() == OptionSkillType.MAGIC)
-			|| !skill.matchesScalarWeaponConditions(caster.getActiveWeaponItem()) && !skill.matchesScalarLevelRange(caster.getLevel())
-			|| !caster.checkDoCastConditions(skill) || skill.blockedByStockEquipment(caster)
-			|| !skill.checkCondition(caster, target, false, false) || !skill.checkCondition(caster, target, true, false)
-			|| caster != target && (!GeoEngine.getInstance().canSeeTarget(caster, target)
-				|| skill.getCastRange() > 0 && caster.calculateDistance3D(target) > skill.getCastRange())) { return List.of(); }
+		if (!castAllowed(caster, target, skill)) { return List.of(); }
 		final var selected = skill.getTargetList(caster, false, target);
 		return selected.contains(target) && selected.stream().allMatch(team::contains) && new HashSet<>(selected).size() == selected.size()
 			? selected.stream().map(Player.class::cast).toList() : List.of();
+	}
+
+	private static boolean castAllowed(Player caster, Creature target, Skill skill)
+	{
+		return !EventDispatcher.getInstance().hasListener(EventType.ON_CREATURE_SKILL_USE, caster)
+			&& caster.getTriggerSkills().values().stream().noneMatch(option -> option.getSkillType() == OptionSkillType.MAGIC)
+			&& (skill.matchesScalarWeaponConditions(caster.getActiveWeaponItem()) || skill.matchesScalarLevelRange(caster.getLevel()))
+			&& caster.checkDoCastConditions(skill) && !skill.blockedByStockEquipment(caster)
+			&& skill.checkCondition(caster, target, false, false) && skill.checkCondition(caster, target, true, false)
+			&& (caster == target || GeoEngine.getInstance().canSeeTarget(caster, target)
+				&& (skill.getCastRange() <= 0 || caster.calculateDistance3D(target) <= skill.getCastRange()));
 	}
 
 	static boolean matches(Program program, List<Player> team, List<Set<Integer>> footprints)
@@ -287,7 +409,7 @@ final class AcademyStatusChain072
 		return true;
 	}
 
-	private static boolean active(Player recipient, Player caster, Skill skill)
+	static boolean active(Creature recipient, Player caster, Skill skill)
 	{
 		return AcademyScenario066.statusActive(recipient.getEffectList().getBuffInfoBySkillId(skill.getId()), caster,
 			skill.getId(), skill.getLevel());

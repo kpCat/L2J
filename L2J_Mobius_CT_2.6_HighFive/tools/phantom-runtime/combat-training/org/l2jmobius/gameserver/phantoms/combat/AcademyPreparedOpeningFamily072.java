@@ -77,15 +77,20 @@ public final class AcademyPreparedOpeningFamily072
 		STATUS(AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW, "components"),
 		PARTY_STATUS(AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW, "components"),
 		DIRECTIONAL(AcademyBasicFixtureFamily072.DIRECTIONAL_REACTION_LAW, "components"),
-		STATUS_CHAIN(AcademyStatusChain072.VERSION, "components");
+		STATUS_CHAIN(AcademyStatusChain072.VERSION, "components"),
+		OPPONENT_STATUS(AcademyStatusChain072.OPPONENT_VERSION, "components"),
+		EXTENDED_OPPONENT_STATUS(AcademyStatusChain072.EXTENDED_OPPONENT_VERSION, "components");
 
 		final String law, name;
 		Mode(String law, String name) { this.law = law; this.name = name; }
 		boolean components() { return this == COMPONENTS || inspectReactions(); }
 		boolean inspectReactions() { return this == IMPACT || stockContact(); }
 		boolean stockContact() { return this == STOCK || settlement(); }
-		boolean settlement() { return this == SETTLEMENT || this == DIRECTIONAL || projectsStatus() || this == STATUS_CHAIN; }
+		boolean settlement() { return this == SETTLEMENT || this == DIRECTIONAL || projectsStatus() || projectsChain(); }
 		boolean projectsStatus() { return this == STATUS || this == PARTY_STATUS; }
+		boolean projectsChain() { return this == STATUS_CHAIN || opponentStatus(); }
+		boolean directional() { return this == DIRECTIONAL || opponentStatus(); }
+		boolean opponentStatus() { return this == OPPONENT_STATUS || this == EXTENDED_OPPONENT_STATUS; }
 	}
 
 	private enum Preparation { EXACT, HENNA, AUGMENT, EQUIPMENT, STOCK }
@@ -197,8 +202,8 @@ public final class AcademyPreparedOpeningFamily072
 				return;
 			}
 			final var status = mode.projectsStatus() ? statusContact(target, member, left, right) : null;
-			final var chain = mode == Mode.STATUS_CHAIN ? chainContact(target, member, left, right) : null;
-			final var laws = mode == Mode.STATUS_CHAIN ? chain == null ? List.<Forecast>of() : chain.value()
+			final var chain = mode.projectsChain() ? chainContact(mode, target, member, left, right) : null;
+			final var laws = mode.projectsChain() ? chain == null ? List.<Forecast>of() : chain.value()
 				: mode.projectsStatus() ? status == null ? List.<Forecast>of() : status.laws() : projectContact(owner, target, member);
 			if (laws.isEmpty())
 			{
@@ -209,7 +214,7 @@ public final class AcademyPreparedOpeningFamily072
 			{
 				final var positive = AcademyBasicAttackModel.positiveHitBranches(laws);
 				if (mode == Mode.DIRECTIONAL && noReachableReaction(owner, target, positive, laws, false)
-					|| mode.inspectReactions() && !noReachableReaction(owner, target, positive, laws, mode == Mode.DIRECTIONAL))
+					|| mode.inspectReactions() && !noReachableReaction(owner, target, positive, laws, mode.directional()))
 				{
 					refused.put(member.id(), "REACHABLE_OUTGOING_OR_INCOMING_REACTION");
 					return;
@@ -233,6 +238,9 @@ public final class AcademyPreparedOpeningFamily072
 					case DIRECTIONAL -> "DIRECTIONAL:";
 					case STATUS_CHAIN -> "STATUS_CHAIN:" + member.chain().family() + ":"
 						+ (chain.footprints().stream().anyMatch(seats -> seats.contains(0)) ? "ON_LEAD:" : "ON_ALLIES:");
+					case OPPONENT_STATUS, EXTENDED_OPPONENT_STATUS -> "OPPONENT_STATUS:"
+						+ (mode == Mode.EXTENDED_OPPONENT_STATUS ? "EXTENDED:" : "") + member.chain().family() + ":"
+						+ (target instanceof Monster npc && npc.isAggressive() ? "AUTONOMOUS:" : "STATIONARY:");
 					default -> "";
 				};
 				final String band = (mode.stockContact() ? "COMPONENTS:STOCK_CONTACT:" + stockPath
@@ -300,12 +308,15 @@ public final class AcademyPreparedOpeningFamily072
 			: args.length == 12 && args[9].equals("--prepared-status") ? Mode.STATUS
 			: args.length == 12 && args[9].equals("--party-status") ? Mode.PARTY_STATUS
 			: args.length == 12 && args[9].equals("--status-chain") ? Mode.STATUS_CHAIN
+			: args.length == 12 && args[9].equals("--opponent-status") ? Mode.OPPONENT_STATUS
+			: args.length == 12 && args[9].equals("--extended-opponent-status") ? Mode.EXTENDED_OPPONENT_STATUS
 			: args.length == 10 && args[9].equals("--directional-reactions") ? Mode.DIRECTIONAL : null;
 		require(mode != null && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone")
 			&& Boolean.getBoolean("phantom.academy.basicAudit"),
 			"<owned run> <output> <frontier> <SHA> <programme> <owned Geo> <prior families> <SHA> <prior trainer SHA>"
 				+ " [--augment|--components|--impact-conditions|--stock-contact|--melee-settlement|--prepared-status <ranks> <SHA>"
-				+ "|--party-status <ranks> <SHA>|--directional-reactions|--status-chain <ranks> <SHA>]");
+				+ "|--party-status <ranks> <SHA>|--directional-reactions|--status-chain <ranks> <SHA>"
+				+ "|--opponent-status <ranks> <SHA>|--extended-opponent-status <ranks> <SHA>]");
 		final boolean support = mode.components();
 		final boolean cumulative = mode.inspectReactions();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), stock = AcademyCampaign.plain(Path.of("."));
@@ -329,12 +340,14 @@ public final class AcademyPreparedOpeningFamily072
 		if (mode == Mode.DIRECTIONAL)
 		{ require(field(priorSummary, "componentsRule").equals(AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW), "same historical party status work"); }
 		final Map<String, RankOrder> orders;
-		if (mode.projectsStatus() || mode == Mode.STATUS_CHAIN)
+		if (mode.projectsStatus() || mode.projectsChain())
 		{
 			final String parentRule = switch (mode)
 			{
 				case STATUS -> AcademyBasicFixtureFamily072.STOCK_SETTLEMENT_LAW;
 				case PARTY_STATUS -> AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW;
+				case OPPONENT_STATUS -> AcademyStatusChain072.VERSION;
+				case EXTENDED_OPPONENT_STATUS -> AcademyStatusChain072.OPPONENT_VERSION;
 				default -> AcademyBasicFixtureFamily072.DIRECTIONAL_REACTION_LAW;
 			};
 			require(field(priorSummary, "componentsRule").equals(parentRule), "prior stock component work");
@@ -373,8 +386,10 @@ public final class AcademyPreparedOpeningFamily072
 			if (recipe == null || !objective.matchesFixture(recipe)) { return; }
 			final var status = mode.projectsStatus() ? statusInput(mode, objective, recipe, orders.get(objective.id())) : null;
 			if (mode.projectsStatus() && status == null) { return; }
-			final var chain = mode == Mode.STATUS_CHAIN ? AcademyStatusChain072.compile(objective, recipe, orders.get(objective.id())) : null;
-			if (mode == Mode.STATUS_CHAIN && chain == null) { return; }
+			final var chain = mode.opponentStatus() ? AcademyStatusChain072.compileOpponent(objective, recipe, orders.get(objective.id()),
+				mode == Mode.EXTENDED_OPPONENT_STATUS)
+				: mode.projectsChain() ? AcademyStatusChain072.compile(objective, recipe, orders.get(objective.id())) : null;
+			if (mode.projectsChain() && chain == null) { return; }
 			final var baseRecipe = status == null && chain == null ? recipe : withoutStatuses(recipe);
 			final var preparation = preparation(mode, baseRecipe);
 			if (preparation == null) { return; }
@@ -432,9 +447,9 @@ public final class AcademyPreparedOpeningFamily072
 		}
 		final Path out = Files.createDirectory(root.resolve(args[1]));
 		final var qualified = new HashSet<String>();
-		final var selected = mode.projectsStatus() || mode == Mode.DIRECTIONAL || mode == Mode.STATUS_CHAIN ? witnesses.entrySet().stream()
+		final var selected = mode.projectsStatus() || mode.directional() || mode.projectsChain() ? witnesses.entrySet().stream()
 			.sorted(Comparator.<Map.Entry<String, Map.Entry<String, Group>>>comparingInt(entry -> entry.getValue().getValue().members.size())
-				.reversed().thenComparing(Map.Entry::getKey)).limit(mode == Mode.STATUS_CHAIN ? 6 : 12).toList() : List.copyOf(witnesses.entrySet());
+				.reversed().thenComparing(Map.Entry::getKey)).limit(mode.projectsChain() ? 6 : 12).toList() : List.copyOf(witnesses.entrySet());
 		try (var log = writer(out.resolve(AcademyBasicFixtureFamily072.WITNESSES));
 			var previous = reader(table(priorPath, priorSummary, AcademyBasicFixtureFamily072.WITNESSES)))
 		{
@@ -536,7 +551,7 @@ public final class AcademyPreparedOpeningFamily072
 			row(log, "priorFamilyWork", args[7], args[8]);
 			if (extendStock) { row(log, "rootAttackFamilyWork", field(priorSummary, "priorFamilyWork")); }
 			if (mode.settlement()) { row(log, "rootAttackFamilyWork", field(priorSummary, "rootAttackFamilyWork")); }
-			if (mode.projectsStatus() || mode == Mode.STATUS_CHAIN) { row(log, "conditioned", args[11]); }
+			if (mode.projectsStatus() || mode.projectsChain()) { row(log, "conditioned", args[11]); }
 			if (mode == Mode.DIRECTIONAL) { row(log, "conditioned", field(priorSummary, "conditioned")); }
 			row(log, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
 			row(log, "independentBlind", AcademyProgram070.HOLDOUT_COUNT);
@@ -569,7 +584,8 @@ public final class AcademyPreparedOpeningFamily072
 
 	private static Preparation preparation(Mode mode, Recipe recipe)
 	{
-		if (mode.stockContact()) { return AcademyActors.stockContactFixture(recipe, mode.settlement()) ? Preparation.STOCK : null; }
+		if (mode.stockContact())
+		{ return AcademyActors.stockContactFixture(recipe, mode.settlement(), mode.opponentStatus()) ? Preparation.STOCK : null; }
 		if (mode != Mode.HENNA && AcademyActors.detachedAugmentFixture(recipe)) { return Preparation.AUGMENT; }
 		if (mode != Mode.AUGMENT && AcademyActors.detachedDyeFixture(recipe)) { return Preparation.HENNA; }
 		if (mode.components() && AcademyActors.detachedBasicFixture(recipe)) { return Preparation.EXACT; }
@@ -668,7 +684,7 @@ public final class AcademyPreparedOpeningFamily072
 		return new StatusProjection(List.copyOf(laws), footprint.contains(actor));
 	}
 
-	private static AcademyStatusChain072.Projection<List<Forecast>> chainContact(Creature target, Candidate member, List<Player> left,
+	private static AcademyStatusChain072.Projection<List<Forecast>> chainContact(Mode mode, Creature target, Candidate member, List<Player> left,
 		List<Player> right) throws Exception
 	{
 		final var frame = member.primary();
@@ -680,13 +696,16 @@ public final class AcademyPreparedOpeningFamily072
 		final var phases = new ArrayList<AcademyStatusChain072.Projection<List<Forecast>>>(2);
 		for (boolean night : List.of(false, true))
 		{
-			final var phase = AcademyStatusChain072.evaluate(member.chain(), left, night, member.recipe().durationSeconds(), () ->
+			final java.util.function.Supplier<List<Forecast>> compute = () ->
 			{
 				if (!canOpen(owner, target, true) || !chainPools(owner, target)) { return null; }
 				final var plain = AcademyBasicAttackModel.launch(owner, target, false, night, true);
 				final var charged = AcademyBasicAttackModel.launch(owner, target, true, night, true);
 				return plain.isEmpty() || charged.isEmpty() ? null : List.of(plain.get(), charged.get());
-			});
+			};
+			final var phase = mode.opponentStatus()
+				? AcademyStatusChain072.evaluateOpponent(member.chain(), left, target, night, member.recipe().durationSeconds(), compute)
+				: AcademyStatusChain072.evaluate(member.chain(), left, night, member.recipe().durationSeconds(), compute);
 			if (phase == null) { return null; }
 			phases.add(phase);
 		}
@@ -755,11 +774,12 @@ public final class AcademyPreparedOpeningFamily072
 		};
 		try
 		{
-			if (capture.mode() == Mode.PARTY_STATUS || capture.mode() == Mode.STATUS_CHAIN)
+			if (capture.mode() == Mode.PARTY_STATUS || capture.mode().projectsChain())
 			{
 				for (var member : candidates)
 				{
 					AcademyActors.readDetachedStockParties(member.baseRecipe(), member.objective().distance(), member.objective().weaponFamily(),
+						capture.mode().opponentStatus(),
 						(left, right) ->
 						{
 							final Creature target = right.isEmpty() ? capture.targets().computeIfAbsent(
@@ -1081,11 +1101,14 @@ public final class AcademyPreparedOpeningFamily072
 		{
 			final var actor = scene.left().getFirst();
 			final Creature target = scene.right().isEmpty() ? scene.monsters().getFirst() : scene.right().getFirst();
-			if (mode == Mode.STATUS_CHAIN)
+			if (mode.projectsChain())
 			{
 				if (!AcademyStatusChain072.books(candidate.chain(), scene.left(), true)) { return new Probe("NATIVE_CHAIN_BOOK_CHANGED", false); }
 				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
-				if (!AcademyStatusChain072.matches(candidate.chain(), scene.left(), boundary.footprints()) || !chainPools(actor, target))
+				final boolean matched = mode.opponentStatus()
+					? AcademyStatusChain072.active(target, actor, candidate.chain().steps().getFirst().skill())
+					: AcademyStatusChain072.matches(candidate.chain(), scene.left(), boundary.footprints());
+				if (!matched || !chainPools(actor, target))
 				{ return new Probe("NATIVE_CHAIN_STATE_CHANGED", false); }
 			}
 			if (mode.projectsStatus())
@@ -1109,7 +1132,7 @@ public final class AcademyPreparedOpeningFamily072
 			}
 			if (!openingOwner(mode, actor, objective.weaponFamily()) || target.isPlayer() && !quietTarget(target))
 			{ return new Probe("NATIVE_SCOPE_CHANGED", false); }
-			if (mode.inspectReactions() && !noReachableReaction(actor, target, AcademyBasicAttackModel.positiveHitBranches(expected), expected, mode == Mode.DIRECTIONAL))
+			if (mode.inspectReactions() && !noReachableReaction(actor, target, AcademyBasicAttackModel.positiveHitBranches(expected), expected, mode.directional()))
 			{ return new Probe("NATIVE_REACHABLE_REACTION", false); }
 			if (candidate.type() == Preparation.AUGMENT)
 			{
@@ -1138,7 +1161,7 @@ public final class AcademyPreparedOpeningFamily072
 			{ return new Probe(result.outcome() + "_NO_FRAME", false); }
 			if (actor.getX() != position.getX() || actor.getY() != position.getY() || actor.getZ() != position.getZ())
 			{ return new Probe("NATIVE_APPROACH", false); }
-			if (target.isPlayer() && (target.getX() != targetPosition.getX() || target.getY() != targetPosition.getY()
+			if ((target.isPlayer() || mode.opponentStatus()) && (target.getX() != targetPosition.getX() || target.getY() != targetPosition.getY()
 				|| target.getZ() != targetPosition.getZ())) { return new Probe("NATIVE_TARGET_MOVED", false); }
 			final var trace = AcademyBasicAudit072.read(result.metrics());
 			final boolean shot = mode.stockContact() && trace.parts().getFirst().shot();
@@ -1161,7 +1184,7 @@ public final class AcademyPreparedOpeningFamily072
 		catch (AcademyActors.Unsupported unavailable)
 		{
 			if (unavailable.getSuppressed().length > 0) { throw unavailable; }
-			return new Probe(mode.projectsStatus() || mode == Mode.STATUS_CHAIN
+			return new Probe(mode.projectsStatus() || mode.projectsChain()
 				? "NATIVE_PREPARATION_REFUSED/" + unavailable.getMessage() : "NATIVE_PREPARATION_REFUSED", false);
 		}
 	}

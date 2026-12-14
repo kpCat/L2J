@@ -744,8 +744,15 @@ public final class AcademyActors implements AutoCloseable
 	/** Open the original stocked party roles while keeping every projected player unpublished. */
 	public static <T> T readDetachedStockParties(Recipe recipe, int distance, WeaponType weapon, StockPartiesRead<T> read) throws Exception
 	{
+		return readDetachedStockParties(recipe, distance, weapon, false, read);
+	}
+
+	/** For conditional state evaluation, autonomous opponents have no predicted action in the detached read. */
+	public static <T> T readDetachedStockParties(Recipe recipe, int distance, WeaponType weapon, boolean autonomousOpponent,
+		StockPartiesRead<T> read) throws Exception
+	{
 		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess()
-			|| active != null || distance < 1 || !stockContactFixture(recipe, true))
+			|| active != null || distance < 1 || !stockContactFixture(recipe, true, autonomousOpponent))
 		{ throw new Unsupported("DETACHED_STOCK_PARTY_SCOPE"); }
 		final var setup = recipe.setup();
 		final var equipment = new SplittableRandom(recipe.fixtureSeed());
@@ -823,6 +830,11 @@ public final class AcademyActors implements AutoCloseable
 
 	public static boolean stockContactFixture(Recipe recipe, boolean fixedEquipment)
 	{
+		return stockContactFixture(recipe, fixedEquipment, false);
+	}
+
+	public static boolean stockContactFixture(Recipe recipe, boolean fixedEquipment, boolean autonomousOpponent)
+	{
 		if (recipe == null || recipe.holdout() || recipe.npcCount() > 1 || recipe.setup() == null) { return false; }
 		final var setup = recipe.setup();
 		if (!setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))
@@ -836,7 +848,7 @@ public final class AcademyActors implements AutoCloseable
 		final var npc = setup.npcs().getFirst();
 		final var template = NpcData.getInstance().getTemplate(npc.id());
 		return npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level())) && ordinaryTemplateSlot(template)
-			&& !template.isAggressive() && combatNpcAvailable(npc.id()) && template.getLevel() == npc.level();
+			&& (autonomousOpponent || !template.isAggressive()) && combatNpcAvailable(npc.id()) && template.getLevel() == npc.level();
 	}
 
 	private static boolean fixedContactEquipment(AcademyScenarioSpec.Gear gear)

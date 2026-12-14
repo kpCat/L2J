@@ -516,7 +516,8 @@ public final class AcademyBasicFixtureFamily072
 					{
 						require(componentSchema && !f[2].equals(f[3]) && supportedFamilies.putIfAbsent(f[0], f[1]) == null,
 							"distinct stock component boundary witnesses");
-						if (f[0].startsWith("COMPONENTS:STOCK_CONTACT:PREPARED_STATUS:") || f[0].startsWith("COMPONENTS:STOCK_CONTACT:PARTY_STATUS:"))
+						if (f[0].startsWith("COMPONENTS:STOCK_CONTACT:PREPARED_STATUS:") || f[0].startsWith("COMPONENTS:STOCK_CONTACT:PARTY_STATUS:")
+							|| f[0].startsWith("COMPONENTS:STOCK_CONTACT:OPPONENT_STATUS:"))
 						{
 							for (String driver : List.of(f[2], f[3]))
 							{
@@ -657,9 +658,18 @@ public final class AcademyBasicFixtureFamily072
 	{
 		if (!band.startsWith("COMPONENTS:STOCK_CONTACT:")) { return AcademyOpeningHitPlan.candidate(driver); }
 		final String rule = field(proof, "componentsRule");
-		final boolean chain = rule.equals(AcademyStatusChain072.VERSION);
+		final boolean extendedOpponent = rule.equals(AcademyStatusChain072.EXTENDED_OPPONENT_VERSION);
+		final boolean opponent = rule.equals(AcademyStatusChain072.OPPONENT_VERSION) || extendedOpponent;
+		final boolean chain = rule.equals(AcademyStatusChain072.VERSION) || opponent;
 		final boolean directional = rule.equals(DIRECTIONAL_REACTION_LAW) || chain;
 		final boolean partyStatus = rule.equals(STOCK_PARTY_STATUS_LAW) || directional;
+		if (band.startsWith("COMPONENTS:STOCK_CONTACT:OPPONENT_STATUS:"))
+		{
+			return opponent && stockContactCandidate(driver)
+				&& band.matches("COMPONENTS:STOCK_CONTACT:OPPONENT_STATUS:" + (extendedOpponent ? "(EXTENDED:)?" : "")
+					+ "(OWNED|PREPARED):(AUTONOMOUS|STATIONARY):(PVE|PVP):(SOLO|PARTY):.*")
+				&& (driver.domain() == 'o' || !band.contains(":AUTONOMOUS:"));
+		}
 		if (band.startsWith("COMPONENTS:STOCK_CONTACT:STATUS_CHAIN:"))
 		{
 			return chain && stockContactCandidate(driver)
@@ -707,7 +717,8 @@ public final class AcademyBasicFixtureFamily072
 	private static Map<String, ComponentMember> componentMembers(Path path, List<String> proof) throws IOException
 	{
 		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW,
-			STOCK_STATUS_OPENING_LAW, STOCK_PARTY_STATUS_LAW, DIRECTIONAL_REACTION_LAW, AcademyStatusChain072.VERSION)
+			STOCK_STATUS_OPENING_LAW, STOCK_PARTY_STATUS_LAW, DIRECTIONAL_REACTION_LAW, AcademyStatusChain072.VERSION,
+			AcademyStatusChain072.OPPONENT_VERSION, AcademyStatusChain072.EXTENDED_OPPONENT_VERSION)
 			.contains(field(proof, "componentsRule")),
 			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();
