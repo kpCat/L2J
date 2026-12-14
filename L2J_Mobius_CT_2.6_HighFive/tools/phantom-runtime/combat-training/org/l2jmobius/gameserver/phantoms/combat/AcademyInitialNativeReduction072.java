@@ -1,0 +1,215 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.digest;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.header;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.reader;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.require;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.row;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.table;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.writer;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.field;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.manifest;
+
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+
+import org.l2jmobius.commons.database.DatabaseFactory;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+
+/** Bind qualified stock alternatives to a complete native agenda without changing the course ledger. */
+public final class AcademyInitialNativeReduction072
+{
+	static final String SCHEMA = "ACADEMY_INITIAL_NATIVE_REDUCTION/1";
+	private static final String APPLICATION = "ACADEMY_STOCK_ROLL_APPLICATION/1";
+	private static final int MAX_BRIDGE = 128 * 1024;
+
+	private record Key(String stage, String driver, String fixture, String seed) { }
+
+	public static void main(String[] args) throws IOException
+	{
+		require(args.length >= 10 && (args.length - 6) % 4 == 0 && args[5].matches("[a-z][a-z0-9-]{0,39}")
+			&& Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"),
+			"<owned run> <initial plan> <plan SHA> <initial cost> <cost SHA> <new agenda>"
+				+ " <native application report> <SHA> <independent replay> <SHA> ...");
+		DatabaseFactory.disableForProcess();
+		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
+		final var plan = owned(root, args[1]);
+		final var initial = manifest(plan, args[2], AcademyInitialCurriculum072.SCHEMA);
+		final var cost = manifest(owned(root, args[3]), args[4], "ACADEMY_INITIAL_RETAINED_CONTINUATIONS/1");
+		final String index = field(initial, "index");
+		require(field(cost, "nativePlan").split("\t", -1)[0].equals(args[2]) && field(cost, "index").equals(index),
+			"same priced native agenda");
+		final var stockUnits = new HashSet<String>();
+		try (var in = reader(table(plan, initial, "initial-units.tsv")))
+		{
+			header(in, AcademyInitialCurriculum072.UNIT_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "sealed unit row");
+				if (f[1].equals("STOCK_ROLL")) { stockUnits.add(f[0]); }
+			}
+		}
+		final var bindings = new HashMap<Key, String>();
+		final var families = new HashSet<String>();
+		for (int i = 6; i < args.length; i += 4)
+		{
+			final String unit = retainBridge(root, bridge(root, args[i], args[i + 1]), bridge(root, args[i + 2], args[i + 3]), args[2], index, bindings);
+			require(stockUnits.contains(unit) && families.add(unit), "one independently calibrated displacement per stock family");
+		}
+		final var destination = root.resolve(args[5]);
+		require(Files.notExists(destination, NOFOLLOW_LINKS), "new native agenda");
+		Files.createDirectory(destination);
+		final var orders = destination.resolve("initial-orders.tsv");
+		final var retired = destination.resolve("model-substitutions.tsv");
+		final long original = writeOrders(table(plan, initial, "initial-orders.tsv"), orders, retired, bindings);
+		final long count = bindings.size();
+		require(original == Long.parseLong(field(cost, "nativeOrders").split("\t", -1)[0]), "complete original native budget");
+		final var summary = new StringWriter();
+		try (var out = new BufferedWriter(summary))
+		{
+			row(out, SCHEMA);
+			row(out, "base", args[2], args[4], index, field(initial, "environment"));
+			row(out, "scope", field(initial, "scope"));
+			row(out, "acceptedActualClosures", field(cost, "acceptedActualClosures"));
+			row(out, "modelInputsToEvaluate", field(cost, "modelInputsToEvaluate"));
+			row(out, "independentOriginalBlind", field(cost, "independentOriginalBlind"), digest(table(plan, initial, "original-blind.tsv")));
+			row(out, "wholeNativeJobsBeforeDisplacedAfter", original, count, original - count);
+			row(out, "conditionedStockFamiliesQualified", families.size(), stockUnits.size());
+			final var interval = field(cost, "sharedCurrentPhaseConditionalInitialJobs").split("\t", -1);
+			row(out, "conditionalRemainingIncludingRetainedHistory", Long.parseLong(interval[0]) - count, Long.parseLong(interval[1]) - count);
+			row(out, "rateAssumption", field(cost, "rateAssumption"));
+			row(out, "qualifiedFullCourseEta", field(cost, "qualifiedFullCourseEta"));
+			row(out, "newCourseReceipts", 0);
+			for (int i = 6; i < args.length; i += 4) { row(out, "applicationEvidence", args[i + 1], args[i + 3]); }
+			for (var path : List.of(orders, retired)) { row(out, "fileSha256", path.getFileName(), digest(path)); }
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+		AcademyCourseStorage.seal(destination.resolve("summary.tsv"), summary.toString(), 64 * 1024);
+	}
+
+	private static Path owned(Path root, String value) throws IOException
+	{
+		final var path = AcademyCampaign.plain(Path.of(value));
+		require(path.startsWith(root) && !path.equals(root), "owned reduction evidence");
+		return path;
+	}
+
+	private static List<String> bridge(Path root, String value, String pin) throws IOException
+	{
+		final var input = owned(root, value);
+		require(Files.isRegularFile(input, NOFOLLOW_LINKS) && Files.size(input) <= MAX_BRIDGE && digest(input).equals(pin),
+			"exact bounded stock application report");
+		final var lines = Files.readAllLines(input);
+		require(lines.size() > 7, "complete stock application report");
+		return lines;
+	}
+
+	private static String retainBridge(Path root, List<String> nativeReport, List<String> replay, String plan, String index,
+		Map<Key, String> bindings) throws IOException
+	{
+		require(nativeReport.size() == replay.size() && nativeReport.getFirst().equals(replay.getFirst()), "same bridge and replay");
+		final var info = replay.getFirst().split("\t", -1);
+		require(info.length == 8 && info[0].equals(APPLICATION + "/BATCH") && info[1].equals(plan) && info[2].equals(index)
+			&& info[7].equals("NO_COURSE_CREDIT"), "exact admitted stock family and curriculum");
+		final var proofs = proofIndex(root.resolve("initial-roll-application"));
+		final var kernels = proofIndex(root.resolve("initial-roll-kernel"));
+		String prior = "-";
+		long expected = 0;
+		for (Stage stage : Stage.values())
+		{
+			final int position = 2 + stage.ordinal();
+			final var applied = nativeReport.get(position).split("\t", -1);
+			final var restored = replay.get(position).split("\t", -1);
+			require(restored.length == 8 && applied.length == 8 && restored[0].equals(stage.name())
+				&& restored[1].equals("APPLICATION_ATTRIBUTED") && restored[2].equals("0")
+				&& restored[3].equals(restored[4]), "every application phase independently reproduced");
+			applied[2] = "0";
+			require(Arrays.equals(applied, restored), "replay preserves native evidence identities and counts");
+			final var proof = proofs.get(restored[7]);
+			require(proof != null, "application phase references retained evidence");
+			try (var in = reader(proof))
+			{
+				final var f = in.readLine().split("\t", -1);
+				require(f.length == 6 && f[0].equals(APPLICATION) && f[2].equals(stage.name()) && f[4].equals(prior)
+					&& f[5].equals("ATTRIBUTION_ONLY") && kernels.containsKey(f[3]), "chain of application witnesses");
+				final String scope = PhantomCombatScenarioGenerator.digest(String.join("\n", APPLICATION, plan, info[3], info[4],
+					stage.name(), f[3], prior));
+				require(f[1].equals(scope) && proof.getFileName().toString().equals(scope + ".proof.tsv")
+					&& in.lines().count() == Long.parseLong(restored[3]), "application scope and complete witness receipts");
+			}
+			prior = restored[7];
+			expected += Long.parseLong(restored[6]);
+		}
+		require(expected > 0 && replay.get(5).equals("admittedDisplacedOrders\t" + expected + "\tCONDITIONAL_STOCK_MODEL_ONLY")
+			&& replay.get(6).equals("displacedStage\tdriver\tfixture\tseed") && replay.size() - 7 == expected,
+			"one displacement row for each admitted native substitution");
+		for (int i = 7; i < replay.size(); i++)
+		{
+			require(nativeReport.get(i).equals(replay.get(i)), "replay preserves each displaced physical order");
+			final var f = replay.get(i).split("\t", -1);
+			require(f.length == 4 && bindings.putIfAbsent(new Key(f[0], f[1], f[2], f[3]), info[4]) == null,
+				"unique displaced physical order");
+		}
+		return info[4];
+	}
+
+	private static Map<String, Path> proofIndex(Path directory) throws IOException
+	{
+		final var proofs = new HashMap<String, Path>();
+		try (var files = Files.newDirectoryStream(AcademyCampaign.plain(directory), "*.proof.tsv"))
+		{
+			for (Path candidate : files)
+			{
+				final var proof = AcademyCampaign.plain(candidate);
+				require(Files.isRegularFile(proof, NOFOLLOW_LINKS) && Files.size(proof) <= MAX_BRIDGE, "bounded application proof");
+				require(proofs.putIfAbsent(digest(proof), proof) == null, "unique application proof");
+			}
+		}
+		return proofs;
+	}
+
+	private static long writeOrders(Path input, Path remaining, Path retired, Map<Key, String> bindings) throws IOException
+	{
+		long original = 0;
+		final var matched = new HashSet<Key>();
+		try (var in = reader(input); var out = writer(remaining); var omitted = writer(retired))
+		{
+			require(AcademyInitialCurriculum072.ORDERS.equals(in.readLine()), "same initial order format");
+			out.write(AcademyInitialCurriculum072.ORDERS);
+			out.newLine();
+			row(omitted, "stage", "driver", "fixture", "seed", "qualifiedStockUnit");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 9, "sealed native agenda row");
+				original += Integer.parseInt(f[6]);
+				final var key = new Key(f[0], f[2], f[3], f[5]);
+				final var unit = bindings.get(key);
+				if (unit == null)
+				{
+					out.write(line);
+					out.newLine();
+					continue;
+				}
+				require(f[1].equals("PRIMITIVE") && f[4].equals("0") && f[6].equals("1") && f[8].equals(unit) && matched.add(key),
+					"only a dedicated primitive may be discharged by its stock family");
+				row(omitted, key.stage(), key.driver(), key.fixture(), key.seed(), unit);
+			}
+		}
+		require(matched.size() == bindings.size(), "every proven substitution resolves to the original physical agenda");
+		return original;
+	}
+
+	private AcademyInitialNativeReduction072() { }
+}

@@ -100,15 +100,21 @@ final class AcademyInitialRoll072
 
 	static Draw read(Objective objective, Result result, String contract)
 	{
+		final double probability = result.metrics().getOrDefault(PROBABILITY, -1d);
+		if (!(probability > 0 && probability < 1)) { return null; }
+		final var landed = attributedOutcome(objective, result, contract);
+		return landed == null ? null : new Draw(probability, landed);
+	}
+
+	static Boolean attributedOutcome(Objective objective, Result result, String contract)
+	{
 		final boolean spoil = contract.equals(INSTANT_VERSION + "/" + objective.domain());
 		if (!spoil && !contract.startsWith(VERSION + "/" + objective.domain() + "/")) { return null; }
 		final var metrics = result.metrics();
-		final double probability = metrics.getOrDefault(PROBABILITY, -1d);
 		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d), target = metrics.getOrDefault("primitiveTargetId", -1d);
 		final double epoch = metrics.getOrDefault("primitiveOwnerEpoch", -1d), instance = metrics.getOrDefault("primitiveInstanceId", -1d);
 		if (!result.outcome().equals("MEASURED") || result.opening() == null || result.opening().compared()
 			|| result.opening().skillId() != objective.first() || !AcademyKnowledge.validComponentContext(result.opening().relation())
-			|| !(probability > 0 && probability < 1)
 			|| owner <= 0 || owner != metrics.getOrDefault("primitiveSourceId", -1d) || target <= 0 || target == owner
 			|| epoch <= 0 || instance <= 0) { return null; }
 		double resisted = -1;
@@ -126,7 +132,7 @@ final class AcademyInitialRoll072
 				|| !bindings.add(atom.ordinal())) { return null; }
 			resisted = atom.after();
 		}
-		return resisted < 0 ? null : new Draw(probability, resisted == 0);
+		return resisted < 0 ? null : resisted == 0;
 	}
 
 	private AcademyInitialRoll072() { }

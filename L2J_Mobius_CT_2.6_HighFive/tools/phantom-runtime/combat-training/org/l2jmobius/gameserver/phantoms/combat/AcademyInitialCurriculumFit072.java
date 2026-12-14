@@ -65,6 +65,10 @@ public final class AcademyInitialCurriculumFit072
 	private static final String ADVANCE_POLICY_FAMILY = "--advance-policy-family";
 	private static final String ADVANCE_ROLL_KERNEL = "--advance-roll-kernel";
 	private static final String READ_ROLL_KERNEL = "--read-roll-kernel";
+	private static final String ADVANCE_ROLL_BRIDGE = "--advance-roll-bridge";
+	private static final String READ_ROLL_BRIDGE = "--read-roll-bridge";
+	private static final String READ_REDUCED_FIT = "--read-reduced-fit";
+	private static final String ROLL_BRIDGE = "ACADEMY_STOCK_ROLL_APPLICATION/1";
 	private static final String LEGACY_ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/2";
 	private static final String ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/3";
 
@@ -97,7 +101,7 @@ public final class AcademyInitialCurriculumFit072
 
 	public static void main(String[] args)
 	{
-		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY, ADVANCE_ROLL_KERNEL,
+		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY, ADVANCE_ROLL_KERNEL, ADVANCE_ROLL_BRIDGE,
 			"--prepare-pvp-fit", "--observe-prepared-fit",
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
 			"--advance-policy-blind").contains(args[0]);
@@ -122,7 +126,10 @@ public final class AcademyInitialCurriculumFit072
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
 		final boolean advancePolicy = mode.equals(ADVANCE_POLICY_FAMILY);
 		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
-		final boolean advanceFamily = advanceMechanical || advancePolicy || rollKernel;
+		final boolean rollBridge = mode.equals(ADVANCE_ROLL_BRIDGE) || mode.equals(READ_ROLL_BRIDGE);
+		final boolean stockRoll = rollKernel || rollBridge;
+		final boolean reducedFit = mode.equals(READ_REDUCED_FIT);
+		final boolean advanceFamily = advanceMechanical || advancePolicy || stockRoll;
 		final long start = benchmark ? System.nanoTime() : 0;
 		final long startCpu = benchmark ? cpuMillis() : -1;
 		final boolean policyFrontier = List.of("--advance-policy-fit", "--advance-policy-qualification", "--advance-policy-blind",
@@ -151,17 +158,21 @@ public final class AcademyInitialCurriculumFit072
 		final boolean postFit = stage != Stage.FIT;
 		final boolean preparation = args.length > 0 && args[0].equals("--prepare-pvp-fit");
 		final boolean preparedRun = args.length > 0 && args[0].equals("--observe-prepared-fit");
-		final boolean retainKernelFit = rollKernel && args.length == 13;
-		require(args.length == (stage == Stage.BLIND ? 15 : postFit || retainKernelFit ? 13 : 11)
-			&& (nativeRun || assessment || postFit || policyFrontier || rollKernel || mode.equals("--read-fit"))
+		final int priorOffset = rollBridge ? 12 : 11;
+		final boolean retainKernelFit = stockRoll && args.length == priorOffset + 2;
+		require(args.length == (stage == Stage.BLIND ? 15 : postFit || reducedFit ? 13 : priorOffset + (retainKernelFit ? 2 : 0))
+			&& (nativeRun || assessment || postFit || policyFrontier || stockRoll || reducedFit || mode.equals("--read-fit"))
 			&& (args[7].equals("ALL") || args[7].matches("[a-f0-9]{64}")) && args[10].matches("[a-z][a-z0-9-]{0,39}"),
 			"<initial work route> <owned run> <initial plan> <plan SHA> <programme> <Geo>"
 				+ " <exact reader SHA> <unit or ALL for FIT> <offset> <limit> <output> [<frozen FIT assessment> <FIT SHA>] [<QUAL assessment> <QUAL SHA>]"
-				+ " [<previous roll kernel plan> <plan SHA> for conditional kernel FIT]");
+				+ " [<exact kernel reader SHA> for the application bridge] [<previous roll kernel plan> <plan SHA> for conditional kernel FIT]"
+				+ " [<reduced agenda> <agenda SHA> for reduced FIT]");
+		final String kernelReader = rollBridge ? args[11] : "";
+		require(!rollBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
 		require(offset >= 0 && limit >= 1 && (assessment
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit()
-			: limit <= (rollKernel ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
+			: limit <= (stockRoll ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
 			"bounded first-stage batch");
 		require(!policyFrontier || offset == 0, "the adaptive policy frontier resumes only from sealed receipts");
 		require(!advanceFamily || !args[7].equals("ALL") && offset == 0, "one proof family resumes from sealed receipts");
@@ -175,10 +186,10 @@ public final class AcademyInitialCurriculumFit072
 		final String index = field(summary, "index");
 		final String producer = field(summary, "compiler");
 		final String fitScope = AcademyInitialEvidence072.fitScope(summary, args[3]);
-		require((assessment || postFit || preparation || preparedRun || rollKernel || policyFrontier && !nativeRun || producer.equals(args[6]))
+		require((assessment || postFit || preparation || preparedRun || stockRoll || reducedFit || policyFrontier && !nativeRun || producer.equals(args[6]))
 			&& producer.matches("[a-f0-9]{64}") && AcademyCampaign.trainerPin().equals(args[6])
 			&& digest(program.resolve("index.tsv")).equals(index), "exact trainer and accepted input");
-		require(!nativeRun || postFit || rollKernel || fitScope.equals(args[3]) || producer.equals(args[6]),
+		require(!nativeRun || postFit || stockRoll || fitScope.equals(args[3]) || producer.equals(args[6]),
 			"reusable FIT observations require the producing trainer");
 		require(!policyFrontier || !nativeRun || producer.equals(args[6]), "adaptive policy execution uses the producing trainer");
 		final var game = AcademyCampaign.plain(Path.of("."));
@@ -187,9 +198,10 @@ public final class AcademyInitialCurriculumFit072
 			&& game.startsWith(root) && !game.equals(root) && geo.startsWith(root) && !geo.equals(root), "owned FIT environment");
 		require(field(summary, "environment").equals(String.join("\t", AcademyKnowledge.enginePin(),
 			AcademyKnowledge.stockPin(game, true), AcademyOrdinaryGeometry.fingerprint(geo))), "exact FIT environment");
-		final var orderTable = table(plan, summary, "initial-orders.tsv");
-		final var rollCandidates = rollKernel ? table(plan, summary, AcademyInitialCurriculum072.ROLL_CANDIDATES) : null;
-		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit") || benchmark,
+		final var orderTable = reducedFit ? reducedOrders(root, args[11], args[12], args[3], summary) : table(plan, summary, "initial-orders.tsv");
+		final var rollCandidates = stockRoll ? table(plan, summary, AcademyInitialCurriculum072.ROLL_CANDIDATES) : null;
+		require(!reducedFit || args[7].equals("ALL"), "read the reduced physical FIT agenda across families");
+		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit") || reducedFit || benchmark,
 			"only the initial FIT agenda may share a batch across proof units");
 		final boolean guarded = mechanicalAssessment || advanceFamily || policyFrontier || postFit || mode.equals("--observe-fit") && !args[7].equals("ALL");
 		final String reserveTable = AcademyInitialCurriculum072.ADMISSION_RESERVE;
@@ -202,7 +214,7 @@ public final class AcademyInitialCurriculumFit072
 			"use the assessment for the sealed policy or mechanical proof type");
 		require(!advanceMechanical || guard != null && guard.ready().equals(EnumSet.allOf(Stage.class)),
 			"all mechanical phases must have reserved independent inputs");
-		require(!rollKernel || guard != null && guard.work() == Work.STOCK_ROLL && guard.ready().equals(EnumSet.allOf(Stage.class)),
+		require(!stockRoll || guard != null && guard.work() == Work.STOCK_ROLL && guard.ready().equals(EnumSet.allOf(Stage.class)),
 			"the stock kernel requires a sealed roll family with three independent panels");
 		require(!reuseDispatch || guard != null && (guard.work() == Work.PRIVATE_EXECUTOR
 			|| guard.work() == Work.APPLICABILITY && guard.contract().startsWith("dispatch/")),
@@ -213,7 +225,7 @@ public final class AcademyInitialCurriculumFit072
 			assessment || policyFrontier || benchmark ? Integer.MAX_VALUE : limit, dispatchSeeds);
 		if (guard != null)
 		{
-			require(rollKernel || producer.equals(args[6]), "mechanical admission uses the evaluator frozen by the plan");
+			require(stockRoll || producer.equals(args[6]), "mechanical admission uses the evaluator frozen by the plan");
 			if (!reuseDispatch) { requireMechanicalOrders(orders); }
 			if (postFit && !assessment) { require(guard.ready().containsAll(EnumSet.allOf(Stage.class)), "reserve all three mechanical panels before issuing independent work"); }
 		}
@@ -241,7 +253,8 @@ public final class AcademyInitialCurriculumFit072
 		final String qualPin = qualified == null ? "-" : args[14];
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary));
-		final var retainedKernel = retainKernelFit ? kernelSource(proofInput, plan, summary, Path.of(args[11]), args[12]) : null;
+		final var retainedKernel = retainKernelFit
+			? kernelSource(proofInput, plan, summary, Path.of(args[priorOffset]), args[priorOffset + 1]) : null;
 		final String evidenceScope = guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
@@ -249,6 +262,11 @@ public final class AcademyInitialCurriculumFit072
 			if (rollKernel)
 			{
 				rollKernel(proofInput, guard, rollCandidates, retainedKernel, output, 0, null);
+				return;
+			}
+			if (rollBridge)
+			{
+				rollBridge(proofInput, guard, rollCandidates, retainedKernel, kernelReader, output, 0, null);
 				return;
 			}
 			if (frozen != null)
@@ -305,6 +323,11 @@ public final class AcademyInitialCurriculumFit072
 			if (rollKernel)
 			{
 				rollKernel(proofInput, guard, rollCandidates, retainedKernel, output, limit, AcademyActors.idleBaseline());
+				return;
+			}
+			if (rollBridge)
+			{
+				rollBridge(proofInput, guard, rollCandidates, retainedKernel, kernelReader, output, limit, AcademyActors.idleBaseline());
 				return;
 			}
 			if (postFit)
@@ -407,6 +430,18 @@ public final class AcademyInitialCurriculumFit072
 					elapsedMillis(start), cpuSince(startCpu));
 			}
 		}
+	}
+
+	private static Path reducedOrders(Path root, String name, String pin, String plan, List<String> initial) throws IOException
+	{
+		final var agenda = AcademyCampaign.plain(Path.of(name));
+		require(agenda.startsWith(root) && !agenda.equals(root), "owned reduced native agenda");
+		final var reduction = manifest(agenda, pin, AcademyInitialNativeReduction072.SCHEMA);
+		final var base = field(reduction, "base").split("\t", 4);
+		require(base.length == 4 && base[0].equals(plan) && base[2].equals(field(initial, "index"))
+			&& base[3].equals(field(initial, "environment")) && field(reduction, "newCourseReceipts").equals("0"),
+			"reduced native agenda binds the exact accepted programme and stock reader");
+		return table(agenda, reduction, "initial-orders.tsv");
 	}
 
 	private record MixStratum(char domain, boolean party) { }
@@ -664,7 +699,7 @@ public final class AcademyInitialCurriculumFit072
 		return List.copyOf(result);
 	}
 
-	private static void rollKernel(ProofInput input, MechanicalAdmission guard, Path candidates, KernelSource retainedSource,
+	private static Map<Stage, String> rollKernel(ProofInput input, MechanicalAdmission guard, Path candidates, KernelSource retainedSource,
 		Path output, int limit,
 		AcademyActors.WorldBaseline idle) throws Exception
 	{
@@ -687,6 +722,7 @@ public final class AcademyInitialCurriculumFit072
 		final String binding = PhantomCombatScenarioGenerator.digest(retainedSource == null ? base : base + "\n" + retainedSource.pin());
 		final var retained = retainKernel(input, guard, retainedSource, root, agenda);
 		final var report = new StringWriter();
+		final var acceptedPhases = new java.util.EnumMap<Stage, String>(Stage.class);
 		int consumed = 0;
 		String prior = "-";
 		try (var out = new BufferedWriter(report))
@@ -781,12 +817,128 @@ public final class AcademyInitialCurriculumFit072
 				if (idle != null) { AcademyCourseStorage.seal(proof, evidence.toString(), 2 * 1024 * 1024); }
 				require(Files.readString(AcademyCampaign.plain(proof)).equals(evidence.toString()), "reproducible independent stock kernel proof");
 				prior = digest(proof);
+				acceptedPhases.put(stage, prior);
 				row(out, stage, "CALIBRATED_CONDITIONAL_STOCK_ROLL", consumed - before, attempted, inherited,
 					samples.size(), deterministicWitnesses, work.size(), pending.size(), gate, prior);
 			}
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
-		AcademyCourseStorage.seal(output, report.toString(), 4096);
+		if (output != null) { AcademyCourseStorage.seal(output, report.toString(), 4096); }
+		return Map.copyOf(acceptedPhases);
+	}
+
+	private static List<Order> applicationOrders(List<Order> orders, List<KernelCandidate> candidates, Set<String> strata) throws IOException
+	{
+		final var features = new HashMap<String, Set<String>>();
+		for (var candidate : candidates) { features.put(candidate.order().fixture(), candidate.strata()); }
+		final var pending = new HashSet<>(strata);
+		final var selected = new ArrayList<Order>();
+		for (boolean shared : new boolean[] { true, false })
+		{
+			final var remaining = new ArrayList<>(orders.stream().filter(order -> reusedStockRollOrder(order) == shared).toList());
+			while (!remaining.isEmpty() && (!pending.isEmpty() || selected.size() < AcademyInitialCurriculum072.PARITY_FIXTURES))
+			{
+				final var order = remaining.stream().max(java.util.Comparator.<Order>comparingLong(item ->
+					features.getOrDefault(item.fixture(), Set.of()).stream().filter(pending::contains).count())
+					.thenComparing(Order::fixture, java.util.Comparator.reverseOrder())).orElseThrow();
+				final var covered = features.get(order.fixture());
+				require(covered != null, "application fixture remains in the sealed stock roll candidate family");
+				if (selected.size() >= AcademyInitialCurriculum072.PARITY_FIXTURES
+					&& java.util.Collections.disjoint(pending, covered)) { break; }
+				pending.removeAll(covered);
+				selected.add(order);
+				remaining.remove(order);
+			}
+		}
+		require(pending.isEmpty() && selected.size() >= AcademyInitialCurriculum072.PARITY_FIXTURES,
+			"application witness set covers the registered native strata");
+		return List.copyOf(selected);
+	}
+
+	private static boolean reusedStockRollOrder(Order order) { return order.units().contains(","); }
+
+	private static void rollBridge(ProofInput input, MechanicalAdmission guard, Path candidates, KernelSource retained,
+		String kernelReader, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
+	{
+		final var kernels = rollKernel(input.withReader(kernelReader), guard, candidates, retained, null, 0, null);
+		require(kernels.size() == Stage.values().length, "all independent conditional stock kernel phases must reproduce before application");
+		final var agenda = kernelCandidates(input.index(), input.unit(), candidates);
+		final var bank = input.root().resolve("initial-roll-application");
+		final var sharedBank = input.root().resolve("initial-fit-observations");
+		if (idle != null && Files.notExists(bank, NOFOLLOW_LINKS)) { Files.createDirectory(bank); }
+		if (Files.exists(bank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(bank); }
+		if (Files.exists(sharedBank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(sharedBank); }
+		final var retired = new ArrayList<Order>();
+		final var report = new StringWriter();
+		String prior = "-";
+		int issued = 0, complete = 0;
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, ROLL_BRIDGE + "/BATCH", input.plan(), input.index(), input.reader(), input.unit(), guard.contract(), kernelReader, "NO_COURSE_CREDIT");
+			row(out, "stage", "boundary", "freshPreparations", "applicationWitnesses", "reservedApplications",
+				"alreadySharedApplications", "dedicatedOrdersDisplaced", "proofSha256");
+			for (Stage stage : Stage.values())
+			{
+				final String scope = PhantomCombatScenarioGenerator.digest(String.join("\n", ROLL_BRIDGE, input.plan(),
+					input.reader(), input.unit(), stage.name(), kernels.get(stage), prior));
+				final String gameplayScope = stage == Stage.FIT ? input.fitScope() : mechanicalScope(input.plan(), stage);
+				final var all = input.orders(stage);
+				final var selected = applicationOrders(all, agenda.get(stage), witnesses(input.strata(), input.unit(), stage).strata());
+				final var evidence = new StringWriter();
+				final int before = issued;
+				int witnessed = 0;
+				String failure = "";
+				try (var detail = new BufferedWriter(evidence))
+				{
+					row(detail, ROLL_BRIDGE, scope, stage, kernels.get(stage), prior, "ATTRIBUTION_ONLY");
+					for (var block : input.resolve(selected))
+					{
+						final var order = block.order();
+						final var rank = AcademyMechanisticModel.rank(order.objective().first(), order.objective().firstRank());
+						require(AcademyInitialRoll072.supports(rank) && AcademyInitialRoll072.family(order.objective(), rank).equals(guard.contract()),
+							"application bridge uses the calibrated exact stock branch");
+						var observation = readObservation(sharedBank, gameplayScope, block, block.stockFirst());
+						if (observation == null) { observation = readObservation(bank, scope, block, block.stockFirst()); }
+						if (observation == null && idle != null && issued < limit)
+						{
+							AcademyInitialEvidence072.issue(input.root(), order.fixture(), stage, input.plan(), scope);
+							observation = observe(bank, scope, block, block.stockFirst(), idle);
+							issued++;
+						}
+						if (observation == null) { failure = "APPLICATION_WITNESSES_PENDING"; break; }
+						final var landed = AcademyInitialRoll072.attributedOutcome(order.objective(), observation.result(), guard.contract());
+						row(detail, order.fixture(), order.seed(), observation.pin(), observation.result().outcome(),
+							landed == null ? "NOT_ATTRIBUTED" : "STOCK_INVOCATION_WITNESSED");
+						if (landed == null) { failure = "APPLICATION_NOT_ATTRIBUTED"; break; }
+						witnessed++;
+					}
+				}
+				final var proof = bank.resolve(scope + ".proof.tsv");
+				final long shared = selected.stream().filter(AcademyInitialCurriculumFit072::reusedStockRollOrder).count();
+				if (!failure.isEmpty())
+				{
+					require(Files.notExists(proof, NOFOLLOW_LINKS), "sealed stock application lost its witnesses");
+					row(out, stage, failure, issued - before, witnessed, selected.size(), shared, 0, "-");
+					break;
+				}
+				if (idle != null) { AcademyCourseStorage.seal(proof, evidence.toString(), 128 * 1024); }
+				require(Files.readString(AcademyCampaign.plain(proof)).equals(evidence.toString()), "reproducible native stock application");
+				prior = digest(proof);
+				final var displaced = all.stream().filter(order -> !reusedStockRollOrder(order) && !selected.contains(order)).toList();
+				retired.addAll(displaced);
+				complete++;
+				row(out, stage, "APPLICATION_ATTRIBUTED", issued - before, witnessed, selected.size(), shared, displaced.size(), prior);
+			}
+			final boolean accepted = complete == Stage.values().length;
+			row(out, "admittedDisplacedOrders", accepted ? retired.size() : 0, "CONDITIONAL_STOCK_MODEL_ONLY");
+			if (accepted)
+			{
+				row(out, "displacedStage", "driver", "fixture", "seed");
+				for (var order : retired) { row(out, order.stage(), order.objective().id(), order.fixture(), order.seed()); }
+			}
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+		AcademyCourseStorage.seal(output, report.toString(), 128 * 1024);
 	}
 
 	private static void writePrimitive(BufferedWriter out, Block block, Observation observation) throws IOException
@@ -818,6 +970,12 @@ public final class AcademyInitialCurriculumFit072
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
 		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, boolean witnessesFirst)
 	{
+		ProofInput withReader(String pin)
+		{
+			return new ProofInput(root, plan, index, producer, pin, unit, orderTable, program, pvpFrames, strata, fitScope,
+				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst);
+		}
+
 		List<Order> orders(Stage stage) throws IOException
 		{
 			return AcademyInitialCurriculumFit072.orders(orderTable, index, stage, unit, 0, Integer.MAX_VALUE, null);
