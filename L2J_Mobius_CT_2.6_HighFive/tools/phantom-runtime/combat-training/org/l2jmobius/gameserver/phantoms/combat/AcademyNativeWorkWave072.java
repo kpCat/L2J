@@ -43,7 +43,9 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		final boolean inheritedOpening = args.length == 33 && args[30].equals("--opening-family") && args[32].matches("[a-f0-9]{64}");
+		final boolean composeOpenings = args.length == 34 && args[33].equals("--compose-stock-openings");
+		final boolean inheritedOpening = (args.length == 33 || composeOpenings) && args[30].equals("--opening-family")
+			&& args[32].matches("[a-f0-9]{64}");
 		final boolean historicalDamage = (args.length == 30 || inheritedOpening) && args[29].matches("[a-f0-9]{64}");
 		final boolean stockDamage = (args.length == 29 || historicalDamage) && args[26].equals("--stock-damage") && args[28].matches("[a-f0-9]{64}");
 		final boolean stockOpenings = (args.length == 26 || stockDamage) && args[22].equals("--complete-stock-openings") && args[24].matches("[a-f0-9]{64}");
@@ -57,7 +59,7 @@ public final class AcademyNativeWorkWave072
 				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>"
 				+ " [complete passive families <SHA> <historical contact trainer SHA> [--discovery-cohorts <passive trainer SHA>"
 				+ " [--complete-stock-openings <roll binding> <SHA> <admissions> [--stock-damage <proof> <SHA>"
-				+ " [<proof trainer SHA> [--opening-family <prior family> <SHA>]]]]]]]]]");
+				+ " [<proof trainer SHA> [--opening-family <prior family> <SHA> [--compose-stock-openings]]]]]]]]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -134,6 +136,7 @@ public final class AcademyNativeWorkWave072
 		final int passiveCount = completePassives.size();
 		final String openingFamilyPin = inheritedOpening ? args[32] : stockOpenings ? args[15] : "-";
 		final Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> completeOpeningCandidates;
+		final Set<String> composedOpeningCandidates;
 		final AcademyHitFamilyFit072 rollRules;
 		final Set<AcademyStockDamageCalibration072.Shape> damageShapes;
 		if (stockOpenings)
@@ -145,7 +148,26 @@ public final class AcademyNativeWorkWave072
 				final var previousOpenings = AcademyBasicFixtureFamily072.read(family, openingFamily, index, environment, args[3], field(openingFamily, "trainer"));
 				require(waiting.entrySet().containsAll(previousOpenings.entrySet()), "each previously attested opening retains its representative");
 			}
-			completeOpeningCandidates = AcademyBasicFixtureFamily072.stockOpenings(family, openingFamily, waiting, stockDamage);
+			final var originalCandidates = AcademyBasicFixtureFamily072.stockOpenings(family, openingFamily, waiting, stockDamage);
+			damageShapes = stockDamage ? AcademyStockDamageCalibration072.read(AcademyCampaign.plain(Path.of(args[27])), args[28],
+				index, environment, openingFamilyPin, originalCandidates,
+				historicalDamage ? args[29] : AcademyCampaign.trainerPin()) : Set.of();
+			if (composeOpenings)
+			{
+				final Path extension = AcademyCampaign.plain(Path.of(args[14]));
+				final var extensionProof = AcademyBasicFixtureFamily072.summary(extension, args[15]);
+				final var additional = AcademyBasicFixtureFamily072.stockOpenings(extension, extensionProof, waiting, true);
+				final var all = new HashMap<>(originalCandidates);
+				additional.keySet().removeAll(originalCandidates.keySet());
+				all.putAll(additional);
+				completeOpeningCandidates = all;
+				composedOpeningCandidates = additional.keySet();
+			}
+			else
+			{
+				completeOpeningCandidates = originalCandidates;
+				composedOpeningCandidates = Set.of();
+			}
 			final Path binding = AcademyCampaign.plain(Path.of(args[23])), admissions = AcademyCampaign.plain(Path.of(args[25]));
 			require(binding.startsWith(root) && admissions.startsWith(root)
 				&& binding.getFileName().toString().equals(AcademyRollFitBinding072.FILE) && digest(binding).equals(args[24]),
@@ -154,13 +176,11 @@ public final class AcademyNativeWorkWave072
 			require(raw != null && raw.lines().findFirst().orElseThrow().matches("ACADEMY_ROLL_FIT_BINDING/[12]\\t" + index)
 				&& !completeOpeningCandidates.isEmpty(), "exact opening scope and roll binding on the accepted index");
 			rollRules = AcademyRollFitBinding072.load(admissions, raw, game, geo, new ArrayList<>(completeOpeningCandidates.keySet()));
-			damageShapes = stockDamage ? AcademyStockDamageCalibration072.read(AcademyCampaign.plain(Path.of(args[27])), args[28],
-				index, environment, openingFamilyPin, completeOpeningCandidates,
-				historicalDamage ? args[29] : AcademyCampaign.trainerPin()) : Set.of();
 		}
 		else
 		{
 			completeOpeningCandidates = Map.of();
+			composedOpeningCandidates = Set.of();
 			rollRules = AcademyHitFamilyFit072.NONE;
 			damageShapes = Set.of();
 		}
@@ -315,6 +335,12 @@ public final class AcademyNativeWorkWave072
 				row(out, "openingCandidates", completeOpeningCandidates.size());
 				row(out, "stockOpeningRollBinding", args[24]);
 				if (inheritedOpening) { row(out, "stockOpeningFamily", openingFamilyPin); }
+				if (composeOpenings)
+				{
+					row(out, "stockOpeningExtension", args[15]);
+					row(out, "composedOpeningCandidates", composedOpeningCandidates.size());
+					row(out, "composedStockOpenings", composedOpeningCandidates.stream().filter(id -> !waiting.containsKey(id)).count());
+				}
 				row(out, "stockOpeningRule", stockDamage ? "CALIBRATED_FIRST_ROLL_AND_STOCK_DAMAGE_SETTLEMENT/1"
 					: "CALIBRATED_FIRST_ROLL_WITH_ZERO_DAMAGE_SETTLEMENT/1");
 				if (stockDamage)
