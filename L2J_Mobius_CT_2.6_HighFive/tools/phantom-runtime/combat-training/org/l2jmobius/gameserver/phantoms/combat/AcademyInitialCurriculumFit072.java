@@ -1442,7 +1442,7 @@ public final class AcademyInitialCurriculumFit072
 			(objective, recipe) ->
 			{
 				if (recipe == null) { return; }
-				require(!observed.contains(objective.id()) || !selected.containsKey(objective.id()) && !derived.containsKey(objective.id()),
+				require(!observed.contains(objective.id()) || !selected.containsKey(objective.id()),
 					"accepted legacy visits are retained and cannot be executed as original fixtures");
 				if (selected.containsKey(objective.id())) { recipes.put(objective.id(), recipe); }
 				for (var input : policySources.getOrDefault(objective.id(), List.of()))
@@ -1453,11 +1453,12 @@ public final class AcademyInitialCurriculumFit072
 				}
 				final var variants = derived.get(objective.id());
 				if (variants == null) { return; }
-				require(AcademyInitialRepresentative072.supports(objective, recipe), "exact ordinary PvE representative source");
+				require(AcademyInitialRepresentative072.supports(objective, recipe), "exact stock representative source");
 				for (var variant : variants)
 				{
-					final var derivedRecipe = AcademyInitialRepresentative072.recipe(recipe, variant.hp());
-					require(variant.driver().equals(AcademyInitialRepresentative072.driver(objective, derivedRecipe))
+					final var derivedRecipe = AcademyInitialRepresentative072.recipe(objective, recipe, variant.hp());
+					require(derivedRecipe != null && (!observed.contains(objective.id()) || !Job.fixturePin(recipe).equals(Job.fixturePin(derivedRecipe)))
+						&& variant.driver().equals(AcademyInitialRepresentative072.driver(objective, derivedRecipe))
 						&& recipes.putIfAbsent(variant.driver(), derivedRecipe) == null, "exact independent representative recipe");
 				}
 			});

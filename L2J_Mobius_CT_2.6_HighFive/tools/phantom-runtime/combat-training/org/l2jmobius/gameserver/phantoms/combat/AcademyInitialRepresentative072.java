@@ -6,11 +6,12 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 
-/** Family test inputs derived from a real ordinary PvE actor scene and its stock NPC roster. */
+/** Independent starting health inputs on the same stock actor roster and event source. */
 final class AcademyInitialRepresentative072
 {
-	static final String CONTRACT = "ACADEMY_INITIAL_REPRESENTATIVE/1";
+	static final String CONTRACT = "ACADEMY_INITIAL_REPRESENTATIVE/2";
 	static final String FILE = "initial-representatives.tsv";
 	static final String[] COLUMNS = { "driver", "sourceDriver", "stage", "initialNpcHpPermille" };
 
@@ -29,20 +30,50 @@ final class AcademyInitialRepresentative072
 	static boolean supports(Objective source, Recipe recipe)
 	{
 		final var setup = recipe.setup();
-		return setup != null && !recipe.holdout() && source.domain() == 'o' && source.blindFixturePin().isEmpty()
-			&& AcademyInitialComposition072.ordinarySource(source) && source.matchesFixture(recipe)
-			&& Job.fixturePin(recipe).equals(source.fixturePin()) && setup.encounter().equals("ordinary")
-			&& AcademyInitialComposition072.ordinaryScene(setup) && setup.linkedActors().isEmpty()
-			&& setup.npcs().stream().allMatch(npc -> npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level())));
+		if (setup == null || recipe.holdout() || !AcademyInitialComposition072.ordinarySource(source) || !source.blindFixturePin().isEmpty()
+			|| !source.matchesFixture(recipe) || !Job.fixturePin(recipe).equals(source.fixturePin())) { return false; }
+		return ordinaryPve(source, setup) || setup.npcs().stream().anyMatch(AcademyInitialRepresentative072::variableHealth)
+			&& stockEvent(source, recipe) != null;
 	}
 
-	static Recipe recipe(Recipe original, int hp)
+	private static boolean ordinaryPve(Objective source, AcademyScenarioSpec setup)
+	{
+		return source.domain() == 'o' && setup.encounter().equals("ordinary") && AcademyInitialComposition072.ordinaryScene(setup)
+			&& setup.linkedActors().isEmpty() && setup.npcs().stream().allMatch(npc -> npc.equals(new Npc(npc.id(), npc.level())));
+	}
+
+	private static boolean variableHealth(Npc npc)
+	{
+		return npc.hpPermille() == 1000 && npc.pull() == null && npc.herbItem() == 0 && npc.plasma() == null;
+	}
+
+	private static AcademyInitialPrivateDispatch072.Boundary stockEvent(Objective source, Recipe recipe)
+	{
+		final var boundary = AcademyInitialPrivateDispatch072.boundary(source, recipe,
+			AcademyMechanisticModel.rank(source.first(), source.firstRank()));
+		return boundary != null && boundary.route() == AcademyInitialPrivateDispatch072.Route.STOCK_EVENT ? boundary : null;
+	}
+
+	static Recipe recipe(Objective source, Recipe original, int hp)
 	{
 		final var setup = original.setup();
-		final var npcs = setup.npcs().stream().map(npc -> new AcademyScenarioSpec.Npc(npc.id(), npc.level(), hp)).toList();
-		return new Recipe(original.arena(), original.leftClasses(), original.rightClasses(), original.level(), original.npcCount(),
-			original.seed(), original.loadout(), original.durationSeconds(), false, original.fixtureSeed(),
-			new AcademyScenarioSpec(setup.left(), setup.right(), npcs, setup.encounter(), setup.statuses()));
+		final var npcs = setup.npcs().stream().map(npc -> variableHealth(npc) ? new Npc(npc.id(), npc.level(), hp, npc.raidFocus()) : npc).toList();
+		final AcademyScenarioSpec variantSetup;
+		try
+		{
+			variantSetup = new AcademyScenarioSpec(setup.left(), setup.right(), npcs, setup.encounter(), setup.statuses(), setup.npcCast(),
+				setup.reagentCast(), setup.trapCast(), setup.cubicMode(), setup.supportGrant(), setup.petMeal(), setup.petCall(), setup.revival());
+		}
+		catch (IllegalArgumentException invalid)
+		{
+			if ("ACADEMY_EXACT_ROSTER".equals(invalid.getMessage())) { return null; }
+			throw invalid;
+		}
+		final var variant = new Recipe(original.arena(), original.leftClasses(), original.rightClasses(), original.level(), original.npcCount(),
+			original.seed(), original.loadout(), original.durationSeconds(), false, original.fixtureSeed(), variantSetup);
+		if (ordinaryPve(source, setup)) { return variant; }
+		final var event = stockEvent(source, original);
+		return event != null && event.equals(stockEvent(AcademyObjectivePlan.decode(driver(source, variant)), variant)) ? variant : null;
 	}
 
 	static String driver(Objective source, Recipe variant)
