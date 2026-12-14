@@ -65,7 +65,8 @@ public final class AcademyInitialCurriculumFit072
 	private static final String ADVANCE_POLICY_FAMILY = "--advance-policy-family";
 	private static final String ADVANCE_ROLL_KERNEL = "--advance-roll-kernel";
 	private static final String READ_ROLL_KERNEL = "--read-roll-kernel";
-	private static final String ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/2";
+	private static final String LEGACY_ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/2";
+	private static final String ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/3";
 
 	record Order(Stage stage, Execution execution, Objective objective, String fixture, int replicate, long seed, int seconds, String units) { }
 	private record Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank)
@@ -150,11 +151,13 @@ public final class AcademyInitialCurriculumFit072
 		final boolean postFit = stage != Stage.FIT;
 		final boolean preparation = args.length > 0 && args[0].equals("--prepare-pvp-fit");
 		final boolean preparedRun = args.length > 0 && args[0].equals("--observe-prepared-fit");
-		require(args.length == (stage == Stage.BLIND ? 15 : postFit ? 13 : 11)
+		final boolean retainKernelFit = rollKernel && args.length == 13;
+		require(args.length == (stage == Stage.BLIND ? 15 : postFit || retainKernelFit ? 13 : 11)
 			&& (nativeRun || assessment || postFit || policyFrontier || rollKernel || mode.equals("--read-fit"))
 			&& (args[7].equals("ALL") || args[7].matches("[a-f0-9]{64}")) && args[10].matches("[a-z][a-z0-9-]{0,39}"),
 			"<initial work route> <owned run> <initial plan> <plan SHA> <programme> <Geo>"
-				+ " <exact reader SHA> <unit or ALL for FIT> <offset> <limit> <output> [<frozen FIT assessment> <FIT SHA>] [<QUAL assessment> <QUAL SHA>]");
+				+ " <exact reader SHA> <unit or ALL for FIT> <offset> <limit> <output> [<frozen FIT assessment> <FIT SHA>] [<QUAL assessment> <QUAL SHA>]"
+				+ " [<previous roll kernel plan> <plan SHA> for conditional kernel FIT]");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
 		require(offset >= 0 && limit >= 1 && (assessment
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit()
@@ -238,13 +241,14 @@ public final class AcademyInitialCurriculumFit072
 		final String qualPin = qualified == null ? "-" : args[14];
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary));
+		final var retainedKernel = retainKernelFit ? kernelSource(proofInput, plan, summary, Path.of(args[11]), args[12]) : null;
 		final String evidenceScope = guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
 			AcademyCampaign.loadCatalogueStock(game, true);
 			if (rollKernel)
 			{
-				rollKernel(proofInput, guard, rollCandidates, output, 0, null);
+				rollKernel(proofInput, guard, rollCandidates, retainedKernel, output, 0, null);
 				return;
 			}
 			if (frozen != null)
@@ -300,7 +304,7 @@ public final class AcademyInitialCurriculumFit072
 			AcademyActors.bootstrap(game, geo);
 			if (rollKernel)
 			{
-				rollKernel(proofInput, guard, rollCandidates, output, limit, AcademyActors.idleBaseline());
+				rollKernel(proofInput, guard, rollCandidates, retainedKernel, output, limit, AcademyActors.idleBaseline());
 				return;
 			}
 			if (postFit)
@@ -528,8 +532,29 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private record KernelCandidate(Order order, Set<String> strata) { }
+	private record KernelSource(Path plan, String pin, List<String> manifest, Path currentMembers, Path issued) { }
+	private record KernelReceipt(String sha, String status, AcademyInitialRoll072.Draw draw) { }
+	private record RetainedKernel(String fixture, long seed, Set<String> strata, KernelReceipt receipt) { }
 
-	private static Map<Stage, List<KernelCandidate>> kernelCandidates(ProofInput input, Path table) throws IOException
+	private static KernelSource kernelSource(ProofInput input, Path plan, List<String> current, Path prior, String pin) throws IOException
+	{
+		final var previous = AcademyCampaign.plain(prior);
+		require(previous.startsWith(input.root()) && !previous.equals(input.root()) && !previous.equals(plan), "owned previous stock kernel plan");
+		final var summary = manifest(previous, pin, AcademyInitialCurriculum072.SCHEMA);
+		for (String key : List.of("index", "sourceWave", "catalogue", "preparedRankSource"))
+		{ require(field(current, key).equals(field(summary, key)), "retained kernel source " + key); }
+		require(digest(table(plan, current, "original-blind.tsv")).equals(digest(table(previous, summary, "original-blind.tsv"))),
+			"retained kernel cannot change original blind inputs");
+		final String[] old = field(summary, "environment").split("\t", -1);
+		final String[] next = field(current, "environment").split("\t", -1);
+		require(old.length == 3 && next.length == 3 && old[1].equals(next[1]) && old[2].equals(next[2])
+			&& (old[0].equals(next[0]) || old[0].equals(field(current, "stockInitialPreparationEngineParent"))),
+			"retained kernel requires identical native roll semantics and stock inputs");
+		return new KernelSource(previous, pin, summary, table(plan, current, "initial-members.tsv.gz"),
+			table(plan, current, "issued-fixtures.tsv"));
+	}
+
+	private static Map<Stage, List<KernelCandidate>> kernelCandidates(String index, String unit, Path table) throws IOException
 	{
 		final var stages = new java.util.EnumMap<Stage, List<KernelCandidate>>(Stage.class);
 		final var fixtures = new HashSet<String>();
@@ -541,14 +566,14 @@ public final class AcademyInitialCurriculumFit072
 			{
 				final var f = line.split("\t", -1);
 				require(f.length == 7, "stock kernel candidate columns");
-				if (!f[0].equals(input.unit())) { continue; }
+				if (!f[0].equals(unit)) { continue; }
 				final var stage = Stage.valueOf(f[1]);
 				final var objective = AcademyObjectivePlan.decode(f[2]);
 				final long seed = Long.parseLong(f[4]);
 				require(objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(f[3]) && fixtures.add(f[3])
-					&& seeds.add(seed) && seed == AcademyInitialCurriculum072.orderSeed(input.index(), stage, Execution.PRIMITIVE, f[3], f[2], 0),
+					&& seeds.add(seed) && seed == AcademyInitialCurriculum072.orderSeed(index, stage, Execution.PRIMITIVE, f[3], f[2], 0),
 					"independent phase-local stock kernel input");
-				final var order = new Order(stage, Execution.PRIMITIVE, objective, f[3], 0, seed, Integer.parseInt(f[5]), input.unit());
+				final var order = new Order(stage, Execution.PRIMITIVE, objective, f[3], 0, seed, Integer.parseInt(f[5]), unit);
 				final var strata = Set.copyOf(List.of(f[6].split("\\|", -1)));
 				require(!strata.contains(""), "stock kernel candidate strata");
 				stages.computeIfAbsent(stage, unused -> new ArrayList<>()).add(new KernelCandidate(order, strata));
@@ -557,10 +582,93 @@ public final class AcademyInitialCurriculumFit072
 		return stages;
 	}
 
-	private static void rollKernel(ProofInput input, MechanicalAdmission guard, Path candidates, Path output, int limit,
+	private static KernelReceipt kernelReceipt(Path path, String phase, Order order) throws IOException
+	{
+		final var recorded = AcademyCampaign.plain(path);
+		require(Files.size(recorded) <= 1024, "bounded stock kernel receipt");
+		final var fields = CombatTrainingCourseLedger.checked(Files.readString(recorded)).stripTrailing().split("\t", -1);
+		require(fields.length == 6 && fields[0].equals(phase) && fields[1].equals(order.fixture())
+			&& fields[2].equals(Long.toString(order.seed())) && fields[3].matches("[A-Z0-9_]{1,112}"), "sealed stock kernel input");
+		AcademyInitialRoll072.Draw draw = null;
+		if (fields[3].equals("STOCK_KERNEL_DRAW") || fields[3].equals("STOCK_KERNEL_DETERMINISTIC"))
+		{
+			final double probability = Double.parseDouble(fields[4]);
+			require(probability >= 0 && probability <= 1 && Double.toHexString(probability).equals(fields[4])
+				&& (fields[5].equals("true") || fields[5].equals("false")), "one native kernel draw");
+			draw = new AcademyInitialRoll072.Draw(probability, Boolean.parseBoolean(fields[5]));
+			require(fields[3].equals("STOCK_KERNEL_DRAW") ? draw.stochastic()
+				: !draw.stochastic() && draw.succeeded() == (probability == 1d), "deterministic witness is separate from stochastic samples");
+		}
+		else { require(fields[4].equals("-") && fields[5].equals("-"), "refusal cannot count as a stock draw"); }
+		return new KernelReceipt(digest(recorded), fields[3], draw);
+	}
+
+	private static List<RetainedKernel> retainKernel(ProofInput input, MechanicalAdmission guard, KernelSource source, Path bank,
+		Map<Stage, List<KernelCandidate>> agenda) throws IOException
+	{
+		if (source == null) { return List.of(); }
+		final String reader = field(source.manifest(), "compiler");
+		final String binding = PhantomCombatScenarioGenerator.digest(String.join("\n", LEGACY_ROLL_KERNEL,
+			source.pin(), reader, input.unit(), guard.contract()));
+		final String phase = PhantomCombatScenarioGenerator.digest(binding + "\n" + Stage.FIT + "\n-");
+		final var issued = new HashSet<String>();
+		try (var in = reader(source.issued()))
+		{
+			header(in, "fixture", "stage", "firstPlan", "firstEvidenceScope");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 4, "sealed kernel issue rows");
+				if (f[1].equals(Stage.FIT.name()) && f[2].equals(source.pin()) && f[3].equals(phase)) { issued.add(f[0]); }
+			}
+		}
+		final var excluded = new HashSet<String>();
+		for (var stage : List.of(Stage.QUALIFICATION, Stage.BLIND))
+		{ agenda.get(stage).forEach(candidate -> excluded.add(candidate.order().fixture())); }
+		final var candidates = kernelCandidates(input.index(), input.unit(),
+			table(source.plan(), source.manifest(), AcademyInitialCurriculum072.ROLL_CANDIDATES)).getOrDefault(Stage.FIT, List.of());
+		final var eligible = new HashSet<String>();
+		try (var in = reader(source.currentMembers()))
+		{
+			header(in, "driver", "fixture", "legacyWork", "initialWork", "modelRules", "stockRanks", "proofUnits", "courseCredit");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 8, "current stock kernel memberships");
+				if (issued.contains(f[1]) && List.of(f[6].split(",")).contains(input.unit())) { eligible.add(f[0]); }
+			}
+		}
+		final var book = readRecipeBook(table(source.plan(), source.manifest(), RECIPES));
+		final var ranks = readPreparedRanks(table(source.plan(), source.manifest(), AcademyInitialCurriculum072.PREPARED_RANKS));
+		final var result = new ArrayList<RetainedKernel>();
+		for (var candidate : candidates)
+		{
+			final var order = candidate.order();
+			final String id = order.objective().id();
+			if (!issued.contains(order.fixture()) || !eligible.contains(id)) { continue; }
+			require(!excluded.contains(order.fixture()), "retained stock kernel FIT must remain outside independent phases");
+			// The same rank-source manifest covers the old book. The new book lists only current reservations.
+			final var currentRank = input.preparedRanks().get(id);
+			if (currentRank != null && !currentRank.equals(ranks.get(id))) { continue; }
+			final var entry = book.get(id);
+			require(entry != null && entry.stage() == Stage.FIT && entry.executions().contains(Execution.PRIMITIVE), "retained kernel exact stock recipe");
+			final var current = input.recipeBook().get(id);
+			if (current != null && !current.encoded().equals(entry.encoded())) { continue; }
+			final var recipe = block(order, entry.originalRecipe(), ranks);
+			final var path = bank.resolve(PhantomCombatScenarioGenerator.digest(phase + "\n" + recipe.job(false).encode()) + ".tsv");
+			if (Files.notExists(path, NOFOLLOW_LINKS)) { continue; }
+			final var observed = kernelReceipt(path, phase, order);
+			if (observed.draw() != null && observed.draw().stochastic())
+			{ result.add(new RetainedKernel(order.fixture(), order.seed(), candidate.strata(), observed)); }
+		}
+		return List.copyOf(result);
+	}
+
+	private static void rollKernel(ProofInput input, MechanicalAdmission guard, Path candidates, KernelSource retainedSource,
+		Path output, int limit,
 		AcademyActors.WorldBaseline idle) throws Exception
 	{
-		final var agenda = kernelCandidates(input, candidates);
+		final var agenda = kernelCandidates(input.index(), input.unit(), candidates);
 		final var phaseStrata = new java.util.EnumMap<Stage, Set<String>>(Stage.class);
 		for (Stage stage : Stage.values())
 		{
@@ -575,14 +683,18 @@ public final class AcademyInitialCurriculumFit072
 		final var root = input.root().resolve("initial-roll-kernel");
 		if (idle != null && Files.notExists(root, NOFOLLOW_LINKS)) { Files.createDirectory(root); }
 		if (Files.exists(root, NOFOLLOW_LINKS)) { AcademyCampaign.plain(root); }
-		final String binding = PhantomCombatScenarioGenerator.digest(String.join("\n", ROLL_KERNEL, input.plan(), input.reader(), input.unit(), guard.contract()));
+		final String base = String.join("\n", ROLL_KERNEL, input.plan(), input.reader(), input.unit(), guard.contract());
+		final String binding = PhantomCombatScenarioGenerator.digest(retainedSource == null ? base : base + "\n" + retainedSource.pin());
+		final var retained = retainKernel(input, guard, retainedSource, root, agenda);
 		final var report = new StringWriter();
 		int consumed = 0;
 		String prior = "-";
 		try (var out = new BufferedWriter(report))
 		{
-			row(out, ROLL_KERNEL + "/BATCH", input.plan(), input.index(), input.reader(), input.unit(), guard.contract(), "NO_COURSE_CREDIT");
-			row(out, "stage", "boundary", "freshPreparations", "attempted", "stockRolls", "reservations", "missingStrata", "gate", "proofSha256");
+			row(out, ROLL_KERNEL + "/BATCH", input.plan(), input.index(), input.reader(), input.unit(), guard.contract(),
+				"NO_COURSE_CREDIT", retainedSource == null ? "-" : retainedSource.pin());
+			row(out, "stage", "boundary", "freshPreparations", "attempted", "retainedStockRolls", "stockRolls",
+				"deterministicWitnesses", "reservations", "missingStrata", "gate", "proofSha256");
 			for (Stage stage : Stage.values())
 			{
 				final String phase = PhantomCombatScenarioGenerator.digest(binding + "\n" + stage + "\n" + prior);
@@ -592,10 +704,22 @@ public final class AcademyInitialCurriculumFit072
 				final var samples = new ArrayList<AcademyInitialRoll072.Draw>();
 				final var evidence = new StringWriter();
 				final int before = consumed;
-				int attempted = 0;
+				int attempted = 0, deterministicWitnesses = 0;
+				boolean contradicted = false;
 				try (var detail = new BufferedWriter(evidence))
 				{
 					row(detail, ROLL_KERNEL, binding, stage, prior, "CONDITIONAL_STOCK_KERNEL_ONLY");
+					final var used = new HashSet<String>();
+					if (stage == Stage.FIT)
+					{
+						for (var sample : retained)
+						{
+							require(used.add(sample.fixture()), "one retained native draw per FIT fixture");
+							samples.add(sample.receipt().draw());
+							pending.removeAll(sample.strata());
+							row(detail, "RETAINED_NATIVE_FIT", retainedSource.pin(), sample.fixture(), sample.seed(), sample.receipt().sha());
+						}
+					}
 					for (int position = 0; position < work.size(); position++)
 					{
 						final var strata = stageCandidates.get(position).strata();
@@ -603,6 +727,7 @@ public final class AcademyInitialCurriculumFit072
 						if (samples.size() >= AcademyInitialRoll072.PANEL && java.util.Collections.disjoint(strata, pending)) { continue; }
 						final var block = work.get(position);
 						final var order = block.order();
+						if (used.contains(order.fixture())) { continue; }
 						final var skill = AcademyMechanisticModel.rank(order.objective().first(), order.objective().firstRank());
 						require(AcademyInitialRoll072.supports(skill)
 							&& AcademyInitialRoll072.family(order.objective(), skill).equals(guard.contract()), "same stock roll branch");
@@ -622,38 +747,42 @@ public final class AcademyInitialCurriculumFit072
 						}
 						if (Files.notExists(path, NOFOLLOW_LINKS)) { break; }
 						attempted++;
-						final var recorded = AcademyCampaign.plain(path);
-						require(Files.size(recorded) <= 1024, "bounded stock kernel receipt");
-						final var fields = CombatTrainingCourseLedger.checked(Files.readString(recorded)).stripTrailing().split("\t", -1);
-						require(fields.length == 6 && fields[0].equals(phase) && fields[1].equals(order.fixture())
-							&& fields[2].equals(Long.toString(order.seed())) && fields[3].matches("[A-Z0-9_]{1,112}"), "sealed stock kernel input");
-						if (fields[3].equals("STOCK_KERNEL_DRAW"))
+						final var recorded = kernelReceipt(path, phase, order);
+						final var draw = recorded.draw();
+						if (draw != null)
 						{
-							final double probability = Double.parseDouble(fields[4]);
-							require(probability > 0 && probability < 1 && Double.toHexString(probability).equals(fields[4])
-								&& (fields[5].equals("true") || fields[5].equals("false")), "one native kernel draw");
-							samples.add(new AcademyInitialRoll072.Draw(probability, Boolean.parseBoolean(fields[5])));
+							if (draw.stochastic()) { samples.add(draw); }
+							else { deterministicWitnesses++; }
 							pending.removeAll(strata);
 						}
-						else { require(fields[4].equals("-") && fields[5].equals("-"), "refusal cannot count as a stock draw"); }
-						row(detail, order.fixture(), order.seed(), digest(recorded), fields[3], fields[4], fields[5]);
+						row(detail, order.fixture(), order.seed(), recorded.sha(), recorded.status(),
+							draw == null ? "-" : Double.toHexString(draw.probability()), draw == null ? "-" : draw.succeeded());
+						if (recorded.status().equals("STOCK_KERNEL_BOUNDARY_MISMATCH"))
+						{
+							contradicted = true;
+							break;
+						}
 					}
-					row(detail, "samples", samples.size(), "attempted", attempted, "reservations", work.size());
+					row(detail, "samples", samples.size(), "deterministicWitnesses", deterministicWitnesses,
+						"attempted", attempted, "reservations", work.size());
 				}
 				final var gate = AcademyBasicCalibration072.independentRollGate(samples);
-				final boolean accepted = samples.size() >= AcademyInitialRoll072.PANEL && pending.isEmpty()
+				final int inherited = stage == Stage.FIT ? retained.size() : 0;
+				final boolean accepted = !contradicted && samples.size() >= AcademyInitialRoll072.PANEL && pending.isEmpty()
 					&& gate == AcademyBasicCalibration072.Gate.MATCHED_RESERVED_SAMPLE;
 				final var proof = root.resolve(phase + ".proof.tsv");
 				if (!accepted)
 				{
 					require(Files.notExists(proof, NOFOLLOW_LINKS), "sealed stock kernel lost its evidence");
-					row(out, stage, "OPEN", consumed - before, attempted, samples.size(), work.size(), pending.size(), gate, "-");
+					row(out, stage, contradicted ? "COUNTEREXAMPLE" : "OPEN", consumed - before, attempted, inherited, samples.size(),
+						deterministicWitnesses, work.size(), pending.size(), gate, "-");
 					break;
 				}
 				if (idle != null) { AcademyCourseStorage.seal(proof, evidence.toString(), 2 * 1024 * 1024); }
 				require(Files.readString(AcademyCampaign.plain(proof)).equals(evidence.toString()), "reproducible independent stock kernel proof");
 				prior = digest(proof);
-				row(out, stage, "CALIBRATED_CONDITIONAL_STOCK_ROLL", consumed - before, attempted, samples.size(), work.size(), pending.size(), gate, prior);
+				row(out, stage, "CALIBRATED_CONDITIONAL_STOCK_ROLL", consumed - before, attempted, inherited,
+					samples.size(), deterministicWitnesses, work.size(), pending.size(), gate, prior);
 			}
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();

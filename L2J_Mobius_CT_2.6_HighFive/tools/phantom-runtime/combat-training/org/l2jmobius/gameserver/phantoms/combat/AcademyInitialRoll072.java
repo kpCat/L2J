@@ -6,6 +6,7 @@ import java.util.OptionalDouble;
 
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
@@ -24,7 +25,10 @@ final class AcademyInitialRoll072
 	static final double PLANNED_BALANCED_POWER = .90;
 	static final int PANEL = AcademyBasicCalibration072.poweredRollPanel(PLANNED_BALANCED_POWER);
 
-	record Draw(double probability, boolean succeeded) implements AcademyBasicCalibration072.Roll { }
+	record Draw(double probability, boolean succeeded) implements AcademyBasicCalibration072.Roll
+	{
+		boolean stochastic() { return probability > 0 && probability < 1; }
+	}
 	record KernelObservation(Draw draw, String status) { }
 
 	static boolean supports(Skill skill)
@@ -57,13 +61,22 @@ final class AcademyInitialRoll072
 
 	static OptionalDouble forecast(Player actor, Creature recipient, Skill skill)
 	{
+		return probability(actor, recipient, skill, true);
+	}
+
+	private static OptionalDouble probability(Player actor, Creature recipient, Skill skill, boolean beforeCast)
+	{
 		if (!supports(skill) || !AcademyActors.current(actor) || !AcademyActors.opponents(actor, recipient))
 		{ return OptionalDouble.empty(); }
 		if (stockSpoil(skill))
 		{
 			if (!recipient.isMonster() || recipient.isAlikeDead()) { return OptionalDouble.empty(); }
-			final int threshold = Formulas.magicSuccessRate(actor, recipient, skill);
-			return threshold > 0 && threshold < 100 ? OptionalDouble.of(threshold / 100d) : OptionalDouble.empty();
+			final double rate = Math.clamp(Formulas.magicSuccessRate(actor, recipient, skill) / 100d, 0d, 1d);
+			return !beforeCast || rate > 0 && rate < 1 ? OptionalDouble.of(rate) : OptionalDouble.empty();
+		}
+		if (!beforeCast)
+		{
+			return OptionalDouble.of(AcademyTactics.stockEffectChance(actor, recipient, skill, actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS)));
 		}
 		final double ordinary = AcademyTactics.stockEffectChance(actor, recipient, skill, false);
 		final double blessed = AcademyTactics.stockEffectChance(actor, recipient, skill, true);
@@ -74,13 +87,15 @@ final class AcademyInitialRoll072
 	/** Run the same stock comparison without dispatching the action or applying an effect. */
 	static KernelObservation kernel(Player actor, Creature recipient, Skill skill)
 	{
-		final var probability = forecast(actor, recipient, skill);
-		if (probability.isEmpty()) { return new KernelObservation(null, "OUTSIDE_STABLE_ROLL_INPUT"); }
+		final var chance = probability(actor, recipient, skill, false);
+		if (chance.isEmpty() || !Double.isFinite(chance.getAsDouble())) { return new KernelObservation(null, "OUTSIDE_STOCK_ROLL_INPUT"); }
 		final boolean landed = stockSpoil(skill) ? Formulas.calcMagicSuccess(actor, recipient, skill)
 			: Formulas.calcEffectSuccess(actor, recipient, skill);
-		return probability.equals(forecast(actor, recipient, skill))
-			? new KernelObservation(new Draw(probability.getAsDouble(), landed), "STOCK_KERNEL_DRAW")
-			: new KernelObservation(null, "STOCK_KERNEL_INPUT_DRIFT");
+		if (!chance.equals(probability(actor, recipient, skill, false))) { return new KernelObservation(null, "STOCK_KERNEL_INPUT_DRIFT"); }
+		final var draw = new Draw(chance.getAsDouble(), landed);
+		if (draw.stochastic()) { return new KernelObservation(draw, "STOCK_KERNEL_DRAW"); }
+		if (landed == (draw.probability() == 1d)) { return new KernelObservation(draw, "STOCK_KERNEL_DETERMINISTIC"); }
+		return new KernelObservation(null, "STOCK_KERNEL_BOUNDARY_MISMATCH");
 	}
 
 	static Draw read(Objective objective, Result result, String contract)
