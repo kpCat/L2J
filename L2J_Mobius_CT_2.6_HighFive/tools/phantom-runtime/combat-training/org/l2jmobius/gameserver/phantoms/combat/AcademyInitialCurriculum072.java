@@ -66,7 +66,7 @@ public final class AcademyInitialCurriculum072
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
-		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE);
+		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 
@@ -204,6 +204,8 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, Unit> units = new TreeMap<>();
 	private final Set<String> protectedFixtures = new HashSet<>();
 	private final Set<String> fixedPhaseFixtures = new HashSet<>();
+	private final Set<String> policyCombatStates = new HashSet<>();
+	private final Map<Unit, List<Probe>> withheldPolicyTemplates = new HashMap<>();
 	private final Set<String> unavailableNativeDrivers = new HashSet<>();
 	private final Map<String, String> rollByDriver = new HashMap<>();
 	private final Map<String, String> dispatchByDriver = new HashMap<>();
@@ -370,6 +372,8 @@ public final class AcademyInitialCurriculum072
 			}
 			final var fixture = objective.fixturePin();
 			secondsByFixture.putIfAbsent(fixture, (short) recipe.durationSeconds());
+			if (AcademyInitialPolicyFixtures072.supports(recipe))
+			{ policyCombatStates.add(AcademyInitialPolicyFixtures072.statePin(recipe)); }
 			scenes.computeIfAbsent(fixture, unused ->
 			{
 				final var profile = scene(recipe);
@@ -521,7 +525,8 @@ public final class AcademyInitialCurriculum072
 			"original scope and prior stock decisions unchanged");
 		final var pvpFrames = pvp(table(catalogue, original, "pvp-decision-plan.tsv"), programme);
 		final var coverage = repairCoverage(units.values(), fixedPhaseFixtures, repairedPhases);
-		final var uncovered = reserveRepresentatives(programme, coverage.residual());
+		final var afterMechanical = reserveRepresentatives(programme, coverage.residual());
+		final var uncovered = reservePolicyRepresentatives(programme, afterMechanical);
 		final var deficitReasons = writePhaseDeficits(uncovered);
 		final var budget = schedule();
 		try (var findings = writer(out.resolve("retained-feedback.tsv")))
@@ -601,7 +606,9 @@ public final class AcademyInitialCurriculum072
 			row(summary, "phaseAssignmentsRepaired", repairedPhases.size());
 			row(summary, "uncoveredRequirementsBeforeAndAfterRepair", coverage.before(), uncovered.size());
 			row(summary, "mechanicalRepresentativeContract", AcademyInitialRepresentative072.CONTRACT);
-			row(summary, "mechanicalRepresentativeDeficitsBeforeAndAfter", coverage.residual().size(), uncovered.size());
+			row(summary, "mechanicalRepresentativeDeficitsBeforeAndAfter", coverage.residual().size(), afterMechanical.size());
+			row(summary, "policyRepresentativeContract", AcademyInitialPolicyFixtures072.CONTRACT);
+			row(summary, "policyRepresentativeDeficitsBeforeAndAfter", afterMechanical.size(), uncovered.size());
 			row(summary, "phaseCoverageAfterSingleMovesAndPairedMoves", coverage.afterSingleMoves(), coverage.residual().size(), coverage.exchanges());
 			for (var reason : deficitReasons.entrySet()) { row(summary, "remainingPhaseDeficit", reason.getKey(), reason.getValue()); }
 			row(summary, "pvpDecisionFrames", pvpFrames.original());
@@ -912,8 +919,14 @@ public final class AcademyInitialCurriculum072
 	{
 		final boolean nativeOrders = work.needsNativeOrders();
 		final var unit = units.computeIfAbsent(work + "\n" + contract, unused -> new Unit(work, contract, minimum, nativeOrders ? probe.arms() : 0));
-		unit.include(probe, !nativeOrders || protectedFixtures.contains(probe.fixture()) || historicalDrivers.contains(probe.id())
-			|| unavailableNativeDrivers.contains(probe.id()) || issuedFixtures.containsKey(probe.fixture()) && !reusableFixture(probe));
+		final boolean blocked = unavailableNativeDrivers.contains(probe.id());
+		final boolean withheld = protectedFixtures.contains(probe.fixture()) || historicalDrivers.contains(probe.id())
+			|| issuedFixtures.containsKey(probe.fixture()) && !reusableFixture(probe);
+		unit.include(probe, !nativeOrders || blocked || withheld);
+		if (work == Work.POLICY && withheld && !blocked)
+		{
+			withheldPolicyTemplates.computeIfAbsent(unit, unused -> new ArrayList<>()).add(probe);
+		}
 		proof.add(unit.id);
 		return unit.id;
 	}
@@ -986,6 +999,8 @@ public final class AcademyInitialCurriculum072
 		final var features = new ArrayList<>(strata(objective));
 		final var profile = scene(recipe);
 		scenes.putIfAbsent(objective.fixturePin(), profile);
+		if (AcademyInitialPolicyFixtures072.supports(recipe))
+		{ policyCombatStates.add(AcademyInitialPolicyFixtures072.statePin(recipe)); }
 		features.addAll(profile.strata());
 		features.add("layout=" + layout);
 		final var probe = new Probe(objective.id(), objective.fixturePin(), stage, Execution.PVP_COMPARISON, List.copyOf(features));
@@ -1645,6 +1660,98 @@ public final class AcademyInitialCurriculum072
 	{
 		final var issue = issuedFixtures.get(probe.fixture());
 		return probe.stage() == Stage.FIT && probe.execution() == Execution.PRIMITIVE && issue != null && issue.scope().equals(fitScope);
+	}
+
+	private List<Need> reservePolicyRepresentatives(Path programme, List<Need> residual) throws IOException
+	{
+		final var wanted = new TreeMap<String, Set<Stage>>();
+		for (var need : residual)
+		{
+			if (need.unit().work != Work.POLICY) { continue; }
+			var sources = need.unit().pool.values().stream().filter(need::admits)
+				.filter(probe -> policySource(probe, need.stage()) && !fixedPhaseFixtures.contains(probe.fixture()))
+				.limit(8).toList();
+			if (sources.isEmpty())
+			{
+				sources = withheldPolicyTemplates.getOrDefault(need.unit(), List.of()).stream().filter(need::admits)
+					.filter(probe -> policySource(probe, need.stage())).limit(8).toList();
+			}
+			for (var probe : sources)
+			{ wanted.computeIfAbsent(probe.id(), unused -> java.util.EnumSet.noneOf(Stage.class)).add(need.stage()); }
+		}
+		final var candidates = new TreeMap<String, Recipe>();
+		final var members = new HashMap<String, List<Membership>>();
+		if (!wanted.isEmpty())
+		{
+			for (var unit : units.values())
+			{
+				if (unit.work != Work.POLICY) { continue; }
+				java.util.stream.Stream.concat(unit.pool.values().stream(), withheldPolicyTemplates.getOrDefault(unit, List.of()).stream())
+					.filter(probe -> wanted.containsKey(probe.id())).forEach(probe ->
+						members.computeIfAbsent(probe.id(), unused -> new ArrayList<>()).add(new Membership(unit, probe)));
+			}
+			final var baseline = AcademyProgram070.visitDriverRecipes(programme, parent -> wanted.containsKey(parent.id()), (parent, recipe) ->
+			{
+				if (AcademyInitialPolicyFixtures072.supports(recipe)) { candidates.put(parent.id(), recipe); }
+			});
+			require(baseline.index().equals(index), "policy inputs use the accepted stock fixture source");
+		}
+		int added = 0;
+		int fromWithheld = 0;
+		try (var writer = writer(out.resolve(AcademyInitialPolicyFixtures072.FILE)))
+		{
+			row(writer, (Object[]) AcademyInitialPolicyFixtures072.COLUMNS);
+			if (!candidates.isEmpty())
+			{
+				final var stock = new AcademyInitialPolicyFixtures072();
+				for (var entry : candidates.entrySet())
+				{
+					final var parent = AcademyObjectivePlan.decode(entry.getKey());
+					final var recipe = entry.getValue();
+					final var choices = stock.choices(recipe);
+					final var profile = scenes.get(parent.fixturePin());
+					for (Stage stage : wanted.get(parent.id()))
+					{
+						final var edges = members.get(parent.id()).stream().filter(edge -> policySource(edge.probe(), stage)).toList();
+						if (edges.stream().noneMatch(edge -> lacksWitness(edge, stage))) { continue; }
+						for (var replacement : choices)
+						{
+							final var variant = stock.substitute(parent, recipe, replacement, stage);
+							if (variant == null || !profile.equals(scene(variant))) { continue; }
+							final String fixture = Job.fixturePin(variant);
+							if (scenes.containsKey(fixture) || protectedFixtures.contains(fixture) || fixedPhaseFixtures.contains(fixture)
+								|| !policyCombatStates.add(AcademyInitialPolicyFixtures072.statePin(variant))) { continue; }
+							final String id = AcademyInitialRepresentative072.driver(parent, variant);
+							fixedPhaseFixtures.add(fixture);
+							scenes.put(fixture, profile);
+							secondsByFixture.put(fixture, (short) variant.durationSeconds());
+							for (var edge : edges)
+							{
+								final var probe = new Probe(id, fixture, stage, edge.probe().execution(), edge.probe().strata());
+								edge.unit().pool.put(fixture, probe);
+								edge.unit().count(probe, stage, 1);
+							}
+							row(writer, id, parent.id(), stage, replacement.slot(), replacement.definition());
+							if (protectedFixtures.contains(parent.fixturePin()) || historicalDrivers.contains(parent.id())
+								|| issuedFixtures.containsKey(parent.fixturePin())) { fromWithheld++; }
+							added++;
+							break;
+						}
+					}
+				}
+			}
+		}
+		counts.put("policyRepresentativesReserved", added);
+		counts.put("policyRepresentativesDerivedFromWithheldPrimary", fromWithheld);
+		return residual.stream().filter(Need::open).toList();
+	}
+
+	private boolean policySource(Probe probe, Stage stage)
+	{
+		final var profile = scenes.get(probe.fixture());
+		return profile != null && profile.ordinaryCallbackTrace() && (probe.execution() == Execution.POLICY_EPISODE
+			|| probe.execution() == Execution.COMPARISON && (stage == Stage.FIT
+				|| probe.execution().hasIndependentPolicyRoute(AcademyObjectivePlan.decode(probe.id()), stage)));
 	}
 
 	private static String admission(Work work)
