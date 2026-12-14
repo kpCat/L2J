@@ -73,8 +73,10 @@ public final class AcademyInitialContinuations072
 		final var initial = manifest(plan, args[3], AcademyInitialCurriculum072.SCHEMA);
 		final var source = manifest(wave, args[5], "ACADEMY_NATIVE_WORK_WAVE/1");
 		final String index = field(initial, "index");
+		final String sourceEnvironment = initial.stream().anyMatch(line -> line.startsWith("sourceWaveEnvironment\t"))
+			? field(initial, "sourceWaveEnvironment") : field(initial, "environment");
 		require(field(initial, "sourceWave").equals(args[5]) && field(source, "index").equals(index)
-			&& field(initial, "environment").equals(field(source, "environment"))
+			&& sourceEnvironment.equals(field(source, "environment"))
 			&& field(initial, "verifiedRows").equals("0"), "same accepted curriculum, native orders and release inputs");
 		final var drivers = historyDrivers(table(plan, initial, "initial-members.tsv.gz"));
 		require(drivers.size() == number(initial, "historicalDriverStatesRetained"), "same protected history as the initial plan");

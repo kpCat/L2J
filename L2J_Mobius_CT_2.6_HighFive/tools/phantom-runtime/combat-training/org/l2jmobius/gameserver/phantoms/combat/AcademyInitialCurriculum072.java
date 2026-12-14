@@ -240,6 +240,7 @@ public final class AcademyInitialCurriculum072
 	private final String index;
 	private final String fitScope;
 	private final String rankSource;
+	private final AcademyInitialExecution072 execution;
 	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
 	private final Path out;
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
@@ -254,11 +255,14 @@ public final class AcademyInitialCurriculum072
 
 	public static void main(String[] args) throws Exception
 	{
-		final boolean rankPlan = args.length > 9 && args[9].equals("--rank-plan");
-		final int firstFit = rankPlan ? 12 : 9;
+		final boolean privateServitor = args.length > 9 && args[9].equals("--private-servitor-engine");
+		final int rankOffset = privateServitor ? 12 : 9;
+		final boolean rankPlan = args.length > rankOffset && args[rankOffset].equals("--rank-plan");
+		final int firstFit = rankOffset + (rankPlan ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
 			"<owned run> <catalogue> <catalogue SHA> <source wave> <wave SHA> <programme> <new output name>"
-				+ " <applicability feedback plan> <feedback plan SHA> [--rank-plan <qualified rank plan> <rank plan SHA>]"
+				+ " <applicability feedback plan> <feedback plan SHA> [--private-servitor-engine <source engine JAR> <private exit proof>]"
+				+ " [--rank-plan <qualified rank plan> <rank plan SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]...");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var catalogue = AcademyCampaign.plain(Path.of(args[1]));
@@ -266,11 +270,11 @@ public final class AcademyInitialCurriculum072
 		require(args[6].matches("[a-z][a-z0-9-]{0,39}"), "new curriculum name");
 		final var original = manifest(catalogue, args[2], "ACADEMY_FACTORIZED_PLAN/25");
 		final var source = manifest(wave, args[4], "ACADEMY_NATIVE_WORK_WAVE/1");
-		final String rankSource = rankPlan ? args[11] : "";
+		final String rankSource = rankPlan ? args[rankOffset + 2] : "";
 		final Map<String, AcademyNativeWorkWave072.RankOrder> ranks;
 		if (rankPlan)
 		{
-			final var rankRoot = AcademyCampaign.plain(Path.of(args[10]));
+			final var rankRoot = AcademyCampaign.plain(Path.of(args[rankOffset + 1]));
 			final var rankManifest = manifest(rankRoot, rankSource, "ACADEMY_QUALIFIED_CONDITIONED_DISCOVERY/1");
 			require(field(source, "conditioned").equals(rankSource) && field(rankManifest, "index").equals(field(source, "index"))
 				&& field(rankManifest, "environment").equals(field(source, "environment"))
@@ -280,15 +284,15 @@ public final class AcademyInitialCurriculum072
 		}
 		else { ranks = Map.of(); }
 		final var game = AcademyCampaign.plain(Path.of("."));
-		final var environment = field(source, "environment").split("\t", -1);
 		require(Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live")
-			&& game.startsWith(root) && !game.equals(root) && environment.length == 3 && environment[0].equals(AcademyKnowledge.enginePin())
-			&& environment[1].equals(AcademyKnowledge.stockPin(game, true)), "exact isolated stock definition reader");
+			&& game.startsWith(root) && !game.equals(root), "owned isolated stock definition reader");
+		final var execution = AcademyInitialExecution072.bind(field(source, "environment"), game,
+			privateServitor ? Path.of(args[10]) : null, privateServitor ? Path.of(args[11]) : null);
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
-				AcademyInitialEvidence072.issued(root), rankSource, ranks);
+				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
 			{
@@ -479,12 +483,14 @@ public final class AcademyInitialCurriculum072
 	}
 
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
-		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks)
+		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
+		AcademyInitialExecution072 execution)
 		throws IOException
 	{
 		this.out = out;
 		index = field(source, "index");
-		fitScope = AcademyInitialEvidence072.fitScope(index, field(source, "environment"), AcademyCampaign.trainerPin(), rankSource);
+		this.execution = execution;
+		fitScope = AcademyInitialEvidence072.fitScope(index, execution.environment(), AcademyCampaign.trainerPin(), rankSource);
 		this.rankSource = rankSource;
 		this.qualifiedRanks = qualifiedRanks;
 		this.issuedFixtures = issuedFixtures;
@@ -596,7 +602,12 @@ public final class AcademyInitialCurriculum072
 		{
 			row(summary, SCHEMA);
 			row(summary, "index", index);
-			row(summary, "environment", field(source, "environment"));
+			row(summary, "environment", execution.environment());
+			if (!execution.isolationProof().isEmpty())
+			{
+				row(summary, "sourceWaveEnvironment", execution.sourceEnvironment());
+				row(summary, "privateServitorIsolationProof", execution.isolationProof(), "NATIVE_EVIDENCE_REMAINS_ON_ISSUED_ENGINE");
+			}
 			row(summary, "compiler", AcademyCampaign.trainerPin());
 			row(summary, "fitEvidenceScope", fitScope);
 			if (!rankSource.isEmpty()) { row(summary, "preparedRankSource", rankSource); }

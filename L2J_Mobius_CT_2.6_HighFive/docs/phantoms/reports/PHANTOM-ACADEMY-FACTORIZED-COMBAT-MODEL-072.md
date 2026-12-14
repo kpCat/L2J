@@ -6970,3 +6970,32 @@ Git scope включает `AcademyAdaptivePlanner.java`, `AcademyAdaptiveChecks
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+## Исполнимый рейдовый маршрут на исправленном изолированном движке
+
+D2–D4, K1–K4. Компилятор может перепостроить исходную программу под отдельно закреплённым движком с уже проверенной смертью и очисткой приватного слуги. Перед экспортом он проверяет SHA исходного и фактически загруженного JAR, содержимое каждой записи и нативное свидетельство двух вариантов выхода. Допустимо единственное различие `Servitor.class`. SHA stock и Geo прежние. План сохраняет исходный pin волны и pin нового исполнения. Прежние квитанции остаются в исходной области, а подготовка рангов по-прежнему сверяется по штатным условиям на актуальном акторе.
+
+Карта всех 319 108 исходных ID, таблица 26 BLIND, фазовые дефициты, подготовленные ранги и ссылки на исторический FIT побайтно совпали. Карантинная постановка прежнего JAR и её claim сохранены. В пересчитанной очереди ей не выдаётся новый заказ. Изменились четыре строки заявок и 28 ссылок на представительские условия, количество работ и пороги прежние.
+
+На исправленном JAR в новом плане выполнены четыре FIT-плеча обычного рейда без охраны. Это две разные первичные постановки в замороженном порядке. Независимый reader повторно прочитал четыре нативные квитанции и подтвердил две совпавшие по условиям пары. Из девяти представительских условий осталось семь. FIT открыт, QUAL и BLIND не выдавались. Смерть и отзыв слуги подтверждаются прежней адресной проверкой именно этого JAR. Прерванная старая постановка заново не запускалась. Банк содержит 99 сырых наблюдений. Зачёта курса и новых verified rows нет.
+
+D1, D6, K3, K6. Зарезервированы 19 515 основных нативных работ и 310 397 модельных входов. Условный диапазон 31 879–42 964 работ составляет 8,06–10,86 суток при 206 jobs/h и 80% полезного времени. В благоприятной ветви можно избежать 148 плеч с предписанными 1 788 секундами сцены. В верхнем сценарии учтён полный объявленный резерв. Открыты 977 фазовых требований, 629 механических и 212 тактических работ без маршрута, 2 955 BLIND с числовым допуском в ожидании и 93 исходных ID без изолированного исполнителя. Счётчики пересекаются. Полный ETA остаётся неизвестным. JDK25/Ant055 и `jar --validate` завершились кодом 0. Экспорт занял 130,88 с wall, смета 6,63 с, ограниченный FIT 106,36 с, независимое чтение 49,86 с. Использован один логический CPU BelowNormal.
+
+D5, K0, K5, K7. Выбрана 071. Принятый индекс, 40 фактических закрытий и действующий `ACADEMY-PROGRESS.html` сохранены. Handoff не выполнялся. Academy OFF, NO_DEPLOY, GS, LS, SQL и 073 не запускались.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| `adaptive-discovery-admission/private-servitor-initial-plan/summary.tsv` | `07ed473919c58a1f829d47f4095d4979e17da2835c387929b19364bb58198a39` |
+| `adaptive-discovery-admission/private-servitor-initial-cost/summary.tsv` | `4ce93af9e10d8a159a308debde7c93c78d32d716b4d3e53df6009b087d296849` |
+| `adaptive-discovery-admission/build/InitialPrivateServitorTrainer.jar` | `be8292a7c81c2ca76687c042b561f69017d79311bf93a58fb0b233c29d12d9da` |
+| `adaptive-discovery-admission/private-servitor-raid-native` | `1253bf569f690c30c017c75d0d3d2a996b5f73f7ec7bc678edf38d557ec778b7` |
+| `adaptive-discovery-admission/private-servitor-raid-read` | `68779e7d2b400b2b630f3b5a003d26389960442f27732b203b06d5a95772272b` |
+| `partylink-roll-proof/candidate/GameServer.jar` | `a8cfa4a6134a5cdd66878f37e5d32fc2ffc1f696c526964b82de39737208a7be` |
+| `partylink-roll-proof/servitor.out` | `dd78edde70035bdd56383a8a08425a99a138b106d9bc46c5221076ad81e2af52` |
+
+В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` оставлены итоговый план и смета на 67 203 458 байт, точный trainer, четыре сырые квитанции, результат FIT, reader и короткие логи. Использован уже существующий исправленный JAR. Из `private-servitor-initial-build` удалены 36 файлов на 4 174 975 байт после проверки владения, путей, ссылок и writers. Активных процессов и backup нет.
+
+Git scope включает `AcademyInitialCurriculum072.java`, `AcademyInitialExecution072.java`, `AcademyInitialContinuations072.java` и отчёт. Использованы `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Bind the initial curriculum to the verified private servitor engine" -- <paths>`, `git push origin HEAD:feature/phantom-world` и отдельная `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
