@@ -68,9 +68,10 @@ public final class AcademyInitialCurriculum072
 	enum Stage { FIT, QUALIFICATION, BLIND }
 	enum Work
 	{
-		MECHANICAL_LAW, COMPOSITION, APPLICABILITY, POLICY, STOCK_COMPOSITION, STOCK_ROLL, UNAVAILABLE_EXECUTOR;
+		MECHANICAL_LAW, COMPOSITION, APPLICABILITY, POLICY, STOCK_COMPOSITION, STOCK_ROLL,
+		PRIVATE_EXECUTOR, STOCK_GUARD, UNAVAILABLE_EXECUTOR;
 
-		boolean needsNativeOrders() { return this != STOCK_COMPOSITION && this != UNAVAILABLE_EXECUTOR; }
+		boolean needsNativeOrders() { return this != STOCK_COMPOSITION && this != STOCK_GUARD && this != UNAVAILABLE_EXECUTOR; }
 	}
 	enum Execution
 	{
@@ -120,8 +121,8 @@ public final class AcademyInitialCurriculum072
 	private record Budget(long separate, long joint, long repeats, long missing, long strata, long originalBlind, long historyReserve,
 		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
 		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> reservedPrimitive,
-		Map<Stage, Long> reservedMechanicalAdmission, Map<Stage, Long> reservedComposition, Map<Stage, Long> executableMechanical,
-		int mechanicalAdmissionPanels, int compositionPanels, long additionalReserveJobs,
+		Map<Stage, Long> reservedMechanicalAdmission, Map<Stage, Long> reservedComposition, Map<Stage, Long> reservedPrivateExecutor,
+		Map<Stage, Long> executableMechanical, int mechanicalAdmissionPanels, int compositionPanels, int privateExecutorPanels, long additionalReserveJobs,
 		long additionalReserveSeconds, long reserveLinks, long preparationExposedJobs, long statusCasts, RollBudget rollBudget) { }
 	private record RollBudget(int panels, int fullyReserved, int sharedOrders, int addedOrders, long missingSamples, long missingStrata) { }
 
@@ -159,7 +160,7 @@ public final class AcademyInitialCurriculum072
 		{
 			return switch (work)
 			{
-				case APPLICABILITY, COMPOSITION -> PARITY_FIXTURES;
+				case APPLICABILITY, COMPOSITION, PRIVATE_EXECUTOR -> PARITY_FIXTURES;
 				case STOCK_ROLL -> minimum;
 				default -> 1;
 			};
@@ -197,6 +198,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> unavailableNativeDrivers = new HashSet<>();
 	private final Map<String, String> rollByDriver = new HashMap<>();
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
+	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
 	private final Map<String, Lane> lanes;
 	private final Map<String, RankProgram> programs = new TreeMap<>();
@@ -265,6 +267,7 @@ public final class AcademyInitialCurriculum072
 				compiler.protectNativeFit(fit, args[i + 1]);
 			}
 			AcademyCampaign.loadCatalogueStock(game, true);
+			AcademyInitialPrivateDispatch072.loadStockTargetGuard(game);
 			final var programme = AcademyCampaign.plain(Path.of(args[5]));
 			compiler.bindScenes(programme);
 			compiler.compile(catalogue, original, source, args[2], args[4], args[8], programme);
@@ -341,6 +344,16 @@ public final class AcademyInitialCurriculum072
 		}, (objective, recipe) ->
 		{
 			if (recipe == null) { return; }
+			if (objective.component() && objective.first() > 0)
+			{
+				final var rank = programs.computeIfAbsent(objective.first() + ":" + objective.firstRank(), AcademyInitialCurriculum072::program);
+				if (rank.bindings().stream().anyMatch(binding -> !binding.researchable()))
+				{
+					final var boundary = AcademyInitialPrivateDispatch072.boundary(objective, recipe,
+						AcademyMechanisticModel.rank(objective.first(), objective.firstRank()));
+					if (boundary != null) { privateBoundaries.put(objective.id(), boundary); }
+				}
+			}
 			final var fixture = objective.fixturePin();
 			secondsByFixture.putIfAbsent(fixture, (short) recipe.durationSeconds());
 			scenes.computeIfAbsent(fixture, unused ->
@@ -552,6 +565,8 @@ public final class AcademyInitialCurriculum072
 			row(summary, "mechanicalAdmissionPanelsReservedAcrossAllPhases", budget.mechanicalAdmissionPanels());
 			row(summary, "nativeCompositionContract", AcademyInitialComposition072.VERSION);
 			row(summary, "nativeCompositionPanelsReservedAcrossAllPhases", budget.compositionPanels());
+			row(summary, "privateDispatchContract", AcademyInitialPrivateDispatch072.VERSION, AcademyInitialPrivateDispatch072.STOCK_GUARD);
+			row(summary, "privateExecutorPanelsReservedAcrossAllPhases", budget.privateExecutorPanels());
 			row(summary, "unitsWithoutAnIsolatedExecutor", units.values().stream().filter(u -> u.work == Work.UNAVAILABLE_EXECUTOR).count());
 			row(summary, "unavailableExecutorDriverReferences", units.values().stream().filter(u -> u.work == Work.UNAVAILABLE_EXECUTOR)
 				.mapToLong(u -> u.members).sum());
@@ -593,6 +608,7 @@ public final class AcademyInitialCurriculum072
 					budget.reservedPrimitive().getOrDefault(stage, 0L));
 				final long executable = budget.executableMechanical().getOrDefault(stage, 0L);
 				row(summary, "nativeCompositionPhaseRoute", stage, budget.reservedComposition().getOrDefault(stage, 0L));
+				row(summary, "nativePrivateExecutorPhaseRoute", stage, budget.reservedPrivateExecutor().getOrDefault(stage, 0L));
 				row(summary, "nativeMechanicalPhaseRoute", stage, executable, budget.reservedPrimitive().getOrDefault(stage, 0L) - executable);
 			}
 			for (var entry : counts.entrySet()) { row(summary, "memberWork", entry.getKey(), entry.getValue()); }
@@ -691,14 +707,27 @@ public final class AcademyInitialCurriculum072
 		final var scene = scenes.get(fields[1]);
 		final var actualInputs = strata(objective);
 		final var probe = new Probe(objective.id(), fields[1], issuedStage(fields[1], stage(fields[1])), Execution.PRIMITIVE, actualInputs);
+		final var boundary = privateBoundaries.get(objective.id());
+		if (boundary != null && !boundary.stockRefusal().isEmpty())
+		{
+			add(Work.STOCK_GUARD, boundary.stockRefusal(), probe.within(List.of()), 0, proof);
+			counts.merge("stockTargetRefusals/" + boundary.stockRefusal(), 1, Integer::sum);
+			return;
+		}
+		final var route = boundary == null ? null : boundary.route();
 		final int minimum = AcademyAdaptivePlanner.eligibleJobsPerStage(Product.EFFECT);
 		final var operations = new TreeSet<String>();
 		operations.addAll(bindings);
 		if (operations.isEmpty()) { operations.add(program.route() + "/" + fields[5] + "/" + scene.encounter()); }
 		final var unavailable = new HashSet<String>();
+		final var scoped = new HashSet<String>();
+		final var inactive = new HashSet<String>();
 		for (int i = 0; i < bindings.size(); i++)
 		{
-			if (!program.bindings().get(i).researchable()) { unavailable.add(bindings.get(i)); }
+			final var binding = program.bindings().get(i);
+			if (route != null && route.binding.equals(binding.handler())) { scoped.add(bindings.get(i)); }
+			else if (route != null && route.inactiveBinding.equals(binding.handler())) { inactive.add(bindings.get(i)); }
+			else if (!binding.researchable()) { unavailable.add(bindings.get(i)); }
 		}
 		if (program.route().equals("EXACT_STOCK_RANK_UNAVAILABLE")) { unavailable.addAll(operations); }
 		if (!unavailable.isEmpty()) { unavailableNativeDrivers.add(objective.id()); }
@@ -708,8 +737,22 @@ public final class AcademyInitialCurriculum072
 		final var lawProbe = probe.within(List.copyOf(lawFeatures));
 		for (String operation : operations)
 		{
+			if (inactive.contains(operation))
+			{
+				add(Work.STOCK_GUARD, AcademyInitialPrivateDispatch072.STOCK_GUARD + "/" + route.name() + "/" + operation,
+					probe.within(List.of()), 0, proof);
+				continue;
+			}
 			final boolean blocked = unavailable.contains(operation);
-			add(blocked ? Work.UNAVAILABLE_EXECUTOR : Work.MECHANICAL_LAW, operation, lawProbe, blocked ? 0 : minimum, proof);
+			final String contract = scoped.contains(operation) ? route.contract() + "/" + operation : operation;
+			add(blocked ? Work.UNAVAILABLE_EXECUTOR : Work.MECHANICAL_LAW, contract, lawProbe, blocked ? 0 : minimum, proof);
+		}
+		if (route != null)
+		{
+			final var routeFeatures = new ArrayList<>(lawFeatures);
+			routeFeatures.add("encounter=" + scene.encounter());
+			add(Work.PRIVATE_EXECUTOR, route.contract(), probe.within(List.copyOf(routeFeatures)), PARITY_FIXTURES, proof);
+			counts.merge("privateExecutor/" + route.name(), 1, Integer::sum);
 		}
 		if (program.continuousRank() != null && scene.ordinaryCast() && fields[5].equals("ACTION")
 			&& objective.itemId() == 0 && objective.linkedSource().isEmpty())
@@ -728,7 +771,8 @@ public final class AcademyInitialCurriculum072
 			stockCompositionDrivers++;
 			add(Work.STOCK_COMPOSITION, program.directComposition(), probe.within(List.of()), 0, proof);
 		}
-		else
+		else if (route == null || program.bindings().stream().anyMatch(b -> !b.handler().equals(route.binding)
+			&& !b.handler().equals(route.inactiveBinding) && !b.handler().equals("EffectPoint")))
 		{
 			add(Work.COMPOSITION, target + "/" + String.join(">", operationsInOrder(bindings, operations)),
 				guardProbe, PARITY_FIXTURES, proof);
@@ -1033,6 +1077,7 @@ public final class AcademyInitialCurriculum072
 		final var orders = new TreeMap<OrderKey, Order>();
 		final var reservedGuardUnits = new HashSet<String>();
 		final var reservedCompositionUnits = new HashSet<String>();
+		final var reservedPrivateUnits = new HashSet<String>();
 		final var reservedRollUnits = new HashSet<String>();
 		final var reserveJobs = new TreeSet<OrderKey>();
 		final RollBudget rollBudget;
@@ -1058,12 +1103,12 @@ public final class AcademyInitialCurriculum072
 			for (var unit : units.values())
 			{
 				if (unit.work == Work.STOCK_ROLL) { continue; }
-				int guardPanels = 0, compositionPanels = 0;
+				int guardPanels = 0, compositionPanels = 0, privatePanels = 0;
 				for (Stage stage : Stage.values())
 				{
 					if (!unit.work.needsNativeOrders())
 					{
-						final String status = unit.work == Work.STOCK_COMPOSITION ? "STOCK_CONDITIONAL" : "UNQUALIFIED";
+						final String status = unit.work == Work.UNAVAILABLE_EXECUTOR ? "UNQUALIFIED" : "STOCK_CONDITIONAL";
 						row(work, unit.id, unit.work, unit.contract, unit.members, 0, 0, stage, 0, 0, 0, unit.scope.size(), status,
 							admission(unit.work));
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, "-"); }
@@ -1090,6 +1135,7 @@ public final class AcademyInitialCurriculum072
 					final int reserved = chosen.size() + repeatsForUnit;
 					final int missing = Math.max(0, unit.minimum - reserved);
 					if (unit.work == Work.APPLICABILITY && missing == 0 && uncovered == 0) { guardPanels++; }
+					if (unit.work == Work.PRIVATE_EXECUTOR && missing == 0 && uncovered == 0) { privatePanels++; }
 					if (canCheckComposition) { compositionPanels++; }
 					separate += (long) reserved * unit.arms;
 					shortage += (long) missing * unit.arms;
@@ -1119,6 +1165,7 @@ public final class AcademyInitialCurriculum072
 				}
 				if (guardPanels == Stage.values().length) { reservedGuardUnits.add(unit.id); }
 				if (compositionPanels == Stage.values().length) { reservedCompositionUnits.add(unit.id); }
+				if (privatePanels == Stage.values().length) { reservedPrivateUnits.add(unit.id); }
 			}
 			rollBudget = shareRollOrders(work, strata, orders, reservedRollUnits);
 		}
@@ -1129,6 +1176,7 @@ public final class AcademyInitialCurriculum072
 		final var primitive = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var mechanicalAdmission = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var composition = new java.util.EnumMap<Stage, Long>(Stage.class);
+		final var privateExecutor = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var executableMechanical = new java.util.EnumMap<Stage, Long>(Stage.class);
 		long preparationExposed = 0, statusCasts = 0;
 		try (var work = writer(out.resolve("initial-orders.tsv")))
@@ -1157,9 +1205,11 @@ public final class AcademyInitialCurriculum072
 					final var linked = entry.getValue().units();
 					final boolean admitted = linked.stream().anyMatch(reservedGuardUnits::contains);
 					final boolean composed = linked.stream().anyMatch(reservedCompositionUnits::contains);
+					final boolean dispatched = linked.stream().anyMatch(reservedPrivateUnits::contains);
 					if (admitted) { mechanicalAdmission.merge(p.stage(), 1L, Long::sum); }
 					if (composed) { composition.merge(p.stage(), 1L, Long::sum); }
-					if (admitted || composed || linked.stream().anyMatch(reservedRollUnits::contains))
+					if (dispatched) { privateExecutor.merge(p.stage(), 1L, Long::sum); }
+					if (admitted || composed || dispatched || linked.stream().anyMatch(reservedRollUnits::contains))
 					{ executableMechanical.merge(p.stage(), 1L, Long::sum); }
 					continue;
 				}
@@ -1177,8 +1227,8 @@ public final class AcademyInitialCurriculum072
 		writePreparedRanks(orders.keySet(), reserveJobs);
 		return new Budget(separate + rollBudget.sharedOrders() + rollBudget.addedOrders(),
 			jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
-			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, composition, executableMechanical,
-			reservedGuardUnits.size(), reservedCompositionUnits.size(), reserveJobs.size(),
+			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, composition, privateExecutor, executableMechanical,
+			reservedGuardUnits.size(), reservedCompositionUnits.size(), reservedPrivateUnits.size(), reserveJobs.size(),
 			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts, rollBudget);
 	}
 
@@ -1386,6 +1436,8 @@ public final class AcademyInitialCurriculum072
 			case POLICY -> "NATIVE_UTILITY_AND_INDEPENDENT_FROZEN_POLICY";
 			case STOCK_COMPOSITION -> "ONE_STOCK_CALLBACK_AT_ADMITTED_SINGLETON_TARGET";
 			case STOCK_ROLL -> "NATIVE_FIRST_RECIPIENT_ROLL_CALIBRATION";
+			case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.VERSION;
+			case STOCK_GUARD -> AcademyInitialPrivateDispatch072.STOCK_GUARD;
 			case UNAVAILABLE_EXECUTOR -> "NO_ISOLATED_NATIVE_EXECUTOR";
 		};
 	}

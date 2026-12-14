@@ -1,0 +1,137 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+
+import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.handler.EffectHandler;
+import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
+import org.l2jmobius.gameserver.handler.TargetHandler;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+import org.l2jmobius.gameserver.scripting.engine.ScriptExecutor;
+
+/** Reuses the actual fixture predicates of isolated stock executors. */
+final class AcademyInitialPrivateDispatch072
+{
+	static final String VERSION = "ACADEMY_PRIVATE_DISPATCH/1";
+	static final String STOCK_GUARD = "ACADEMY_STOCK_TARGET_GUARD/1";
+	static final String MATCHED = "NATIVE_PRIVATE_DISPATCH_WITNESSED";
+	private static final String UNLOCKABLE = "handlers.skill.targets.Unlockable";
+
+	enum Route
+	{
+		CHEST("OpenChest", "OpenDoor"),
+		LOCKPICK("OpenDoor", "OpenChest"),
+		INSTANCE_KEY("OpenDoor", "OpenChest"),
+		EQUIPPED_ESCAPE("Escape", ""),
+		NPC_TEMPLATE_ELEMENT("Intrinsic", "");
+
+		final String binding;
+		final String inactiveBinding;
+
+		Route(String binding, String inactiveBinding)
+		{
+			this.binding = binding;
+			this.inactiveBinding = inactiveBinding;
+		}
+
+		String contract() { return VERSION + "/" + name(); }
+
+		boolean witnesses(Atom atom)
+		{
+			return switch (this)
+			{
+				case CHEST -> atom.handler().equals(binding)
+					&& Set.of("CHEST_OPEN_HP", "CHEST_HATE", "CHEST_KEYS_MISSING").contains(atom.operation());
+				case LOCKPICK, INSTANCE_KEY -> atom.handler().equals(binding) && atom.operation().equals("DOOR_UNLOCK");
+				case EQUIPPED_ESCAPE -> atom.handler().equals("Cast") && atom.operation().equals("ESCAPE_TIME_MS") && atom.after() > 0;
+				case NPC_TEMPLATE_ELEMENT -> atom.handler().equals("NpcTemplateElement") && atom.operation().equals("ATTRIBUTE_FACTOR");
+			};
+		}
+	}
+
+	record Boundary(Route route, String stockRefusal) { }
+
+	static void loadStockTargetGuard(Path game) throws Exception
+	{
+		if (TargetHandler.getInstance().getHandler(TargetType.UNLOCKABLE) != null) { return; }
+		StockCombatTrainingCapture.requireDatabaseFree();
+		final var source = AcademyCampaign.plain(game.resolve("data/scripts/handlers/skill/targets/Unlockable.java"));
+		final var failures = new ScriptExecutor().executeScripts(List.of(source));
+		if (!failures.isEmpty()) { throw new IllegalStateException("ACADEMY_UNLOCKABLE_TARGET_COMPILATION", failures.values().iterator().next()); }
+		final var loader = EffectHandler.getInstance().getHandler("Heal").getClassLoader();
+		final var handler = loader.loadClass(UNLOCKABLE).asSubclass(ITargetTypeHandler.class).getConstructor().newInstance();
+		TargetHandler.getInstance().registerHandler(handler);
+	}
+
+	static Boundary boundary(Objective objective, Recipe recipe, Skill skill)
+	{
+		final var setup = recipe.setup();
+		if (skill == null || setup == null || !objective.component() || !objective.linkedSource().isEmpty()
+			|| !objective.selector().isEmpty() || !objective.matchesFixture(recipe)) { return null; }
+		final var gate = AcademyPaganKeys068.gate(setup.encounter());
+		if (gate != null && gate.owns(skill, objective.itemId())) { return new Boundary(Route.INSTANCE_KEY, ""); }
+		if (objective.itemId() != 0) { return null; }
+		if (AcademyChestUnlock068.isEncounter(setup.encounter()) || AcademyDoorUnlock068.isEncounter(setup.encounter()))
+		{
+			if (skill.getId() == 3155 && AcademyEquipment066.optionGrant(setup.left().getFirst().gear(), skill) == null) { return null; }
+			if (AcademyChestUnlock068.isEncounter(setup.encounter()) && AcademyChestUnlock068.supports(skill)) { return new Boundary(Route.CHEST, ""); }
+			return AcademyDoorUnlock068.supports(skill) ? new Boundary(Route.LOCKPICK, "") : null;
+		}
+		if (AcademyEquippedEscape068.admits(setup, skill)) { return new Boundary(Route.EQUIPPED_ESCAPE, ""); }
+		final var cast = setup.npcCast();
+		if (cast != null && cast.recipient() >= 0 && cast.id() == skill.getId() && cast.rank() == skill.getLevel()
+			&& !cast.fieldSupport() && !cast.absorbProbe() && cast.reflectWeapon() == null && AcademyNpcElement068.annotation(skill))
+		{
+			final var source = NpcData.getInstance().getTemplate(setup.npcs().get(cast.source()).id());
+			if (source != null && source.getSkills().get(skill.getId()) == skill && AcademyNpcElement068.strength(source, skill) > 0
+				&& AcademyNpcElement068.gear(skill).equals(setup.left().get(cast.recipient()).gear()))
+			{ return new Boundary(Route.NPC_TEMPLATE_ELEMENT, ""); }
+		}
+		if (!AcademyInitialComposition072.ordinaryScene(setup)) { return null; }
+		final var unlock = TargetHandler.getInstance().getHandler(TargetType.UNLOCKABLE);
+		if (skill.getTargetType() == TargetType.UNLOCKABLE && unlock != null
+			&& unlock.getClass().getName().equals(UNLOCKABLE)
+			&& setup.npcs().stream().allMatch(npc ->
+			{
+				final var template = NpcData.getInstance().getTemplate(npc.id());
+				return template != null && !template.isType("Chest");
+			}))
+		{ return new Boundary(null, STOCK_GUARD + "/UNLOCKABLE_WITHOUT_DOOR_OR_CHEST"); }
+		if (objective.domain() == 'p' && skill.getTargetType() == TargetType.ONE && !setup.right().isEmpty())
+		{
+			final var bindings = AcademyMechanics.bindings(skill);
+			if (bindings.stream().anyMatch(b -> b.handler().equals("Spoil"))
+				&& bindings.stream().allMatch(b -> b.handler().equals("Spoil") || b.handler().equals("EffectPoint")))
+			{ return new Boundary(null, STOCK_GUARD + "/SPOIL_WITHOUT_MONSTER_TARGET"); }
+		}
+		return null;
+	}
+
+	static String assess(Objective objective, Recipe recipe, String contract, Result result)
+	{
+		final var boundary = boundary(objective, recipe, AcademyMechanisticModel.rank(objective.first(), objective.firstRank()));
+		if (boundary == null || boundary.route() == null || !boundary.route().contract().equals(contract)) { return "WRONG_PRIVATE_DISPATCH"; }
+		if (!result.outcome().equals("MEASURED")) { return result.outcome(); }
+		final var opening = result.opening();
+		final var metrics = result.metrics();
+		if (opening == null || opening.compared() || opening.skillId() != objective.first()
+			|| !AcademyKnowledge.validComponentContext(opening.relation())) { return "PRIVATE_DISPATCH_UNATTRIBUTED"; }
+		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d), epoch = metrics.getOrDefault("primitiveOwnerEpoch", -1d);
+		final double source = metrics.getOrDefault("primitiveSourceId", -1d), instance = metrics.getOrDefault("primitiveInstanceId", -1d);
+		if (result.atoms().stream().anyMatch(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
+			&& atom.ownerId() == owner && atom.sourceId() == source && atom.ownerEpoch() == epoch && atom.instanceId() == instance
+			&& boundary.route().witnesses(atom))) { return MATCHED; }
+		return "PRIVATE_DISPATCH_UNATTRIBUTED";
+	}
+
+	private AcademyInitialPrivateDispatch072() { }
+}

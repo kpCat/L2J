@@ -47,6 +47,7 @@ public final class AcademyInitialCurriculumFit072
 	private static final String MECHANICAL_ADMISSION = "ACADEMY_INITIAL_MECHANICAL_ADMISSION/2";
 	private static final String STOCK_ROLL = "ACADEMY_INITIAL_STOCK_ROLL/1";
 	private static final String CALLBACK_ORDER = "ACADEMY_INITIAL_CALLBACK_ORDER/1";
+	private static final String PRIVATE_DISPATCH = "ACADEMY_INITIAL_PRIVATE_DISPATCH/1";
 	private static final String PREPARED = "ACADEMY_INITIAL_PVP_PREPARED/1";
 	private static final String PREPARED_RANK = "PREPARED_RANK";
 	private static final int POLICY_BLOCKS = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
@@ -98,16 +99,19 @@ public final class AcademyInitialCurriculumFit072
 		final boolean rollAssessment = List.of("--fit-stock-roll", "--check-stock-roll-qualification", "--check-stock-roll-blind").contains(mode);
 		final boolean compositionAssessment = List.of("--fit-ordered-callbacks", "--check-ordered-callbacks-qualification",
 			"--check-ordered-callbacks-blind").contains(mode);
-		final boolean mechanicalAssessment = rollAssessment || compositionAssessment || List.of("--fit-mechanical-admission", "--check-mechanical-qualification",
+		final boolean privateAssessment = List.of("--fit-private-dispatch", "--check-private-dispatch-qualification",
+			"--check-private-dispatch-blind").contains(mode);
+		final boolean mechanicalAssessment = rollAssessment || compositionAssessment || privateAssessment
+			|| List.of("--fit-mechanical-admission", "--check-mechanical-qualification",
 			"--check-mechanical-blind").contains(mode);
 		final boolean policyAssessment = List.of("--fit-policy", "--check-policy-qualification", "--check-policy-blind").contains(mode);
 		final boolean assessment = mechanicalAssessment || policyAssessment;
 		final Stage stage = switch (mode)
 		{
 			case "--read-qualification", "--observe-qualification", "--check-policy-qualification", "--check-mechanical-qualification",
-				"--check-stock-roll-qualification", "--check-ordered-callbacks-qualification" -> Stage.QUALIFICATION;
+				"--check-stock-roll-qualification", "--check-ordered-callbacks-qualification", "--check-private-dispatch-qualification" -> Stage.QUALIFICATION;
 			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind", "--check-mechanical-blind", "--check-stock-roll-blind",
-				"--check-ordered-callbacks-blind" -> Stage.BLIND;
+				"--check-ordered-callbacks-blind", "--check-private-dispatch-blind" -> Stage.BLIND;
 			default -> Stage.FIT;
 		};
 		final boolean postFit = stage != Stage.FIT;
@@ -150,7 +154,8 @@ public final class AcademyInitialCurriculumFit072
 		final var guard = guarded ? mechanicalAdmission(table(plan, summary, "initial-units.tsv"),
 			summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 				? table(plan, summary, reserveTable) : null, args[7], index) : null;
-		final var expected = rollAssessment ? Work.STOCK_ROLL : compositionAssessment ? Work.COMPOSITION : Work.APPLICABILITY;
+		final var expected = rollAssessment ? Work.STOCK_ROLL : compositionAssessment ? Work.COMPOSITION
+			: privateAssessment ? Work.PRIVATE_EXECUTOR : Work.APPLICABILITY;
 		require((!mechanicalAssessment || guard != null && guard.work() == expected) && (!policyAssessment || guard == null),
 			"use the assessment for the sealed policy or mechanical proof type");
 		if (guard != null)
@@ -409,6 +414,7 @@ public final class AcademyInitialCurriculumFit072
 					case APPLICABILITY -> "STOCK_GUARD_AND_NATIVE_ADMISSION";
 					case STOCK_ROLL -> "NATIVE_FIRST_RECIPIENT_ROLL_CALIBRATION";
 					case COMPOSITION -> AcademyInitialComposition072.VERSION;
+					case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.VERSION;
 					default -> "";
 				};
 				if (rule.isEmpty()) { continue; }
@@ -478,8 +484,12 @@ public final class AcademyInitialCurriculumFit072
 		final var witness = witnesses(input.strata(), input.unit(), stage);
 		final int required = witness.fixtures().size();
 		final String scope = stage == Stage.FIT ? input.fitScope() : mechanicalScope(input.plan(), stage);
-		final boolean composition = guard.work() == Work.COMPOSITION;
-		final String acceptedStatus = composition ? AcademyInitialComposition072.MATCHED : "NATIVE_ADMITTED";
+		final String acceptedStatus = switch (guard.work())
+		{
+			case COMPOSITION -> AcademyInitialComposition072.MATCHED;
+			case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.MATCHED;
+			default -> "NATIVE_ADMITTED";
+		};
 		int admitted = 0;
 		final var evidence = new StringWriter();
 		try (var out = new BufferedWriter(evidence))
@@ -508,11 +518,23 @@ public final class AcademyInitialCurriculumFit072
 		final var buffer = new StringWriter();
 		try (var out = new BufferedWriter(buffer))
 		{
-			row(out, composition ? CALLBACK_ORDER : MECHANICAL_ADMISSION, input.plan(), input.index(), input.reader(), input.unit(), fitPin, qualPin);
+			final String schema = switch (guard.work())
+			{
+				case COMPOSITION -> CALLBACK_ORDER;
+				case PRIVATE_EXECUTOR -> PRIVATE_DISPATCH;
+				default -> MECHANICAL_ADMISSION;
+			};
+			final String witnessed = switch (guard.work())
+			{
+				case COMPOSITION -> "CALLBACK_ORDER_WITNESSED";
+				case PRIVATE_EXECUTOR -> "PRIVATE_DISPATCH_WITNESSED";
+				default -> "ADMISSION_WITNESSED";
+			};
+			row(out, schema, input.plan(), input.index(), input.reader(), input.unit(), fitPin, qualPin);
 			row(out, "stage", stage, "contract", guard.contract(), "scope", scope);
 			row(out, "reserved", blocks.primary().size(), "nativeAdmitted", admitted, "requiredWitnesses", required,
 				"pendingWitnesses", witness.fixtures().size(), "strataWithoutFixture", witness.withoutFixture());
-			row(out, "conclusion", accepted ? composition ? "CALLBACK_ORDER_WITNESSED" : "ADMISSION_WITNESSED" : "OPEN", "nativeCourseCredit", "NONE");
+			row(out, "conclusion", accepted ? witnessed : "OPEN", "nativeCourseCredit", "NONE");
 			out.write(evidence.toString());
 		}
 		return new Assessment(buffer.toString(), accepted);
@@ -571,9 +593,15 @@ public final class AcademyInitialCurriculumFit072
 		final var order = block.order();
 		final String status;
 		if (nativeResult == null) { status = "AWAITING_RESERVED_SCENE"; }
-		else if (guard.work() == Work.COMPOSITION)
-		{ status = AcademyInitialComposition072.assess(order.objective(), block.recipe(), guard.contract(), nativeResult.result()); }
-		else { status = mechanicalAdmission(order.objective(), nativeResult.result()); }
+		else
+		{
+			status = switch (guard.work())
+			{
+				case COMPOSITION -> AcademyInitialComposition072.assess(order.objective(), block.recipe(), guard.contract(), nativeResult.result());
+				case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.assess(order.objective(), block.recipe(), guard.contract(), nativeResult.result());
+				default -> mechanicalAdmission(order.objective(), nativeResult.result());
+			};
+		}
 		row(out, order.objective().id(), order.fixture(), order.seed(), nativeResult == null ? "-" : nativeResult.pin(), status, reservation);
 		return status;
 	}
