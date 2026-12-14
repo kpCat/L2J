@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicCalibration072.Stage;
@@ -40,7 +41,8 @@ final class AcademyDiscoveryCohorts072
 {
 	static final String SUMMARY = "discovery-cohorts.tsv";
 	private static final String SCHEMA = "ACADEMY_DISCOVERY_COHORTS/1";
-	private static final String MEMBERS = "discovery-members.tsv.gz", ORDERS = "discovery-challenges.tsv", FAMILIES = "discovery-families.tsv.gz";
+	static final String MEMBERS = "discovery-members.tsv.gz";
+	private static final String ORDERS = "discovery-challenges.tsv", FAMILIES = "discovery-families.tsv.gz";
 	private static final String[] ORDER_COLUMNS = { "family", "stage", "driver", "fixture", "seed", "courseCredit" };
 	private static final int CHALLENGES_PER_PHASE = 2;
 
@@ -156,22 +158,33 @@ final class AcademyDiscoveryCohorts072
 		if (obligations != null)
 		{
 			final String providers = java.util.Arrays.stream(paperdolls.split(",")).distinct().sorted().collect(Collectors.joining(","));
+			final String opponents = opponentActivity(recipe);
+			String preparation = "INITIAL";
 			if (!prep.isEmpty())
 			{
 				// Individual attachments do not establish retention after the entire ordered preparation.
 				final String sources = setup.statuses().stream().map(step -> step.sourceLink() != null || step.recipientLink() != null
 					? "LINKED" : step.agathionId() != 0 ? "AGATHION" : step.itemId() != 0 ? "ITEM"
 						: step.acquire() ? "ACQUISITION" : "BOOK").distinct().sorted().collect(Collectors.joining(","));
-				obligations.add(String.join("/", "STATUS_COMPOSITION", encounter, formation, sources,
-					prep.size() == 1 ? "SINGLE_STEP" : "ORDERED_CHAIN", providers));
+				preparation = sources + "/" + (prep.size() == 1 ? "SINGLE_STEP" : "ORDERED_CHAIN");
+				obligations.add(String.join("/", "STATUS_COMPOSITION", encounter, formation, preparation, providers, opponents));
 			}
 			obligations.add(String.join("/", "OPENING_ADMISSION", encounter, formation, route.name(),
-				route == Route.OWNER_CAST ? action : "BASIC", providers));
+				route == Route.OWNER_CAST ? action : "BASIC", providers, preparation, opponents));
 			obligations.add(String.join("/", "OPENING_PRODUCTS", encounter, formation, route.name(), action,
 				prep.isEmpty() ? "INITIAL" : "AFTER_STATUS"));
 		}
 		return new Family(route, String.join("/", Character.toString(objective.domain()), objective.leftSize() + "x" + objective.rightSize(),
 			String.valueOf(objective.weaponFamily()), paperdolls, action, String.join(",", prep)));
+	}
+
+	private static String opponentActivity(Recipe recipe)
+	{
+		final var npcs = recipe.setup().npcs();
+		if (npcs.isEmpty()) { return "PLAYER_OPPONENT"; }
+		final var templates = npcs.stream().map(npc -> NpcData.getInstance().getTemplate(npc.id())).toList();
+		if (templates.stream().anyMatch(java.util.Objects::isNull)) { return "UNKNOWN_NPC_ACTIVITY"; }
+		return templates.stream().anyMatch(npc -> npc.isAggressive()) ? "AGGRESSIVE_NPC" : "NON_AGGRESSIVE_NPC";
 	}
 
 	private static String role(Objective objective, Recipe recipe, int seat)
