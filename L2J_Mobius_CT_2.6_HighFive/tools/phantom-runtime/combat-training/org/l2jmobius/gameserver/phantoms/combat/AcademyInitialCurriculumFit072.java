@@ -20,7 +20,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -40,6 +42,7 @@ public final class AcademyInitialCurriculumFit072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM_FIT/2";
 	private static final String POLICY = "ACADEMY_INITIAL_POLICY_FIT/2";
+	private static final String MECHANICAL_ADMISSION = "ACADEMY_INITIAL_MECHANICAL_ADMISSION/1";
 	private static final String PREPARED = "ACADEMY_INITIAL_PVP_PREPARED/1";
 	private static final int POLICY_BLOCKS = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2;
 
@@ -52,7 +55,7 @@ public final class AcademyInitialCurriculumFit072
 			{
 				case FIT -> Phase.FIT;
 				case QUALIFICATION -> Phase.QUALIFICATION;
-				case BLIND -> Phase.BLIND_CHOICE;
+				case BLIND -> order.execution() == Execution.PRIMITIVE ? Phase.BLIND_EFFECT : Phase.BLIND_CHOICE;
 			};
 			return new Job(0, 0, order.replicate(), order.execution().arms() == 2 && first,
 				Job.schedule(recipe, order.seed(), order.seconds(), stage != Phase.FIT, false), stage, order.objective().id());
@@ -84,11 +87,14 @@ public final class AcademyInitialCurriculumFit072
 	private static void run(String[] args, boolean nativeRun) throws Exception
 	{
 		final String mode = args.length == 0 ? "" : args[0];
-		final boolean assessment = List.of("--fit-policy", "--check-policy-qualification", "--check-policy-blind").contains(mode);
+		final boolean mechanicalAssessment = List.of("--fit-mechanical-admission", "--check-mechanical-qualification",
+			"--check-mechanical-blind").contains(mode);
+		final boolean policyAssessment = List.of("--fit-policy", "--check-policy-qualification", "--check-policy-blind").contains(mode);
+		final boolean assessment = mechanicalAssessment || policyAssessment;
 		final Stage stage = switch (mode)
 		{
-			case "--read-qualification", "--observe-qualification", "--check-policy-qualification" -> Stage.QUALIFICATION;
-			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind" -> Stage.BLIND;
+			case "--read-qualification", "--observe-qualification", "--check-policy-qualification", "--check-mechanical-qualification" -> Stage.QUALIFICATION;
+			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind", "--check-mechanical-blind" -> Stage.BLIND;
 			default -> Stage.FIT;
 		};
 		final boolean postFit = stage != Stage.FIT;
@@ -97,8 +103,8 @@ public final class AcademyInitialCurriculumFit072
 		require(args.length == (stage == Stage.BLIND ? 15 : postFit ? 13 : 11)
 			&& (nativeRun || assessment || postFit || mode.equals("--read-fit"))
 			&& (args[7].equals("ALL") || args[7].matches("[a-f0-9]{64}")) && args[10].matches("[a-z][a-z0-9-]{0,39}"),
-			"<initial policy work route> <owned run> <initial plan> <plan SHA> <programme> <Geo>"
-				+ " <exact reader SHA> <unit or ALL for FIT> <offset> <limit> <output> [<frozen FIT model> <FIT SHA>] [<qualified policy> <QUAL SHA>]");
+			"<initial work route> <owned run> <initial plan> <plan SHA> <programme> <Geo>"
+				+ " <exact reader SHA> <unit or ALL for FIT> <offset> <limit> <output> [<frozen FIT assessment> <FIT SHA>] [<QUAL assessment> <QUAL SHA>]");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
 		require(offset >= 0 && limit >= 1 && (assessment
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit() : limit <= POLICY_BLOCKS),
@@ -126,7 +132,16 @@ public final class AcademyInitialCurriculumFit072
 		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit"),
 			"only the initial FIT agenda may share a batch across proof units");
 		final var orders = orders(orderTable, index, stage, args[7], offset, assessment ? Integer.MAX_VALUE : limit);
-		if (postFit) { requireIndependentPolicyOrders(orders, stage); }
+		final var guard = mechanicalAssessment || postFit
+			? mechanicalAdmission(table(plan, summary, "initial-units.tsv"), args[7]) : null;
+		require((!mechanicalAssessment || guard != null) && (!policyAssessment || guard == null), "separate mechanical and policy assessments");
+		if (guard != null)
+		{
+			require(producer.equals(args[6]), "mechanical admission uses the evaluator frozen by the plan");
+			requireMechanicalOrders(orders);
+			if (postFit && !assessment) { require(guard.ready().containsAll(EnumSet.allOf(Stage.class)), "reserve all three mechanical panels before issuing independent work"); }
+		}
+		else if (postFit) { requireIndependentPolicyOrders(orders, stage); }
 		final var pvpFrames = table(plan, summary, "pvp-frames.tsv");
 		final var strata = assessment || postFit ? table(plan, summary, "initial-strata.tsv") : null;
 		final var output = root.resolve(args[10]);
@@ -135,20 +150,20 @@ public final class AcademyInitialCurriculumFit072
 		final var qualified = stage == Stage.BLIND ? phaseProof(root, args[13], args[14]) : null;
 		final String fitPin = postFit ? args[12] : "-";
 		final String qualPin = qualified == null ? "-" : args[14];
-		final String evidenceScope = phaseScope(args[3], stage, fitPin, qualPin);
+		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope);
+		final String evidenceScope = guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
 			AcademyCampaign.loadCatalogueStock(game, true);
 			if (frozen != null)
 			{
-				requireFrozenPolicy(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata,
-					frozen, fitPin, qualified);
+				requireFrozen(proofInput, guard, frozen, fitPin, qualified);
 				if (!assessment) { requireIndependentPanel(strata, args[7], stage); }
 			}
 			final var blocks = boundBlocks(program, index, orders, pvpFrames);
 			if (assessment)
 			{
-				final var fit = assessPolicy(root, args[3], index, producer, args[6], args[7], stage, fitPin, qualPin, blocks, strata);
+				final var fit = assess(proofInput, guard, stage, fitPin, qualPin, blocks);
 				Files.writeString(output, fit.canonical(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
 				StockCombatTrainingCapture.requireDatabaseFree();
 				return;
@@ -181,8 +196,7 @@ public final class AcademyInitialCurriculumFit072
 			AcademyActors.bootstrap(game, geo);
 			if (postFit)
 			{
-				requireFrozenPolicy(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata,
-					frozen, fitPin, qualified);
+				requireFrozen(proofInput, guard, frozen, fitPin, qualified);
 			}
 			final var blocks = boundBlocks(program, index, orders, pvpFrames);
 			require(!preparation && !preparedRun || blocks.stream().allMatch(block -> block.order().execution() == Execution.PVP_COMPARISON),
@@ -255,7 +269,7 @@ public final class AcademyInitialCurriculumFit072
 	{
 		final var proof = AcademyCampaign.plain(Path.of(name));
 		require(proof.startsWith(root) && !proof.equals(root) && Files.size(proof) <= 128 * 1024L && digest(proof).equals(pin),
-			"exact bounded frozen policy artifact");
+			"exact bounded frozen assessment artifact");
 		return proof;
 	}
 
@@ -269,23 +283,144 @@ public final class AcademyInitialCurriculumFit072
 		};
 	}
 
-	private static void requireFrozenPolicy(Path root, String plan, String index, String producer, String reader, String unit,
-		Path orderTable, Path program, Path pvpFrames, Path strata, Path frozen, String fitPin, Path qualified) throws IOException
+	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
+		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope)
 	{
-		final var fit = orders(orderTable, index, Stage.FIT, unit, 0, Integer.MAX_VALUE);
-		final var proposal = assessPolicy(root, plan, index, producer, reader, unit, Stage.FIT, "-", "-",
-			boundBlocks(program, index, fit, pvpFrames), strata);
-		require(proposal.canonical().equals(Files.readString(frozen)) && proposal.followProjection(),
-			"qualification requires a reproducible FIT policy with sufficient independent observations");
+		List<Order> orders(Stage stage) throws IOException
+		{
+			return AcademyInitialCurriculumFit072.orders(orderTable, index, stage, unit, 0, Integer.MAX_VALUE);
+		}
+
+		List<Block> blocks(List<Order> orders) throws IOException { return boundBlocks(program, index, orders, pvpFrames); }
+	}
+
+	private static void requireFrozen(ProofInput input, MechanicalAdmission guard, Path frozen, String fitPin, Path qualified) throws IOException
+	{
+		final var proposal = assess(input, guard, Stage.FIT, "-", "-", input.blocks(input.orders(Stage.FIT)));
+		require(proposal.canonical().equals(Files.readString(frozen)) && proposal.accepted(),
+			guard == null ? "qualification requires a reproducible FIT policy with sufficient independent observations"
+				: "qualification requires a reproducible mechanical FIT with every reserved witness admitted");
 		if (qualified != null)
 		{
-			final var qual = orders(orderTable, index, Stage.QUALIFICATION, unit, 0, Integer.MAX_VALUE);
-			requireIndependentPolicyOrders(qual, Stage.QUALIFICATION);
-			final var confirmed = assessPolicy(root, plan, index, producer, reader, unit, Stage.QUALIFICATION, fitPin, "-",
-				boundBlocks(program, index, qual, pvpFrames), strata);
-			require(confirmed.canonical().equals(Files.readString(qualified)) && confirmed.followProjection(),
-				"blind evaluation requires reproducible independent qualification of the frozen policy");
+			final var qual = input.orders(Stage.QUALIFICATION);
+			if (guard == null) { requireIndependentPolicyOrders(qual, Stage.QUALIFICATION); }
+			final var confirmed = assess(input, guard, Stage.QUALIFICATION, fitPin, "-", input.blocks(qual));
+			require(confirmed.canonical().equals(Files.readString(qualified)) && confirmed.accepted(),
+				guard == null ? "blind evaluation requires reproducible independent qualification of the frozen policy"
+					: "blind evaluation requires reproducible independent mechanical qualification");
 		}
+	}
+
+	private static Assessment assess(ProofInput input, MechanicalAdmission guard, Stage stage, String fitPin, String qualPin,
+		List<Block> blocks) throws IOException
+	{
+		return guard != null ? assessMechanicalAdmission(input, guard, stage, fitPin, qualPin, blocks)
+			: assessPolicy(input.root(), input.plan(), input.index(), input.producer(), input.reader(), input.unit(),
+				stage, fitPin, qualPin, blocks, input.strata());
+	}
+
+	// An admission claim is fixed by the plan before any independent result. The run
+	// only executes the native recipe. The same physical result can test several claims.
+	private static String mechanicalScope(String plan, Stage stage)
+	{
+		return PhantomCombatScenarioGenerator.digest(MECHANICAL_ADMISSION + "\n" + plan + "\n" + stage);
+	}
+
+	private record MechanicalAdmission(String contract, EnumSet<Stage> ready) { }
+
+	private static MechanicalAdmission mechanicalAdmission(Path table, String unit) throws IOException
+	{
+		final var declared = EnumSet.noneOf(Stage.class);
+		final var ready = EnumSet.noneOf(Stage.class);
+		String contract = "";
+		try (var in = reader(table))
+		{
+			header(in, AcademyInitialCurriculum072.UNIT_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "initial unit columns");
+				if (!f[0].equals(unit) || !f[1].equals("APPLICABILITY")) { continue; }
+				require((contract.isEmpty() || contract.equals(f[2]))
+					&& PhantomCombatScenarioGenerator.digest(f[1] + "\n" + f[2]).equals(unit)
+					&& f[4].equals(Integer.toString(AcademyInitialCurriculum072.PARITY_FIXTURES)) && f[5].equals("1")
+					&& f[12].equals("STOCK_GUARD_AND_NATIVE_ADMISSION"), "exact native mechanical admission contract");
+				contract = f[2];
+				final var stage = Stage.valueOf(f[6]);
+				require(declared.add(stage), "one admission panel per stage");
+				if (f[9].equals("0") && f[10].equals("0")) { ready.add(stage); }
+			}
+		}
+		if (contract.isEmpty()) { return null; }
+		require(declared.equals(EnumSet.allOf(Stage.class)), "all three admission phases declared");
+		return new MechanicalAdmission(contract, ready);
+	}
+
+	private static void requireMechanicalOrders(List<Order> orders) throws IOException
+	{
+		final var fixtures = new HashSet<String>();
+		for (var order : orders)
+		{
+			require(order.execution() == Execution.PRIMITIVE && order.replicate() == 0 && fixtures.add(order.fixture()),
+				"mechanical admission requires distinct reserved primitive scenes");
+		}
+	}
+
+	private static Assessment assessMechanicalAdmission(ProofInput input, MechanicalAdmission guard, Stage stage, String fitPin,
+		String qualPin, List<Block> blocks) throws IOException
+	{
+		requireMechanicalOrders(blocks.stream().map(Block::order).toList());
+		final var bank = input.root().resolve("initial-fit-observations");
+		if (Files.exists(bank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(bank); }
+		final var witness = witnesses(input.strata(), input.unit(), stage);
+		final int required = witness.fixtures().size();
+		final String scope = stage == Stage.FIT ? input.fitScope() : mechanicalScope(input.plan(), stage);
+		int admitted = 0;
+		final var evidence = new StringWriter();
+		try (var out = new BufferedWriter(evidence))
+		{
+			row(out, "driver", "fixture", "seed", "nativeEvidence", "admission");
+			for (var block : blocks)
+			{
+				final var observation = readObservation(bank, scope, block, block.stockFirst());
+				final var order = block.order();
+				final String status = observation == null ? "AWAITING_RESERVED_SCENE" : mechanicalAdmission(order.objective(), observation.result());
+				if (status.equals("NATIVE_ADMITTED"))
+				{
+					admitted++;
+					witness.fixtures().remove(order.fixture());
+				}
+				row(out, order.objective().id(), order.fixture(), order.seed(), observation == null ? "-" : observation.pin(), status);
+			}
+		}
+		final boolean accepted = guard.ready().contains(stage) && witness.withoutFixture() == 0 && required > 0
+			&& witness.fixtures().isEmpty() && admitted == blocks.size() && admitted >= AcademyInitialCurriculum072.PARITY_FIXTURES;
+		final var buffer = new StringWriter();
+		try (var out = new BufferedWriter(buffer))
+		{
+			row(out, MECHANICAL_ADMISSION, input.plan(), input.index(), input.reader(), input.unit(), fitPin, qualPin);
+			row(out, "stage", stage, "contract", guard.contract(), "scope", scope);
+			row(out, "reserved", blocks.size(), "nativeAdmitted", admitted, "requiredWitnesses", required,
+				"pendingWitnesses", witness.fixtures().size(), "strataWithoutFixture", witness.withoutFixture());
+			row(out, "conclusion", accepted ? "ADMISSION_WITNESSED" : "OPEN", "nativeCourseCredit", "NONE");
+			out.write(evidence.toString());
+		}
+		return new Assessment(buffer.toString(), accepted);
+	}
+
+	private static String mechanicalAdmission(Objective objective, Result result)
+	{
+		if (!result.outcome().equals("MEASURED")) { return result.outcome(); }
+		final var opening = result.opening();
+		final var metrics = result.metrics();
+		if (opening == null || opening.compared() || opening.skillId() != objective.first()
+			|| !AcademyKnowledge.validComponentContext(opening.relation())
+			|| result.atoms().stream().noneMatch(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
+				&& atom.ownerId() == metrics.getOrDefault("primitiveOwnerId", -1d)
+				&& atom.ownerEpoch() == metrics.getOrDefault("primitiveOwnerEpoch", -1d)
+				&& atom.instanceId() == metrics.getOrDefault("primitiveInstanceId", -1d)))
+		{ return "NATIVE_INTERVENTION_NOT_ATTRIBUTED"; }
+		return "NATIVE_ADMITTED";
 	}
 
 	private static void requireIndependentPolicyOrders(List<Order> orders, Stage stage) throws IOException
@@ -301,9 +436,9 @@ public final class AcademyInitialCurriculumFit072
 			"reserve all independent strata before issuing this phase");
 	}
 
-	private record FittedPolicy(String canonical, boolean followProjection) { }
+	private record Assessment(String canonical, boolean accepted) { }
 
-	private static FittedPolicy assessPolicy(Path root, String plan, String index, String producer, String reader, String unit,
+	private static Assessment assessPolicy(Path root, String plan, String index, String producer, String reader, String unit,
 		Stage stage, String fitPin, String qualPin, List<Block> blocks, Path strata) throws IOException
 	{
 		require(blocks.stream().allMatch(block -> block.order().execution().arms() == 2), "policy FIT needs matched comparisons");
@@ -420,7 +555,7 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "driver", "fixture", "seed", "firstPhysical", "secondPhysical", "admission", "rawNativeDelta", "projectedChoiceNativeDelta");
 			for (var sample : evidence) { row(out, (Object[]) sample); }
 		}
-		return new FittedPolicy(buffer.toString(), accepted);
+		return new Assessment(buffer.toString(), accepted);
 	}
 
 	private record WitnessPlan(java.util.Set<String> fixtures, int withoutFixture) { }

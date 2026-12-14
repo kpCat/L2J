@@ -45,6 +45,8 @@ public final class AcademyInitialCurriculum072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM/1";
 	static final String ORDERS = "stage\texecution\tdriver\tfixture\treplicate\tseed\tarms\trecipeSeconds\tunits";
+	static final String[] UNIT_COLUMNS = { "unit", "work", "contract", "members", "minimumPerPhase", "arms", "stage",
+		"distinctReservedFixtures", "reservedJobsPerArm", "missingMinimum", "unsampledStrata", "status", "admission" };
 	private static final String[] DRIVER_COLUMNS = { "driver", "fixture", "levelMin", "levelMax", "distance", "source",
 		"firstRank", "secondRank", "definitionObligation", "contextObligation", "candidateRules", "nativeObligation",
 		"diagnosticFamily", "geometryWitness" };
@@ -52,7 +54,7 @@ public final class AcademyInitialCurriculum072
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv");
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
-	private static final int PARITY_FIXTURES = 2;
+	static final int PARITY_FIXTURES = 2;
 
 	enum Stage { FIT, QUALIFICATION, BLIND }
 	enum Work
@@ -99,7 +101,8 @@ public final class AcademyInitialCurriculum072
 	private record NativeFit(String source, String driver, String fixture, String first, String second) { }
 	private record Budget(long separate, long joint, long repeats, long missing, long strata, long originalBlind, long historyReserve,
 		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
-		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy) { }
+		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> reservedPrimitive,
+		Map<Stage, Long> reservedMechanicalAdmission, int mechanicalAdmissionPanels) { }
 
 	private static final class Unit
 	{
@@ -475,6 +478,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "stockCompositionContract", AcademyMechanisticModel.DIRECT_COMPOSITION_SCHEMA);
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());
+			row(summary, "mechanicalAdmissionPanelsReservedAcrossAllPhases", budget.mechanicalAdmissionPanels());
 			row(summary, "unitsWithoutAnIsolatedExecutor", units.values().stream().filter(u -> u.work == Work.UNAVAILABLE_EXECUTOR).count());
 			row(summary, "unavailableExecutorDriverReferences", units.values().stream().filter(u -> u.work == Work.UNAVAILABLE_EXECUTOR)
 				.mapToLong(u -> u.members).sum());
@@ -506,6 +510,8 @@ public final class AcademyInitialCurriculum072
 			{
 				row(summary, "nativePolicyPhaseRoute", stage, budget.executablePolicy().getOrDefault(stage, 0L),
 					budget.openPolicy().getOrDefault(stage, 0L));
+				row(summary, "nativeMechanicalAdmissionPhaseRoute", stage, budget.reservedMechanicalAdmission().getOrDefault(stage, 0L),
+					budget.reservedPrimitive().getOrDefault(stage, 0L));
 			}
 			for (var entry : counts.entrySet()) { row(summary, "memberWork", entry.getKey(), entry.getValue()); }
 			for (String file : FILES) { row(summary, "fileSha256", file, digest(out.resolve(file))); }
@@ -787,13 +793,12 @@ public final class AcademyInitialCurriculum072
 	private Budget schedule() throws IOException
 	{
 		final var orders = new TreeMap<OrderKey, Order>();
+		final var reservedGuardUnits = new HashSet<String>();
 		long separate = 0, shortage = 0, uncoveredSlots = 0, original = 0, history = 0, repeats = 0;
 		try (var work = writer(out.resolve("initial-units.tsv")); var strata = writer(out.resolve("initial-strata.tsv"));
 			var holdouts = writer(out.resolve("original-blind.tsv")))
 		{
-			row(work, "unit", "work", "contract", "members", "minimumPerPhase", "arms", "stage", "distinctReservedFixtures", "reservedJobsPerArm",
-				"missingMinimum", "unsampledStrata",
-				"status", "admission");
+			row(work, (Object[]) UNIT_COLUMNS);
 			row(strata, "unit", "stage", "stratum", "witness");
 			row(holdouts, "driver", "fitFixture", "blindFixture", "jobsPerStage");
 			for (var blind : originalBlind)
@@ -808,6 +813,7 @@ public final class AcademyInitialCurriculum072
 			}
 			for (var unit : units.values())
 			{
+				int guardPanels = 0;
 				for (Stage stage : Stage.values())
 				{
 					if (!unit.work.needsNativeOrders())
@@ -833,6 +839,7 @@ public final class AcademyInitialCurriculum072
 					final var repeatsForUnit = statistical && !chosen.isEmpty() ? Math.max(0, unit.minimum - chosen.size()) : 0;
 					final int reserved = chosen.size() + repeatsForUnit;
 					final int missing = Math.max(0, unit.minimum - reserved);
+					if (unit.work == Work.APPLICABILITY && missing == 0 && uncovered == 0) { guardPanels++; }
 					separate += (long) reserved * unit.arms;
 					shortage += (long) missing * unit.arms;
 					uncoveredSlots += (long) uncovered * unit.arms;
@@ -853,12 +860,15 @@ public final class AcademyInitialCurriculum072
 						orders.computeIfAbsent(key, unused -> new Order(p, new TreeSet<>())).units().add(unit.id);
 					}
 				}
+				if (guardPanels == Stage.values().length) { reservedGuardUnits.add(unit.id); }
 			}
 		}
 		final var jobs = new java.util.EnumMap<Execution, Long>(Execution.class);
 		final var seconds = new java.util.EnumMap<Execution, Long>(Execution.class);
 		final var executablePolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var openPolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
+		final var primitive = new java.util.EnumMap<Stage, Long>(Stage.class);
+		final var mechanicalAdmission = new java.util.EnumMap<Stage, Long>(Stage.class);
 		try (var work = writer(out.resolve("initial-orders.tsv")))
 		{
 			work.write(ORDERS);
@@ -874,16 +884,21 @@ public final class AcademyInitialCurriculum072
 					secondsByFixture.get(p.fixture()), String.join(",", entry.getValue().units()));
 				jobs.merge(p.execution(), (long) p.arms(), Long::sum);
 				seconds.merge(p.execution(), (long) p.arms() * secondsByFixture.get(p.fixture()), Long::sum);
-				if (p.stage() != Stage.FIT && p.execution() != Execution.PRIMITIVE)
+				if (p.stage() == Stage.FIT) { continue; }
+				if (p.execution() == Execution.PRIMITIVE)
 				{
-					final var route = p.execution().hasIndependentPolicyRoute(AcademyObjectivePlan.decode(p.id()), p.stage())
-						? executablePolicy : openPolicy;
-					route.merge(p.stage(), (long) p.arms(), Long::sum);
+					primitive.merge(p.stage(), 1L, Long::sum);
+					if (entry.getValue().units().stream().anyMatch(reservedGuardUnits::contains))
+					{ mechanicalAdmission.merge(p.stage(), 1L, Long::sum); }
+					continue;
 				}
+				final var route = p.execution().hasIndependentPolicyRoute(AcademyObjectivePlan.decode(p.id()), p.stage())
+					? executablePolicy : openPolicy;
+				route.merge(p.stage(), (long) p.arms(), Long::sum);
 			}
 		}
 		return new Budget(separate, jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
-			jobs, seconds, executablePolicy, openPolicy);
+			jobs, seconds, executablePolicy, openPolicy, primitive, mechanicalAdmission, reservedGuardUnits.size());
 	}
 
 	private Map<String, Probe> reserve(Unit unit, Stage stage, Set<OrderKey> alreadyOrdered)
