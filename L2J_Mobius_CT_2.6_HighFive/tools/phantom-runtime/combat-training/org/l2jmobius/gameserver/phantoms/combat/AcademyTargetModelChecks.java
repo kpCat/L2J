@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -54,9 +55,9 @@ public final class AcademyTargetModelChecks
 	{
 		final String mode = args.length == 5 ? args[4] : "";
 		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
-			&& !mode.equals("--duration") && !mode.equals("--area")
+			&& !mode.equals("--duration") && !mode.equals("--area") && !mode.equals("--direct-composition")
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area]"); }
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -91,6 +92,11 @@ public final class AcademyTargetModelChecks
 			checkArea(false);
 			checkArea(true);
 		}
+		else if (mode.equals("--direct-composition"))
+		{
+			checkDirectComposition(false);
+			checkDirectComposition(true);
+		}
 		else
 		{
 			checkParty(2, false);
@@ -99,6 +105,54 @@ public final class AcademyTargetModelChecks
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (mode.equals("--area")) { writeAreaRanks(root, args[2], args[3]); }
+	}
+
+	private static void checkDirectComposition(boolean party) throws Exception
+	{
+		final int[] allies = party ? new int[] { PlayerClass.ARCHMAGE.getId(), PlayerClass.DUELIST.getId() }
+			: new int[] { PlayerClass.ARCHMAGE.getId() };
+		final int[] opponents = party ? new int[4] : new int[0];
+		Arrays.fill(opponents, PlayerClass.DUELIST.getId());
+		try (var scene = AcademyActors.open("coliseum", allies, opponents, 79, party ? 0 : 1, party ? 728L : 729L,
+			"good", 0, 36, null, "ordinary", false))
+		{
+			final var caster = scene.left().getFirst();
+			final List<? extends Creature> enemies = party ? scene.right() : scene.monsters();
+			final var target = enemies.getLast();
+			final var program = AcademyTactics.trainingSkills(caster).stream()
+				.filter(skill -> skill.getTargetType() == TargetType.ONE && skill.hasNegativeEffect())
+				.map(AcademyTargetModelChecks::directComposition).flatMap(Optional::stream).findFirst().orElseThrow();
+			final var stock = program.skill().getTargetList(caster, false, target);
+			require(stock.equals(List.of(target))
+				&& AcademyMechanisticModel.directCompositionRecipient(program, caster, target).orElseThrow() == target,
+				"the registered handler selects the same sole recipient in the actual roster");
+			require(AcademyMechanisticModel.directCompositionRecipient(program, caster, caster).isEmpty(),
+				"the conditional structure does not admit hostile self targeting");
+			if (party)
+			{
+				final var ally = scene.left().getLast();
+				require(AcademyMechanisticModel.directCompositionRecipient(program, ally, target).isEmpty(),
+					"an unacquired rank stays outside the local program");
+				final var area = AcademyTactics.trainingSkill(caster, 1296);
+				require(area != null && area.getTargetType() == TargetType.AREA && directComposition(area).isEmpty(),
+					"area effects keep their roster-dependent work");
+				final var self = directComposition(AcademyTactics.trainingSkill(ally, 78)).orElseThrow();
+				require(self.skill().getTargetType() == TargetType.SELF && self.skill().getTargetList(ally, false, target).equals(List.of(ally))
+					&& AcademyMechanisticModel.directCompositionRecipient(self, ally, target).orElseThrow() == ally,
+					"the self handler selects the caster even with a different object selected");
+				System.out.printf(Locale.ROOT, "ACADEMY_DIRECT_COMPOSITION_SELF skill=%d:%d contract=%s credit=NONE%n",
+					self.skill().getId(), self.skill().getLevel(), self.contract());
+			}
+			System.out.printf(Locale.ROOT, "ACADEMY_DIRECT_COMPOSITION allies=%d opponents=%d skill=%d:%d contract=%s credit=NONE%n",
+				allies.length, enemies.size(), program.skill().getId(), program.skill().getLevel(), program.contract());
+		}
+	}
+
+	private static Optional<AcademyMechanisticModel.DirectComposition> directComposition(Skill skill)
+	{
+		if (skill == null) { return Optional.empty(); }
+		final var bindings = AcademyMechanics.bindings(skill);
+		return AcademyMechanisticModel.directComposition(skill, bindings, AcademyMechanisticModel.candidates(skill, bindings));
 	}
 
 	private static void checkArea(boolean pvp) throws Exception

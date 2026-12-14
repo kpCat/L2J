@@ -44,6 +44,16 @@ final class AcademyTargetModel
 		return name == null ? "" : PREFIX + name;
 	}
 
+	/** The pinned ONE and SELF handlers take a selected object or the caster, without enumerating a roster. */
+	static String singletonHandler(Skill skill)
+	{
+		return switch (skill.getTargetType())
+		{
+			case ONE, SELF -> handler(skill);
+			default -> "";
+		};
+	}
+
 	static Optional<AreaCap> areaCap(Skill skill)
 	{
 		try

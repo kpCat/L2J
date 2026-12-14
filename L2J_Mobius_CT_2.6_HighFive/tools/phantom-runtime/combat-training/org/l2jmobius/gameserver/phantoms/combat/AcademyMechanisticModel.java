@@ -14,6 +14,7 @@ import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.status.CreatureStatus;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
@@ -24,6 +25,8 @@ import org.l2jmobius.gameserver.qol.PersonalCharacterQoLService;
 /** Read-only stock functions. These results are deliberately outside the Academy evidence codec. */
 final class AcademyMechanisticModel
 {
+	static final String DIRECT_COMPOSITION_SCHEMA = "ACADEMY_STOCK_DIRECT_COMPOSITION/1";
+
 	enum Rule
 	{
 		RANK_DEFINITION("SkillData.getExactSkill", "skillId,rank,stock", "baseCost,baseTime,target,effectBindings", "acquisition and outcomes separate"),
@@ -183,6 +186,43 @@ final class AcademyMechanisticModel
 		if (AcademyOwnerMp072.stockDefinition(skill)) { result.add(Rule.OWNER_CAST_MP); }
 		if (AcademyStockDebit071.fixedReuse(skill) > 10) { result.add(Rule.OWNER_FIXED_REUSE); }
 		return List.copyOf(result);
+	}
+
+	record DirectComposition(Skill skill, String targetHandler, String effectHandler)
+	{
+		String contract()
+		{
+			return String.join("/", DIRECT_COMPOSITION_SCHEMA, targetHandler, EffectScope.GENERAL.name(), effectHandler);
+		}
+	}
+
+	/** Exactly one modeled native callback in the admitted recipient's GENERAL scope. */
+	static Optional<DirectComposition> directComposition(Skill skill, List<AcademyMechanics.Binding> bindings, List<Rule> rules)
+	{
+		if (skill == null) { return Optional.empty(); }
+		final String target = AcademyTargetModel.singletonHandler(skill);
+		if (target.isEmpty() || skill.isGMSkill() || skill.isTriggeredSkill() || skill.isTransformation()
+			|| skill.isSimultaneousCast() || skill.isSuicideAttack()) { return Optional.empty(); }
+		final var effects = bindings.stream().filter(binding -> binding.scope() != null).toList();
+		if (effects.size() != 1 || effects.getFirst().scope() != EffectScope.GENERAL
+			|| bindings.stream().anyMatch(binding -> binding.scope() == null && !binding.handler().equals("EffectPoint")))
+		{ return Optional.empty(); }
+		final var effect = effects.getFirst();
+		final boolean local = (effect.handler().equals("Buff") && effect.type() == EffectType.BUFF) || rules.stream().anyMatch(rule -> switch (rule)
+		{
+			case DIRECT_HEAL, PHYSICAL_DAMAGE_LAW, MAGICAL_DAMAGE_LAW -> true;
+			default -> false;
+		});
+		return local ? Optional.of(new DirectComposition(skill, target, effect.handler())) : Optional.empty();
+	}
+
+	/** Resolve the conditional structure on the current private input using the registered native handler. */
+	static Optional<WorldObject> directCompositionRecipient(DirectComposition program, Player caster, Creature selected)
+	{
+		if (!AcademyActors.current(caster) || AcademyTactics.trainingSkill(caster, program.skill().getId()) != program.skill()
+			|| !program.targetHandler().equals(AcademyTargetModel.singletonHandler(program.skill())))
+		{ return Optional.empty(); }
+		return AcademyTargetModel.recipients(caster, selected, program.skill()).filter(targets -> targets.size() == 1).map(List::getFirst);
 	}
 
 	private static boolean ordinaryCast(Skill skill)
