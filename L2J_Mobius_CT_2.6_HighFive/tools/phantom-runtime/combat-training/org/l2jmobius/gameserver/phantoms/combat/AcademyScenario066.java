@@ -986,6 +986,11 @@ public final class AcademyScenario066
 					}
 				}
 				final var settlement = trace.impact().settlement();
+				if (Boolean.getBoolean("phantom.academy.impactNumericForecast"))
+				{
+					final var numeric = trace.numericImpactMetrics(settlement);
+					if (metrics.size() + numeric.size() <= 64) { metrics.putAll(numeric); }
+				}
 				if (settlement == null)
 				{
 					values.removeIf(atom -> atom.phase().equals("TRIAL") && !(observeSpoil && trace.primaryCastFinished()

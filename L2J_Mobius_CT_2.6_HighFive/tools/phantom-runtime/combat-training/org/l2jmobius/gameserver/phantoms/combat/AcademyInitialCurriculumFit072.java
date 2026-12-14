@@ -115,7 +115,7 @@ public final class AcademyInitialCurriculumFit072
 			ADVANCE_ROLL_KERNEL, ADVANCE_ROLL_BRIDGE, ADVANCE_THRESHOLD_BRIDGE, ADVANCE_ROLL_FRONTIER, ADVANCE_CONTINUOUS_APPLICATION,
 			"--prepare-pvp-fit", "--observe-prepared-fit", OBSERVE_REDUCED_FIT,
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
-			"--advance-policy-blind").contains(args[0]);
+			"--advance-policy-blind", "--observe-numeric-impact-fit", "--observe-numeric-impact-qualification", "--observe-numeric-impact-blind").contains(args[0]);
 		int exit = 1;
 		try
 		{
@@ -155,20 +155,23 @@ public final class AcademyInitialCurriculumFit072
 			"--check-ordered-callbacks-blind").contains(mode);
 		final boolean privateAssessment = List.of("--fit-private-dispatch", "--check-private-dispatch-qualification",
 			"--check-private-dispatch-blind").contains(mode);
+		final boolean numericImpact = List.of("--fit-numeric-impact", "--check-numeric-impact-qualification", "--check-numeric-impact-blind",
+			"--observe-numeric-impact-fit", "--observe-numeric-impact-qualification", "--observe-numeric-impact-blind").contains(mode);
 		final boolean reuseDispatch = List.of("--read-admitted-qualification", "--read-admitted-blind", "--observe-admitted-qualification").contains(mode);
 		final boolean mechanicalAssessment = rollAssessment || compositionAssessment || privateAssessment
 			|| List.of("--fit-mechanical-admission", "--check-mechanical-qualification",
 			"--check-mechanical-blind").contains(mode);
 		final boolean policyAssessment = List.of("--fit-policy", "--check-policy-qualification", "--check-policy-blind").contains(mode);
-		final boolean assessment = mechanicalAssessment || policyAssessment;
+		final boolean assessment = mechanicalAssessment || policyAssessment || numericImpact && !nativeRun;
 		final Stage stage = switch (mode)
 		{
 			case "--read-qualification", "--observe-qualification", "--check-policy-qualification", "--check-mechanical-qualification",
 				"--check-stock-roll-qualification", "--check-ordered-callbacks-qualification", "--check-private-dispatch-qualification",
-				"--read-admitted-qualification", "--observe-admitted-qualification", "--advance-policy-qualification", "--read-policy-frontier-qualification" -> Stage.QUALIFICATION;
+				"--read-admitted-qualification", "--observe-admitted-qualification", "--advance-policy-qualification", "--read-policy-frontier-qualification",
+				"--check-numeric-impact-qualification", "--observe-numeric-impact-qualification" -> Stage.QUALIFICATION;
 			case "--read-policy-blind", "--observe-policy-blind", "--check-policy-blind", "--check-mechanical-blind", "--check-stock-roll-blind",
 				"--check-ordered-callbacks-blind", "--check-private-dispatch-blind", "--read-admitted-blind", "--advance-policy-blind",
-				"--read-policy-frontier-blind" -> Stage.BLIND;
+				"--read-policy-frontier-blind", "--check-numeric-impact-blind", "--observe-numeric-impact-blind" -> Stage.BLIND;
 			default -> Stage.FIT;
 		};
 		final boolean postFit = stage != Stage.FIT;
@@ -226,16 +229,18 @@ public final class AcademyInitialCurriculumFit072
 		require(!reducedFit || args[7].equals("ALL"), "read the reduced physical FIT agenda across families");
 		require(!args[7].equals("ALL") || mode.equals("--read-fit") || mode.equals("--observe-fit") || reducedFit || benchmark || rollFrontier,
 			"only declared agendas may share a batch across proof units");
-		final boolean guarded = mechanicalAssessment || advanceFamily && !rollFrontier && !jointApplication || policyFrontier || postFit
+		final boolean guarded = numericImpact || mechanicalAssessment || advanceFamily && !rollFrontier && !jointApplication || policyFrontier || postFit
 			|| mode.equals("--observe-fit") && !args[7].equals("ALL");
 		final String reserveTable = AcademyInitialCurriculum072.ADMISSION_RESERVE;
 		final var guard = guarded ? mechanicalAdmission(table(plan, summary, "initial-units.tsv"),
 			summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
-				? table(plan, summary, reserveTable) : null, args[7], index) : null;
+				? table(plan, summary, reserveTable) : null, args[7], index, numericImpact) : null;
 		final var expected = rollAssessment ? Work.STOCK_ROLL : compositionAssessment ? Work.COMPOSITION
 			: privateAssessment ? Work.PRIVATE_EXECUTOR : Work.APPLICABILITY;
 		require((!mechanicalAssessment || guard != null && guard.work() == expected) && (!(policyAssessment || policyFrontier || advancePolicy) || guard == null),
 			"use the assessment for the sealed policy or mechanical proof type");
+		require(!numericImpact || guard != null && guard.work() == Work.MECHANICAL_LAW
+			&& AcademyNumericImpactGate072.supports(guard.contract()), "exact numerical impact family");
 		require(!advanceMechanical || guard != null && guard.ready().equals(EnumSet.allOf(Stage.class)),
 			"all mechanical phases must have reserved independent inputs");
 		require(!stockRoll || rollFrontier || jointApplication
@@ -253,7 +258,12 @@ public final class AcademyInitialCurriculumFit072
 		if (guard != null)
 		{
 			require(stockRoll || producer.equals(args[6]), "mechanical admission uses the evaluator frozen by the plan");
-			if (!reuseDispatch) { requireMechanicalOrders(orders); }
+			if (!reuseDispatch && !numericImpact) { requireMechanicalOrders(orders); }
+			if (numericImpact)
+			{
+				require(orders.stream().allMatch(order -> order.execution() == Execution.PRIMITIVE) && orders.stream()
+					.map(Order::seed).distinct().count() == orders.size(), "independent primitive seeds for numerical impact");
+			}
 			if (postFit && !assessment) { require(guard.ready().containsAll(EnumSet.allOf(Stage.class)), "reserve all three mechanical panels before issuing independent work"); }
 		}
 		else if (postFit) { requireIndependentPolicyOrders(orders, stage); }
@@ -271,7 +281,7 @@ public final class AcademyInitialCurriculumFit072
 			? readRecipeBook(table(plan, summary, RECIPES)) : Map.<String, RecipeEntry>of();
 		final var preparedRanks = AcademyInitialEvidence072.rankSource(summary).isEmpty() ? Map.<String, AcademyNativeWorkWave072.RankOrder>of()
 			: readPreparedRanks(table(plan, summary, AcademyInitialCurriculum072.PREPARED_RANKS));
-		final var strata = assessment || advanceFamily || policyFrontier || postFit ? table(plan, summary, "initial-strata.tsv") : null;
+		final var strata = assessment || advanceFamily || policyFrontier || postFit || numericImpact ? table(plan, summary, "initial-strata.tsv") : null;
 		final var output = root.resolve(args[10]);
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new initial FIT result");
 		final var frozen = postFit ? phaseProof(root, args[11], args[12]) : null;
@@ -289,7 +299,8 @@ public final class AcademyInitialCurriculumFit072
 		final var retainedApplications = jointApplication
 			? AcademyInitialNativeReduction072.retainedApplications(root, args, args[3], index, AcademyKnowledge.enginePin(), applicationFamilies)
 			: Map.<String, AcademyInitialNativeReduction072.ApplicationEvidence>of();
-		final String evidenceScope = guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
+		final String evidenceScope = numericImpact ? numericImpactScope(args[3], stage, fitPin, qualPin)
+			: guard != null && postFit ? mechanicalScope(args[3], stage) : phaseScope(args[3], stage, fitPin, qualPin);
 		if (!nativeRun)
 		{
 			AcademyCampaign.loadCatalogueStock(game, true);
@@ -358,7 +369,8 @@ public final class AcademyInitialCurriculumFit072
 		}
 
 		System.setProperty("phantom.academy.root", root.toString());
-		if (postFit && !policyFrontier) { requireIndependentPanel(strata, args[7], stage); }
+		if ((postFit || numericImpact) && !policyFrontier) { requireIndependentPanel(strata, args[7], stage); }
+		if (numericImpact) { System.setProperty("phantom.academy.impactNumericForecast", "true"); }
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
@@ -450,7 +462,7 @@ public final class AcademyInitialCurriculumFit072
 					}
 					else { block = original; }
 					final var execution = block.order().execution();
-					final String scope = stage == Stage.FIT && execution == Execution.PRIMITIVE ? fitScope : evidenceScope;
+					final String scope = !numericImpact && stage == Stage.FIT && execution == Execution.PRIMITIVE ? fitScope : evidenceScope;
 					if (repeat(block.order()))
 					{
 						final var gate = repeatGate(bank, scope, block, anchors.get(block.order().fixture()));
@@ -995,7 +1007,7 @@ public final class AcademyInitialCurriculumFit072
 		for (String id : ids)
 		{
 			final var family = input.withUnit(id, input.reader());
-			final var guard = mechanicalAdmission(units, null, id, input.index());
+			final var guard = mechanicalAdmission(units, null, id, input.index(), false);
 			scoreRollFamily(family, guard, candidates, agenda);
 		}
 		agenda.sort(java.util.Comparator.<RollFamily>comparingInt(c -> c.dedicated() - c.bridgeDedicated()).reversed()
@@ -1582,6 +1594,7 @@ public final class AcademyInitialCurriculumFit072
 		{
 			return policyProgress(input, stage, fitPin, qualPin, blocks).assessment();
 		}
+		if (guard.work() == Work.MECHANICAL_LAW) { return assessNumericImpact(input, guard, stage, fitPin, qualPin, blocks.primary()); }
 		return guard.work() == Work.STOCK_ROLL ? assessStockRoll(input, guard, stage, fitPin, qualPin, blocks.primary())
 			: assessMechanicalAdmission(input, guard, stage, fitPin, qualPin, blocks);
 	}
@@ -1591,6 +1604,74 @@ public final class AcademyInitialCurriculumFit072
 	private static String mechanicalScope(String plan, Stage stage)
 	{
 		return PhantomCombatScenarioGenerator.digest(MECHANICAL_ADMISSION + "\n" + plan + "\n" + stage);
+	}
+
+	private static String numericImpactScope(String plan, Stage stage, String fitPin, String qualPin)
+	{
+		return PhantomCombatScenarioGenerator.digest(String.join("\n", AcademyNumericImpactGate072.SCHEMA, plan, stage.name(), fitPin, qualPin));
+	}
+
+	private static Assessment assessNumericImpact(ProofInput input, MechanicalAdmission guard, Stage stage, String fitPin,
+		String qualPin, List<Block> blocks) throws IOException
+	{
+		final var fixtures = new HashSet<String>();
+		final var seeds = new HashSet<Long>();
+		for (Block block : blocks)
+		{
+			final Order order = block.order();
+			require(order.stage() == stage && order.execution() == Execution.PRIMITIVE && seeds.add(order.seed()),
+				"one numeric observation per reserved physical seed");
+			fixtures.add(order.fixture());
+		}
+		for (Stage other : Stage.values())
+		{
+			if (other != stage)
+			{
+				require(input.orders(other).stream().noneMatch(order -> fixtures.contains(order.fixture()) || seeds.contains(order.seed())),
+					"numerical impact panels do not reuse fixtures or seeds across phases");
+			}
+		}
+		final var bank = input.root().resolve("initial-fit-observations");
+		final var witness = witnesses(input.strata(), input.unit(), stage);
+		final String scope = numericImpactScope(input.plan(), stage, fitPin, qualPin);
+		final var panel = new ArrayList<AcademyNumericImpactGate072.Observation>();
+		final var proof = new StringWriter();
+		boolean conflict = false;
+		try (var out = new BufferedWriter(proof))
+		{
+			row(out, "driver", "fixture", "seed", "nativePin", "status", "submitted", "conditionedCdf");
+			for (Block block : blocks)
+			{
+				final Order order = block.order();
+				final var nativeResult = readObservation(bank, scope, block, block.stockFirst());
+				final var sample = nativeResult == null ? null : AcademyNumericImpactGate072.read(order.objective(), nativeResult.result(), guard.contract());
+				if (sample != null)
+				{
+					conflict |= sample.conflict();
+					if (sample.comparable())
+					{
+						witness.fixtures().remove(order.fixture());
+						if (panel.size() < AcademyNumericImpactGate072.SAMPLE) { panel.add(sample); }
+					}
+				}
+				row(out, order.objective().id(), order.fixture(), order.seed(), nativeResult == null ? "-" : nativeResult.pin(),
+					sample == null ? "AWAITING_RESERVED_SCENE" : sample.status(), sample == null ? "-" : sample.observed(),
+					sample == null ? "-" : sample.cuts());
+			}
+		}
+		final boolean accepted = guard.ready().contains(stage) && witness.withoutFixture() == 0 && witness.fixtures().isEmpty()
+			&& !conflict && AcademyNumericImpactGate072.calibrated(panel);
+		final var result = new StringWriter();
+		try (var out = new BufferedWriter(result))
+		{
+			row(out, AcademyNumericImpactGate072.SCHEMA, input.plan(), input.index(), input.producer(), input.reader(), input.unit(), fitPin, qualPin);
+			row(out, "stage", stage, "contract", guard.contract(), "scope", scope);
+			row(out, "physicalOrders", blocks.size(), "numericSamples", panel.size(), "minimumSample", AcademyNumericImpactGate072.SAMPLE,
+				"unwitnessed", witness.fixtures().size() + witness.withoutFixture(), "conflict", conflict);
+			row(out, "conclusion", accepted ? "CONDITIONAL_NUMERIC_IMPACT_CALIBRATED" : "OPEN", "nativeCourseCredit", "NONE");
+			out.write(proof.toString());
+		}
+		return new Assessment(result.toString(), accepted);
 	}
 
 	private record MechanicalAdmission(String contract, Work work, EnumSet<Stage> ready, Map<String, Order> reserves)
@@ -1606,7 +1687,7 @@ public final class AcademyInitialCurriculumFit072
 		}
 	}
 
-	private static MechanicalAdmission mechanicalAdmission(Path table, Path reserveTable, String unit, String index) throws IOException
+	private static MechanicalAdmission mechanicalAdmission(Path table, Path reserveTable, String unit, String index, boolean numericImpact) throws IOException
 	{
 		final var declared = EnumSet.noneOf(Stage.class);
 		final var ready = EnumSet.noneOf(Stage.class);
@@ -1621,16 +1702,23 @@ public final class AcademyInitialCurriculumFit072
 				require(f.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "initial unit columns");
 				if (!f[0].equals(unit)) { continue; }
 				final var rowWork = Work.valueOf(f[1]);
+				if (numericImpact != (rowWork == Work.MECHANICAL_LAW)) { continue; }
 				final String rule = switch (rowWork)
 				{
 					case APPLICABILITY -> "STOCK_GUARD_AND_NATIVE_ADMISSION";
 					case STOCK_ROLL -> "NATIVE_FIRST_RECIPIENT_ROLL_CALIBRATION";
 					case COMPOSITION -> AcademyInitialComposition072.VERSION;
 					case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.VERSION;
+					case MECHANICAL_LAW -> "CONDITIONAL_NATIVE_DISTRIBUTION";
 					default -> "";
 				};
 				if (rule.isEmpty()) { continue; }
-				final int minimum = rowWork == Work.STOCK_ROLL ? AcademyInitialRoll072.PANEL : AcademyInitialCurriculum072.PARITY_FIXTURES;
+				final int minimum = switch (rowWork)
+				{
+					case STOCK_ROLL -> AcademyInitialRoll072.PANEL;
+					case MECHANICAL_LAW -> AcademyNumericImpactGate072.SAMPLE;
+					default -> AcademyInitialCurriculum072.PARITY_FIXTURES;
+				};
 				final boolean traceable = f[12].equals(rule);
 				require((contract.isEmpty() || contract.equals(f[2]) && work == rowWork)
 					&& PhantomCombatScenarioGenerator.digest(f[1] + "\n" + f[2]).equals(unit)

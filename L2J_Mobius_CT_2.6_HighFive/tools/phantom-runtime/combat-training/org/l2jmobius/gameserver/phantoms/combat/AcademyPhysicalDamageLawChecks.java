@@ -30,6 +30,18 @@ public final class AcademyPhysicalDamageLawChecks
 {
 	public static void main(String[] args)
 	{
+		if (args.length == 1 && args[0].equals("--numeric-zero-frame"))
+		{
+			final var forecast = new AcademyImpactNumericForecast072.Forecast(AcademyImpactNumericForecast072.Model.MAGICAL, 0, 10,
+				List.of(new AcademyImpactNumericForecast072.Cut(0, .25), new AcademyImpactNumericForecast072.Cut(10, 1),
+					new AcademyImpactNumericForecast072.Cut(10, 1)), java.util.Set.of(0, 10));
+			final String prefix = AcademyImpactNumericForecast072.METRIC;
+			require(forecast.metrics(0).get(prefix + "submitted") == 0 && forecast.metrics(0).get(prefix + "supported") == 1
+				&& forecast.metrics(2).get(prefix + "supported") == 0 && !forecast.metrics(Double.NaN).containsKey(prefix + "submitted")
+				&& forecast.metrics(Double.NaN).containsKey(prefix + "model"), "zero, out-of-support and invalid numeric outcomes stay distinct");
+			System.out.println("ACADEMY_NUMERIC_ZERO_FRAME_OK");
+			return;
+		}
 		int exit = 1;
 		try
 		{
@@ -46,6 +58,11 @@ public final class AcademyPhysicalDamageLawChecks
 
 	private static void run(String[] args) throws Exception
 	{
+		if (args.length == 11 && args[0].equals("--numeric-impact"))
+		{
+			checkNumericImpact(args);
+			return;
+		}
 		if (args.length != 4 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("AcademyPhysicalDamageLawChecks <owned run> <geo> <engine SHA> <stock SHA>"); }
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -64,6 +81,62 @@ public final class AcademyPhysicalDamageLawChecks
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
 		writeRanks(root, args[2], args[3]);
+	}
+
+	private static void checkNumericImpact(String[] args) throws Exception
+	{
+		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+		final var game = AcademyCampaign.plain(Path.of("."));
+		final var geo = AcademyCampaign.plain(Path.of(args[2]));
+		final var plan = AcademyCampaign.plain(Path.of(args[7]));
+		require(Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live")
+			&& game.startsWith(root) && !game.equals(root) && geo.startsWith(root) && !geo.equals(root)
+			&& plan.startsWith(root) && !plan.equals(root)
+			&& AcademyKnowledge.enginePin().equals(args[3]) && AcademyKnowledge.stockPin(game, true).equals(args[4]), "owned numeric impact inputs");
+		final var manifest = AcademyPassiveFamily072.manifest(plan, args[8], AcademyInitialCurriculum072.SCHEMA);
+		require(AcademyPassiveFamily072.field(manifest, "index").equals(args[6]), "exact programme and holdout index");
+		final var prior = Files.readAllLines(AcademyDiscoveryPlan072.table(plan, manifest, "original-blind.tsv"));
+		final var wanted = java.util.Set.of(args[9], args[10]);
+		final var protectedFixtures = new java.util.HashSet<String>();
+		for (String line : prior.subList(1, prior.size()))
+		{
+			final var f = line.split("\t", -1);
+			protectedFixtures.add(f[1]);
+			protectedFixtures.add(f[2]);
+		}
+		require(protectedFixtures.size() == 2 * AcademyProgram070.HOLDOUT_COUNT, "original holdout exclusions");
+		final var recipes = new TreeMap<String, AcademyCampaign.Recipe>();
+		final var baseline = AcademyProgram070.visitDriverRecipes(Path.of(args[5]), o -> wanted.contains(o.id()), (objective, recipe) ->
+		{
+			if (!wanted.contains(objective.id())) { return; }
+			require(recipe != null && !recipe.holdout() && objective.blindFixturePin().isEmpty()
+				&& !protectedFixtures.contains(objective.fixturePin()), "numeric acceptance excludes historical holdouts");
+			recipes.put(objective.id(), recipe);
+		});
+		require(baseline.index().equals(args[6]) && recipes.keySet().equals(wanted), "exact original numeric proof recipes");
+		System.setProperty("phantom.academy.root", root.toString());
+		System.setProperty("phantom.academy.impactNumericForecast", "true");
+		AcademyActors.bootstrap(game, geo);
+		final var world = AcademyActors.idleBaseline();
+		final var samples = new java.util.ArrayList<AcademyNumericImpactGate072.Observation>();
+		for (String id : List.of(args[9], args[10]))
+		{
+			final var objective = AcademyObjectivePlan.decode(id);
+			final var recipe = recipes.get(id);
+			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+			final var contracts = AcademyMechanics.bindings(rank).stream().map(AcademyInitialCurriculum072::bindingKey)
+				.filter(AcademyNumericImpactGate072::supports).toList();
+			require(contracts.size() == 1 && recipe.durationSeconds() <= 15, "one bounded numerical impact");
+			final var measured = AcademyScenario066.observeInitialPrimitive(recipe, objective);
+			final var observed = AcademyNumericImpactGate072.read(objective, measured, contracts.getFirst());
+			System.out.printf("ACADEMY_NUMERIC_IMPACT_PROBE\t%s\t%s\t%s\t%s\t%s%n",
+				id, contracts.getFirst(), measured.outcome(), observed, measured.metrics());
+			require(observed.comparable(), "real numerical prediction and native settlement attribution");
+			samples.add(observed);
+			AcademyActors.requireIdle(world);
+		}
+		require(!AcademyNumericImpactGate072.calibrated(samples), "two observations cannot satisfy an independent numerical panel");
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkPveRanged() throws Exception

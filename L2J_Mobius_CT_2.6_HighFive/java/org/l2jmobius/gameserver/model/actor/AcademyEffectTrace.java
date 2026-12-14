@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyImpactNumericForecast072;
 
 /** Bounded observation of one real Academy cast and its own continuous effect instances. */
 public final class AcademyEffectTrace implements AutoCloseable
@@ -71,6 +72,8 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final Map<String, Double> buffStatForecasts = new java.util.TreeMap<>();
 	private final Set<String> ambiguousBuffStats = new java.util.HashSet<>();
 	private double primaryContinuousGate = Double.NaN;
+	private AcademyImpactNumericForecast072.Forecast numericImpact;
+	private boolean numericImpactSeen;
 	private final Set<Creature> roster;
 	private final PlayerNativeWork.Owner owner;
 	private final Creature source;
@@ -383,7 +386,28 @@ public final class AcademyEffectTrace implements AutoCloseable
 		if (binding == null && previous == null) { return null; }
 		final var frame = new Frame(trace, info, effect, binding, phase, previous);
 		FRAME.set(frame);
+		if (binding != null && phase.equals("INSTANT") && Boolean.getBoolean("phantom.academy.impactNumericForecast"))
+		{ trace.captureNumericImpact(info, binding); }
 		return frame;
+	}
+
+	private synchronized void captureNumericImpact(BuffInfo info, Binding binding)
+	{
+		if (binding.ordinal != 0 || !binding.scope.equals("GENERAL") || !binding.child.isEmpty()
+			|| info.getSkill() != skill || info.getEffector() != source || info.getEffected() != primary
+			|| !privateOwner(owner.player()) || source != owner.player() || !AcademyImpact.executing(impact)) { return; }
+		if (numericImpactSeen) { numericImpact = null; }
+		else
+		{
+			numericImpactSeen = true;
+			numericImpact = AcademyImpactNumericForecast072.capture(source, primary, skill, binding.handler);
+		}
+	}
+
+	/** Native receipt provenance is carried by the ordinary observation. This adds only the model comparison inputs. */
+	public synchronized Map<String, Double> numericImpactMetrics(AcademyImpact.Settlement settlement)
+	{
+		return numericImpact == null || settlement == null ? Map.of() : numericImpact.metrics(settlement.submitted());
 	}
 
 	public static final class Frame implements AutoCloseable

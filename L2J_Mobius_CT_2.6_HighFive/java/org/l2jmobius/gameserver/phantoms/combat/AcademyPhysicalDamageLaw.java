@@ -55,16 +55,21 @@ final class AcademyPhysicalDamageLaw
 
 	static Optional<Forecast> forecast(Creature caster, Creature target, Skill skill)
 	{
-		return forecast(caster, target, skill, Integer.MAX_VALUE);
+		return forecast(caster, target, skill, Integer.MAX_VALUE, false);
+	}
+
+	static Optional<Forecast> admittedImpact(Creature caster, Creature target, Skill skill)
+	{
+		return forecast(caster, target, skill, THREAT_ROLL_BUDGET, true);
 	}
 
 	static OptionalInt maximumThreat(Creature caster, Creature target, Skill skill)
 	{
-		final var forecast = forecast(caster, target, skill, THREAT_ROLL_BUDGET);
+		final var forecast = forecast(caster, target, skill, THREAT_ROLL_BUDGET, false);
 		return forecast.isPresent() ? OptionalInt.of(forecast.get().maximum()) : OptionalInt.empty();
 	}
 
-	private static Optional<Forecast> forecast(Creature caster, Creature target, Skill skill, int budget)
+	private static Optional<Forecast> forecast(Creature caster, Creature target, Skill skill, int budget, boolean admitted)
 	{
 		if (!supports(skill) || caster == target || caster.isAlikeDead() || target.isAlikeDead()
 			|| caster.getInstanceId() != target.getInstanceId()
@@ -73,7 +78,7 @@ final class AcademyPhysicalDamageLaw
 		{ return Optional.empty(); }
 		final int spread = caster.getRandomDamageSpread();
 		final double critical = skill.getBaseCritRate() > 0 ? Formulas.physicalCriticalRate(caster, target, skill) : 0;
-		final double evasion = Formulas.physicalSkillEvasionRate(target, skill);
+		final double evasion = admitted ? 0 : Formulas.physicalSkillEvasionRate(target, skill);
 		final double shield = skill.ignoreShield() ? 0 : Formulas.trainingShieldRate(caster, target);
 		if (spread < 0 || spread >= 100 || !Double.isFinite(critical) || !Double.isFinite(evasion) || !Double.isFinite(shield))
 		{ return Optional.empty(); }
