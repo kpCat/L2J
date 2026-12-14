@@ -5594,3 +5594,49 @@ Git scope ограничен `AcademyPreparedOpeningFamily072.java`, `AcademyBas
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+## D1–D6. Параметрическое PvP-открытие с учётом Soulshot и CP
+
+| Пункт | Результат |
+| --- | --- |
+| D1 | Полный пересчёт на 319 108 исходных ID, включая 310 397 discovery. До пересчёта готовы 242 257 первых запусков, ещё 30 039 ожидают общих доказательств. |
+| D2 | Для solo и party PvP используются фактические входы штатного `Formulas.calcPhysDam` и `PlayerStatus.reduceHp`. Модель применима к первому одиночному удару при доказанном броске, отсутствии достижимых реакций и штатном запасе Soulshot. Вычислитель вызывает штатный предикат инвентаря с реальной регистрацией обработчика. Нестандартный пресет, неизвестный статус и дальняя либо ответная ветвь сохраняют прежний маршрут. |
+| D3 | Из 2 163 кандидатов 1 526 PvP-позиций получили полный расчёт первого открытия. Все переведены из `SHARED_DISCOVERY` в `STOCK_COMPLETE`. Штатным доказательством удовлетворены 48 255 из 319 025 контрольных позиций. Для 637 кандидатов сохраняются нативные обязательства. |
+| D4 | В каждой из двух областей закреплены по 12 разных контролей в каждой из стадий FIT, QUAL и BLIND. По 72 контрольным состояниям получено по 288 условных распределений с 2 048 вызовами штатной функции в каждом для заряженной и незаряженной ветвей. Максимальное отклонение CDF составило 0,043492 для заряженного удара при добавочном радиусе 0,047783 и пороге 0,125. Все 216 фактических записей на границах CP совпали с расчётом, без повторного измерения этой записи для заряда. Два реальных нативных первых удара подтвердили расход Soulshot. Без регистрации штатного обработчика ни один кандидат зачислен не был. |
+| D5 | Побайтно сохранены 26 исходных BLIND, 181 нативная история, очередь 4 988 нативных заказов и прежние закреплённые контрольные сцены. Сохранены 98 partial и четыре продолжения. 071 остаётся выбранной на `seg000003`, `COURSE_NATIVE_QUARANTINE_LIMIT`, `BLOCKED_ERROR`, с 40 принятыми закрытиями. Смена релиза не проводилась. |
+| D6 | JDK 25.0.4.1, Ant055 `compile` и `jar --validate` в изоляции. Сцены незаряженной ветви заняли 533,802 с wall и 83,969 с sampled CPU. Заряженная проверка с переиспользованной подготовкой заняла 97,614 с и 87,703 с. Полный сопоставимый проход занял 173,481 с и 168,281 с. Один логический CPU BelowNormal. |
+
+Нативный остаток с ожидающими общими семействами снизился с 272 296 до 270 770, на 0,56%. Готовый фронт остаётся **242 257** первых запусков, ожидающий остаток составляет 28 513. При 206 jobs/h и 80% полезного времени первый запуск на каждую готовую позицию займёт 61,25 суток. За 14 суток помещаются 55 372 задания, разрыв составляет 186 885 до дальнейших стадий. Даже при допуске всех предыдущих зарезервированных семейств оценка первого фронта составляет 151 230. ETA полного курса неизвестна.
+
+| Gate | Результат |
+| --- | --- |
+| K0 | Сверены исходные ID, индекс, JAR, stock, Geo, предшествующие доказательства и актуальный origin. |
+| K1 | Распределение урона, запас заряда и запись CP/HP проверяются штатными функциями в заявленной области. Незаряженная калибровка самостоятельно не допускает штатный PvP-пресет. |
+| K2 | Условные законы проверены на раздельных FIT, QUAL и BLIND в двух областях. Реальный первый удар подтвердил заряд отдельно в solo и party. Прогон без регистрации обработчика сохранил весь остаток. |
+| K3 | Сверка всех 319 108 строк и каталога открытий подтвердила 1 526 адресных переходов и сохранность предыдущих 46 729 штатных позиций. |
+| K4 | Новых нативных квитанций, verified rows и фактических закрытий 0. Gate стохастики и решений и 26 исходных BLIND сохранены. |
+| K5 | Выбрана 071. В `ACADEMY-PROGRESS.html` сохранён фактический карантинный checkpoint. SHA-256 `2435d91e3833c65e79153eaa295f4008dd2ebdc4d65eff141377c774d3cf7b5e`. |
+| K6 | Открыт. Готовые статусы, допуск кастов и тактические действия остаются боттлнеком. |
+| K7 | `PARTIAL`, Academy OFF, NO_DEPLOY. GS, LS и SQL не запускались. 073 не начата. |
+
+| Доказательство в `pvp-opening-kernel-proof` | SHA-256 |
+| --- | --- |
+| `build/PhantomCombatTrainer.jar` | `2eef20e6e8eee83f158560da44e994d12f23e274cefad323343c83cc905e0b5c` |
+| `build/ChargedTrainer.jar` | `5be5781a69f883fc0c2f86395f5e5d28b83e9fed3b980b2ffa71eeaf1855a2db` |
+| `build/UnchargedTrainer.jar` | `2c4a1963baf0c27794132f043ad8b7661be3dda74fcaf943c33795d26cd39df7` |
+| `pvp-kernel/summary.tsv` | `0a5ff76a199dba6a53be18130adf99d7b3e3739d38f80d85a17ba0eaf278dfa8` |
+| `charged-kernel/summary.tsv` | `6bb21498b9df9b17f857f674a6fd8b2a4e86b02fa043feb59abd23d898cbb381` |
+| `charged-kernel/pools.tsv` | `ae02689ade479c30b8342dc6263b5e201d422f7f904ed109befa8513ce30e244` |
+| `charged-kernel/charge.tsv` | `87998bb564acdc79c11dc390597d5b026f7c618c46f9c0cddc69c680bad4b97f` |
+| `pvp-kernel-wave/summary.tsv` | `53f21367e7bc70fc4b946951769d73544d7fa9e6695663f70640e591bacd2ed2` |
+| `qualified-pvp-wave/summary.tsv` | `2bff52fc4dbb3fcdc739ed66e33e870c16a48474a2ecf35f8e6b5784e279c1b7` |
+| `qualified-pvp-wave/discovery-members.tsv.gz` | `5753fd7c562a6bdcc35c8ecd062b69981b59f3d71852a391db97cdc5c226077d` |
+| `qualified-pvp-wave/stock-complete-openings.tsv` | `f6cdea44444dd1cf22431140dcf4ffbb23e817652121dce88eee1776c31aa3c5` |
+| `budget-assumptions.json` | `18afb569ecadc95479b79beef5631a5adeef58ecdc3e24e7ee04d8614e6f1c31` |
+
+Изолированные команды включали `ant -f <run>/AcademyTrainerFirst.xml -Dacademy.run=<run> -Dacademy.oldTrainer=<trainer> compile`, `jar --validate --file <trainer>`, `AcademyStockDamageCalibration072 … --pvp`, `AcademyStockDamageCalibration072 … --charged-pvp <CP proof> <SHA>` и `AcademyNativeWorkWave072 … --stock-pvp <charged proof> <SHA> <trainer>`. В собственном `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/pvp-opening-kernel-proof` создан 382 921 504 байт. После проверок владельца, канонического пути, reparse points, процессов и открытых файлов удалено 3 098 промежуточных файлов на 318 960 891 байт. Оставлен 31 файл на 63 960 613 байт с планом, контролями, точными trainer, бюджетом и логами. Активных процессов проверки, backup и блокеров уборки нет.
+
+Git scope ограничен `AcademyBasicFixtureFamily072.java`, `AcademyStockDamageCalibration072.java`, `AcademyNativeWorkWave072.java` и отчётом. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Discharge Academy PvP shot settlements with stock proof" -- <paths>`, обычный `git push origin HEAD:feature/phantom-world` и отдельный `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.

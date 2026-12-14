@@ -77,7 +77,7 @@ public final class AcademyBasicFixtureFamily072
 	private record ComponentMember(String fixture, String family, String forecast, boolean waiting) { }
 	record OpeningBoundary(String fixture, String representative, String family, String forecast, String band, Set<String> products)
 	{
-		boolean dealsDamage() { return products.contains("HP_LOSS"); }
+		boolean dealsDamage() { return products.contains("HP_LOSS") || products.contains("CP_LOSS"); }
 	}
 	record ExactOpening(String anchor, String family, String forecast, String proof, boolean henna) { }
 	private record ExactForecast(String fixture, String law, boolean waiting) { }
@@ -766,6 +766,43 @@ public final class AcademyBasicFixtureFamily072
 				require(model != null && model.waiting() && model.family().equals(f[2]) && model.fixture().equals(objective.fixturePin())
 					&& f[1].equals(validated.get(f[0])), "exact uncomposed member and stock state");
 				result.put(f[0], new OpeningBoundary(model.fixture(), f[1], f[2], model.forecast(), f[3], products));
+			}
+		}
+		return result;
+	}
+
+	/** Composable stock openings with no additional attack or settlement product. */
+	static Map<String, OpeningBoundary> pvpStockOpenings(Path path, List<String> proof, Map<String, String> validated,
+		boolean charged) throws IOException
+	{
+		final var members = componentMembers(path, proof);
+		final var result = new HashMap<String, OpeningBoundary>();
+		try (var in = reader(table(path, proof, ALIASES)))
+		{
+			header(in, "alias", "representative", "family", "band", "aliasPreparation", "representativePreparation", "nativeCredit");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 7 && validated.containsKey(f[0]), "previously validated basic family member");
+				final String band = f[3];
+				if (!band.startsWith("COMPONENTS:STOCK_CONTACT:") || !band.contains(":PVP:")
+					|| !band.contains(":SINGLE:") || band.contains(":OPPONENT_STATUS:") || band.contains(":PREPARED_STATUS:")
+					|| band.contains(":PARTY_STATUS:")) { continue; }
+				final var pulses = band.substring(band.lastIndexOf(':') + 1).split("/", -1);
+				if (pulses.length != 4) { continue; }
+				final var products = new HashSet<String>();
+				final int first = charged ? 2 : 0;
+				for (int light = first; light < first + 2; light++) { products.addAll(List.of(pulses[light].split("\\+"))); }
+				if (!Set.of("HIT", "CRITICAL", "MISS", "CONTACT", "CP_LOSS", "HP_LOSS", "SOULSHOT").containsAll(products)
+					|| !products.containsAll(Set.of("HIT", "CRITICAL", "MISS", "CP_LOSS"))
+					|| charged != products.contains("SOULSHOT")) { continue; }
+				final var objective = AcademyObjectivePlan.decode(f[0]);
+				final var model = members.get(f[0]);
+				require(objective.domain() == 'p' && model != null && model.waiting() && model.family().equals(f[2])
+					&& model.fixture().equals(objective.fixturePin()) && f[1].equals(validated.get(f[0])),
+					"same PvP model input and representative");
+				require(result.putIfAbsent(f[0], new OpeningBoundary(model.fixture(), f[1], f[2], model.forecast(), band,
+					Set.copyOf(products))) == null, "one PvP scope per fixture");
 			}
 		}
 		return result;

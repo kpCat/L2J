@@ -43,8 +43,12 @@ public final class AcademyNativeWorkWave072
 		finally { ThreadPool.shutdown(); }
 	}
 
-	private static void compile(String[] args) throws Exception
+	private static void compile(String[] request) throws Exception
 	{
+		final int tail = request.length - 4;
+		final boolean pvp = tail >= 26 && request[tail].equals("--stock-pvp")
+			&& request[tail + 2].matches("[a-f0-9]{64}") && request[tail + 3].matches("[a-f0-9]{64}");
+		final var args = pvp ? java.util.Arrays.copyOf(request, tail) : request;
 		final boolean inheritExact = args.length == 39 && args[34].equals("--inherit-exact-openings")
 			&& args[36].matches("[a-f0-9]{64}") && args[38].matches("[a-f0-9]{64}");
 		final boolean composeOpenings = (args.length == 34 || inheritExact) && args[33].equals("--compose-stock-openings");
@@ -58,13 +62,15 @@ public final class AcademyNativeWorkWave072
 		final boolean contact = args.length == 17 || passive;
 		final boolean casts = args.length == 14 || contact;
 		final boolean shared = args.length == 12 || casts;
-		require((args.length == 10 || shared) && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
+		require((args.length == 10 || shared) && (!pvp || composeOpenings)
+			&& args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <output> <frontier> <SHA> <conditioned orders> <SHA> <programme> <source manifest> <SHA> <owned Geo>"
 				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>"
 				+ " [complete passive families <SHA> <historical contact trainer SHA> [--discovery-cohorts <passive trainer SHA>"
 				+ " [--complete-stock-openings <roll binding> <SHA> <admissions> [--stock-damage <proof> <SHA>"
 				+ " [<proof trainer SHA> [--opening-family <prior family> <SHA> [--compose-stock-openings"
-				+ " [--inherit-exact-openings <henna proof> <SHA> <augment proof> <SHA>]]]]]]]]]]");
+				+ " [--inherit-exact-openings <henna proof> <SHA> <augment proof> <SHA>]]]]]]]]]]"
+				+ " [--stock-pvp <proof> <SHA> <trainer SHA>]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -131,7 +137,13 @@ public final class AcademyNativeWorkWave072
 			else { waiting.putAll(AcademyBasicFixtureFamily072.read(basic, args[11], index, environment, args[3])); }
 			require(java.util.Collections.disjoint(waiting.keySet(), waiting.values()), "retain every shared discovery representative");
 		}
-		AcademyCampaign.loadCatalogueStock(game, true);
+		if (pvp)
+		{
+			// The native reserve predicate also checks the registered SoulShots item handler.
+			System.setProperty("phantom.academy.root", root.toString());
+			AcademyActors.bootstrap(game, geo);
+		}
+		else { AcademyCampaign.loadCatalogueStock(game, true); }
 		final var catalogue = AcademyProgram070.candidateCatalogue(programme, index);
 		final var frontier = readFrontier(frontierRoot, front, catalogue.size());
 		final var ranks = readRanks(conditioned, orders);
@@ -143,6 +155,7 @@ public final class AcademyNativeWorkWave072
 		final String openingFamilyPin = inheritedOpening ? args[32] : stockOpenings ? args[15] : "-";
 		final Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> completeOpeningCandidates;
 		final Set<String> composedOpeningCandidates;
+		final Set<String> pvpOpeningCandidates;
 		final Map<String, AcademyBasicFixtureFamily072.ExactOpening> exactOpenings;
 		final AcademyHitFamilyFit072 rollRules;
 		final Set<AcademyStockDamageCalibration072.Shape> damageShapes;
@@ -156,7 +169,8 @@ public final class AcademyNativeWorkWave072
 				require(waiting.entrySet().containsAll(previousOpenings.entrySet()), "each previously attested opening retains its representative");
 			}
 			final var originalCandidates = AcademyBasicFixtureFamily072.stockOpenings(family, openingFamily, waiting, stockDamage);
-			damageShapes = stockDamage ? AcademyStockDamageCalibration072.read(AcademyCampaign.plain(Path.of(args[27])), args[28],
+			final Set<AcademyStockDamageCalibration072.Shape> historicalShapes = stockDamage
+				? AcademyStockDamageCalibration072.read(AcademyCampaign.plain(Path.of(args[27])), args[28],
 				index, environment, openingFamilyPin, originalCandidates,
 				historicalDamage ? args[29] : AcademyCampaign.trainerPin()) : Set.of();
 			if (composeOpenings)
@@ -167,6 +181,23 @@ public final class AcademyNativeWorkWave072
 				final var all = new HashMap<>(originalCandidates);
 				additional.keySet().removeAll(originalCandidates.keySet());
 				all.putAll(additional);
+				if (pvp)
+				{
+					final var pvpCandidates = AcademyBasicFixtureFamily072.pvpStockOpenings(extension, extensionProof, waiting, true);
+					require(java.util.Collections.disjoint(all.keySet(), pvpCandidates.keySet()), "disjoint PvE and PvP mechanics");
+					final var qualifiedPvp = AcademyStockDamageCalibration072.read(AcademyCampaign.plain(Path.of(request[tail + 1])),
+						request[tail + 2], index, environment, args[15], pvpCandidates, request[tail + 3], args[5]);
+					final var allShapes = new HashSet<>(historicalShapes);
+					allShapes.addAll(qualifiedPvp);
+					damageShapes = Set.copyOf(allShapes);
+					all.putAll(pvpCandidates);
+					pvpOpeningCandidates = pvpCandidates.keySet();
+				}
+				else
+				{
+					damageShapes = historicalShapes;
+					pvpOpeningCandidates = Set.of();
+				}
 				completeOpeningCandidates = all;
 				composedOpeningCandidates = additional.keySet();
 			}
@@ -174,6 +205,8 @@ public final class AcademyNativeWorkWave072
 			{
 				completeOpeningCandidates = originalCandidates;
 				composedOpeningCandidates = Set.of();
+				pvpOpeningCandidates = Set.of();
+				damageShapes = historicalShapes;
 			}
 			final Path binding = AcademyCampaign.plain(Path.of(args[23])), admissions = AcademyCampaign.plain(Path.of(args[25]));
 			require(binding.startsWith(root) && admissions.startsWith(root)
@@ -198,6 +231,7 @@ public final class AcademyNativeWorkWave072
 		{
 			completeOpeningCandidates = Map.of();
 			composedOpeningCandidates = Set.of();
+			pvpOpeningCandidates = Set.of();
 			exactOpenings = Map.of();
 			rollRules = AcademyHitFamilyFit072.NONE;
 			damageShapes = Set.of();
@@ -247,7 +281,7 @@ public final class AcademyNativeWorkWave072
 				if (stockOpenings)
 				{
 					completedOpenings += settleStockOpenings(shard, slice, after.eligible(), excluded, waiting, completeOpeningCandidates,
-						exactOpenings, exactAnchors, rollRules, damageShapes, openingWork, exactWork);
+						exactOpenings, exactAnchors, rollRules, damageShapes, ranks, openingWork, exactWork);
 				}
 				final var seed = limits.forCourse("072-wave-" + args[3] + "-" + shard);
 				final String baseline = AcademyContinuation.baseline(pending, seed);
@@ -382,6 +416,12 @@ public final class AcademyNativeWorkWave072
 					if (historicalDamage) { row(out, "stockDamageTrainer", args[29]); }
 					row(out, "stockDamageShapes", damageShapes.stream().sorted().map(Enum::name).collect(java.util.stream.Collectors.joining(",")));
 				}
+				if (pvp)
+				{
+					row(out, "pvpStockDamageProof", request[tail + 2], request[tail + 3]);
+					row(out, "pvpStockCandidates", pvpOpeningCandidates.size());
+					row(out, "pvpStockOpenings", pvpOpeningCandidates.stream().filter(id -> !waiting.containsKey(id)).count());
+				}
 				row(out, "fileSha256", STOCK_OPENINGS, digest(output.resolve(STOCK_OPENINGS)));
 			}
 			if (discovery != null)
@@ -403,7 +443,7 @@ public final class AcademyNativeWorkWave072
 		Map<String, String> waiting, Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> candidates,
 		Map<String, AcademyBasicFixtureFamily072.ExactOpening> equivalents, Map<String, AcademyCampaign.Recipe> anchors,
 		AcademyHitFamilyFit072 rolls, Set<AcademyStockDamageCalibration072.Shape> damageShapes,
-		BufferedWriter work, BufferedWriter exactWork) throws IOException
+		Map<String, RankOrder> ranks, BufferedWriter work, BufferedWriter exactWork) throws IOException
 	{
 		int completed = 0;
 		for (String id : eligible)
@@ -424,7 +464,7 @@ public final class AcademyNativeWorkWave072
 			require(recipe != null && !recipe.holdout() && objective.blindFixturePin().isEmpty() && objective.selector().isEmpty()
 				&& boundary.fixture().equals(objective.fixturePin()) && objective.matchesFixture(recipe) && !excluded.contains(id),
 				"exact fresh opening fixture");
-			final var calibration = openingRolls(objective, recipe, boundary, rolls, damageShapes);
+			final var calibration = openingRolls(objective, recipe, boundary, rolls, damageShapes, ranks.get(id));
 			if (calibration == null) { continue; }
 			require(Objects.equals(waiting.remove(id), boundary.representative()) && excluded.add(id),
 				"replace only the applicable shared discovery with its complete stock obligation");
@@ -456,7 +496,7 @@ public final class AcademyNativeWorkWave072
 			final var direct = candidates.get(objective.id());
 			require(recipe != null && direct.fixture().equals(objective.fixturePin()) && objective.matchesFixture(recipe),
 				"same exact stock anchor");
-			if (openingRolls(objective, recipe, direct, rolls, shapes) != null) { anchors.put(objective.id(), recipe); }
+			if (openingRolls(objective, recipe, direct, rolls, shapes, null) != null) { anchors.put(objective.id(), recipe); }
 		});
 		require(baseline.index().equals(index), "same stock opening anchor catalogue");
 		return anchors;
@@ -481,18 +521,22 @@ public final class AcademyNativeWorkWave072
 
 	private static AcademyHitFamilyFit072.OpeningRollProof openingRolls(AcademyObjectivePlan.Objective objective,
 		AcademyCampaign.Recipe recipe, AcademyBasicFixtureFamily072.OpeningBoundary boundary, AcademyHitFamilyFit072 rolls,
-		Set<AcademyStockDamageCalibration072.Shape> damageShapes)
+		Set<AcademyStockDamageCalibration072.Shape> damageShapes, RankOrder ranks) throws IOException
 	{
+		final boolean pvp = objective.domain() == 'p';
 		final var gear = recipe.setup().left().getFirst().gear();
-		if (!recipe.setup().statuses().isEmpty() || gear != null && (gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty()))
+		if (!pvp && (!recipe.setup().statuses().isEmpty()
+			|| gear != null && (gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty())))
 		{ return null; }
 		if (boundary.dealsDamage())
 		{
 			final var shape = AcademyStockDamageCalibration072.shape(objective, AcademyBasicAttackModel.plan(objective, recipe).route());
 			if (shape == null || !damageShapes.contains(shape) || shape != AcademyStockDamageCalibration072.shape(objective, boundary)
-				|| !AcademyStockDamageCalibration072.ordinary(objective, recipe)) { return null; }
+				|| !(pvp ? AcademyStockDamageCalibration072.pvpApplicable(objective, recipe, ranks, true)
+					: AcademyStockDamageCalibration072.ordinary(objective, recipe))) { return null; }
 		}
-		return rolls.completeOpeningRolls(objective, recipe);
+		final var proof = rolls.completeOpeningRolls(objective, recipe);
+		return proof != null && (!pvp || AcademyStockDamageCalibration072.pvpShotReserve(objective, recipe)) ? proof : null;
 	}
 
 	private static HashMap<String, AcademyPassivePaperdoll072.Opening> passiveSupplement(Path path, String pin, String frontier,
