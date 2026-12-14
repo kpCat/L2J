@@ -77,9 +77,15 @@ public final class AcademyBasicCalibration072
 		String unit(String condition) { return conditions.contains(condition) ? law : condition; }
 	}
 	record Evidence(String unit, String pin, Gate gate, int attempts, int phasesPassed, int criticalPhasesPassed,
-		Set<String> attemptedFixtures, Set<Long> seeds)
+		Set<String> attemptedFixtures, Set<Long> seeds, boolean numericConflict)
 	{
 		boolean criticalCalibrated() { return gate == Gate.MATCHED_RESERVED_SAMPLE && criticalPhasesPassed == Stage.values().length; }
+		boolean admitsKernelOnNativeFrame() { return !numericConflict && admissionFailure(gate); }
+	}
+
+	static boolean admissionFailure(Gate gate)
+	{
+		return gate == Gate.INSUFFICIENT_CONDITION_COVERAGE || gate == Gate.MISSING_NATIVE_FRAME;
 	}
 	private record Member(String driver, String fixture, int level, int distance) { }
 	private record Setup(Preparation preparation, int statuses, int firstId) { }
@@ -188,6 +194,17 @@ public final class AcademyBasicCalibration072
 				&& plan.conditions().stream().anyMatch(condition -> lane.conditions.getOrDefault(condition, 0) < floor))
 			{ gate = Gate.INSUFFICIENT_CONDITION_COVERAGE; }
 			return AcademyBasicCalibration072.measure(lane.rolls, attempts, plan.sample(), gate);
+		}
+
+		boolean numericConflict(int attempted)
+		{
+			return outsideMargin(hit, attempted) || outsideMargin(critical, attempted);
+		}
+
+		private static boolean outsideMargin(Lane<?> lane, int attempted)
+		{
+			return lane.complete() && AcademyBasicCalibration072.measure(lane.rolls, attempted, lane.size,
+				Gate.MATCHED_RESERVED_SAMPLE).gate() == Gate.CALIBRATION_OUTSIDE_MARGIN;
 		}
 	}
 	private record Measurement(int attempted, int size, long landed, double predicted, double lower, double upper, Gate gate)
@@ -843,6 +860,7 @@ public final class AcademyBasicCalibration072
 			final var seeds = new HashSet<Long>();
 			final var attemptedFixtures = new HashSet<String>();
 			int phasesPassed = 0, criticalPhasesPassed = 0;
+			boolean numericConflict = false;
 			Gate gate = Gate.MATCHED_RESERVED_SAMPLE;
 			for (Stage stage : Stage.values())
 			{
@@ -882,6 +900,7 @@ public final class AcademyBasicCalibration072
 					|| attempted == plan.attempts() || plan.stopImpossible() && sample.impossible(plan.attempts() - attempted, wantsCritical)
 					|| sample.next(available, plan.stratified()) == null, "complete native phase boundary");
 				final var measurement = sample.measure(plan, attempted, gate, false);
+				numericConflict |= sample.numericConflict(attempted);
 				require(measurement.line(stage).equals(line), "independently recomputed phase result");
 				if (plan.joint())
 				{
@@ -897,7 +916,8 @@ public final class AcademyBasicCalibration072
 				&& (!plan.joint() || ("criticalPhasesPassed\t" + criticalPhasesPassed).equals(in.readLine()))
 				&& "verifiedRows\t0".equals(in.readLine())
 				&& "qualifiedDriverClosures\t0".equals(in.readLine()) && in.readLine() == null, "result and native-only provenance");
-			return new Evidence(unit, pin, gate, seeds.size(), phasesPassed, criticalPhasesPassed, Set.copyOf(attemptedFixtures), Set.copyOf(seeds));
+			return new Evidence(unit, pin, gate, seeds.size(), phasesPassed, criticalPhasesPassed, Set.copyOf(attemptedFixtures),
+				Set.copyOf(seeds), numericConflict);
 		}
 	}
 

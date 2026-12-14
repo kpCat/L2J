@@ -5510,3 +5510,44 @@ Git scope ограничен `AcademyBasicFixtureFamily072.java`, `AcademyNative
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+## D1–D6. Параметрическая модель броска после нативного допуска
+
+| Пункт | Результат |
+| --- | --- |
+| D1 | Сверены 319 108 исходных ID с закреплёнными fixture. Перед пересчётом сохранялись четыре отдельных резерва совместной калибровки попадания и крита. Их объём составлял 576 пригодных наблюдений при лимите 768 попыток во всех трёх стадиях. |
+| D2 | Режим `--kernel-after-native-admission` переиспользует уже квалифицированный штатный расчёт вероятностей попадания и крита после допуска сцены. Ему нужен реальный нативный кадр FIT с исходным fixture, первым обычным ударом, штатными параметрами и подтверждённым исходом. Расчёт из такого кадра не может закрыть открытие без нативного запуска. Читатель повторно проверяет точные пины и содержание сохранённого отказа. |
+| D3 | В двух семьях `PREPARED_OPPONENT` 13 470 ID получили условный расчёт, в том числе 12 414 позиций готового фронта. Их обязанность нативного допуска сохраняется. Сняты две отдельные калибровки с 288 пригодными наблюдениями и лимитом 384 попытки. Оставшиеся два резерва `KNOWN_STATUS` покрывают 16 102 ID. Их прежний итог о нехватке покрытия сопровождался интервалом крита FIT вне заданного допуска, поэтому включать их в новый путь нельзя. |
+| D4 | Два штатных запуска по сохранённым заказам solo PvE и PvP дали два наблюдаемых открытия. Из кадров рассчитаны четыре вероятности. Три других наблюдённых компонента остались нативными. Новых verified rows, квитанций курса и фактических закрытий 0. Все 26 исходных BLIND побайтно совпали, исходные обязательства FIT, QUAL и BLIND вне двух заменённых ролловых резервов сохранены. |
+| D5 | Выбрана 071 на `seg000003`. Сохранились `COURSE_NATIVE_QUARANTINE_LIMIT`, `BLOCKED_ERROR`, 40 закрытий на принятой границе и SHA-256 страницы `ACADEMY-PROGRESS.html` `2435d91e3833c65e79153eaa295f4008dd2ebdc4d65eff141377c774d3cf7b5e`. |
+| D6 | JDK 25.0.4.1, Ant055 `compile` и `jar --validate` прошли в изоляции. Полный пересчёт занял 15,931 с wall и 15,422 с sampled CPU, чтение составного доказательства 15,912 с и 15,313 с. Читатель подтвердил 130 741 условный маршрут. При изъятии закреплённого старого нативного результата отказал с кодом 1 за 17,078 с, артефакт привязки не был создан. Два нативных контроля заняли 58,846 с wall и 53,453 с sampled CPU с подготовкой. Один логический CPU BelowNormal. |
+
+Сокращение 2× относится к отдельным резервам броска. Готовый первый фронт составляет 242 815 работ, а с ожидающими семействами остаётся 272 296. При 206 jobs/h и 80% полезного времени 14 суток вмещают 55 372 задания. Один запуск на каждую готовую позицию занимает 61,39 суток. Разрыв в 187 443 задания сохраняется, последующие стадии в эту границу не входят. Даже при допуске всех зарезервированных семейств первый фронт составит 151 674 работы. ETA полного курса остаётся неизвестной.
+
+| Gate | Результат |
+| --- | --- |
+| K0 | Сверены актуальный origin и ancestry, исходные 319 108 ID, индекс, точные JAR, stock, Geo, очередь и прежние прогоны. |
+| K1 | Для состояния в нативном кадре применяется существующая штатная модель броска. Нативный допуск и наблюдение кадра обязательны. |
+| K2 | Два FIT-контроля подтвердили применение расчёта. Неоднозначная старая калибровка сохранена, пропуск исходной записи отказа отклонён. |
+| K3 | Подтверждено снятие лимита 384 отдельных попыток. Готовые первые запуски по исходным ID сохранены. |
+| K4 | Ни одна проверка не начислила зачёт курса. Все исходные независимые BLIND сохранены. |
+| K5 | Выбрана 071. Активный релиз и принятый checkpoint не менялись. |
+| K6 | Целевой бюджет не пройден. Основной готовый остаток включает 93 725 ударов после статусов, 76 893 каста владельца и 25 236 ударов без статусов. |
+| K7 | `PARTIAL`, Academy OFF, NO_DEPLOY. GS, LS и SQL не запускались. 073 не начата. |
+
+| Доказательство в `audited-kernel-admission-proof` | SHA-256 |
+| --- | --- |
+| `build/PhantomCombatTrainer.jar` | `caaa75c7a2aaee88d5afb24f2638a084b31d161184d411bbfb0e9ffa7d5a63c4` |
+| `admission-queue/summary.tsv` | `9259c88c7cbd2b1560c4e98ae6d8d7b63da63b9b3024b9e7ae04756bfcced029` |
+| `admission-queue/driver-agenda.tsv.gz` | `32c1529069704183f5e128de68b0e5804401fffabd299b3842d8555522dbfaf4` |
+| `admission-queue/native-family-agenda.tsv` | `0c166d5ba536a00b56bbb99e6aec368238b982c579bc69fceb71aabe928cfd6a` |
+| `native-frame-result.tsv` | `4932ef8c0ddd143db299b2d247e6af6017700d41b6c60fda1d3ff8a24b5cf3ef` |
+| `roll-fit.tsv` | `1cb6d7060ba57efb872ea12c8a6467a2446919a7be20c663b920e6bb9f51c4c3` |
+| `budget-assumptions.json` | `21ad025b8160af1309baf2fc56527a0927c74990dd6422becd2e13206e4434d8` |
+
+Команды изоляции включали `ant -f <run>/AcademyTrainerFirst.xml -Dacademy.run=<run> -Dacademy.oldTrainer=<trainer> compile`, `jar --validate --file <trainer>`, `AcademyFactorizedQueue072 … --kernel-after-native-admission`, `AcademyRollFitBinding072 … --compose-joint` и `AcademyConditionedDiscovery072 --dispatch-wave … --first-roll-kernel`. В собственном `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/audited-kernel-admission-proof` создано 290 313 940 байт итоговых и промежуточных файлов. После проверки маркера, канонического пути, reparse points, процессов и файловых блокировок удалено 3 117 промежуточных файлов на 270 781 715 байт. Оставлены 14 файлов на 19 532 225 байт с точным trainer, машинной очередью, бюджетом и протоколами. Активных процессов проверки, backup и блокеров уборки нет.
+
+Публикация ограничена `AcademyBasicCalibration072.java`, `AcademyFactorizedQueue072.java`, `AcademyHitFamilyFit072.java` и этим отчётом. Для сверки используются `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>` и `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>`. Публикация использует `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Reuse Academy roll calibration after native admission" -- <paths>`, обычный `git push origin HEAD:feature/phantom-world` и отдельный `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.

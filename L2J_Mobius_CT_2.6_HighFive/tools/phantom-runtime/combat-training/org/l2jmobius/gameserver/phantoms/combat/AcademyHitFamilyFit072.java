@@ -29,12 +29,16 @@ final class AcademyHitFamilyFit072
 	private final Map<String, Member> admitted;
 	record Source(Path result, String pin) { }
 	record Match(double probability, String proof) { }
-	record Route(String driver, String fixture, String unit, String plan, String result, boolean kernel) { }
+	record Admission(String plan, String receipt, Gate gate) { }
+	record Route(String driver, String fixture, String unit, String plan, String result, boolean kernel, Admission admission)
+	{
+		boolean nativeFrameRequired() { return admission != null; }
+	}
 	record OpeningRollProof(String plan, String nativeEvidence, String inputScope) { }
 	@FunctionalInterface
 	interface RouteVisitor { void accept(Route route) throws IOException; }
 	private record Member(AcademyBasicCalibration072.SealedPlan plan, String fixture, String unit, Branch branch, String resultPin,
-		boolean criticalCalibrated) { }
+		boolean criticalCalibrated, boolean nativeFrameRequired) { }
 
 	private AcademyHitFamilyFit072(Map<String, Member> admitted)
 	{
@@ -78,7 +82,7 @@ final class AcademyHitFamilyFit072
 					&& objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(f[2]) && !f[2].isEmpty(),
 					"exact non-holdout launch member");
 				final var branch = Branch.valueOf(f[0].split("/", -1)[0]);
-				require(admitted.putIfAbsent(f[1], new Member(sealed, f[2], f[0], branch, proof.pin(), proof.criticalCalibrated())) == null,
+				require(admitted.putIfAbsent(f[1], new Member(sealed, f[2], f[0], branch, proof.pin(), proof.criticalCalibrated(), false)) == null,
 					"unique calibrated launch member");
 			}
 		}
@@ -120,6 +124,7 @@ final class AcademyHitFamilyFit072
 				&& plans.putIfAbsent(source.pin(), source) == null, "exact source role in the kernel queue");
 		}
 		final var admitted = new HashMap<String, Member>();
+		final var priorPlans = new HashMap<Admission, AcademyBasicCalibration072.SealedPlan>();
 		visitQualified(queue, fields, drivers, route ->
 		{
 			if (!route.kernel()) { return; }
@@ -127,8 +132,26 @@ final class AcademyHitFamilyFit072
 			if (source == null) { return; }
 			require(kernel.supports(route.unit()) && route.result().equals(kernel.result())
 				&& (source.conditions().isEmpty() || source.conditions().contains(route.unit())), "exact conditional model member");
+			if (route.nativeFrameRequired())
+			{
+				final var admission = route.admission();
+				var prior = priorPlans.get(admission);
+				if (prior == null)
+				{
+					prior = AcademyBasicCalibration072.readPlan(queue.resolveSibling(admission.plan()), admission.plan());
+					final var retained = AcademyBasicCalibration072.readEvidence(prior,
+						queue.resolveSibling(admission.receipt() + ".tsv"), admission.receipt());
+					require(prior.index().equals(index) && entry(prior.fields(), "nativeEnvironment").equals(environment)
+						&& retained.unit().equals(prior.law()) && retained.gate() == admission.gate()
+						&& retained.admitsKernelOnNativeFrame(), "pinned native admission history without numerical conflict");
+					priorPlans.put(admission, prior);
+				}
+				require(entry(prior.fields(), "inheritedHitPlanSha").equals(source.pin()) && prior.conditions().contains(route.unit()),
+					"retained refusal belongs to this exact native admission scope");
+			}
 			final var branch = Branch.valueOf(route.unit().split("/", 2)[0]);
-			require(admitted.putIfAbsent(route.driver(), new Member(source, route.fixture(), route.unit(), branch, kernel.result(), true)) == null,
+			require(admitted.putIfAbsent(route.driver(), new Member(source, route.fixture(), route.unit(), branch, kernel.result(),
+				true, route.nativeFrameRequired())) == null,
 				"unique kernel member");
 		});
 		return admitted.isEmpty() ? NONE : new AcademyHitFamilyFit072(admitted);
@@ -136,6 +159,8 @@ final class AcademyHitFamilyFit072
 
 	static void visitQualified(Path queue, List<String> fields, Set<String> drivers, RouteVisitor visitor) throws IOException
 	{
+		final var admission = fields.stream().filter(line -> line.startsWith(AcademyFactorizedQueue072.NATIVE_FRAME_SCOPE + "\t"))
+			.collect(java.util.stream.Collectors.toUnmodifiableSet());
 		try (var in = reader(table(queue, fields, "driver-agenda.tsv.gz")))
 		{
 			final String columns = in.readLine();
@@ -146,12 +171,26 @@ final class AcademyHitFamilyFit072
 				final var f = line.split("\t", -1);
 				if (drivers != null && !drivers.contains(f[0])) { continue; }
 				require(f.length == 28, "whole driver row");
-				final boolean kernel = f[16].equals(AcademyFactorizedQueue072.KERNEL_ROLL_ROUTE);
+				final boolean nativeFrame = f[16].equals(AcademyFactorizedQueue072.NATIVE_FRAME_KERNEL_ROUTE);
+				final boolean kernel = nativeFrame || f[16].equals(AcademyFactorizedQueue072.KERNEL_ROLL_ROUTE);
 				if (!kernel && !f[16].equals("CALIBRATED_JOINT")) { continue; }
+				final Admission history;
+				if (nativeFrame)
+				{
+					final Gate gate = Gate.valueOf(f[27]);
+					require(entry(fields, "stockKernelAfterNativeAdmission").equals("REQUIRE_AUDITED_FRAME")
+						&& f[22].equals("-") && f[23].equals("-") && f[24].equals(AcademyFactorizedQueue072.NATIVE_FRAME_REQUIRED)
+						&& f[25].matches("[a-f0-9]{64}") && f[26].matches("[a-f0-9]{64}")
+						&& AcademyBasicCalibration072.admissionFailure(gate)
+						&& admission.contains(String.join("\t", AcademyFactorizedQueue072.NATIVE_FRAME_SCOPE,
+							f[15], f[14], f[25], f[26], f[27])), "retained admission failure and native frame requirement");
+					history = new Admission(f[25], f[26], gate);
+				}
+				else { history = null; }
 				final var objective = AcademyObjectivePlan.decode(f[0]);
 				require(AcademyBasicAttackModel.directDriver(objective) && f[3].equals("false") && objective.blindFixturePin().isEmpty()
 					&& !f[1].isEmpty() && objective.fixturePin().equals(f[1]), "exact non-holdout joint member");
-				visitor.accept(new Route(f[0], f[1], f[14], f[15], f[17], kernel));
+				visitor.accept(new Route(f[0], f[1], f[14], f[15], f[17], kernel, history));
 			}
 		}
 	}
@@ -161,6 +200,7 @@ final class AcademyHitFamilyFit072
 		final var member = admitted.get(route.driver());
 		return member != null && member.criticalCalibrated() && member.plan().pin().equals(route.plan())
 			&& member.fixture().equals(route.fixture()) && member.resultPin().equals(route.result())
+			&& member.nativeFrameRequired() == route.nativeFrameRequired()
 			&& (route.kernel() ? member.unit() : member.plan().unit(member.unit())).equals(route.unit());
 	}
 
@@ -177,7 +217,7 @@ final class AcademyHitFamilyFit072
 	OpeningRollProof completeOpeningRolls(Objective objective, Recipe recipe)
 	{
 		final var member = applicable(objective, recipe);
-		return member != null && member.criticalCalibrated()
+		return member != null && member.criticalCalibrated() && !member.nativeFrameRequired()
 			? new OpeningRollProof(member.plan().pin(), member.resultPin(), member.unit()) : null;
 	}
 

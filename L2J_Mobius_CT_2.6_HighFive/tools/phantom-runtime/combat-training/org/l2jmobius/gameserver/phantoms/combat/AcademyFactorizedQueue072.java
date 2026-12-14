@@ -58,7 +58,16 @@ public final class AcademyFactorizedQueue072
 	private record LawGroup(List<RollUnit> units, boolean kernel) { }
 	private record ComparisonBudget(long exact, long representatives, long rate, long utilization, long capacity) { }
 	static final String KERNEL_ROLL_ROUTE = "CALIBRATED_STOCK_KERNEL";
-	private enum RollRoute { PENDING_JOINT, CALIBRATED_JOINT, CALIBRATED_STOCK_KERNEL, JOINT_HIT_ONLY, KEEP_HIT_PROOF, NATIVE_FALLBACK }
+	static final String NATIVE_FRAME_KERNEL_ROUTE = "CALIBRATED_KERNEL_ON_NATIVE_FRAME";
+	static final String NATIVE_FRAME_REQUIRED = "KEEP_NATIVE_ADMISSION";
+	static final String NATIVE_FRAME_SCOPE = "stockKernelNativeAdmissionScope";
+	private enum RollRoute
+	{
+		PENDING_JOINT, CALIBRATED_JOINT, CALIBRATED_STOCK_KERNEL, CALIBRATED_KERNEL_ON_NATIVE_FRAME,
+		JOINT_HIT_ONLY, KEEP_HIT_PROOF, NATIVE_FALLBACK;
+
+		boolean kernel() { return this == CALIBRATED_STOCK_KERNEL || this == CALIBRATED_KERNEL_ON_NATIVE_FRAME; }
+	}
 
 	public static void main(String[] args)
 	{
@@ -96,6 +105,7 @@ public final class AcademyFactorizedQueue072
 			+ "<comparison work> <SHA> <plain joint plan> <SHA> <prepared joint plan> <SHA> <geo> "
 			+ "[<plan SHA> <joint result> <SHA> | --law <law plan> <SHA> <joint law result> <SHA> "
 			+ "| --first-roll-kernel <controls> <SHA> <proof> <SHA> <launch> <SHA> "
+			+ "| --kernel-after-native-admission "
 			+ "| --passive-paperdoll <work> <SHA> | --passive-program <work> <SHA> | --passive-prepared-program <work> <SHA>"
 			+ " | --primary-frame <work> <SHA>]...");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
@@ -140,8 +150,16 @@ public final class AcademyFactorizedQueue072
 		final Map<String, String> primaryOpenings = new HashMap<>();
 		String primaryPin = "-";
 		AcademyFirstRollKernel072.Qualified kernel = null;
+		boolean kernelAfterAdmission = false;
 		for (int i = 16; i < args.length;)
 		{
+			if (args[i].equals("--kernel-after-native-admission"))
+			{
+				require(!kernelAfterAdmission, "one native admission policy");
+				kernelAfterAdmission = true;
+				i++;
+				continue;
+			}
 			if (args[i].equals("--first-roll-kernel"))
 			{
 				require(i + 6 < args.length && kernel == null, "one pinned first-roll kernel");
@@ -199,6 +217,7 @@ public final class AcademyFactorizedQueue072
 			require(evidence.putIfAbsent(new RollUnit(plan, result.unit()), result) == null, "one native result per reserved unit");
 			i += 2;
 		}
+		require(!kernelAfterAdmission || kernel != null, "native admission policy requires an independently qualified kernel");
 
 		final var original = originals(table(catalogue, cat, ORIGINAL));
 		final var holdouts = new HashSet<String>();
@@ -230,6 +249,7 @@ public final class AcademyFactorizedQueue072
 		final int supersededFailedMembers = supersededFailures.size();
 		final var remainingCritical = new HashSet<RollUnit>();
 		final var rejectedLawUnits = new HashSet<RollUnit>();
+		final var nativeAdmissionUnits = new HashSet<RollUnit>();
 		final var openRollUnits = new HashSet<RollUnit>();
 		final var routes = new HashMap<RollUnit, RollRoute>();
 		final var memberCounts = new HashMap<RollUnit, Integer>();
@@ -275,13 +295,24 @@ public final class AcademyFactorizedQueue072
 					require(!blind && f[2].equals(DISCOVERY) && f[6].equals(AcademyBasicCalibration072.HIT), "unchanged joint roll member");
 					if (!alreadyClosed) { openRollUnits.add(unit); }
 					route = route(f, unit, proof);
-					if (route == RollRoute.PENDING_JOINT && retained == null && kernel != null && kernel.supports(unit.scope()))
-					{ route = RollRoute.CALIBRATED_STOCK_KERNEL; }
+					if (route == RollRoute.PENDING_JOINT && kernel != null && kernel.supports(unit.scope()))
+					{
+						if (retained == null) { route = RollRoute.CALIBRATED_STOCK_KERNEL; }
+						else if (kernelAfterAdmission && retainedProof.admitsKernelOnNativeFrame())
+						{
+							route = RollRoute.CALIBRATED_KERNEL_ON_NATIVE_FRAME;
+							nativeAdmissionUnits.add(unit);
+						}
+					}
 					if (retained != null)
 					{
-						require(route == RollRoute.PENDING_JOINT, "unproved roll work stays in the original queue");
-						if (hitOnly) { remainingCritical.add(unit); sharedHitOnlyMembers++; }
-						else { rejectedLawUnits.add(unit); rejectedLawMembers++; }
+						require(route == RollRoute.PENDING_JOINT || route == RollRoute.CALIBRATED_KERNEL_ON_NATIVE_FRAME,
+							"unproved roll work stays in the original queue or depends on a newly audited native frame");
+						if (route == RollRoute.PENDING_JOINT)
+						{
+							if (hitOnly) { remainingCritical.add(unit); sharedHitOnlyMembers++; }
+							else { rejectedLawUnits.add(unit); rejectedLawMembers++; }
+						}
 					}
 					final RollRoute prior = routes.putIfAbsent(unit, route);
 					require(prior == null || prior == route, "unambiguous state for a whole family");
@@ -340,11 +371,12 @@ public final class AcademyFactorizedQueue072
 				keeps.merge(opening, 1, Integer::sum);
 				row(out, f[0], f[1], f[2], f[3], opening, observed, f[4], f[6], f[8], f[7], f[13], f[14], f[10], f[16],
 					unit == null ? "-" : unit.scope(), unit == null ? "-" : unit.plan().pin(), route == null ? "-" : route,
-					route == RollRoute.CALIBRATED_STOCK_KERNEL ? kernel.result() : proof == null ? "-" : proof.pin(),
+					route != null && route.kernel() ? kernel.result() : proof == null ? "-" : proof.pin(),
 					passiveOpening == null ? f[18] : passiveOpening.work(),
 					passiveOpening == null ? f[19] : passiveOpening.family(), passiveOpening == null ? f[20] : passiveOpening.paperdoll(), procRule == null ? "-" : procRule,
 					hitOnly ? retained.plan().pin() : "-", hitOnly ? retainedProof.pin() : "-",
-					hitOnly ? "KEEP_ORIGINAL_CRITICAL_RESERVATION" : rejectedLaw ? "KEEP_ORIGINAL_JOINT_RESERVATION" : "-",
+					route == RollRoute.CALIBRATED_KERNEL_ON_NATIVE_FRAME ? NATIVE_FRAME_REQUIRED
+						: hitOnly ? "KEEP_ORIGINAL_CRITICAL_RESERVATION" : rejectedLaw ? "KEEP_ORIGINAL_JOINT_RESERVATION" : "-",
 					historical == null ? "-" : historical.plan().pin(), historicalProof == null ? "-" : historicalProof.pin(),
 					historicalProof == null ? "-" : historicalProof.gate());
 			}
@@ -395,6 +427,21 @@ public final class AcademyFactorizedQueue072
 				row(out, "stockKernelSeparateEligibleObservationsReplaced", replaced.stream().mapToInt(u -> u.plan().sample()).sum() * Stage.values().length);
 				row(out, "stockKernelSeparateNativeAttemptCapReplaced", replaced.stream().mapToInt(u -> u.plan().attempts()).sum() * Stage.values().length);
 			}
+			if (kernelAfterAdmission)
+			{
+				final var replaced = nativeAdmissionUnits.stream().filter(openRollUnits::contains).toList();
+				row(out, "stockKernelAfterNativeAdmission", "REQUIRE_AUDITED_FRAME");
+				row(out, "stockKernelAfterNativeAdmissionEligibleObservationsReplaced",
+					replaced.stream().mapToInt(u -> u.plan().sample()).sum() * Stage.values().length);
+				row(out, "stockKernelAfterNativeAdmissionAttemptCapReplaced",
+					replaced.stream().mapToInt(u -> u.plan().attempts()).sum() * Stage.values().length);
+				for (var unit : nativeAdmissionUnits.stream().sorted(Comparator.comparing(RollUnit::scope)).toList())
+				{
+					final var history = retainedLaws.get(unit);
+					final var result = evidence.get(history);
+					row(out, NATIVE_FRAME_SCOPE, unit.plan().pin(), unit.scope(), history.plan().pin(), result.pin(), result.gate());
+				}
+			}
 			for (var law : laws)
 			{
 				final var result = evidence.get(new RollUnit(law, law.law()));
@@ -423,7 +470,7 @@ public final class AcademyFactorizedQueue072
 					case EQUIPMENT -> "exactPassivePaperdollWork";
 					case PROGRAM -> "stockPassiveCalculatorWork";
 					case PREPARED -> "preparedPassiveCalculatorWork";
-					case BOOK, INACTIVE -> throw new IOException("ACADEMY_FACTORIZED_QUEUE_UNSUPPORTED_PASSIVE_ATTACHMENT");
+					case BOOK, INACTIVE, REMAINING -> throw new IOException("ACADEMY_FACTORIZED_QUEUE_UNSUPPORTED_PASSIVE_ATTACHMENT");
 				};
 				row(out, key, attachment.getValue(), openingsByWork.getOrDefault(attachment.getKey().work, 0L));
 			}
@@ -434,6 +481,7 @@ public final class AcademyFactorizedQueue072
 			for (RollRoute route : RollRoute.values())
 			{
 				if (route == RollRoute.CALIBRATED_STOCK_KERNEL && kernel == null) { continue; }
+				if (route == RollRoute.CALIBRATED_KERNEL_ON_NATIVE_FRAME && !kernelAfterAdmission) { continue; }
 				final int count = routes.entrySet().stream().filter(e -> e.getValue() == route).mapToInt(e -> memberCounts.get(e.getKey())).sum();
 				row(out, "jointRouteMembers", route, count);
 			}
