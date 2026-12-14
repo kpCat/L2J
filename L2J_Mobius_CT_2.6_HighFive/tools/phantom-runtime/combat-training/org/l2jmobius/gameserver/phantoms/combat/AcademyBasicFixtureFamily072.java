@@ -77,6 +77,8 @@ public final class AcademyBasicFixtureFamily072
 	{
 		boolean dealsDamage() { return products.contains("HP_LOSS"); }
 	}
+	record ExactOpening(String anchor, String family, String forecast, String proof, boolean henna) { }
+	private record ExactForecast(String fixture, String law, boolean waiting) { }
 
 	public static void main(String[] args) throws Exception
 	{
@@ -754,6 +756,86 @@ public final class AcademyBasicFixtureFamily072
 		}
 		return (all.contains("HP_LOSS") ? all.containsAll(Set.of("HIT", "CRITICAL", "MISS"))
 			: all.equals(Set.of("HIT", "CRITICAL", "CONTACT", "MISS"))) ? Set.copyOf(all) : Set.of();
+	}
+
+	/** Preserve the exact edge before the native discovery reader resolves it to a wider family. */
+	static Map<String, ExactOpening> exactStockOpenings(Path current, List<String> currentProof,
+		Path henna, String hennaPin, Path augment, String augmentPin, String index, String environment, String frontier,
+		Map<String, OpeningBoundary> direct) throws IOException
+	{
+		final var hennaProof = summary(henna, hennaPin);
+		final var augmentProof = summary(augment, augmentPin);
+		final String hennaTrainer = field(hennaProof, "trainer");
+		require(hennaProof.getFirst().equals(MIXED_SCHEMA) && augmentProof.getFirst().equals(MIXED_SCHEMA)
+			&& field(hennaProof, "hennaRule").equals("ACADEMY_UNARMED_HENNA_OPENING/1")
+			&& field(augmentProof, "augmentRule").equals("ACADEMY_AUGMENT_PROJECTED_OPENING/1")
+			&& field(augmentProof, "priorFamilyWork").equals(hennaPin + "\t" + hennaTrainer),
+			"same historical exact opening projection chain");
+		read(henna, hennaProof, index, environment, frontier, hennaTrainer);
+		read(augment, augmentProof, index, environment, frontier, field(augmentProof, "trainer"));
+		final var hennaAliases = exactAliasRows(henna, hennaProof, "HENNA:");
+		final var augmentAliases = exactAliasRows(augment, augmentProof, "AUGMENT:");
+		final var hennaForecasts = exactForecasts(henna, hennaProof, "henna");
+		final var augmentForecasts = exactForecasts(augment, augmentProof, "augment");
+		final var work = new HashMap<String, ExactOpening>();
+		try (var in = reader(table(current, currentProof, ALIASES)))
+		{
+			header(in, "alias", "representative", "family", "band", "aliasPreparation", "representativePreparation", "nativeCredit");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				final boolean dye = f[3].startsWith("HENNA:");
+				if (!dye && !f[3].startsWith("AUGMENT:") || direct.containsKey(f[0]) || !direct.containsKey(f[1])) { continue; }
+				final var known = dye ? hennaAliases : augmentAliases;
+				final var forecasts = dye ? hennaForecasts : augmentForecasts;
+				final var member = forecasts.get(f[0]);
+				final var anchor = forecasts.get(f[1]);
+				require(line.equals(known.get(f[0])) && member != null && anchor != null && member.waiting() && !anchor.waiting()
+					&& member.fixture().equals(AcademyObjectivePlan.decode(f[0]).fixturePin())
+					&& f[0].substring(0, f[0].indexOf('^')).equals(f[1].substring(0, f[1].indexOf('^')))
+					&& anchor.fixture().equals(direct.get(f[1]).fixture()) && member.law().equals(anchor.law()),
+					"same retained exact opening edge and forecast");
+				require(work.putIfAbsent(f[0], new ExactOpening(f[1], f[2], member.law(), dye ? hennaPin : augmentPin, dye)) == null,
+					"one exact opening proof per fixture");
+			}
+		}
+		return work;
+	}
+
+	private static Map<String, String> exactAliasRows(Path path, List<String> proof, String band) throws IOException
+	{
+		final var result = new HashMap<String, String>();
+		try (var in = reader(table(path, proof, ALIASES)))
+		{
+			in.readLine();
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				if (f[3].startsWith(band)) { result.put(f[0], line); }
+			}
+		}
+		return result;
+	}
+
+	private static Map<String, ExactForecast> exactForecasts(Path path, List<String> proof, String name) throws IOException
+	{
+		final var forecasts = new HashMap<String, ExactForecast>();
+		try (var in = reader(table(path, proof, name + "-opening-members.tsv.gz")))
+		{
+			header(in, "driver", "fixture", "stockOpeningLaw", "firstDiscoveryWork", "qualificationCredit", "refusal");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 6 && f[4].equals("NONE"), "exact historical model forecast row");
+				if (f[2].equals("-")) { continue; }
+				require(f[2].matches("[a-f0-9]{64}") && f[5].equals("-")
+					&& (f[3].equals("WAIT_FOR_SHARED_OPENING") || f[3].equals("KEEP_ORIGINAL"))
+					&& forecasts.putIfAbsent(f[0], new ExactForecast(f[1], f[2], f[3].equals("WAIT_FOR_SHARED_OPENING"))) == null,
+					"one admitted exact opening forecast");
+			}
+		}
+		require(forecasts.size() == Integer.parseInt(field(proof, "stockOpeningProjections")), "complete historical opening projections");
+		return forecasts;
 	}
 
 	static boolean stockContactCandidate(Objective driver)

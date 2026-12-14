@@ -21,6 +21,7 @@ import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Materialize the next scheduler wave from qualified work, without opening a rolling course or issuing a receipt. */
@@ -30,6 +31,7 @@ public final class AcademyNativeWorkWave072
 	private static final String NATIVE = "native-work.tsv.gz", MODEL = "model-exclusions.tsv.gz";
 	private static final String BATCH = "native-orders.tsv", SHARDS = "shards.tsv";
 	private static final String STOCK_OPENINGS = "stock-complete-openings.tsv";
+	private static final String EXACT_OPENINGS = "exact-opening-composition.tsv";
 	private static final int CAPACITY = 4;
 
 	private record Frontier(List<List<String>> nativeIds, List<Set<String>> stockIds) { }
@@ -43,7 +45,9 @@ public final class AcademyNativeWorkWave072
 
 	private static void compile(String[] args) throws Exception
 	{
-		final boolean composeOpenings = args.length == 34 && args[33].equals("--compose-stock-openings");
+		final boolean inheritExact = args.length == 39 && args[34].equals("--inherit-exact-openings")
+			&& args[36].matches("[a-f0-9]{64}") && args[38].matches("[a-f0-9]{64}");
+		final boolean composeOpenings = (args.length == 34 || inheritExact) && args[33].equals("--compose-stock-openings");
 		final boolean inheritedOpening = (args.length == 33 || composeOpenings) && args[30].equals("--opening-family")
 			&& args[32].matches("[a-f0-9]{64}");
 		final boolean historicalDamage = (args.length == 30 || inheritedOpening) && args[29].matches("[a-f0-9]{64}");
@@ -59,7 +63,8 @@ public final class AcademyNativeWorkWave072
 				+ " [basic families <SHA> [cast families <SHA> [cumulative basic families <SHA> <historical cast trainer SHA>"
 				+ " [complete passive families <SHA> <historical contact trainer SHA> [--discovery-cohorts <passive trainer SHA>"
 				+ " [--complete-stock-openings <roll binding> <SHA> <admissions> [--stock-damage <proof> <SHA>"
-				+ " [<proof trainer SHA> [--opening-family <prior family> <SHA> [--compose-stock-openings]]]]]]]]]");
+				+ " [<proof trainer SHA> [--opening-family <prior family> <SHA> [--compose-stock-openings"
+				+ " [--inherit-exact-openings <henna proof> <SHA> <augment proof> <SHA>]]]]]]]]]]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
 		final Path frontierRoot = AcademyCampaign.plain(Path.of(args[2])), conditioned = AcademyCampaign.plain(Path.of(args[4]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[6])), game = AcademyCampaign.plain(Path.of("."));
@@ -137,6 +142,7 @@ public final class AcademyNativeWorkWave072
 		final String openingFamilyPin = inheritedOpening ? args[32] : stockOpenings ? args[15] : "-";
 		final Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> completeOpeningCandidates;
 		final Set<String> composedOpeningCandidates;
+		final Map<String, AcademyBasicFixtureFamily072.ExactOpening> exactOpenings;
 		final AcademyHitFamilyFit072 rollRules;
 		final Set<AcademyStockDamageCalibration072.Shape> damageShapes;
 		if (stockOpenings)
@@ -175,12 +181,23 @@ public final class AcademyNativeWorkWave072
 			final String raw = AcademyRollFitBinding072.snapshot(binding.getParent());
 			require(raw != null && raw.lines().findFirst().orElseThrow().matches("ACADEMY_ROLL_FIT_BINDING/[12]\\t" + index)
 				&& !completeOpeningCandidates.isEmpty(), "exact opening scope and roll binding on the accepted index");
-			rollRules = AcademyRollFitBinding072.load(admissions, raw, game, geo, new ArrayList<>(completeOpeningCandidates.keySet()));
+			if (inheritExact)
+			{
+				final Path extension = AcademyCampaign.plain(Path.of(args[14]));
+				exactOpenings = AcademyBasicFixtureFamily072.exactStockOpenings(extension,
+					AcademyBasicFixtureFamily072.summary(extension, args[15]), AcademyCampaign.plain(Path.of(args[35])), args[36],
+					AcademyCampaign.plain(Path.of(args[37])), args[38], index, environment, args[3], completeOpeningCandidates);
+			}
+			else { exactOpenings = Map.of(); }
+			final var rollInputs = new ArrayList<>(completeOpeningCandidates.keySet());
+			rollInputs.addAll(exactOpenings.keySet());
+			rollRules = AcademyRollFitBinding072.load(admissions, raw, game, geo, rollInputs);
 		}
 		else
 		{
 			completeOpeningCandidates = Map.of();
 			composedOpeningCandidates = Set.of();
+			exactOpenings = Map.of();
 			rollRules = AcademyHitFamilyFit072.NONE;
 			damageShapes = Set.of();
 		}
@@ -193,12 +210,14 @@ public final class AcademyNativeWorkWave072
 		}
 		final int window = Math.min(limits.strata(), limits.episodes() / 2);
 		final long started = System.nanoTime();
+		final var exactAnchors = certifiedAnchors(programme, index, exactOpenings, completeOpeningCandidates, rollRules, damageShapes);
 		Files.createDirectory(output);
 		final var discovery = discoveryCohorts ? new AcademyDiscoveryCohorts072(index, output) : null;
 		int control = 0, candidate = 0, preserved = 0, blind = 0, jobs = 0, prepared = 0, partial = 0, deferred = 0;
 		int completedOpenings = 0;
 		try (var batch = writer(output.resolve(BATCH)); var shards = writer(output.resolve(SHARDS));
-			var openingWork = stockOpenings ? writer(output.resolve(STOCK_OPENINGS)) : null)
+			var openingWork = stockOpenings ? writer(output.resolve(STOCK_OPENINGS)) : null;
+			var exactWork = inheritExact ? writer(output.resolve(EXACT_OPENINGS)) : null)
 		{
 			row(batch, "shard", "job", "driver", "phase", "initialState", "rankInputs", "rankLaws", "nativeCourseCredit");
 			row(shards, "shard", "catalogue", "nativeBefore", "nativeAfter", "partialRetained", "pendingScheduled", "firstJobs", "preparedRankJobs");
@@ -206,6 +225,11 @@ public final class AcademyNativeWorkWave072
 			{
 				row(openingWork, "shard", "driver", "fixture", "representative", "openingFamily", "stockForecast",
 					"rollPlan", "rollEvidence", "rollInputScope", "knownProducts", "nativeCourseCredit");
+			}
+			if (exactWork != null)
+			{
+				row(exactWork, "driver", "fixture", "exactAnchor", "anchorFixture", "exactFamily", "exactForecast", "exactProof",
+					"anchorFamily", "anchorForecast", "nativeCourseCredit");
 			}
 			for (int shard = 0; shard < catalogue.size(); shard++)
 			{
@@ -222,7 +246,7 @@ public final class AcademyNativeWorkWave072
 				if (stockOpenings)
 				{
 					completedOpenings += settleStockOpenings(shard, slice, after.eligible(), excluded, waiting, completeOpeningCandidates,
-						rollRules, damageShapes, openingWork);
+						exactOpenings, exactAnchors, rollRules, damageShapes, openingWork, exactWork);
 				}
 				final var seed = limits.forCourse("072-wave-" + args[3] + "-" + shard);
 				final String baseline = AcademyContinuation.baseline(pending, seed);
@@ -341,6 +365,14 @@ public final class AcademyNativeWorkWave072
 					row(out, "composedOpeningCandidates", composedOpeningCandidates.size());
 					row(out, "composedStockOpenings", composedOpeningCandidates.stream().filter(id -> !waiting.containsKey(id)).count());
 				}
+				if (inheritExact)
+				{
+					row(out, "exactOpeningProofs", args[36], args[38]);
+					row(out, "exactOpeningCandidates", exactOpenings.size());
+					row(out, "exactOpeningAnchors", exactAnchors.size());
+					row(out, "exactStockOpenings", exactOpenings.keySet().stream().filter(id -> !waiting.containsKey(id)).count());
+					row(out, "fileSha256", EXACT_OPENINGS, digest(output.resolve(EXACT_OPENINGS)));
+				}
 				row(out, "stockOpeningRule", stockDamage ? "CALIBRATED_FIRST_ROLL_AND_STOCK_DAMAGE_SETTLEMENT/1"
 					: "CALIBRATED_FIRST_ROLL_WITH_ZERO_DAMAGE_SETTLEMENT/1");
 				if (stockDamage)
@@ -368,36 +400,98 @@ public final class AcademyNativeWorkWave072
 
 	private static int settleStockOpenings(int shard, AcademyProgram070.CandidateSlice slice, List<String> eligible, Set<String> excluded,
 		Map<String, String> waiting, Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> candidates,
-		AcademyHitFamilyFit072 rolls, Set<AcademyStockDamageCalibration072.Shape> damageShapes, BufferedWriter work) throws IOException
+		Map<String, AcademyBasicFixtureFamily072.ExactOpening> equivalents, Map<String, AcademyCampaign.Recipe> anchors,
+		AcademyHitFamilyFit072 rolls, Set<AcademyStockDamageCalibration072.Shape> damageShapes,
+		BufferedWriter work, BufferedWriter exactWork) throws IOException
 	{
 		int completed = 0;
 		for (String id : eligible)
 		{
-			final var boundary = candidates.get(id);
-			if (boundary == null) { continue; }
+			var boundary = candidates.get(id);
+			final var equivalent = equivalents.get(id);
+			if (boundary == null && (equivalent == null || !anchors.containsKey(equivalent.anchor()))) { continue; }
 			final var objective = AcademyObjectivePlan.decode(id);
-			final var recipe = slice.target().fixtures().get(boundary.fixture());
-			require(recipe != null && !recipe.holdout() && objective.blindFixturePin().isEmpty() && objective.selector().isEmpty()
-				&& objective.matchesFixture(recipe) && !excluded.contains(id), "exact fresh opening fixture");
-			final var gear = recipe.setup().left().getFirst().gear();
-			if (!recipe.setup().statuses().isEmpty() || gear != null && (gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty()))
-			{ continue; }
-			if (boundary.dealsDamage())
+			final var recipe = slice.target().fixtures().get(objective.fixturePin());
+			if (equivalent != null)
 			{
-				final var shape = AcademyStockDamageCalibration072.shape(objective, AcademyBasicAttackModel.plan(objective, recipe).route());
-				if (shape == null || !damageShapes.contains(shape) || shape != AcademyStockDamageCalibration072.shape(objective, boundary)
-					|| !AcademyStockDamageCalibration072.ordinary(objective, recipe)) { continue; }
+				final var anchor = candidates.get(equivalent.anchor());
+				if (!sameExactOpening(recipe, anchors.get(equivalent.anchor()), equivalent.henna())
+					|| !anchor.representative().equals(waiting.get(id))) { continue; }
+				boundary = new AcademyBasicFixtureFamily072.OpeningBoundary(objective.fixturePin(), anchor.representative(),
+					equivalent.family(), equivalent.forecast(), anchor.band(), anchor.products());
 			}
-			final var calibration = rolls.completeOpeningRolls(objective, recipe);
+			require(recipe != null && !recipe.holdout() && objective.blindFixturePin().isEmpty() && objective.selector().isEmpty()
+				&& boundary.fixture().equals(objective.fixturePin()) && objective.matchesFixture(recipe) && !excluded.contains(id),
+				"exact fresh opening fixture");
+			final var calibration = openingRolls(objective, recipe, boundary, rolls, damageShapes);
 			if (calibration == null) { continue; }
 			require(Objects.equals(waiting.remove(id), boundary.representative()) && excluded.add(id),
 				"replace only the applicable shared discovery with its complete stock obligation");
 			row(work, shard, id, boundary.fixture(), boundary.representative(), boundary.family(), boundary.forecast(),
 				calibration.plan(), calibration.nativeEvidence(), calibration.inputScope(),
 				boundary.dealsDamage() ? String.join(",", new java.util.TreeSet<>(boundary.products())) : "HIT,CRITICAL,CONTACT,MISS", "NONE");
+			if (equivalent != null)
+			{
+				final var anchor = candidates.get(equivalent.anchor());
+				row(exactWork, id, boundary.fixture(), equivalent.anchor(), anchor.fixture(), equivalent.family(), equivalent.forecast(),
+					equivalent.proof(), anchor.family(), anchor.forecast(), "NONE");
+			}
 			completed++;
 		}
 		return completed;
+	}
+
+	private static Map<String, AcademyCampaign.Recipe> certifiedAnchors(Path programme, String index,
+		Map<String, AcademyBasicFixtureFamily072.ExactOpening> equivalents, Map<String, AcademyBasicFixtureFamily072.OpeningBoundary> candidates,
+		AcademyHitFamilyFit072 rolls, Set<AcademyStockDamageCalibration072.Shape> shapes) throws IOException
+	{
+		if (equivalents.isEmpty()) { return Map.of(); }
+		final var requested = equivalents.values().stream().map(AcademyBasicFixtureFamily072.ExactOpening::anchor)
+			.collect(java.util.stream.Collectors.toUnmodifiableSet());
+		final var anchors = new HashMap<String, AcademyCampaign.Recipe>();
+		final var baseline = AcademyProgram070.visitDriverRecipes(programme, objective -> requested.contains(objective.id()), (objective, recipe) ->
+		{
+			if (!requested.contains(objective.id())) { return; }
+			final var direct = candidates.get(objective.id());
+			require(recipe != null && direct.fixture().equals(objective.fixturePin()) && objective.matchesFixture(recipe),
+				"same exact stock anchor");
+			if (openingRolls(objective, recipe, direct, rolls, shapes) != null) { anchors.put(objective.id(), recipe); }
+		});
+		require(baseline.index().equals(index), "same stock opening anchor catalogue");
+		return anchors;
+	}
+
+	private static boolean sameExactOpening(AcademyCampaign.Recipe recipe, AcademyCampaign.Recipe anchor, boolean henna)
+	{
+		if (recipe == null || anchor == null || recipe.setup() == null || !recipe.arena().equals(anchor.arena())
+			|| recipe.durationSeconds() != anchor.durationSeconds()
+			|| !java.util.Arrays.equals(recipe.leftClasses(), anchor.leftClasses()) || !recipe.setup().npcs().equals(anchor.setup().npcs()))
+		{ return false; }
+		if (henna)
+		{
+			return AcademyActors.detachedDyeFixture(recipe) && AcademyActors.detachedDyeFixture(anchor)
+				&& recipe.setup().left().getFirst().gear().pieces().isEmpty() && anchor.setup().left().getFirst().gear().pieces().isEmpty();
+		}
+		if (!AcademyActors.detachedAugmentFixture(recipe) || !AcademyActors.detachedAugmentFixture(anchor)) { return false; }
+		final var item = recipe.setup().left().getFirst().gear().pieces().getFirst();
+		final var base = anchor.setup().left().getFirst().gear().pieces().getFirst();
+		return item.id() == base.id() && item.enchant() == base.enchant() && item.attributes().equals(base.attributes());
+	}
+
+	private static AcademyHitFamilyFit072.OpeningRollProof openingRolls(AcademyObjectivePlan.Objective objective,
+		AcademyCampaign.Recipe recipe, AcademyBasicFixtureFamily072.OpeningBoundary boundary, AcademyHitFamilyFit072 rolls,
+		Set<AcademyStockDamageCalibration072.Shape> damageShapes)
+	{
+		final var gear = recipe.setup().left().getFirst().gear();
+		if (!recipe.setup().statuses().isEmpty() || gear != null && (gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty()))
+		{ return null; }
+		if (boundary.dealsDamage())
+		{
+			final var shape = AcademyStockDamageCalibration072.shape(objective, AcademyBasicAttackModel.plan(objective, recipe).route());
+			if (shape == null || !damageShapes.contains(shape) || shape != AcademyStockDamageCalibration072.shape(objective, boundary)
+				|| !AcademyStockDamageCalibration072.ordinary(objective, recipe)) { return null; }
+		}
+		return rolls.completeOpeningRolls(objective, recipe);
 	}
 
 	private static HashMap<String, AcademyPassivePaperdoll072.Opening> passiveSupplement(Path path, String pin, String frontier,

@@ -5469,3 +5469,44 @@ Git scope ограничен `AcademyNativeWorkWave072.java` и этим отч�
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+## D1–D6. Перенос результата по точной эквивалентности открытия
+
+| Пункт | Результат |
+| --- | --- |
+| D1 | Построчно сверены 319 108 исходных ID и закреплённые fixture. Из 319 025 контрольных позиций предыдущий план оставлял 281 535 с нативной работой. |
+| D2 | Режим `--inherit-exact-openings` связывает завершённый штатный расчёт с архивным ребром точной эквивалентности. Для переноса нужны сохранённые записи о члене и представителе с одинаковым численным прогнозом, причём текущее ребро должно совпадать с архивным. Оба исходных рецепта проходят проверку состава сцены и собственного квалифицированного первого броска. Форма урона берётся из прежней независимой калибровки и проверяется на обоих входах. |
+| D3 | Подтверждены 9 239 вычислимых открытий через 606 представителей. Из них 3 317 относятся к татуировкам, 5 922 к аугментациям. Теперь полностью вычислимы 33 489 первых открытий атак и 46 729 позиций контроля суммарно. Нативный остаток с учётом ожидающих снизился до 272 296. Число ожидающих общее discovery снизилось с 38 720 до 29 481. |
+| D4 | На полном наборе сохранены побайтно 24 250 прежних вычислимых открытий, все 4 988 первых нативных заказов и файл независимых challenge-заказов. Для каждого из 9 239 новых входов выпущено обратное отображение к точному прогнозу, квалифицированному представителю и обоим источникам. |
+| D5 | Сохранены все 26 BLIND, 181 строка нативной истории, 98 partial и четыре заказа продолжения. Выбрана 071 на `seg000003` с `COURSE_NATIVE_QUARANTINE_LIMIT` и `BLOCKED_ERROR`. На принятом индексе 40 фактически закрытых целей. |
+| D6 | Изолированные JDK 25.0.4.1, Ant055 `compile` и `jar --validate` прошли. Полный пересчёт занял 121,687 с wall и 117,922 с sampled CPU при прежних 114,811 с и 111,656 с. Один логический CPU BelowNormal. Изменённый архив с корректными SHA, но другим прогнозом для одного исходного члена отклонён до создания очереди за 50,645 с wall и 49,609 с sampled CPU. |
+
+Остаток с ожидающими сократился до 272 296 позиций, сжатие относительно контроля 1,172×. Готовый первый фронт содержит 242 815 работ, включая 93 725 ударов после статусов, 76 893 каста владельца и 25 236 ударов без статусов. При 206 jobs/h и 80% полезного времени один запуск на каждую готовую позицию занимает 61,39 суток. Доступны 55 372 задания за 14 суток, разрыв 187 443 до следующих стадий. Если все зарезервированные семейства получат допуск, первый фронт всё равно составит 151 674 работы. ETA полного курса остаётся неизвестной.
+
+| Gate | Результат |
+| --- | --- |
+| K0 | Сверены origin и ancestry, индекс, engine, stock, Geo, точные trainer и пины обеих архивных веток. |
+| K1 | Повторно применены штатные функции попадания, крита и урона. Наследование выполняется через доказанную эквивалентность входа, а применимость проверяется на каждом включённом исходном рецепте. |
+| K2 | Прежние нативные калибровки сохранены. Контрпример с правильно закреплённым несовпадающим прогнозом отклонён кодом 1. |
+| K3 | Новые расчёты заменили 9 239 ожидающих нативных открытий. Размер готовой очереди остался прежним. |
+| K4 | Новых нативных квитанций, verified rows и закрытий курса 0. FIT, QUAL и BLIND для нативного остатка и тактики сохраняются. |
+| K5 | Карантинный checkpoint и единая страница 071 сохранились. SHA-256 `ACADEMY-PROGRESS.html` равен `2435d91e3833c65e79153eaa295f4008dd2ebdc4d65eff141377c774d3cf7b5e`. |
+| K6 | Целевой бюджет остаётся открытым. Массовые нативные расчёты остатка требуют новых доказательств применимости. |
+| K7 | `PARTIAL`, Academy OFF, NO_DEPLOY. GS, LS и SQL в проверке не использовались. 073 не начата. |
+
+| Доказательство в `exact-opening-composition-proof` | SHA-256 |
+| --- | --- |
+| `build/PhantomCombatTrainer.jar` | `39fbf0e27a460567f9ef5dc13f1b9903dd43799c41b0b3f7c35cf030afcd7c38` |
+| `exact-wave/summary.tsv` | `62b6e4d68b1f91fed4e6beb099ba931815e152ce4914f1e3cbeddf8823337c51` |
+| `exact-wave/discovery-members.tsv.gz` | `75ab0caa58b77f29f2f568b339f16e550c5e5054a1c1afbbd2228d3a636f219f` |
+| `exact-wave/stock-complete-openings.tsv` | `d38397e363a8444c982c2e8787143144f0521992a4c98523b4f3d956499bfb7e` |
+| `exact-wave/exact-opening-composition.tsv` | `bf457913b08f4a32d68a3083aaf374c2956c8cbe58bf4f095dc0b818bbf9369e` |
+| `unequal-exact-projection/summary.tsv` | `671a99e536e4471162227da3e16b937659d718d6c21237d4174c873dcb93f6cc` |
+| `budget-assumptions.json` | `4887b2732b8ac94288edfecca9eff0cf6b8ef6fcb120f89a55e7ef469a33a495` |
+
+Изолированные команды включали `ant -f <run>/AcademyTrainerFirst.xml -Dacademy.run=<run> -Dacademy.oldTrainer=<trainer> compile`, `jar --validate --file <trainer>` и `AcademyNativeWorkWave072 … --compose-stock-openings --inherit-exact-openings <henna proof> <SHA> <augment proof> <SHA>`. На нативные боевые повторы потрачено 0 запусков. В собственном `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/exact-opening-composition-proof` создано 324 312 012 байт. После проверки маркера, канонических путей, reparse points, процессов и файловых блокировок удалено 3 085 промежуточных файлов на 267 797 500 байт. Оставлены 17 файлов на 56 514 512 байт с точным trainer, полной машинной картой, адресным доказательством, машинным бюджетом и данными контрпримера. Активных процессов проверки, backup и блокеров уборки нет.
+
+Git scope ограничен `AcademyBasicFixtureFamily072.java`, `AcademyNativeWorkWave072.java` и отчётом. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, `git rev-parse FETCH_HEAD`, `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.safecrlf=false diff --stat -- <paths>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Compose Academy openings through exact historical equivalence" -- <paths>`, обычный `git push origin HEAD:feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
