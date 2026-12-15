@@ -1092,6 +1092,11 @@ public final class AcademyInitialCurriculum072
 			row(summary, "nativeCompositionContract", AcademyInitialComposition072.VERSION);
 			row(summary, "nativeCompositionPanelsReservedAcrossAllPhases", budget.compositionPanels());
 			row(summary, "privateDispatchContract", AcademyInitialPrivateDispatch072.VERSION, AcademyInitialPrivateDispatch072.STOCK_GUARD);
+			if (AcademyInitialInventory072.enabled())
+			{
+				row(summary, "privateInventorySettlement", AcademyInitialInventory072.SCHEMA, execution.environment(),
+					"NO_PERSISTENT_INVENTORY_OR_COURSE_CREDIT");
+			}
 			row(summary, "privateExecutorPanelsReservedAcrossAllPhases", budget.privateExecutorPanels());
 			row(summary, "unitsWithoutAnIsolatedExecutor", units.values().stream().filter(u -> u.work == Work.UNAVAILABLE_EXECUTOR).count());
 			row(summary, "unavailableExecutorDriverReferences", units.values().stream().filter(u -> u.work == Work.UNAVAILABLE_EXECUTOR)
@@ -1360,6 +1365,13 @@ public final class AcademyInitialCurriculum072
 			}
 			if (!blocked && scoped.contains(operation))
 			{
+				if (route == AcademyInitialPrivateDispatch072.Route.STOCK_WEAPON_CONVERSION
+					|| route == AcademyInitialPrivateDispatch072.Route.STOCK_EMPTY_CORPSE_CLAIM)
+				{
+					add(Work.STOCK_NUMERIC_STATE, AcademyInitialInventory072.SCHEMA + "/" + route + "/AFTER_NATIVE_ADMISSION",
+						probe.within(List.of()), 0, proof);
+					continue;
+				}
 				final String stock = AcademyInitialEventLaw072.exactState(boundary, operation);
 				if (!stock.isEmpty())
 				{

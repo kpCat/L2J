@@ -36,6 +36,9 @@ final class AcademyInitialPrivateDispatch072
 		NPC_TEMPLATE_ELEMENT("Intrinsic", ""),
 		STOCK_EVENT("Intrinsic", ""),
 		STOCK_SPOIL("Spoil", ""),
+		STOCK_WEAPON_CONVERSION("ConvertItem", ""),
+		STOCK_CORPSE_CLAIM("Sweeper", ""),
+		STOCK_EMPTY_CORPSE_CLAIM("Sweeper", ""),
 		STOCK_SPOIL_NO_MONSTER("", "Spoil");
 
 		final String binding;
@@ -63,6 +66,9 @@ final class AcademyInitialPrivateDispatch072
 				case STOCK_SPOIL -> atom.handler().equals(binding) && atom.scope().equals("GENERAL") && atom.before() == 0
 					&& (atom.operation().equals("SPOIL_MARK") && atom.after() == 1 || atom.phase().equals("TRIAL")
 						&& atom.operation().equals("INSTANT_RESIST") && (atom.after() == 0 || atom.after() == 1));
+				case STOCK_WEAPON_CONVERSION -> AcademyInitialInventory072.Transaction.CONVERSION.witnesses(atom);
+				case STOCK_CORPSE_CLAIM -> AcademyInitialInventory072.Transaction.SWEEP.witnesses(atom);
+				case STOCK_EMPTY_CORPSE_CLAIM -> AcademyInitialInventory072.Transaction.EMPTY_SWEEP.witnesses(atom);
 				case STOCK_SPOIL_NO_MONSTER -> false;
 			};
 		}
@@ -124,6 +130,17 @@ final class AcademyInitialPrivateDispatch072
 			return AcademyDoorUnlock068.supports(skill) ? new Boundary(Route.LOCKPICK, "") : null;
 		}
 		if (AcademyEquippedEscape068.admits(setup, skill)) { return new Boundary(Route.EQUIPPED_ESCAPE, ""); }
+		final var transaction = AcademyInitialInventory072.transaction(recipe, skill);
+		if (transaction != null)
+		{
+			final var route = switch (transaction)
+			{
+				case CONVERSION -> Route.STOCK_WEAPON_CONVERSION;
+				case SWEEP -> Route.STOCK_CORPSE_CLAIM;
+				case EMPTY_SWEEP -> Route.STOCK_EMPTY_CORPSE_CLAIM;
+			};
+			return new Boundary(route, "");
+		}
 		final var cast = setup.npcCast();
 		if (cast != null && cast.recipient() >= 0 && cast.id() == skill.getId() && cast.rank() == skill.getLevel()
 			&& !cast.fieldSupport() && !cast.absorbProbe() && cast.reflectWeapon() == null && AcademyNpcElement068.annotation(skill))
@@ -220,6 +237,8 @@ final class AcademyInitialPrivateDispatch072
 		if (result.atoms().stream().anyMatch(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
 			&& atom.ownerId() == owner && atom.sourceId() == source && atom.ownerEpoch() == epoch && atom.instanceId() == instance
 			&& (boundary.route() != Route.STOCK_SPOIL || atom.targetId() == target)
+			&& (boundary.route() != Route.STOCK_CORPSE_CLAIM && boundary.route() != Route.STOCK_EMPTY_CORPSE_CLAIM || atom.targetId() == target
+				|| result.recipients().get(atom.targetId()) == AcademyCampaign.Recipient.SECONDARY_ENEMY)
 			&& boundary.witnesses(atom))) { return MATCHED; }
 		return "PRIVATE_DISPATCH_UNATTRIBUTED";
 	}

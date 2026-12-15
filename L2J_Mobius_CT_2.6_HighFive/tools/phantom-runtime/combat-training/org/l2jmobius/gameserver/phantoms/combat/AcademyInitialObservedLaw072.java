@@ -180,7 +180,8 @@ final class AcademyInitialObservedLaw072
 	{
 		if (AcademyInitialEventLaw072.event(contract) != null) { return true; }
 		final var fields = contract.split("/", -1);
-		if (fields.length < 5 || fields[fields.length - 1].equals("EXCLUDED") || AcademyNumericImpactGate072.supports(contract)) { return false; }
+		if (fields.length < 5 || AcademyNumericImpactGate072.supports(contract)) { return false; }
+		if (fields[fields.length - 1].equals("EXCLUDED") && !inventorySettlement(fields)) { return false; }
 		final String scope = fields[fields.length - 5], handler = fields[fields.length - 4];
 		if (!handler.matches("[A-Za-z0-9]+")) { return false; }
 		for (EffectScope value : EffectScope.values())
@@ -188,6 +189,16 @@ final class AcademyInitialObservedLaw072
 			if (value.name().equals(scope)) { return true; }
 		}
 		return false;
+	}
+
+	private static boolean inventorySettlement(String[] fields)
+	{
+		if (fields.length < 8) { return false; }
+		final int boundary = fields.length - 6;
+		if (!fields[boundary - 1].equals("1") || !fields[boundary - 2].equals("ACADEMY_PRIVATE_DISPATCH")
+			|| !fields[boundary + 1].equals("GENERAL")) { return false; }
+		return fields[boundary].equals("STOCK_CORPSE_CLAIM") && fields[boundary + 2].equals("Sweeper")
+			|| fields[boundary].equals("STOCK_WEAPON_CONVERSION") && fields[boundary + 2].equals("ConvertItem");
 	}
 
 	private static String operator(String contract)

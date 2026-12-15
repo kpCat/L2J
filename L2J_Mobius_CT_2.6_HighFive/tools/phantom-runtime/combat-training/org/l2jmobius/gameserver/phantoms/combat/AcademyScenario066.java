@@ -651,7 +651,12 @@ public final class AcademyScenario066
 			? AcademyInitialPrivateDispatch072.stockSpoilRoute(recipe, skill) : null;
 		final boolean observeSpoil = spoilRoute == AcademyInitialPrivateDispatch072.Route.STOCK_SPOIL;
 		final boolean inactiveSpoil = spoilRoute == AcademyInitialPrivateDispatch072.Route.STOCK_SPOIL_NO_MONSTER;
-		if (skill != null && (skill.isGMSkill() || !observeSpoil && !inactiveSpoil && bindings.stream().anyMatch(binding -> !binding.researchable())))
+		final var transaction = initialCurriculum && linked == null && itemId == 0 && AcademyInitialInventory072.enabled()
+			&& PlayerNativeWork.transientInventory(actor)
+			? AcademyInitialInventory072.transaction(recipe, skill) : null;
+		final String privateHandler = observeSpoil || inactiveSpoil ? "Spoil" : transaction == null ? "" : transaction.handler;
+		if (skill != null && (skill.isGMSkill() || bindings.stream().anyMatch(binding -> !binding.researchable()
+			&& !binding.handler().equals(privateHandler))))
 		{ return refused("OUTSIDE_PRIVATE_DOMAIN"); }
 		final boolean summonsTrap = bindings.stream().anyMatch(b -> b.handler().equals("SummonTrap"));
 		final CubicMode cubicMode = guideCubic ? CubicMode.HEAL : recipe.setup() == null ? null : recipe.setup().cubicMode();
@@ -671,7 +676,7 @@ public final class AcademyScenario066
 		}
 		final int cubicPatient = healRecipient == null ? 0 : healRecipient.getObjectId();
 		final boolean bareSlot = AcademyMechanics.bareAbnormalSlot(skill);
-		if (skill != null && !skill.isPassive() && !safeCast(skill, true, observeSpoil || inactiveSpoil)
+		if (skill != null && !skill.isPassive() && !safeCast(skill, true, privateHandler)
 			&& !(bareSlot && admittedSlotTarget(skill)))
 		{ return refused("REQUIRES_SPECIALIZED_NATIVE_LIFECYCLE"); }
 		final var talisman = linked == null && item == null ? AcademyTactics.equippedTalisman(actor, skill) : null;
@@ -692,7 +697,13 @@ public final class AcademyScenario066
 		}
 		if (bindings.stream().anyMatch(b -> b.handler().equals("TargetCancel")) && selector == Target.ENEMY)
 		{ announcedCast(scene, enemy, actor, cancelled); }
-		if (preparedTarget == null && (selector == Target.DEAD_ALLY || selector == Target.DEAD_ENEMY))
+		if (transaction != null && transaction.sweep())
+		{
+			final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+			if (!(target instanceof Monster monster) || !AcademyInitialInventory072.prepareSweep(actor, monster, end, cancelled))
+			{ return refused("NATIVE_INVENTORY_CLAIM_NOT_PREPARED"); }
+		}
+		else if (preparedTarget == null && (selector == Target.DEAD_ALLY || selector == Target.DEAD_ENEMY))
 		{
 			final Creature killer = selector == Target.DEAD_ALLY ? enemy : actor;
 			PlayerNativeWork.run(actor, "ACADEMY_CORPSE_SETUP", () -> target.doDie(killer));
@@ -746,9 +757,11 @@ public final class AcademyScenario066
 			}
 		}
 		final String initial = AcademyNativeEpisode.initialDigest(scene.left(), enemies, recipe.setup());
+		final Creature contextTarget = transaction != null && transaction.sweep() && skill.getTargetType() == TargetType.AURA_CORPSE_MOB
+			? actor : target;
 		final String key = guideCubic ? AcademyTactics.npcLifeCubicComponentKey(actor, skill, recipe.setup().supportGrant().route())
 			: item != null ? AcademyTactics.itemComponentKey(actor, target, skill, itemId)
-			: linked == null ? AcademyTactics.componentKey(actor, target, skill) : AcademyTactics.componentKey(actor, linked, target, skill);
+			: linked == null ? AcademyTactics.componentKey(actor, contextTarget, skill) : AcademyTactics.componentKey(actor, linked, target, skill);
 		if (key.isEmpty()) { return refused("PRIMITIVE_CONTEXT_UNAVAILABLE"); }
 		final String area = AcademyKnowledge.areaContext(key, scene.left().size(), enemies.size());
 		// A primitive uses the unmodified stock cast. Frozen rows are read only to calibrate the observed outcome.
@@ -876,6 +889,13 @@ public final class AcademyScenario066
 			if (inactiveSpoil && selected.stream().anyMatch(WorldObject::isMonster)) { return refused("EXACT_PRIVATE_SPOIL_RECIPIENT"); }
 			if (observeSpoil && selected.stream().anyMatch(object -> !(object instanceof Monster monster) || monster.isAlikeDead()))
 			{ return refused("EXACT_PRIVATE_SPOIL_RECIPIENT"); }
+			final var conversion = transaction == AcademyInitialInventory072.Transaction.CONVERSION
+				? AcademyInitialInventory072.OpeningWeapon.capture(actor) : null;
+			final var claim = transaction != null && transaction.sweep() && target instanceof Monster monster
+				? AcademyInitialInventory072.SweepClaim.capture(monster, scene.left(), transaction) : null;
+			if (transaction == AcademyInitialInventory072.Transaction.CONVERSION && conversion == null
+				|| transaction != null && transaction.sweep() && (claim == null || !selected.equals(List.of(target))))
+			{ return refused("NATIVE_INVENTORY_ADMISSION"); }
 			if (skill != null && (source.isSkillDisabled(skill) || linked == null && skill.blockedByStockEquipment(actor) || !source.checkDoCastConditions(skill)
 				|| !skill.checkCondition(source, target, false, false))) { return refused("NATIVE_CAST_CONDITION"); }
 			final Creature primary = skill == null ? target : switch (skill.getTargetType())
@@ -948,6 +968,7 @@ public final class AcademyScenario066
 				while (System.nanoTime() < until)
 				{
 					checkStop(cancelled);
+					if (claim != null && trace.primaryCastFinished() && claim.settled()) { break; }
 					if (delayedRevival && trace.primaryCastFinished() && !castingStatus(source)) { break; }
 					if (talisman != null)
 					{
@@ -1018,6 +1039,18 @@ public final class AcademyScenario066
 					}
 				}
 				final var settlement = trace.impact().settlement();
+				if (transaction != null)
+				{
+					final boolean castFinished = conversion != null ? settlement != null : trace.primaryCastFinished();
+					if (!castFinished) { return refused("NATIVE_INVENTORY_CAST_UNFINISHED"); }
+					if (!(conversion != null ? conversion.settled(actor) : claim.settled()))
+					{ return refused("NATIVE_INVENTORY_UNSETTLED"); }
+					final var binding = bindings.stream().filter(candidate -> candidate.scope() == EffectScope.GENERAL
+						&& candidate.handler().equals(transaction.handler)).findFirst().orElseThrow();
+					values.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(),
+						target.getObjectId(), actor.getInstanceId(), skill.getId(), skill.getLevel(), binding.ordinal(), EffectScope.GENERAL.name(),
+						transaction.handler, "SETTLED", transaction.operation, 0, 1));
+				}
 				if (Boolean.getBoolean("phantom.academy.impactNumericForecast"))
 				{
 					final var numeric = trace.numericImpactMetrics(settlement);
@@ -1685,15 +1718,15 @@ public final class AcademyScenario066
 
 	static boolean safeCast(Skill skill, boolean receivedChains)
 	{
-		return safeCast(skill, receivedChains, false);
+		return safeCast(skill, receivedChains, "");
 	}
 
-	private static boolean safeCast(Skill skill, boolean receivedChains, boolean privateSpoil)
+	private static boolean safeCast(Skill skill, boolean receivedChains, String privateHandler)
 	{
 		if (AcademyMechanics.safeForPrivateDispatch(skill)) { return true; }
 		for (var binding : AcademyMechanics.bindings(skill))
 		{
-			if (privateSpoil && binding.scope() == EffectScope.GENERAL && binding.handler().equals("Spoil")) { continue; }
+			if (binding.scope() == EffectScope.GENERAL && binding.handler().equals(privateHandler)) { continue; }
 			if (!binding.researchable()) { return false; }
 			if (binding.execution() == AcademyMechanics.Execution.CAST || binding.execution() == AcademyMechanics.Execution.TOGGLE) { continue; }
 			if (binding.handler().equals("ChannelSkill") || binding.handler().equals("ChannelUpkeep"))

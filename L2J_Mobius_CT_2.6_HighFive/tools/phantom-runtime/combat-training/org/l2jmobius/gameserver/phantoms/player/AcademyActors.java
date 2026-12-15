@@ -1081,6 +1081,12 @@ public final class AcademyActors implements AutoCloseable
 		}
 	}
 
+	public static boolean transientInventoryRequested()
+	{
+		return Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live")
+			&& Boolean.getBoolean("phantom.academy.transientInventory");
+	}
+
 	private void createPlayer(List<Player> team, int clazz, AcademyScenarioSpec.Actor setup, Location at, SplittableRandom random,
 		boolean lesson, WeaponType openingWeapon, int omittedReagent, ZoneId expectedZone) throws Exception
 	{
@@ -1098,7 +1104,7 @@ public final class AcademyActors implements AutoCloseable
 		});
 		owner.outbound = player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512));
 		if (setup.gear() != null || setup.beastShots() != null) { owner.scope.preserveAcademyStockShotProfile(); }
-		if (Boolean.getBoolean("phantom.academy.transientInventory")) { owner.scope.enableAcademyTransientInventory(); }
+		if (transientInventoryRequested()) { owner.scope.enableAcademyTransientInventory(); }
 		final var setName = Player.class.getDeclaredMethod("setUnpublishedCreationName", String.class);
 		setName.setAccessible(true);
 		setName.invoke(player, "Academy" + id);
