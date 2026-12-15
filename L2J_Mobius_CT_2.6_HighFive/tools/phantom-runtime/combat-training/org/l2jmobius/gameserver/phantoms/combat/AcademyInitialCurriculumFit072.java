@@ -1963,6 +1963,8 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "stage", "boundary", "freshAttempts", "proof", "proofSha256");
 			for (Stage stage : Stage.values())
 			{
+				final var proof = proofPath(input, proofs, stage);
+				final boolean frozenAtEntry = Files.exists(proof, NOFOLLOW_LINKS);
 				final String scope = stage == Stage.FIT ? input.fitScope() : PhantomCombatScenarioGenerator.digest(String.join("\n",
 					AcademyInitialObservedLaw072.SCHEMA, input.plan(), input.reader(), input.unit(), stage.name(), fitPin, qualPin));
 				final var blocks = input.blocks(input.orders(stage), null).primary();
@@ -1972,12 +1974,12 @@ public final class AcademyInitialCurriculumFit072
 				{
 					require(idle != null, "exclusive native observed law panel");
 					final var block = progress.next();
-					AcademyInitialEvidence072.issue(input.root(), block.order().fixture(), stage, input.plan(), scope);
-					observe(bank, scope, block, block.stockFirst(), idle);
+					final String nativeScope = observedLawScope(input, proofs, block, scope, fitPin, qualPin);
+					AcademyInitialEvidence072.issue(input.root(), block.order().fixture(), stage, input.plan(), nativeScope);
+					observe(bank, nativeScope, block, block.stockFirst(), idle);
 					consumed++;
 					progress = observedLawProgress(input, guard, bank, stage, scope, fitPin, qualPin, blocks, model);
 				}
-				final var proof = proofPath(input, proofs, stage);
 				if (!progress.accepted())
 				{
 					require(Files.notExists(proof, NOFOLLOW_LINKS), "published observed law proof lost its observations");
@@ -1991,11 +1993,60 @@ public final class AcademyInitialCurriculumFit072
 				row(out, stage, progress.boundary(), consumed - before, input.root().relativize(proof), pin);
 				if (stage == Stage.FIT) { model = progress.model(); fitPin = pin; }
 				if (stage == Stage.QUALIFICATION) { qualPin = pin; }
+				// Give sibling families a turn to freeze the same phase before requesting the next phase.
+				if (idle != null && !frozenAtEntry) { break; }
 			}
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		AcademyCourseStorage.seal(output, buffer.toString(), 4096);
 		return consumed;
+	}
+
+	private static String observedLawScope(ProofInput input, Path proofs, Block block, String solo, String fitPin, String qualPin)
+		throws IOException
+	{
+		final var order = block.order();
+		if (order.stage() == Stage.FIT) { return solo; }
+		final String key = observationKey(input.plan(), block, block.job(block.stockFirst()));
+		var shared = AcademyInitialEvidence072.sharedLaw(input.root(), key, order.stage());
+		final var prior = new AcademyInitialEvidence072.FrozenLaw(fitPin, qualPin);
+		if (shared == null)
+		{
+			final var admitted = new TreeMap<String, AcademyInitialEvidence072.FrozenLaw>();
+			for (String unit : order.units().split(",", -1))
+			{
+				final var sibling = input.withUnit(unit, input.reader());
+				final String siblingFit = frozenObservedLaw(sibling, proofs, Stage.FIT, "-");
+				if (siblingFit.isEmpty()) { continue; }
+				final String siblingQual = order.stage() == Stage.BLIND
+					? frozenObservedLaw(sibling, proofs, Stage.QUALIFICATION, siblingFit) : "-";
+				if (!siblingQual.isEmpty())
+				{ admitted.put(unit, new AcademyInitialEvidence072.FrozenLaw(siblingFit, siblingQual)); }
+			}
+			require(prior.equals(admitted.get(input.unit())), "the observing family has a replayed predecessor");
+			if (admitted.size() < 2) { return solo; }
+			shared = AcademyInitialEvidence072.authorizeSharedLaw(input.root(), key, order.stage(), admitted);
+		}
+		return shared.permits(input.unit(), prior) ? shared.scope() : solo;
+	}
+
+	private static String frozenObservedLaw(ProofInput input, Path directory, Stage stage, String fitPin) throws IOException
+	{
+		final var path = proofPath(input, directory, stage);
+		if (Files.notExists(path, NOFOLLOW_LINKS)) { return ""; }
+		final var proof = AcademyCampaign.plain(path);
+		require(Files.size(proof) <= 128 * 1024, "bounded observed law phase proof");
+		try (var in = reader(proof))
+		{
+			require(String.join("\t", AcademyInitialObservedLaw072.SCHEMA, input.plan(), input.index(), input.reader(),
+				input.unit(), fitPin, "-").equals(in.readLine()), "same law, plan, reader, and predecessor proof");
+			final String phase = in.readLine();
+			require(phase != null, "observed law phase header");
+			final var fields = phase.split("\t", -1);
+			require(fields.length == 8 && fields[0].equals("stage") && fields[1].equals(stage.name()) && fields[6].equals("boundary")
+				&& fields[7].equals(stage == Stage.FIT ? "FIT_FROZEN" : "COHORT_CALIBRATED"), "published observed law predecessor");
+		}
+		return digest(proof);
 	}
 
 	/** Replay the same prefix, even if another proof later observes more initial FIT orders. */
@@ -2013,14 +2064,25 @@ public final class AcademyInitialCurriculumFit072
 		String boundary = "PANEL_EXHAUSTED";
 		try (var out = new BufferedWriter(nativeFrames))
 		{
-			row(out, "fixture", "seed", "nativeEvidence", "observedOutputs", "outputPin");
+			row(out, "fixture", "seed", "nativeEvidence", "evidenceScope", "observedOutputs", "outputPin");
 			for (var block : blocks)
 			{
 				final var order = block.order();
-				final var observation = readObservation(bank, scope, block, block.stockFirst());
+				String evidenceScope = scope;
+				var observation = readObservation(bank, scope, block, block.stockFirst());
+				if (observation == null && !fitting)
+				{
+					final String orderKey = observationKey(input.plan(), block, block.job(block.stockFirst()));
+					final var shared = AcademyInitialEvidence072.sharedLaw(input.root(), orderKey, stage);
+					if (shared != null && shared.permits(input.unit(), new AcademyInitialEvidence072.FrozenLaw(fitPin, qualPin)))
+					{
+						evidenceScope = shared.scope();
+						observation = readObservation(bank, evidenceScope, block, block.stockFirst());
+					}
+				}
 				if (observation == null) { boundary = "WAITING_FOR_RESERVED_OBSERVATIONS"; next = block; break; }
 				final var measured = AcademyInitialObservedLaw072.measure(guard.contract(), order.objective(), observation.result());
-				row(out, order.fixture(), order.seed(), observation.pin(), measured.size(),
+				row(out, order.fixture(), order.seed(), observation.pin(), evidenceScope, measured.size(),
 					PhantomCombatScenarioGenerator.digest(new TreeMap<>(measured).toString()));
 				if (!fitting && !values.keySet().containsAll(measured.keySet())) { boundary = "UNSEEN_NATIVE_OUTPUT"; break; }
 				measured.forEach((key, value) ->

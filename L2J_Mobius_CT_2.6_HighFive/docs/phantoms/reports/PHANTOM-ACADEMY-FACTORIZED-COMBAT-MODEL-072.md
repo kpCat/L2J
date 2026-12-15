@@ -7614,3 +7614,27 @@ D5, K0, K5, K7. Выбрана Academy 071, принято 40 фактическ
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+## Независимая нативная проверка нескольких зафиксированных законов одним боем
+
+**D1, D3–D4, K1–K4.** Новый журнал позволяет одному и тому же зарезервированному нативному опыту измерять несколько законов, если у каждого до выдачи опыта запечатан FIT, а перед BLIND также QUAL. Авторизация включает точную фазу и физическое задание, список семейств и их предшествующие SHA. Поздно зафиксированное семейство ждёт собственного опыта. Читатель повторно сверяет свою цепочку и точную квитанцию. Размеры выборок, пороги и независимость фаз сохранены.
+
+В полном плане найдено 669 потенциально совместных повторов из верхнего резерва 1 994. Экономия зависит от фактического порядка фиксации фаз. Консервативная смета сохраняет 29 194–42 513 нативных работ и 310 397 входов модели. При появлении проверенных исполнителей и независимых постановок для 21 отложенного семейства сценарий даёт 29 584–43 773 работы, 7,480–11,067 суток при 206 jobs/h и 80% полезной загрузке. Фактический полный ETA неизвестен. Остаток включает 501 дефицит фазы, 306 зарезервированных пост-FIT опытов без применимого пути сбора и 337 зависимостей от 21 отложенного семейства. В принятом индексе 40 закрытий и 319 068 открытых ID. Все 319 108 строк карты и 26 исходных BLIND сохранены побайтно.
+
+**D2, D6, K4, K6.** JDK25, Ant055, `jar --validate` и `--shared-law` прошли. Контрактом проверены отказ позднему семейству, запрет повторной записи авторизации, точные предшественники и несовместимость QUAL с BLIND. Полный экспорт занял 174,100 с wall и 151,297 с CPU, независимое чтение 20,786 с wall и 16,156 с CPU, один CPU BelowNormal. Нативные бои не проводились. Число автоматических семейных маршрутов остаётся 432, основные нативные работы 17 180, из них 13 158 достижимы через автоматический пакет.
+
+| Артефакт в `adaptive-discovery-admission` | SHA-256 |
+| --- | --- |
+| `initial-observed-shared-plan/summary.tsv` | `44d5fa91ca43eeb5b94702f83c8dac482fea4bae9098c1e6470870f5d1a2b5e7` |
+| `initial-observed-shared-cost/summary.tsv` | `53cdb44cd75e4c8d3ff7c1b880fce1e26e871e3db6c516764b82f5bbcd5230ef` |
+| `initial-observed-shared-reduced/summary.tsv` | `42ac38bce9ad20351951c09bdaf0917a5627726f5d889534fefdbda22fc53fcf` |
+| `initial-observed-shared-read/family-agenda.tsv` | `858eedfa4e5443fd79319aeedb950df154edbe36deb5e26ada11b42232062e5d` |
+| `initial-observed-shared-workload.json` | `7fc7a2600ae5de5fb454fd3a272585be1c3cc1cc451e2a641ad0c755cf4eb63d` |
+| `build/AcademyInitialSharedLawTrainer.jar` | `e369b5ce6c3b12f3a4170c600c9d4e1de8262bb0d47065c2f2f001422499b4b3` |
+
+**D5, K0, K5, K7.** Академия остаётся на 071. SHA принятого индекса и действующего `ACADEMY-PROGRESS.html` прежние. Academy OFF, NO_DEPLOY. GS, LS, SQL и 073 не запускались. В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` сохранены закреплённые таблицы, JAR и одно свидетельство контракта. Позднее удалены 59 файлов своей временной сборки на 4 606 622 байта после проверки владельца, пути, ссылок и writers. Backup и активных процессов этой проверки нет.
+
+Git scope включает `AcademyInitialEvidence072.java`, `AcademyInitialEvidence072Checks.java`, `AcademyInitialCurriculumFit072.java`, `AcademyInitialObservedLaw072.java`, `AcademyInitialFamilyAgenda072.java` и этот отчёт. Для ограниченной публикации используются `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Share independent Academy observations after family freeze" -- <paths>`, `git push origin HEAD:feature/phantom-world` и отдельная `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.

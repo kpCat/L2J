@@ -22,6 +22,39 @@ public final class AcademyInitialEvidence072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 2 && args[0].equals("--shared-law"))
+		{
+			final var run = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+			final var root = Files.createDirectory(run.resolve("shared-law-contract"));
+			final String order = pin("exact physical order"), a = pin("first family"), b = pin("second family"), late = pin("late family");
+			final var first = new AcademyInitialEvidence072.FrozenLaw(pin("first FIT"), "-");
+			final var second = new AcademyInitialEvidence072.FrozenLaw(pin("second FIT"), "-");
+			final var original = AcademyInitialEvidence072.authorizeSharedLaw(root, order, Stage.QUALIFICATION, Map.of(a, first, b, second));
+			require(original.permits(a, first) && original.permits(b, second) && !original.permits(late, first)
+				&& !original.permits(a, second) && original.equals(AcademyInitialEvidence072.sharedLaw(root, order, Stage.QUALIFICATION)),
+				"only exact prior forecasts frozen together can share the native arm");
+			try
+			{
+				AcademyInitialEvidence072.authorizeSharedLaw(root, order, Stage.QUALIFICATION, Map.of(a, first, b, second, late, first));
+				throw new AssertionError("late qualification attachment");
+			}
+			catch (IOException refused)
+			{
+				require(original.equals(AcademyInitialEvidence072.sharedLaw(root, order, Stage.QUALIFICATION)),
+					"a late family cannot alter the first authorization");
+			}
+			try
+			{
+				AcademyInitialEvidence072.sharedLaw(root, order, Stage.BLIND);
+				throw new AssertionError("qualification read as blind");
+			}
+			catch (IOException refused)
+			{
+				require(refused.getMessage().contains("exact post-FIT physical order"), "sharing preserves the independent phase");
+			}
+			System.out.println("ACADEMY_INITIAL_SHARED_LAW_OK");
+			return;
+		}
 		if (args.length == 1 && args[0].equals("--observed-law"))
 		{
 			final String trial = "0:GENERAL:SomeEffect:TRIAL:EFFECT_RESIST:TARGET";

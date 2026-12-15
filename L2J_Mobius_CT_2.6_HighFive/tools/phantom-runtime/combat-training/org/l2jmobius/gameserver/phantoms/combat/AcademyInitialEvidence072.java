@@ -23,8 +23,15 @@ final class AcademyInitialEvidence072
 	private static final String FIELD = "fitEvidenceScope";
 	private static final String ISSUES = "initial-fixture-issues";
 	private static final int ISSUE_LIMIT = 512;
+	private static final String LAW_SHARING = "ACADEMY_INITIAL_SHARED_LAW_OBSERVATION/1";
+	private static final int LAW_SHARING_LIMIT = 32 * 1024;
 
 	record Issue(Stage stage, String plan, String scope) { }
+	record FrozenLaw(String fit, String qualification) { }
+	record SharedLaw(String scope, Map<String, FrozenLaw> admitted)
+	{
+		boolean permits(String unit, FrozenLaw prior) { return prior.equals(admitted.get(unit)); }
+	}
 
 	static boolean permitsPreparationReserve(String contract)
 	{
@@ -129,6 +136,60 @@ final class AcademyInitialEvidence072
 		require(f.length == 5 && f[0].equals(ISSUE_SCHEMA) && f[1].equals(fixture) && pin(f[3]) && pin(f[4]), "sealed fixture issue");
 		return new Issue(Stage.valueOf(f[2]), f[3], f[4]);
 	}
+
+	static SharedLaw sharedLaw(Path root, String order, Stage stage) throws IOException
+	{
+		final var path = sharedLawPath(root, order, stage);
+		if (Files.notExists(path, NOFOLLOW_LINKS)) { return null; }
+		final var file = AcademyCampaign.plain(path);
+		require(Files.isRegularFile(file, NOFOLLOW_LINKS) && Files.size(file) <= LAW_SHARING_LIMIT, "bounded shared observation authorization");
+		final String body = CombatTrainingCourseLedger.checked(Files.readString(file));
+		final var rows = body.lines().toList();
+		require(rows.size() >= 3 && rows.getFirst().equals(sharedLawHeader(order, stage)), "same exact post-FIT physical order");
+		final var admitted = new TreeMap<String, FrozenLaw>();
+		for (String row : rows.subList(1, rows.size()))
+		{
+			final var f = row.split("\t", -1);
+			require(f.length == 3, "one prerequisite chain per sharing family");
+			final var prior = new FrozenLaw(f[1], f[2]);
+			require(validFrozenLaw(f[0], prior, stage) && admitted.putIfAbsent(f[0], prior) == null, "sealed independent prerequisites");
+		}
+		return new SharedLaw(PhantomCombatScenarioGenerator.digest(body), Map.copyOf(admitted));
+	}
+
+	/** Persist the authorized families before requesting the one physical native arm. Caller holds the native lease. */
+	static SharedLaw authorizeSharedLaw(Path root, String order, Stage stage, Map<String, FrozenLaw> admitted) throws IOException
+	{
+		require(admitted.size() >= 2, "sharing needs two frozen families");
+		final var path = sharedLawPath(root, order, stage);
+		final var directory = path.getParent();
+		if (Files.notExists(directory, NOFOLLOW_LINKS)) { Files.createDirectory(directory); }
+		AcademyCampaign.plain(directory);
+		final var body = new StringBuilder(sharedLawHeader(order, stage)).append('\n');
+		for (var entry : new TreeMap<>(admitted).entrySet())
+		{
+			final var prior = entry.getValue();
+			require(validFrozenLaw(entry.getKey(), prior, stage), "prior phase frozen before sharing");
+			body.append(String.join("\t", entry.getKey(), prior.fit(), prior.qualification())).append('\n');
+		}
+		AcademyCourseStorage.seal(path, CombatTrainingCourseLedger.seal(body.toString()), LAW_SHARING_LIMIT);
+		return sharedLaw(root, order, stage);
+	}
+
+	private static Path sharedLawPath(Path root, String order, Stage stage) throws IOException
+	{
+		require(pin(order) && stage != Stage.FIT, "exact independent post-FIT order");
+		final var directory = root.resolve("initial-shared-law-observations");
+		if (Files.exists(directory, NOFOLLOW_LINKS)) { AcademyCampaign.plain(directory); }
+		return directory.resolve(order + ".tsv");
+	}
+
+	private static boolean validFrozenLaw(String unit, FrozenLaw prior, Stage stage)
+	{
+		return pin(unit) && pin(prior.fit()) && (stage == Stage.QUALIFICATION ? prior.qualification().equals("-") : pin(prior.qualification()));
+	}
+
+	private static String sharedLawHeader(String order, Stage stage) { return String.join("\t", LAW_SHARING, order, stage.name()); }
 
 	private static boolean pin(String value) { return value.matches("[a-f0-9]{64}"); }
 

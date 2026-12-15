@@ -13,7 +13,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 /** Conditional estimates for attributed native outputs in a reserved operator panel. */
 final class AcademyInitialObservedLaw072
 {
-	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/1";
+	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/2";
 	static final int SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
 
 	private record Binding(EffectScope scope, String handler) { }
