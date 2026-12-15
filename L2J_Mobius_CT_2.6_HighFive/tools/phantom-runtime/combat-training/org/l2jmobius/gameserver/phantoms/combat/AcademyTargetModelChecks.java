@@ -61,9 +61,9 @@ public final class AcademyTargetModelChecks
 		final String mode = args.length == 5 ? args[4] : "";
 		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
 			&& !mode.equals("--duration") && !mode.equals("--area") && !mode.equals("--direct-composition") && !mode.equals("--effect-point")
-			&& !mode.equals("--effect-point-source") && !mode.equals("--effect-point-linked")
+			&& !mode.equals("--effect-point-source") && !mode.equals("--effect-point-linked") && !mode.equals("--zone-admission")
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point|--effect-point-source|--effect-point-linked]"); }
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point|--effect-point-source|--effect-point-linked|--zone-admission]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -77,7 +77,16 @@ public final class AcademyTargetModelChecks
 		AcademyActors.bootstrap(game, geo);
 		final var baseline = new AcademyActors.WorldBaseline();
 		String threatProof = null;
-		if (mode.equals("--heal"))
+		String zoneProof = null;
+		if (mode.equals("--zone-admission"))
+		{
+			final String environment = String.join("\t", args[2], args[3], AcademyOrdinaryGeometry.fingerprint(geo));
+			final var guard = AcademyInitialZoneAdmission072.load(game, environment);
+			zoneProof = String.join("\n", AcademyInitialZoneAdmission072.SCHEMA, environment + "\t" + guard.authority(),
+				checkZoneAdmission(guard, PlayerClass.CLERIC, 39, 9057, 943879L),
+				checkZoneAdmission(guard, PlayerClass.DUELIST, 79, 9058, 943891L)) + "\n";
+		}
+		else if (mode.equals("--heal"))
 		{
 			checkHealing(PlayerClass.CLERIC, PlayerClass.WARRIOR, 39);
 			checkHealing(PlayerClass.CARDINAL, PlayerClass.DUELIST, 79);
@@ -133,12 +142,37 @@ public final class AcademyTargetModelChecks
 		}
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
+		if (zoneProof != null) { AcademyCourseStorage.seal(root.resolve("stock-zone-admission-parity.tsv"), zoneProof, 4096); }
 		if (mode.equals("--area")) { writeAreaRanks(root, args[2], args[3]); }
 		if (threatProof != null)
 		{
 			final var name = linkedThreat ? "stock-effect-point-linked-parity.tsv"
 				: threatSource == null ? "stock-effect-point-parity.tsv" : "stock-effect-point-source-parity.tsv";
 			AcademyCourseStorage.seal(root.resolve(name), threatProof, 4096);
+		}
+	}
+
+	private static String checkZoneAdmission(AcademyInitialZoneAdmission072 guard, PlayerClass profession, int level, int skill, long seed)
+		throws Exception
+	{
+		final String arena = "coliseum";
+		final var rank = AcademyMechanisticModel.rank(skill, 1);
+		final var excluded = guard.exclusion(arena, rank);
+		final var venue = org.l2jmobius.gameserver.phantoms.player.AcademyArena.stockZone(arena);
+		require(!excluded.isEmpty() && venue != null, "independent ordinary exclusion inside the scoped stock arena");
+		try (var scene = AcademyActors.open(arena, new int[] { profession.getId() }, new int[0], level, 1, seed, "good",
+			0, 36, null, "ordinary", false))
+		{
+			final var owner = scene.left().getFirst();
+			require(!owner.isGM() && !owner.isFakePlayer() && venue.isInsideZone(owner), "actual nonexempt actor in stock arena");
+			final var absent = new org.l2jmobius.gameserver.model.conditions.ConditionPlayerInsideZoneId(excluded);
+			final var available = new org.l2jmobius.gameserver.model.conditions.ConditionPlayerInsideZoneId(java.util.Set.of(venue.getId()));
+			require(!absent.testImpl(owner, owner, rank, null) && available.testImpl(owner, owner, rank, null)
+				&& !rank.checkCondition(owner, owner, false, false), "native named-zone predicate refuses while actual arena inclusion holds");
+			final var proof = String.join("\t", arena, Long.toString(seed), skill + ":1", new java.util.TreeSet<>(excluded).toString(),
+				"NATIVE_CAST_REFUSED", "NATIVE_ARENA_ZONE_PRESENT");
+			System.out.println("ACADEMY_STOCK_ZONE_ADMISSION_PARITY\t" + proof);
+			return proof;
 		}
 	}
 

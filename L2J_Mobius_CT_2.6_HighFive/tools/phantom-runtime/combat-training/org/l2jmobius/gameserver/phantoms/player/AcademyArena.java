@@ -38,6 +38,15 @@ public final class AcademyArena
 
 	public static List<String> ids() { return List.copyOf(catalog().keySet()); }
 
+	/** The same stock arena boundary used by the isolated formation solver. */
+	public static ArenaZone stockZone(String id)
+	{
+		return stockZoneName(catalog().get(id));
+	}
+
+	private static ArenaZone stockZoneName(String name)
+	{ return name == null ? null : ZoneManager.getInstance().getZoneByName(name, ArenaZone.class); }
+
 	/** The seed enters the stock arena solver only through this separation. */
 	public static int formationGap(long seed, int openingDistance)
 	{
@@ -64,7 +73,7 @@ public final class AcademyArena
 			throw new AcademyActors.Unsupported(peace != null ? "PRISON_PEACE_ZONE" : "PRISON_RULES_UNAVAILABLE");
 		}
 		final String name = catalog().get(id);
-		final var zone = name == null ? null : manager.getZoneByName(name, ArenaZone.class);
+		final var zone = stockZoneName(name);
 		if (zone == null || !(zone.getZone() instanceof ZoneNPoly polygon))
 		{ throw new AcademyActors.Unsupported("TRAINING_ARENA_UNAVAILABLE:" + id); }
 		final int centerX = (int) Arrays.stream(polygon.getX()).average().orElseThrow();

@@ -301,6 +301,7 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, AcademyStockLocalTransition072.Kind> stockLocal = new HashMap<>();
 	private final Map<String, AttackProgram> stockAttackPrograms = new TreeMap<>();
 	private final Map<StockWearer, Integer> openingGearRefusals = new HashMap<>();
+	private final Map<String, String> openingZoneRefusals = new HashMap<>();
 	private final Map<Integer, Boolean> stockThreatTemplates = new HashMap<>();
 	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
@@ -327,6 +328,7 @@ public final class AcademyInitialCurriculum072
 	private final String threatProof;
 	private final String threatSourceProof;
 	private final String linkedThreatProof;
+	private final ZoneAdmission zoneAdmission;
 	private final String localTransitionPin;
 	private final Set<AcademyStockLocalTransition072.Kind> localTransitionKinds;
 	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
@@ -339,6 +341,7 @@ public final class AcademyInitialCurriculum072
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
 		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal, boolean admittedThreatDomain,
 		Skill npcThreatRank) { }
+	private record ZoneAdmission(AcademyInitialZoneAdmission072 guard, String evidence) { }
 	private record StockWearer(int profession, AcademyScenarioSpec.Gear gear) { }
 	private record AttackProgram(String fixture, AcademyInitialEffectOutcome072.AttackSource source) { }
 	private record NumericStateProof(String pin, Set<String> handlers) { }
@@ -373,7 +376,9 @@ public final class AcademyInitialCurriculum072
 		final boolean stockThreatSource = args.length > threatSourceOffset && args[threatSourceOffset].equals("--stock-threat-source-proof");
 		final int linkedThreatOffset = threatSourceOffset + (stockThreatSource ? 3 : 0);
 		final boolean stockLinkedThreat = args.length > linkedThreatOffset && args[linkedThreatOffset].equals("--stock-linked-threat-proof");
-		final int localTransitionOffset = linkedThreatOffset + (stockLinkedThreat ? 3 : 0);
+		final int zoneOffset = linkedThreatOffset + (stockLinkedThreat ? 3 : 0);
+		final boolean stockZone = args.length > zoneOffset && args[zoneOffset].equals("--stock-zone-admission-proof");
+		final int localTransitionOffset = zoneOffset + (stockZone ? 3 : 0);
 		final boolean stockLocalTransition = args.length > localTransitionOffset && args[localTransitionOffset].equals("--stock-local-transition-proof");
 		final int firstFit = localTransitionOffset + (stockLocalTransition ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
@@ -390,6 +395,7 @@ public final class AcademyInitialCurriculum072
 				+ " [--stock-threat-proof <qualified native EffectPoint parity> <SHA>]"
 				+ " [--stock-threat-source-proof <qualified native EffectPoint source parity> <SHA>]"
 				+ " [--stock-linked-threat-proof <qualified native linked EffectPoint parity> <SHA>]"
+				+ " [--stock-zone-admission-proof <qualified native stock arena admission parity> <SHA>]"
 				+ " [--stock-local-transition-proof <qualified native local state parity> <SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -487,6 +493,15 @@ public final class AcademyInitialCurriculum072
 		{
 			AcademyCampaign.loadCatalogueStock(game, true);
 			AcademyInitialPrivateDispatch072.loadStockTargetGuard(game);
+			ZoneAdmission zoneAdmission = null;
+			if (stockZone)
+			{
+				final var parity = AcademyCampaign.plain(Path.of(args[zoneOffset + 1]));
+				require(parity.startsWith(root) && !parity.equals(root), "owned stock arena admission parity");
+				final var guard = AcademyInitialZoneAdmission072.load(game, execution.environment());
+				guard.verifyParity(parity, args[zoneOffset + 2], execution.environment());
+				zoneAdmission = new ZoneAdmission(guard, args[zoneOffset + 2]);
+			}
 			final Set<AcademyStockLocalTransition072.Kind> localTransitionKinds;
 			if (stockLocalTransition)
 			{
@@ -501,7 +516,7 @@ public final class AcademyInitialCurriculum072
 					execution.environment(), args[2], args[4], args[8], rankSource) : Set.of();
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
 				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, resource, threat,
-				threatSource, linkedThreat, localTransitionPin, localTransitionKinds, dispatchControl,
+				threatSource, linkedThreat, zoneAdmission, localTransitionPin, localTransitionKinds, dispatchControl,
 				factoredDispatchCandidates);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
@@ -640,6 +655,21 @@ public final class AcademyInitialCurriculum072
 				final var scenario = scene(recipe);
 				return profiles.computeIfAbsent(scenario, key -> key);
 			});
+			if (zoneAdmission != null && profile.ordinaryCallbackTrace() && recipe.setup().statuses().isEmpty()
+				&& !issuedFixtures.containsKey(fixture))
+			{
+				final var provider = AcademyStockDispatch072.provider(objective);
+				if (provider == AcademyStockDispatch072.Provider.OWNER || provider == AcademyStockDispatch072.Provider.CONSUMABLE)
+				{
+					final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+					final var exclusion = zoneAdmission.guard().exclusion(recipe.arena(), rank);
+					if (!exclusion.isEmpty())
+					{
+						openingZoneRefusals.put(objective.id(), AcademyInitialZoneAdmission072.SCHEMA + "/" + recipe.arena() + "/"
+							+ rank.getId() + ":" + rank.getLevel() + "/" + new TreeSet<>(exclusion));
+					}
+				}
+			}
 			if (!localTransitionKinds.isEmpty())
 			{
 				final var local = AcademyStockLocalTransition072.bind(objective, recipe, profile.executor());
@@ -805,7 +835,7 @@ public final class AcademyInitialCurriculum072
 		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
 		AcademyInitialExecution072 execution, NumericStateProof numericStateProof, NumericStateProof traitStateProof,
 		NumericStateProof traitCalculatorProof, NumericStateProof calculatorPayloadProof, NumericStateProof resourceCalculatorProof,
-		String threatProof, String threatSourceProof, String linkedThreatProof, String localTransitionPin,
+		String threatProof, String threatSourceProof, String linkedThreatProof, ZoneAdmission zoneAdmission, String localTransitionPin,
 		Set<AcademyStockLocalTransition072.Kind> localTransitionKinds,
 		String dispatchControl,
 		Set<String> factoredDispatchCandidates)
@@ -822,6 +852,7 @@ public final class AcademyInitialCurriculum072
 		this.threatProof = threatProof;
 		this.threatSourceProof = threatSourceProof;
 		this.linkedThreatProof = linkedThreatProof;
+		this.zoneAdmission = zoneAdmission;
 		this.localTransitionPin = localTransitionPin;
 		this.localTransitionKinds = localTransitionKinds;
 		this.dispatchControl = dispatchControl;
@@ -1046,6 +1077,11 @@ public final class AcademyInitialCurriculum072
 				row(summary, "stockLinkedThreatProof", AcademyStockThreat072.LINKED_SCHEMA, linkedThreatProof,
 					"NATIVE_LINKED_SOURCE_TARGET_OBSERVER_ADMISSION_RETAINED");
 			}
+			if (zoneAdmission != null)
+			{
+				row(summary, "stockArenaAdmissionProof", AcademyInitialZoneAdmission072.SCHEMA, zoneAdmission.evidence(),
+					zoneAdmission.guard().authority(), "ORDINARY_OWNER_OR_ITEM_INITIAL_CAST_REFUSAL_ONLY");
+			}
 			if (!threatSourceProof.isEmpty())
 			{
 				row(summary, "stockThreatSourceProof", AcademyStockThreat072.SOURCE_SCHEMA, threatSourceProof,
@@ -1203,13 +1239,14 @@ public final class AcademyInitialCurriculum072
 			final var scene = scenes.get(fields[1]);
 			require(scene != null, "exact scene for prospective work");
 			if (historicalDrivers.contains(objective.id())) { nativeHistoryCandidates++; }
-			if (discovery && !scene.initialRefusal().isEmpty() && !lane.work().equals("PRESERVE_NATIVE_HISTORY")
+			final String refusal = openingZoneRefusals.getOrDefault(objective.id(), scene.initialRefusal());
+			if (discovery && !refusal.isEmpty() && !lane.work().equals("PRESERVE_NATIVE_HISTORY")
 				&& !historicalDrivers.contains(objective.id()) && !protectedFixtures.contains(fields[1]))
 			{
 				route = "STOCK_PREPARATION_REFUSAL";
-				add(Work.STOCK_GUARD, scene.initialRefusal(),
+				add(Work.STOCK_GUARD, refusal,
 					new Probe(objective.id(), fields[1], stage(fields[1]), Execution.PRIMITIVE, List.of()), 0, proof);
-				counts.merge("stockPreparationRefusal/" + scene.initialRefusal(), 1, Integer::sum);
+				counts.merge("stockPreparationRefusal/" + refusal, 1, Integer::sum);
 			}
 			else
 			{
