@@ -87,6 +87,21 @@ final class AcademyInitialObservedLaw072
 			}
 			return pending;
 		}
+
+		Capacity remainingCapacity(int samples, Set<String> seen, List<String> remaining)
+		{
+			final var possible = new HashSet<>(seen);
+			possible.addAll(remaining);
+			return new Capacity(samples + remaining.size(), possible.size(), unwitnessed(possible));
+		}
+	}
+
+	record Capacity(int samples, int distinctFixtures, Set<String> unwitnessableConditions)
+	{
+		boolean canSample()
+		{
+			return samples >= SAMPLE && distinctFixtures >= AcademyInitialCurriculum072.PARITY_FIXTURES && unwitnessableConditions.isEmpty();
+		}
 	}
 
 	record Estimate(String output, double centre, double lower, double upper)

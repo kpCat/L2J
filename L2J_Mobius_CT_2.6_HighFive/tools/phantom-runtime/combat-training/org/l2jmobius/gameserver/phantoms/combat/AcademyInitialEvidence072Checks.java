@@ -79,6 +79,11 @@ public final class AcademyInitialEvidence072Checks
 				&& !new AcademyInitialObservedLaw072.Domain(damage.strata(), damage.witnesses(), size, 1).canSample()
 				&& !new AcademyInitialObservedLaw072.Domain(damage.strata(), Map.of("PV", Set.of("a", "b")), size, 2).canSample(),
 				"capacity fails closed on missing draws, starting states, or conditions");
+			require(damage.remainingCapacity(size - 2, Set.of("a"), List.of("b", "b")).canSample()
+				&& !damage.remainingCapacity(size - 2, Set.of("a"), List.of("b")).canSample()
+				&& !damage.remainingCapacity(size - 2, Set.of("a"), List.of("a", "a")).canSample()
+				&& damage.remainingCapacity(size - 2, Set.of("a", "c"), List.of("c", "c")).unwitnessableConditions().equals(Set.of("GROUP")),
+				"stop issuing only when the sealed phase cannot reach its sample, distinct states, or named conditions");
 			final var actorCast = Map.of("primitiveOwnerId", 1d, "primitiveSourceId", 1d, "primitiveTargetId", 2d);
 			final var npcCast = Map.of("primitiveOwnerId", 1d, "primitiveSourceId", 3d, "primitiveTargetId", 1d);
 			require(AcademyInitialObservedLaw072.effectRecipient("OWNER", actorCast).equals("EFFECT_SOURCE")

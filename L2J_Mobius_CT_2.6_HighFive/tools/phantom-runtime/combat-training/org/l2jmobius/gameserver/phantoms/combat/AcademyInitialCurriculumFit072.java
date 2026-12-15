@@ -1977,6 +1977,16 @@ public final class AcademyInitialCurriculumFit072
 			final var fields = channel.split(":", -1);
 			return fields[3].equals("STAT") ? statDomains.getOrDefault(fields[4], statDomains.get("*")) : domain;
 		}
+
+		AcademyInitialObservedLaw072.Capacity remainingCapacity(String channel, int samples, Set<String> seen, int from)
+		{
+			final var fields = channel.split(":", -1);
+			final var remaining = blocks.subList(from, blocks.size()).stream().map(Block::order)
+				.filter(order -> !fields[3].equals("STAT")
+					|| slots.get(order.objective().id()).values().iterator().next().admitsStat(fields[4]))
+				.map(Order::fixture).toList();
+			return domain(channel).remainingCapacity(samples, seen, remaining);
+		}
 	}
 
 	private static ObservedLawPanel observedLawPanel(ProofInput input, MechanicalAdmission guard, Stage stage) throws IOException
@@ -2139,6 +2149,7 @@ public final class AcademyInitialCurriculumFit072
 		final var values = new TreeMap<String, List<Double>>();
 		final var seen = new HashMap<String, Set<String>>();
 		frozen.forEach(estimate -> values.put(estimate.output(), new ArrayList<>()));
+		final var unreachable = new TreeMap<String, AcademyInitialObservedLaw072.Capacity>();
 		final var nativeFrames = new StringWriter();
 		var model = frozen;
 		Block next = null;
@@ -2146,8 +2157,9 @@ public final class AcademyInitialCurriculumFit072
 		try (var out = new BufferedWriter(nativeFrames))
 		{
 			row(out, "fixture", "seed", "nativeEvidence", "evidenceScope", "observedOutputs", "outputPin");
-			for (var block : panel.blocks())
+			for (int position = 0; position < panel.blocks().size(); position++)
 			{
+				final var block = panel.blocks().get(position);
 				final var order = block.order();
 				String evidenceScope = scope;
 				var observation = readObservation(bank, scope, block, block.stockFirst());
@@ -2163,7 +2175,20 @@ public final class AcademyInitialCurriculumFit072
 				}
 				if (observation == null)
 				{
-					if (canSample) { boundary = "WAITING_FOR_RESERVED_OBSERVATIONS"; next = block; }
+					if (!canSample) { break; }
+					if (fitting && !observedChannelsSupported(panels, values.keySet()))
+					{
+						boundary = "CONDITIONAL_FIELD_INPUT_SHORTAGE";
+						break;
+					}
+					for (var entry : values.entrySet())
+					{
+						final var capacity = panel.remainingCapacity(entry.getKey(), entry.getValue().size(),
+							seen.getOrDefault(entry.getKey(), Set.of()), position);
+						if (!capacity.canSample()) { unreachable.put(entry.getKey(), capacity); }
+					}
+					if (!unreachable.isEmpty()) { boundary = "FIXED_OBSERVATION_UNATTAINABLE"; }
+					else { boundary = "WAITING_FOR_RESERVED_OBSERVATIONS"; next = block; }
 					break;
 				}
 				final var measured = AcademyInitialObservedLaw072.measure(panel.slots().get(order.objective().id()), order.objective(), observation.result());
@@ -2186,8 +2211,7 @@ public final class AcademyInitialCurriculumFit072
 		{
 			if (fitting)
 			{
-				if (panels.values().stream().anyMatch(phase -> values.keySet().stream().anyMatch(channel ->
-					phase.domain(channel) == null || !phase.domain(channel).canSample())))
+				if (!observedChannelsSupported(panels, values.keySet()))
 				{ boundary = "CONDITIONAL_FIELD_INPUT_SHORTAGE"; }
 				else
 				{
@@ -2230,9 +2254,21 @@ public final class AcademyInitialCurriculumFit072
 				}
 			}
 			row(out, "observedOutputKinds", values.size());
+			for (var entry : unreachable.entrySet())
+			{
+				final var capacity = entry.getValue();
+				row(out, "unreachableOutput", entry.getKey(), capacity.samples(), capacity.distinctFixtures(),
+					String.join(",", new java.util.TreeSet<>(capacity.unwitnessableConditions())));
+			}
 			out.write(nativeFrames.toString());
 		}
 		return new ObservedLawProgress(boundary, report.toString(), model, next);
+	}
+
+	private static boolean observedChannelsSupported(Map<Stage, ObservedLawPanel> panels, Set<String> channels)
+	{
+		return panels.values().stream().allMatch(phase -> channels.stream().allMatch(channel ->
+			phase.domain(channel) != null && phase.domain(channel).canSample()));
 	}
 
 	private static boolean completeObservedSample(Map<String, List<Double>> values, Map<String, Set<String>> seen, ObservedLawPanel panel)

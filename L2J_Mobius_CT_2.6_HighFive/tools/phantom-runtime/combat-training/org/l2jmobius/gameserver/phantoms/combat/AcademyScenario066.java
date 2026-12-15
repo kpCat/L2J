@@ -682,7 +682,7 @@ public final class AcademyScenario066
 			&& !prepareResource(actor, skill, recipe.durationSeconds(), cancelled)) { return refused("NATIVE_CHARGE_SETUP"); }
 		if (linked == null && !prepareReceivedCondition(scene, actor, target, skill, recipe.durationSeconds(), cancelled))
 		{ return refused("NATIVE_RECEIVED_CONDITION"); }
-		if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.DISPEL || b.mechanism() == AcademyMechanics.Mechanism.STEAL)
+		if (requiresRecipientStatus(bindings)
 			&& !AcademyPailakaSilenos068.preparedStorm(recipe.setup(), actor, skill)
 			&& !hasPreparedStatus(scene, recipe, target))
 		{
@@ -1341,6 +1341,12 @@ public final class AcademyScenario066
 		});
 		return new PassiveObservation(List.copyOf(out), AcademyPassiveExact072.settle(prediction, actor, recipe, skill, beforeNight,
 			beforeEquipment, contrast, out));
+	}
+
+	static boolean requiresRecipientStatus(List<AcademyMechanics.Binding> bindings)
+	{
+		return bindings.stream().anyMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.DISPEL
+			|| binding.mechanism() == AcademyMechanics.Mechanism.STEAL);
 	}
 
 	private static boolean prepareStatus(AcademyActors scene, Creature supplier, Creature patient, boolean negative,

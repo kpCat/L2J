@@ -287,6 +287,7 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, String> dispatchByDriver = new HashMap<>();
 	private final String dispatchControl;
 	private final Set<String> factoredDispatchCandidates;
+	private final Set<String> recipientStatusFixtures = new HashSet<>();
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
 	private final Map<String, AcademyBasicAttackModel.Route> stockBasic = new HashMap<>();
 	private final Map<StockWearer, Integer> openingGearRefusals = new HashMap<>();
@@ -1155,6 +1156,7 @@ public final class AcademyInitialCurriculum072
 				&& AcademyInitialComposition072.ordinarySource(objective)) { traceableCompositionDrivers.add(objective.id()); }
 		}
 		final String executor = privateDispatch ? "PRIVATE/" + boundary.family() : scene.executor();
+		if (AcademyScenario066.requiresRecipientStatus(program.bindings())) { recipientStatusFixtures.add(probe.fixture()); }
 		bindDispatch(objective, fields[5], target, executor, guardProbe, proof);
 		final var setup = scene.strata().stream().filter(f -> !f.startsWith("opponentLevel=")).toList();
 		// Facts from the exact recipe constrain a model input. The member's dispatch
@@ -1621,6 +1623,7 @@ public final class AcademyInitialCurriculum072
 			privateBoundaries.put(id, reconstructed);
 		}
 		dispatchByDriver.put(id, dispatchByDriver.get(source));
+		if (recipientStatusFixtures.contains(parent.fixturePin())) { recipientStatusFixtures.add(Job.fixturePin(variant)); }
 		if (traceableCompositionDrivers.contains(source)) { traceableCompositionDrivers.add(id); }
 		final String roll = rollByDriver.get(source);
 		if (roll != null) { rollByDriver.put(id, roll); }
@@ -1698,7 +1701,7 @@ public final class AcademyInitialCurriculum072
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, "-"); }
 						continue;
 					}
-					final var candidates = stageCandidates(unit, stage);
+					final var candidates = dispatchAdmissionCandidates(unit, stageCandidates(unit, stage));
 					final var traceable = unit.work == Work.COMPOSITION ? candidates.stream()
 						.filter(p -> traceableCompositionDrivers.contains(p.id())).toList() : List.<Probe>of();
 					final boolean canCheckComposition = traceable.size() >= unit.minimum
@@ -2270,6 +2273,18 @@ public final class AcademyInitialCurriculum072
 	}
 
 	private int statusCasts(Probe probe) { return scenes.get(probe.fixture()).statusCasts(); }
+
+	private List<Probe> dispatchAdmissionCandidates(Unit unit, List<Probe> candidates)
+	{
+		if (unit.work != Work.APPLICABILITY || !(unit.contract.startsWith("dispatch/") || AcademyStockDispatch072.covers(unit.contract)))
+		{ return candidates; }
+		// Test dispatch with independent witnesses that can open without a separate status cast.
+		// The exact status program and its outcome retain their own obligations.
+		final var ordinary = candidates.stream().filter(p -> statusCasts(p) == 0 && !recipientStatusFixtures.contains(p.fixture())).toList();
+		return ordinary.size() >= unit.minimum && ordinary.stream().flatMap(p -> p.strata().stream())
+			.collect(java.util.stream.Collectors.toSet()).containsAll(unit.scope) ? ordinary : candidates;
+	}
+
 
 	private int reservationShares(Probe probe)
 	{
