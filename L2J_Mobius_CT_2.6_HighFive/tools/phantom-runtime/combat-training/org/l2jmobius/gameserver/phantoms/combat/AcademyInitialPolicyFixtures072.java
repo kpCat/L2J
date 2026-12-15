@@ -23,12 +23,12 @@ final class AcademyInitialPolicyFixtures072
 {
 	private static final String OPPONENT_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/1";
 	private static final String PARTY_LOADOUT_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/2";
-	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/3";
+	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/4";
 	static final String FILE = "initial-policy-representatives.tsv";
 	static final String[] LEGACY_COLUMNS = { "driver", "sourceDriver", "stage", "opponentSlot", "stockOpponent" };
 	static final String[] COLUMNS = { "driver", "sourceDriver", "stage", "variation", "slot", "definitionOrOtherSlot" };
 
-	enum Variation { OPPONENT, PARTY_LOADOUT, NPC_CAST_SOURCE }
+	enum Variation { OPPONENT, PARTY_LOADOUT, NPC_CAST_SOURCE, NPC_CAST_PARTY_MEMBER }
 	record Choice(Variation variation, int slot, int value)
 	{
 		Choice(int slot, int definition) { this(Variation.OPPONENT, slot, definition); }
@@ -92,6 +92,15 @@ final class AcademyInitialPolicyFixtures072
 					choices.add(new Choice(Variation.NPC_CAST_SOURCE, cast.source(), id));
 				}
 			}
+			for (int slot = 1; slot < setup.left().size(); slot++)
+			{
+				if (!canReplacePartyMember(setup, slot)) { continue; }
+				final int level = setup.left().get(slot).level();
+				for (var profession : PlayerClass.values())
+				{
+					if (lawful(profession, level)) { choices.add(new Choice(Variation.NPC_CAST_PARTY_MEMBER, slot, profession.getId())); }
+				}
+			}
 			return choices;
 		}
 		if (setup.encounter().equals("raid:stock"))
@@ -131,6 +140,7 @@ final class AcademyInitialPolicyFixtures072
 		if (!supports(source) || !parent.matchesFixture(source) || !parent.fixturePin().equals(Job.fixturePin(source))
 			|| !parent.blindFixturePin().isEmpty()) { return null; }
 		if (choice.variation() == Variation.NPC_CAST_SOURCE) { return substituteNpcCastSource(parent, source, choice, phase); }
+		if (choice.variation() == Variation.NPC_CAST_PARTY_MEMBER) { return substituteNpcCastPartyMember(parent, source, choice, phase); }
 		if (source.setup().npcCast() != null) { return null; }
 		if (choice.variation() == Variation.PARTY_LOADOUT) { return swapLoadouts(parent, source, choice, phase); }
 		if (choice.slot() < 0 || choice.slot() >= parent.rightSize()) { return null; }
@@ -204,6 +214,28 @@ final class AcademyInitialPolicyFixtures072
 		final var recipe = new Recipe(source.arena(), source.leftClasses(), source.rightClasses(), source.level(), source.npcCount(),
 			source.seed(), source.loadout(), source.durationSeconds(), false, source.fixtureSeed(), variant);
 		return parent.matchesFixture(recipe) && phase == opponentPhase(recipe) ? recipe : null;
+	}
+
+	private static boolean canReplacePartyMember(AcademyScenarioSpec setup, int slot)
+	{
+		if (slot <= 0 || slot >= setup.left().size() || slot == setup.npcCast().recipient()) { return false; }
+		final var actor = setup.left().get(slot);
+		return actor.gear() == null && actor.beastShots() == null
+			&& setup.statuses().stream().noneMatch(status -> status.source() == slot || status.recipient() == slot);
+	}
+
+	private static Recipe substituteNpcCastPartyMember(Objective parent, Recipe source, Choice choice, Stage phase)
+	{
+		final var setup = source.setup();
+		final int slot = choice.slot(), definition = choice.value();
+		if (!boundNpcCast(setup) || !canReplacePartyMember(setup, slot)) { return null; }
+		final int[] left = source.leftClasses().clone();
+		if (left[slot] == definition || !lawful(PlayerClass.getPlayerClass(definition), setup.left().get(slot).level())) { return null; }
+		left[slot] = definition;
+		final var recipe = new Recipe(source.arena(), left, source.rightClasses(), source.level(), source.npcCount(),
+			source.seed(), source.loadout(), source.durationSeconds(), false, source.fixtureSeed(), setup);
+		final String pin = PhantomCombatScenarioGenerator.digest(CONTRACT + "\n" + Variation.NPC_CAST_PARTY_MEMBER + "\n" + statePin(recipe));
+		return parent.matchesFixture(recipe) && phase == reservedPhase(pin) ? recipe : null;
 	}
 
 	private static boolean canSwapLoadouts(Recipe source, int first, int second)

@@ -2214,6 +2214,7 @@ public final class AcademyInitialCurriculum072
 		int policyFromWithheld = 0, mechanicalFromWithheld = 0;
 		int partyLoadoutAdded = 0;
 		int npcCastSourceAdded = 0;
+		int npcCastPartyMemberAdded = 0;
 		try (var writer = writer(out.resolve(AcademyInitialPolicyFixtures072.FILE)))
 		{
 			row(writer, (Object[]) AcademyInitialPolicyFixtures072.COLUMNS);
@@ -2266,6 +2267,7 @@ public final class AcademyInitialCurriculum072
 							row(writer, id, parent.id(), stage, replacement.variation(), replacement.slot(), replacement.value());
 							if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.PARTY_LOADOUT) { partyLoadoutAdded++; }
 							if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.NPC_CAST_SOURCE) { npcCastSourceAdded++; }
+							if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.NPC_CAST_PARTY_MEMBER) { npcCastPartyMemberAdded++; }
 							contributed++;
 						}
 					}
@@ -2278,6 +2280,7 @@ public final class AcademyInitialCurriculum072
 		counts.put("policyRepresentativesDerivedFromWithheldPrimary", policyFromWithheld);
 		counts.put("stockPartyLoadoutRepresentativesReserved", partyLoadoutAdded);
 		counts.put("stockNpcCastSourceRepresentativesReserved", npcCastSourceAdded);
+		counts.put("stockNpcCastPartyMembersReserved", npcCastPartyMemberAdded);
 		return residual.stream().filter(Need::open).toList();
 	}
 
