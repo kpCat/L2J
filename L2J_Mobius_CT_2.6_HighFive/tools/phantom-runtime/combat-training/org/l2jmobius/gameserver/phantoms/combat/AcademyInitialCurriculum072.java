@@ -190,7 +190,8 @@ public final class AcademyInitialCurriculum072
 	private record PvpPanel(int original, int retiredFit, int additionalFit) { }
 	private record Budget(long separate, long joint, long repeats, long missing, long strata, long originalBlind, long historyReserve,
 		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
-		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> policyInputDeferred, Map<Stage, Long> reservedPrimitive,
+		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> executableEffect, Map<Stage, Long> policyInputDeferred,
+		Map<Stage, Long> reservedPrimitive,
 		Map<Stage, Long> reservedMechanicalAdmission, Map<Stage, Long> reservedComposition, Map<Stage, Long> reservedPrivateExecutor,
 		Map<Stage, Long> executableMechanical, Map<Stage, Long> contingentDispatch, int mechanicalAdmissionPanels, int compositionPanels,
 		int privateExecutorPanels, long additionalReserveJobs,
@@ -830,6 +831,7 @@ public final class AcademyInitialCurriculum072
 			{
 				row(summary, "nativePolicyPhaseRoute", stage, budget.executablePolicy().getOrDefault(stage, 0L),
 					budget.openPolicy().getOrDefault(stage, 0L));
+				row(summary, "nativeEffectPhaseRoute", stage, budget.executableEffect().getOrDefault(stage, 0L), AcademyInitialEffectOutcome072.SCHEMA);
 				row(summary, "nativeMechanicalAdmissionPhaseRoute", stage, budget.reservedMechanicalAdmission().getOrDefault(stage, 0L),
 					budget.reservedPrimitive().getOrDefault(stage, 0L));
 				final long executable = budget.executableMechanical().getOrDefault(stage, 0L);
@@ -1645,6 +1647,7 @@ public final class AcademyInitialCurriculum072
 		final var seconds = new java.util.EnumMap<Execution, Long>(Execution.class);
 		final var executablePolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var openPolicy = new java.util.EnumMap<Stage, Long>(Stage.class);
+		final var executableEffect = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var policyInputDeferred = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var primitive = new java.util.EnumMap<Stage, Long>(Stage.class);
 		final var mechanicalAdmission = new java.util.EnumMap<Stage, Long>(Stage.class);
@@ -1702,7 +1705,13 @@ public final class AcademyInitialCurriculum072
 					}
 					continue;
 				}
-				final var route = p.execution().hasIndependentPolicyRoute(AcademyObjectivePlan.decode(p.id()), p.stage())
+				final var objective = AcademyObjectivePlan.decode(p.id());
+				if (p.execution() == Execution.EFFECT_OBSERVATION && AcademyInitialEffectOutcome072.supports(objective))
+				{
+					executableEffect.merge(p.stage(), 1L, Long::sum);
+					continue;
+				}
+				final var route = p.execution().hasIndependentPolicyRoute(objective, p.stage())
 					? executablePolicy : openPolicy;
 				route.merge(p.stage(), (long) p.arms(), Long::sum);
 			}
@@ -1725,7 +1734,7 @@ public final class AcademyInitialCurriculum072
 		AcademyInitialCurriculumFit072.sealRecipes(programme, index, out, requests);
 		return new Budget(separate + rollBudget.sharedOrders() + rollBudget.addedOrders(),
 			jobs.values().stream().mapToLong(Long::longValue).sum(), repeats, shortage, uncoveredSlots, original, history,
-			jobs, seconds, executablePolicy, openPolicy, policyInputDeferred, primitive, mechanicalAdmission, composition, privateExecutor,
+			jobs, seconds, executablePolicy, openPolicy, executableEffect, policyInputDeferred, primitive, mechanicalAdmission, composition, privateExecutor,
 			executableMechanical, contingentDispatch,
 			reservedGuardUnits.size(), reservedCompositionUnits.size(), reservedPrivateUnits.size(), reserveJobs.size(),
 			reserveJobs.stream().mapToLong(key -> secondsByFixture.get(key.fixture())).sum(), reserveLinks, preparationExposed, statusCasts,

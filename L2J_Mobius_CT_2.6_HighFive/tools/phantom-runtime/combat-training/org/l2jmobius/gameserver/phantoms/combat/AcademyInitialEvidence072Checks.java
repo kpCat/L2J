@@ -22,6 +22,17 @@ public final class AcademyInitialEvidence072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 1 && args[0].equals("--stock-swing-outcome"))
+		{
+			final var mass = new AcademyInitialEffectOutcome072.Mass(new java.util.TreeMap<>(Map.of(0, .25, 2, .5, 5, .25)));
+			require(mass.cdf(-1, false) == 0 && mass.cdf(0, false) == .25 && mass.cdf(4, false) == .75 && mass.cdf(5, false) == 1,
+				"stock CDF keeps a true zero and the exact single-strike gaps");
+			require(mass.cdf(0, true) == .0625 && mass.cdf(2, true) == .3125 && mass.cdf(4, true) == .5625
+				&& mass.cdf(6, true) == .6875 && mass.cdf(7, true) == .9375 && mass.cdf(10, true) == 1,
+				"sum of two parts preserves the probability mass of all independent rolls");
+			System.out.println("ACADEMY_INITIAL_STOCK_SWING_OUTCOME_OK");
+			return;
+		}
 		require(args.length == 1, "<owned run>");
 		final var run = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var root = Files.createDirectory(run.resolve("initial-evidence-contract"));

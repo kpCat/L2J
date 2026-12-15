@@ -60,6 +60,16 @@ public final class AcademyInitialContinuations072
 
 	private record Cohort(String scene, Phase phase, String baseline, String binding) { }
 
+	private record DeferredPanel(String work, String contract, int minimum, int arms, Set<String> strata) { }
+
+	private record DeferredCost(long panels, long phaseMinimum, long withExtraWitnesses)
+	{
+		DeferredCost plus(DeferredCost other)
+		{
+			return new DeferredCost(panels + other.panels, phaseMinimum + other.phaseMinimum, withExtraWitnesses + other.withExtraWitnesses);
+		}
+	}
+
 	public static void main(String[] args) throws Exception
 	{
 		require(args.length == 7 && args[1].matches("[a-z][a-z0-9-]{0,39}")
@@ -89,6 +99,7 @@ public final class AcademyInitialContinuations072
 		final long legacyFixtureDeficits = number(initial, "missingPhaseMinimumJobs") + number(initial, "missingNamedStratumWitnessSlots");
 		final long reserve = pair(initial, "additionalAdmissionReserveJobsAndSceneSeconds", 2)[0];
 		final long[] policyRecovery = policyRecovery(plan, initial);
+		final var deferred = deferredCost(plan, initial);
 		final boolean witnessesFirst = AcademyInitialCurriculum072.witnessesFirst(initial);
 		final long[] policySavings = witnessesFirst ? pair(initial, "successfulPolicyArmsAndSceneSecondsAvoided", 2) : new long[2];
 		require(policySavings[0] >= 0 && policySavings[0] <= cohortWorks && policySavings[1] >= 0,
@@ -129,6 +140,21 @@ public final class AcademyInitialContinuations072
 			require(sharedTerminal >= successful, "shared current phase cap does not consume successful-path or later phase reservations");
 			row(out, "sharedCurrentPhaseConditionalInitialJobs", successful, sharedTerminal);
 			row(out, "sharedCurrentPhaseConditionalDaysAtHistoricalRate", successful / jobsPerDay, sharedTerminal / jobsPerDay);
+			if (!deferred.isEmpty())
+			{
+				var separate = new DeferredCost(0, 0, 0);
+				for (var entry : deferred.entrySet())
+				{
+					final var cost = entry.getValue();
+					row(out, "deferredExecutorConditionalArms", entry.getKey(), cost.panels(), cost.phaseMinimum(),
+						cost.withExtraWitnesses(), 2 * cost.withExtraWitnesses());
+					separate = separate.plus(cost);
+				}
+				row(out, "deferredExecutorAssumption", "IF_ALL_EXECUTORS_AND_PHASE_FIXTURES_BECOME_AVAILABLE",
+					"NO_SHARED_OBSERVATIONS", "ONE_EXTRA_ATTEMPT_PER_NAMED_CONDITION_IN_EACH_PHASE", "SECOND_ATTEMPT_SCENARIO_NOT_A_CAP");
+				row(out, "conditionalIncludingDeferredExecutorScenario", successful + separate.phaseMinimum(),
+					sharedTerminal + 2 * separate.withExtraWitnesses());
+			}
 			row(out, "phaseAwareTerms", "NEW_RESERVATIONS_PLUS_KNOWN_GAP_SLOTS_PLUS_RETAINED_HISTORY",
 				"TERMINAL_SCENARIO_INCLUDES_ALL_DECLARED_POLICY_RECOVERY",
 				"UNPRICED:REFUSALS_OUTSIDE_DECLARED_RESERVES,NEW_COMPONENTS,REOPENS,OPEN_WITHOUT_CHECKPOINT,UNAVAILABLE_ROUTES");
@@ -141,6 +167,44 @@ public final class AcademyInitialContinuations072
 		require(digest(programme.resolve("index.tsv")).equals(index) && digest(plan.resolve("summary.tsv")).equals(args[3]),
 			"same accepted boundary and native plan when publishing the workload estimate");
 		Files.move(pending, output.resolve("summary.tsv"), StandardCopyOption.ATOMIC_MOVE);
+	}
+
+	private static Map<String, DeferredCost> deferredCost(Path plan, List<String> manifest) throws IOException
+	{
+		final String file = "initial-executor-dependencies.tsv";
+		if (manifest.stream().noneMatch(line -> line.startsWith("fileSha256\t" + file + "\t"))) { return Map.of(); }
+		final var totals = pair(manifest, "nativeDependenciesAwaitingExecutor", 3);
+		final var panels = new HashMap<String, DeferredPanel>();
+		final var drivers = new HashSet<String>();
+		final var edges = new HashSet<String>();
+		try (var in = reader(table(plan, manifest, file)))
+		{
+			header(in, "driver", "fixture", "originalStage", "deferredUnit", "work", "contract", "minimumPerPhase", "armsPerScene",
+				"strata", "requiresExecutorUnits");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 10 && f[3].matches("[a-f0-9]{64}") && !f[9].isEmpty() && edges.add(f[0] + "\n" + f[3]),
+					"unique dependency preserved for the original driver");
+				final int minimum = Integer.parseInt(f[6]), arms = Integer.parseInt(f[7]);
+				require(minimum > 0 && arms > 0, "a deferred panel retains its sample and actual arm count");
+				final var panel = panels.computeIfAbsent(f[3], unused -> new DeferredPanel(f[4], f[5], minimum, arms, new HashSet<>()));
+				require(panel.work().equals(f[4]) && panel.contract().equals(f[5]) && panel.minimum() == minimum && panel.arms() == arms,
+					"one fixed cost basis per deferred proof panel");
+				if (!f[8].isEmpty()) { panel.strata().addAll(List.of(f[8].split(",", -1))); }
+				drivers.add(f[0]);
+			}
+		}
+		require(edges.size() == totals[0] && panels.size() == totals[1] && drivers.size() == number(manifest, "driversWithUnavailableExecutors"),
+			"full sealed executor backlog");
+		final var costs = new TreeMap<String, DeferredCost>();
+		for (var panel : panels.values())
+		{
+			final long phaseArms = (long) AcademyInitialCurriculum072.Stage.values().length * panel.arms();
+			costs.merge(panel.work(), new DeferredCost(1, phaseArms * panel.minimum(),
+				phaseArms * (panel.minimum() + panel.strata().size())), DeferredCost::plus);
+		}
+		return costs;
 	}
 
 	private static long[] policyRecovery(Path plan, List<String> manifest) throws IOException
