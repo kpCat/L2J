@@ -234,7 +234,19 @@ public final class AcademyScenario066
 	static AcademyCampaign.Result observeInitialPrimitive(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective)
 		throws Exception
 	{
-		return runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, true, null, null, false, true);
+		final int hp = recipe.setup() == null ? 0 : recipe.setup().left().getFirst().initialHpPermille();
+		if (hp == 0)
+		{ return runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, true, null, null, false, true); }
+		try (var health = new AcademyNativeEpisode.StartingHealthAudit())
+		{
+			final var result = runBootstrapped(recipe, objective, 0, AcademyKnowledge.empty(), () -> false, true, scene ->
+			{
+				final var lead = scene.left().getFirst();
+				PlayerNativeWork.run(lead, "ACADEMY_REPRESENTATIVE_HP", () -> lead.setCurrentHp(lead.getMaxRecoverableHp() * (hp / 1000.0)));
+			}, null, false, true);
+			return !result.outcome().equals("MEASURED") || health.witnessed(result.opening())
+				? result : refused("INITIAL_REPRESENTATIVE_HP_NOT_WITNESSED");
+		}
 	}
 
 	private static final class KernelDraw extends RuntimeException

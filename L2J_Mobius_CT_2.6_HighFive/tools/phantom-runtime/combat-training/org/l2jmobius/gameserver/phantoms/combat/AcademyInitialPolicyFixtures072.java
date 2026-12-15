@@ -23,12 +23,13 @@ final class AcademyInitialPolicyFixtures072
 {
 	private static final String OPPONENT_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/1";
 	private static final String PARTY_LOADOUT_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/2";
-	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/4";
+	private static final String NPC_CAST_PARTY_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/4";
+	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/5";
 	static final String FILE = "initial-policy-representatives.tsv";
 	static final String[] LEGACY_COLUMNS = { "driver", "sourceDriver", "stage", "opponentSlot", "stockOpponent" };
 	static final String[] COLUMNS = { "driver", "sourceDriver", "stage", "variation", "slot", "definitionOrOtherSlot" };
 
-	enum Variation { OPPONENT, PARTY_LOADOUT, NPC_CAST_SOURCE, NPC_CAST_PARTY_MEMBER }
+	enum Variation { OPPONENT, PARTY_LOADOUT, NPC_CAST_SOURCE, NPC_CAST_PARTY_MEMBER, LEAD_STARTING_HP }
 	record Choice(Variation variation, int slot, int value)
 	{
 		Choice(int slot, int definition) { this(Variation.OPPONENT, slot, definition); }
@@ -72,8 +73,21 @@ final class AcademyInitialPolicyFixtures072
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses(), setup.npcCast()));
 	}
 
+	static List<Choice> startingHealthChoices(Recipe recipe, Stage phase)
+	{
+		if (recipe == null || recipe.holdout() || recipe.setup() == null || recipe.setup().left().isEmpty()
+			|| recipe.setup().left().getFirst().initialHpPermille() != 0) { return List.of(); }
+		return switch (phase)
+		{
+			case FIT -> List.of(new Choice(Variation.LEAD_STARTING_HP, 0, 920), new Choice(Variation.LEAD_STARTING_HP, 0, 620));
+			case QUALIFICATION -> List.of(new Choice(Variation.LEAD_STARTING_HP, 0, 870), new Choice(Variation.LEAD_STARTING_HP, 0, 570));
+			case BLIND -> List.of(new Choice(Variation.LEAD_STARTING_HP, 0, 820), new Choice(Variation.LEAD_STARTING_HP, 0, 520));
+		};
+	}
+
 	List<Choice> choices(Recipe source)
 	{
+		if (!supports(source)) { return List.of(); }
 		final var setup = source.setup();
 		final var choices = new ArrayList<Choice>();
 		if (boundNpcCast(setup))
@@ -137,8 +151,11 @@ final class AcademyInitialPolicyFixtures072
 
 	Recipe substitute(Objective parent, Recipe source, Choice choice, Stage phase)
 	{
-		if (!supports(source) || !parent.matchesFixture(source) || !parent.fixturePin().equals(Job.fixturePin(source))
+		if (!parent.matchesFixture(source) || !parent.fixturePin().equals(Job.fixturePin(source))
 			|| !parent.blindFixturePin().isEmpty()) { return null; }
+		if (choice.variation() == Variation.LEAD_STARTING_HP)
+		{ return parent.component() && startingHealthChoices(source, phase).contains(choice) ? substituteStartingHealth(source, choice.value()) : null; }
+		if (!supports(source)) { return null; }
 		if (choice.variation() == Variation.NPC_CAST_SOURCE) { return substituteNpcCastSource(parent, source, choice, phase); }
 		if (choice.variation() == Variation.NPC_CAST_PARTY_MEMBER) { return substituteNpcCastPartyMember(parent, source, choice, phase); }
 		if (source.setup().npcCast() != null) { return null; }
@@ -178,6 +195,18 @@ final class AcademyInitialPolicyFixtures072
 		final var recipe = new Recipe(source.arena(), source.leftClasses(), classes, source.level(), source.npcCount(),
 			source.seed(), source.loadout(), source.durationSeconds(), false, source.fixtureSeed(), variant);
 		return parent.matchesFixture(recipe) && phase == opponentPhase(recipe) ? recipe : null;
+	}
+
+	private static Recipe substituteStartingHealth(Recipe source, int hp)
+	{
+		final var setup = source.setup();
+		final var left = new ArrayList<>(setup.left());
+		final var lead = left.getFirst();
+		left.set(0, new Actor(lead.level(), lead.loadout(), lead.gear(), lead.beastShots(), hp));
+		final var variant = new AcademyScenarioSpec(left, setup.right(), setup.npcs(), setup.encounter(), setup.statuses(), setup.npcCast(),
+			setup.reagentCast(), setup.trapCast(), setup.cubicMode(), setup.supportGrant(), setup.petMeal(), setup.petCall(), setup.revival());
+		return new Recipe(source.arena(), source.leftClasses(), source.rightClasses(), source.level(), source.npcCount(),
+			source.seed(), source.loadout(), source.durationSeconds(), false, source.fixtureSeed(), variant);
 	}
 
 	private Recipe substituteNpcCastSource(Objective parent, Recipe source, Choice choice, Stage phase)
@@ -234,7 +263,7 @@ final class AcademyInitialPolicyFixtures072
 		left[slot] = definition;
 		final var recipe = new Recipe(source.arena(), left, source.rightClasses(), source.level(), source.npcCount(),
 			source.seed(), source.loadout(), source.durationSeconds(), false, source.fixtureSeed(), setup);
-		final String pin = PhantomCombatScenarioGenerator.digest(CONTRACT + "\n" + Variation.NPC_CAST_PARTY_MEMBER + "\n" + statePin(recipe));
+		final String pin = PhantomCombatScenarioGenerator.digest(NPC_CAST_PARTY_CONTRACT + "\n" + Variation.NPC_CAST_PARTY_MEMBER + "\n" + statePin(recipe));
 		return parent.matchesFixture(recipe) && phase == reservedPhase(pin) ? recipe : null;
 	}
 

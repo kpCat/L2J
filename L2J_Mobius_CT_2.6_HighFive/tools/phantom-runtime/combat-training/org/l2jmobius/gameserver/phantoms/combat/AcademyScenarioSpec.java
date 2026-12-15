@@ -17,19 +17,25 @@ import org.l2jmobius.gameserver.model.item.type.WeaponType;
 public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast,
 	ReagentCast reagentCast, TrapCast trapCast, CubicMode cubicMode, SupportGrant supportGrant, PetMeal petMeal, PetCall petCall, Revival revival)
 {
-	public record Actor(int level, String loadout, Gear gear, BeastShots beastShots)
+	public record Actor(int level, String loadout, Gear gear, BeastShots beastShots, int initialHpPermille)
 	{
 		public Actor(int level, String loadout) { this(level, loadout, null); }
 		public Actor(int level, String loadout, Gear gear) { this(level, loadout, gear, null); }
+		public Actor(int level, String loadout, Gear gear, BeastShots beastShots) { this(level, loadout, gear, beastShots, 0); }
 
 		public Actor
 		{
-			if (level < 1 || level > 85 || !loadout.matches("[a-z0-9_-]{1,48}"))
+			if (level < 1 || level > 85 || !loadout.matches("[a-z0-9_-]{1,48}") || initialHpPermille < 0 || initialHpPermille >= 1000)
 			{ throw new IllegalArgumentException("ACADEMY_ACTOR_SPEC"); }
 		}
 
 		String encode()
 		{
+			if (initialHpPermille != 0)
+			{
+				return level + ":" + loadout + ":" + (gear == null ? "" : gear.encode()) + ":"
+					+ (beastShots == null ? "" : beastShots.encode()) + ":" + initialHpPermille;
+			}
 			return level + ":" + loadout + (gear == null && beastShots == null ? "" : ":" + (gear == null ? "" : gear.encode()))
 				+ (beastShots == null ? "" : ":" + beastShots.encode());
 		}
@@ -632,6 +638,9 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors
 				|| status.agathionId() > 0 && status.source() >= players))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
+		if (left.stream().skip(1).anyMatch(actor -> actor.initialHpPermille() != 0)
+			|| right.stream().anyMatch(actor -> actor.initialHpPermille() != 0))
+		{ throw new IllegalArgumentException("ACADEMY_INITIAL_HP_LEAD"); }
 		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size() || npcCast.allyRecipient() >= npcs.size()
 			|| (npcCast.reinforcementDefense() || npcCast.raidRecovery()) && !encounter.equals("raid:stock")
 			|| npcCast.wormState() != null && seedTemplate == 0
@@ -771,9 +780,12 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		return Arrays.stream(field.split(",", -1)).map(actor ->
 		{
 			final String[] values = actor.split(":", -1);
-			if (values.length < 2 || values.length > 4) { throw new IllegalArgumentException("ACADEMY_ACTOR_FIELDS"); }
+			if (values.length < 2 || values.length > 5 || values.length == 4 && values[3].isEmpty()
+				|| values.length == 5 && !values[4].matches("[1-9][0-9]{0,2}"))
+			{ throw new IllegalArgumentException("ACADEMY_ACTOR_FIELDS"); }
 			return new Actor(Integer.parseInt(values[0]), values[1], values.length >= 3 && !values[2].isEmpty() ? Gear.decode(values[2]) : null,
-				values.length == 4 ? BeastShots.decode(values[3]) : null);
+				values.length >= 4 && !values[3].isEmpty() ? BeastShots.decode(values[3]) : null,
+				values.length == 5 ? Integer.parseInt(values[4]) : 0);
 		}).toList();
 	}
 

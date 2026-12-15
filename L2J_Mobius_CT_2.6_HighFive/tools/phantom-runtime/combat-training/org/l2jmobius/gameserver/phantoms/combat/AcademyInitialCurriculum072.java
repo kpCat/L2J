@@ -777,7 +777,10 @@ public final class AcademyInitialCurriculum072
 			row(summary, "uncoveredRequirementsBeforeAndAfterRepair", coverage.before(), uncovered.size());
 			row(summary, "mechanicalRepresentativeContract", AcademyInitialRepresentative072.CONTRACT);
 			row(summary, "mechanicalRepresentativeDeficitsBeforeAndAfter", coverage.residual().size(), afterMechanical.size());
-			row(summary, "stockOpponentRepresentativeDeficitsBeforeAndAfter", afterMechanical.size(), uncovered.size());
+			row(summary, "stockOpponentRepresentativeDeficitsBeforeAndAfter", afterMechanical.size(),
+				counts.get("stockStartingHealthRequirementsBefore"));
+			row(summary, "stockStartingHealthRepresentativeDeficitsBeforeAndAfter", counts.get("stockStartingHealthRequirementsBefore"),
+				uncovered.size(), "RESERVED_REQUIRES_ACTUAL_NATIVE_OPENING");
 			row(summary, "policyRepresentativeContract", AcademyInitialPolicyFixtures072.CONTRACT);
 			row(summary, "policyRepresentativeDeficitsBeforeAndAfter", afterMechanical.size(), uncovered.size());
 			row(summary, "phaseCoverageAfterSingleMovesAndPairedMoves", coverage.afterSingleMoves(), coverage.residual().size(), coverage.exchanges());
@@ -2282,30 +2285,36 @@ public final class AcademyInitialCurriculum072
 	private List<Need> reserveOpponentRepresentatives(Path programme, List<Need> residual) throws IOException
 	{
 		final var wanted = new TreeMap<String, Set<Stage>>();
+		final var healthWanted = new TreeMap<String, Set<Stage>>();
 		for (var need : residual)
 		{
 			if (!opponentRepresentativeWork(need.unit().work)) { continue; }
-			final var fresh = need.unit().pool.values().stream().filter(probe -> !fixedPhaseFixtures.contains(probe.fixture()));
-			final var issued = withheldOpponentTemplates.getOrDefault(need.unit(), List.of()).stream();
-			final var sources = java.util.stream.Stream.concat(fresh, issued).filter(need::admits)
+			final var pool = need.unit().pool.values();
+			final var issued = withheldOpponentTemplates.getOrDefault(need.unit(), List.of());
+			final var sources = java.util.stream.Stream.concat(pool.stream().filter(probe -> !fixedPhaseFixtures.contains(probe.fixture())), issued.stream())
+				.filter(need::admits)
 				.filter(probe -> opponentSource(probe, need.stage(), need.unit().work)).distinct().limit(OPPONENT_TEMPLATE_LIMIT).toList();
 			for (var probe : sources)
 			{ wanted.computeIfAbsent(probe.id(), unused -> java.util.EnumSet.noneOf(Stage.class)).add(need.stage()); }
+			java.util.stream.Stream.concat(pool.stream(), issued.stream()).filter(need::admits)
+				.filter(probe -> startingHealthSource(probe, need.unit().work)).distinct().limit(OPPONENT_TEMPLATE_LIMIT)
+				.forEach(probe -> healthWanted.computeIfAbsent(probe.id(), unused -> java.util.EnumSet.noneOf(Stage.class)).add(need.stage()));
 		}
 		final var candidates = new TreeMap<String, Recipe>();
 		final var members = new HashMap<String, List<Membership>>();
-		if (!wanted.isEmpty())
+		if (!wanted.isEmpty() || !healthWanted.isEmpty())
 		{
 			for (var unit : units.values())
 			{
 				if (!opponentRepresentativeWork(unit.work)) { continue; }
 				java.util.stream.Stream.concat(unit.pool.values().stream(), withheldOpponentTemplates.getOrDefault(unit, List.of()).stream())
-					.filter(probe -> wanted.containsKey(probe.id())).forEach(probe ->
+					.filter(probe -> wanted.containsKey(probe.id()) || healthWanted.containsKey(probe.id())).forEach(probe ->
 						members.computeIfAbsent(probe.id(), unused -> new ArrayList<>()).add(new Membership(unit, probe)));
 			}
-			final var baseline = AcademyProgram070.visitDriverRecipes(programme, parent -> wanted.containsKey(parent.id()), (parent, recipe) ->
+			final var baseline = AcademyProgram070.visitDriverRecipes(programme,
+				parent -> wanted.containsKey(parent.id()) || healthWanted.containsKey(parent.id()), (parent, recipe) ->
 			{
-				if (AcademyInitialPolicyFixtures072.supports(recipe)) { candidates.put(parent.id(), recipe); }
+				if (recipe != null) { candidates.put(parent.id(), recipe); }
 			});
 			require(baseline.index().equals(index), "opponent inputs use the accepted stock fixture source");
 		}
@@ -2314,62 +2323,73 @@ public final class AcademyInitialCurriculum072
 		int partyLoadoutAdded = 0;
 		int npcCastSourceAdded = 0;
 		int npcCastPartyMemberAdded = 0;
+		int healthAdded = 0;
+		int afterOpponent = residual.size();
 		try (var writer = writer(out.resolve(AcademyInitialPolicyFixtures072.FILE)))
 		{
 			row(writer, (Object[]) AcademyInitialPolicyFixtures072.COLUMNS);
 			if (!candidates.isEmpty())
 			{
 				final var stock = new AcademyInitialPolicyFixtures072();
-				for (var entry : candidates.entrySet())
+				for (boolean startingHealth : List.of(false, true))
 				{
-					final var parent = AcademyObjectivePlan.decode(entry.getKey());
-					final var recipe = entry.getValue();
-					final var choices = stock.choices(recipe);
-					final var profile = scenes.get(parent.fixturePin());
-					for (Stage stage : wanted.get(parent.id()))
+					final var phaseRequests = startingHealth ? healthWanted : wanted;
+					for (var request : phaseRequests.entrySet())
 					{
-						final var edges = members.get(parent.id()).stream().filter(edge -> opponentSource(edge.probe(), stage, edge.unit().work)).toList();
-						int contributed = 0;
-						for (var replacement : choices)
+						final var recipe = candidates.get(request.getKey());
+						if (recipe == null) { continue; }
+						final var parent = AcademyObjectivePlan.decode(request.getKey());
+						final var opponents = startingHealth ? List.<AcademyInitialPolicyFixtures072.Choice>of() : stock.choices(recipe);
+						final var profile = scenes.get(parent.fixturePin());
+						for (Stage stage : request.getValue())
 						{
-							if (contributed == OPPONENT_FIXTURES_PER_TEMPLATE || edges.stream().noneMatch(edge -> lacksWitness(edge, stage))) { break; }
-							final var variant = stock.substitute(parent, recipe, replacement, stage);
-							if (variant == null || !profile.equals(scene(variant))) { continue; }
-							final String fixture = Job.fixturePin(variant);
-							final String state = AcademyInitialPolicyFixtures072.statePin(variant);
-							if (scenes.containsKey(fixture) || protectedFixtures.contains(fixture) || fixedPhaseFixtures.contains(fixture)
-								|| policyCombatStates.contains(state)) { continue; }
-							final String id = AcademyInitialRepresentative072.driver(parent, variant);
-							if (parent.component() && !bindRepresentative(parent, variant, id)) { continue; }
-							policyCombatStates.add(state);
-							fixedPhaseFixtures.add(fixture);
-							scenes.put(fixture, profile);
-							secondsByFixture.put(fixture, (short) variant.durationSeconds());
-							final boolean withheld = protectedFixtures.contains(parent.fixturePin()) || historicalDrivers.contains(parent.id())
-								|| issuedFixtures.containsKey(parent.fixturePin());
-							if (parent.component())
+							final var edges = members.get(parent.id()).stream().filter(edge -> startingHealth
+								? startingHealthSource(edge.probe(), edge.unit().work) : opponentSource(edge.probe(), stage, edge.unit().work)).toList();
+							int contributed = 0;
+							final var choices = startingHealth ? AcademyInitialPolicyFixtures072.startingHealthChoices(recipe, stage) : opponents;
+							for (var replacement : choices)
 							{
-								mechanicalAdded++;
-								if (withheld) { mechanicalFromWithheld++; }
+								if (contributed == OPPONENT_FIXTURES_PER_TEMPLATE || edges.stream().noneMatch(edge -> lacksWitness(edge, stage))) { break; }
+								final var variant = stock.substitute(parent, recipe, replacement, stage);
+								if (variant == null || !profile.equals(scene(variant))) { continue; }
+								final String fixture = Job.fixturePin(variant);
+								final String state = AcademyInitialPolicyFixtures072.statePin(variant);
+								if (scenes.containsKey(fixture) || protectedFixtures.contains(fixture) || fixedPhaseFixtures.contains(fixture)
+									|| policyCombatStates.contains(state)) { continue; }
+								final String id = AcademyInitialRepresentative072.driver(parent, variant);
+								if (parent.component() && !bindRepresentative(parent, variant, id)) { continue; }
+								policyCombatStates.add(state);
+								fixedPhaseFixtures.add(fixture);
+								scenes.put(fixture, profile);
+								secondsByFixture.put(fixture, (short) variant.durationSeconds());
+								final boolean withheld = protectedFixtures.contains(parent.fixturePin()) || historicalDrivers.contains(parent.id())
+									|| issuedFixtures.containsKey(parent.fixturePin());
+								if (startingHealth) { healthAdded++; }
+								else if (parent.component())
+								{
+									mechanicalAdded++;
+									if (withheld) { mechanicalFromWithheld++; }
+								}
+								else
+								{
+									policyAdded++;
+									if (withheld) { policyFromWithheld++; }
+								}
+								for (var edge : edges)
+								{
+									final var probe = new Probe(id, fixture, stage, edge.probe().execution(), edge.probe().strata());
+									edge.unit().pool.put(fixture, probe);
+									edge.unit().count(probe, stage, 1);
+								}
+								row(writer, id, parent.id(), stage, replacement.variation(), replacement.slot(), replacement.value());
+								if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.PARTY_LOADOUT) { partyLoadoutAdded++; }
+								if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.NPC_CAST_SOURCE) { npcCastSourceAdded++; }
+								if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.NPC_CAST_PARTY_MEMBER) { npcCastPartyMemberAdded++; }
+								contributed++;
 							}
-							else
-							{
-								policyAdded++;
-								if (withheld) { policyFromWithheld++; }
-							}
-							for (var edge : edges)
-							{
-								final var probe = new Probe(id, fixture, stage, edge.probe().execution(), edge.probe().strata());
-								edge.unit().pool.put(fixture, probe);
-								edge.unit().count(probe, stage, 1);
-							}
-							row(writer, id, parent.id(), stage, replacement.variation(), replacement.slot(), replacement.value());
-							if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.PARTY_LOADOUT) { partyLoadoutAdded++; }
-							if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.NPC_CAST_SOURCE) { npcCastSourceAdded++; }
-							if (replacement.variation() == AcademyInitialPolicyFixtures072.Variation.NPC_CAST_PARTY_MEMBER) { npcCastPartyMemberAdded++; }
-							contributed++;
 						}
 					}
+					if (!startingHealth) { afterOpponent = (int) residual.stream().filter(Need::open).count(); }
 				}
 			}
 		}
@@ -2380,7 +2400,15 @@ public final class AcademyInitialCurriculum072
 		counts.put("stockPartyLoadoutRepresentativesReserved", partyLoadoutAdded);
 		counts.put("stockNpcCastSourceRepresentativesReserved", npcCastSourceAdded);
 		counts.put("stockNpcCastPartyMembersReserved", npcCastPartyMemberAdded);
+		counts.put("stockStartingHealthRepresentativesReserved", healthAdded);
+		counts.put("stockStartingHealthRequirementsBefore", afterOpponent);
 		return residual.stream().filter(Need::open).toList();
+	}
+
+	private boolean startingHealthSource(Probe probe, Work work)
+	{
+		return probe.execution() == Execution.PRIMITIVE && (work == Work.APPLICABILITY || work == Work.COMPOSITION || work == Work.PRIVATE_EXECUTOR)
+			&& scenes.containsKey(probe.fixture()) && !qualifiedRanks.containsKey(probe.id());
 	}
 
 	private static boolean opponentRepresentativeWork(Work work)

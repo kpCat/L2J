@@ -3,8 +3,10 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -26,6 +28,23 @@ import org.l2jmobius.gameserver.util.LocationUtil;
 public final class AcademyNativeEpisode
 {
 	static final String PROJECTED_OPENING_ENACTED = "independentProjectedOpeningEnacted";
+	private static final ThreadLocal<StartingHealthAudit> STARTING_HEALTH = new ThreadLocal<>();
+
+	static final class StartingHealthAudit implements AutoCloseable
+	{
+		private final Set<String> witnessed = new HashSet<>();
+
+		StartingHealthAudit()
+		{
+			if (STARTING_HEALTH.get() != null) { throw new IllegalStateException("ACADEMY_NESTED_STARTING_HEALTH"); }
+			STARTING_HEALTH.set(this);
+		}
+
+		boolean witnessed(AcademyCampaign.Opening opening) { return opening != null && witnessed.contains(opening.initial()); }
+
+		@Override
+		public void close() { STARTING_HEALTH.remove(); }
+	}
 
 	private record Fighter(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean learner) { }
 	private record Stock(long shots, long ammo, long potions, long materials)
@@ -960,6 +979,17 @@ public final class AcademyNativeEpisode
 
 	static String initialDigest(List<Player> players, List<? extends Creature> enemies, AcademyScenarioSpec spec, boolean withPlacement)
 	{
+		final int declaredHp = spec == null ? 0 : spec.left().getFirst().initialHpPermille();
+		final var health = declaredHp == 0 ? null : STARTING_HEALTH.get();
+		if (health != null)
+		{
+			if (players.isEmpty()) { throw new AcademyActors.Unsupported("INITIAL_REPRESENTATIVE_LEAD_MISSING"); }
+			final var lead = players.getFirst();
+			final double actualHp = 1000 * lead.getCurrentHp() / lead.getMaxRecoverableHp();
+			// Non-overlapping bands allow a small native regeneration tick.
+			if (!Double.isFinite(actualHp) || lead.isAlikeDead() || Math.abs(actualHp - declaredHp) > 20)
+			{ throw new AcademyActors.Unsupported("INITIAL_REPRESENTATIVE_HP_DRIFT"); }
+		}
 		final var text = new StringBuilder();
 		java.util.stream.Stream.concat(players.stream(), enemies.stream()).forEach(actor ->
 		{
@@ -1020,7 +1050,9 @@ public final class AcademyNativeEpisode
 				appendInitialEffects(text, summon);
 			}
 		}
-		return PhantomCombatScenarioGenerator.digest(text.toString());
+		final String digest = PhantomCombatScenarioGenerator.digest(text.toString());
+		if (health != null) { health.witnessed.add(digest); }
+		return digest;
 	}
 
 	private static void appendInitialEffects(StringBuilder text, Creature actor)
