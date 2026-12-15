@@ -244,7 +244,8 @@
       "NEW_COMPONENT_OR_REOPEN",
       "OUTSIDE_PROVED_POSITIVE_APPLICATION_CONDITIONS",
       "CUMULATIVE_ACCEPTANCE_AND_ACTIVE_FACTOR_AGENDA_ADAPTER",
-      "NATIVE_MIX_AND_INDEPENDENT_PVP_ADMISSION_NOT_ESTABLISHED"
+      "SUSTAINED_MIX_RATE_OUTSIDE_FIT_SAMPLE_NOT_ESTABLISHED",
+      "NATIVE_INDEPENDENT_TACTICAL_ADMISSION_NOT_ESTABLISHED"
     ]
   },
   "budget": {
@@ -286,7 +287,8 @@
     "scopeDrivers": 319108,
     "discoveryModelInputs": 310397,
     "proofUnits": 1443,
-    "mixedFitBenchmarkUsesThisTrainer": false,
+    "interruptedFitMixUsesThisTrainer": false,
+    "completedFitMixUsesThisTrainer": true,
     "automaticallyScheduledFamilies": 618,
     "mainArmsByExecution": {
       "PRIMITIVE": 17171,
@@ -733,7 +735,463 @@
     },
     "pvpPairRejection": "BOTH_FORCED_ACTIONS_MUST_BE_CURRENT_AND_LEGAL_IN_THE_SAME_NATIVE_START_STATE"
   },
+  "completedCandidateFitMix": {
+    "sourcePins": {
+      "plan": "c19e7db2136de37966cd892b7488edba603a34183c39d09423aff446bcbb627b",
+      "cost": "abac52082f067730d28092f46371ff1b2b9718753e0f833caa8c058021da2764",
+      "agenda": "ee5add38f2b754d024089eba8998029ade7e507e58516f91eed349ef6d753301",
+      "orders": "aca583b5c6cdd9c32828edf4a896d94ab6b661daa4780b97f4a3e80e6b67579c",
+      "reader": "f67c63094ad1aab5547ac091aebc8d9e8b5c6055bd9df5b29006791b6cac77b6",
+      "trainer": "78a1426cf9f75f1bd073e62b6fb0c849e3c909b6e31196624cab34dc238e952c",
+      "sample": "e1d11c7c2da7bf179657391d2e5b8d7b903a3f0b6c1c6fe783afb1a9a7eeb3dc",
+      "timingLog": "9381246bd26fe861b1ac6edc4613b177c533202003564563b4cb7f6db2c865c1",
+      "report": "c9b0841746eead1037ff2f279baf37a63f3a65b5ec2608fdc46f6112d5e12c7a",
+      "memberMap": "9390b539ac9a26c8ff94f518914a61444338d3470717d361e0e261c4bc667494",
+      "originalBlind": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+      "retainedFit": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab"
+    },
+    "phaseRowsCompared": 4329,
+    "phaseFieldChanges": {},
+    "mainArmsByRoute": {
+      "PRIMITIVE": 17171,
+      "EFFECT_OBSERVATION": 123,
+      "COMPARISON": 2902,
+      "PVP_COMPARISON": 576,
+      "POLICY_EPISODE": 1738
+    },
+    "mainArmsByPhaseAndRoute": {
+      "FIT": {
+        "PRIMITIVE": 5701,
+        "EFFECT_OBSERVATION": 41,
+        "COMPARISON": 966,
+        "PVP_COMPARISON": 192,
+        "POLICY_EPISODE": 578
+      },
+      "QUALIFICATION": {
+        "PRIMITIVE": 5756,
+        "EFFECT_OBSERVATION": 41,
+        "COMPARISON": 970,
+        "PVP_COMPARISON": 192,
+        "POLICY_EPISODE": 580
+      },
+      "BLIND": {
+        "PRIMITIVE": 5714,
+        "EFFECT_OBSERVATION": 41,
+        "COMPARISON": 966,
+        "PVP_COMPARISON": 192,
+        "POLICY_EPISODE": 580
+      }
+    },
+    "stockApplicationArmsByPhase": {
+      "FIT": 14,
+      "QUALIFICATION": 18,
+      "BLIND": 20
+    },
+    "configuredMainSceneSecondsByRoute": {
+      "PRIMITIVE": 241782,
+      "EFFECT_OBSERVATION": 1476,
+      "COMPARISON": 34824,
+      "PVP_COMPARISON": 6912,
+      "POLICY_EPISODE": 21432
+    },
+    "reservationsBeforeExtraBudgets": [
+      29709,
+      44976
+    ],
+    "measurementStatus": "ALL_PRESPECIFIED_BLOCKS_ISSUED",
+    "bootstrapWallMs": 46360,
+    "bootstrapCpuMs": 45125,
+    "totalWallMs": 218226,
+    "totalCpuMs": 54500,
+    "plannedBlocks": 16,
+    "observedBlocks": 16,
+    "plannedArms": 25,
+    "actualArms": 21,
+    "locallyAdmittedArms": 15,
+    "localAdmissionOutcomes": {
+      "UNSUPPORTED_NATIVE_STATUS_SETUP": 1,
+      "MEASURED": 5,
+      "UNSETTLED_PAIR": 2,
+      "MATCHED": 5,
+      "UNSUPPORTED_STOCK_SWING_CONTACT": 1,
+      "INCOMPLETE_TRAJECTORY": 1,
+      "UNSETTLED_POLICY_EPISODE": 1
+    },
+    "attemptOutcomes": {
+      "UNSUPPORTED_NATIVE_STATUS_SETUP": 1,
+      "MEASURED": 5,
+      "UNSUPPORTED_OBJECTIVE_SOLVER_NOT_READY": 2,
+      "TIMEOUT": 5,
+      "LOSS": 2,
+      "UNSUPPORTED_STOCK_SWING_CONTACT": 1,
+      "WIN": 4,
+      "UNSUPPORTED_EXACT_STATUS_ACQUISITION_NATIVE_ENCHANT_ROLL_FAILED": 1
+    },
+    "matchedBanks": 21,
+    "stop": [],
+    "routes": {
+      "PRIMITIVE": {
+        "plannedBlocks": 5,
+        "plannedArms": 5,
+        "attempted": 5,
+        "locallyAdmittedArms": 4,
+        "wallMs": 18317,
+        "cpuMs": 4548,
+        "nativeElapsedMs": 4520,
+        "recordedOutcomes": {
+          "UNSUPPORTED_NATIVE_STATUS_SETUP": 1,
+          "MEASURED": 4
+        },
+        "observedFastestMs": 1223,
+        "observedSlowestMs": 6460,
+        "observedMeanMs": 3663.4
+      },
+      "EFFECT_OBSERVATION": {
+        "plannedBlocks": 2,
+        "plannedArms": 2,
+        "attempted": 2,
+        "locallyAdmittedArms": 1,
+        "wallMs": 1155,
+        "cpuMs": 202,
+        "nativeElapsedMs": 549,
+        "recordedOutcomes": {
+          "MEASURED": 1,
+          "UNSUPPORTED_STOCK_SWING_CONTACT": 1
+        },
+        "observedFastestMs": 14,
+        "observedSlowestMs": 1141,
+        "observedMeanMs": 577.5
+      },
+      "COMPARISON": {
+        "plannedBlocks": 3,
+        "plannedArms": 6,
+        "attempted": 4,
+        "locallyAdmittedArms": 2,
+        "wallMs": 48100,
+        "cpuMs": 2360,
+        "nativeElapsedMs": 27531,
+        "recordedOutcomes": {
+          "UNSUPPORTED_OBJECTIVE_SOLVER_NOT_READY": 1,
+          "WIN": 2,
+          "TIMEOUT": 1
+        },
+        "observedFastestMs": 1359,
+        "observedSlowestMs": 18489,
+        "observedMeanMs": 12025
+      },
+      "PVP_COMPARISON": {
+        "plannedBlocks": 2,
+        "plannedArms": 4,
+        "attempted": 3,
+        "locallyAdmittedArms": 2,
+        "wallMs": 31524,
+        "cpuMs": 625,
+        "nativeElapsedMs": 24039,
+        "recordedOutcomes": {
+          "TIMEOUT": 2,
+          "UNSUPPORTED_OBJECTIVE_SOLVER_NOT_READY": 1
+        },
+        "observedFastestMs": 366,
+        "observedSlowestMs": 16646,
+        "observedMeanMs": 10508
+      },
+      "POLICY_EPISODE": {
+        "plannedBlocks": 4,
+        "plannedArms": 8,
+        "attempted": 7,
+        "locallyAdmittedArms": 6,
+        "wallMs": 72013,
+        "cpuMs": 1062,
+        "nativeElapsedMs": 64124,
+        "recordedOutcomes": {
+          "LOSS": 2,
+          "WIN": 2,
+          "TIMEOUT": 2,
+          "UNSUPPORTED_EXACT_STATUS_ACQUISITION_NATIVE_ENCHANT_ROLL_FAILED": 1
+        },
+        "observedFastestMs": 333,
+        "observedSlowestMs": 23204,
+        "observedMeanMs": 10287.57142857143
+      }
+    },
+    "presetStrata": [
+      [
+        "o",
+        "1",
+        "1"
+      ],
+      [
+        "o",
+        "1",
+        "2"
+      ],
+      [
+        "o",
+        "1",
+        "3"
+      ],
+      [
+        "o",
+        "1",
+        "4"
+      ],
+      [
+        "o",
+        "2",
+        "1"
+      ],
+      [
+        "o",
+        "3",
+        "7"
+      ],
+      [
+        "o",
+        "9",
+        "1"
+      ],
+      [
+        "p",
+        "1",
+        "1"
+      ],
+      [
+        "p",
+        "1",
+        "8"
+      ],
+      [
+        "p",
+        "4",
+        "6"
+      ],
+      [
+        "p",
+        "7",
+        "4"
+      ],
+      [
+        "r",
+        "1",
+        "1"
+      ],
+      [
+        "t",
+        "8",
+        "5"
+      ],
+      [
+        "t",
+        "9",
+        "5"
+      ]
+    ],
+    "observedStrata": [
+      [
+        "o",
+        "1",
+        "1"
+      ],
+      [
+        "o",
+        "1",
+        "2"
+      ],
+      [
+        "o",
+        "1",
+        "3"
+      ],
+      [
+        "o",
+        "1",
+        "4"
+      ],
+      [
+        "o",
+        "2",
+        "1"
+      ],
+      [
+        "o",
+        "3",
+        "7"
+      ],
+      [
+        "o",
+        "9",
+        "1"
+      ],
+      [
+        "p",
+        "1",
+        "1"
+      ],
+      [
+        "p",
+        "1",
+        "8"
+      ],
+      [
+        "p",
+        "4",
+        "6"
+      ],
+      [
+        "p",
+        "7",
+        "4"
+      ],
+      [
+        "r",
+        "1",
+        "1"
+      ],
+      [
+        "t",
+        "8",
+        "5"
+      ],
+      [
+        "t",
+        "9",
+        "5"
+      ]
+    ],
+    "rateObservedPhysicalArmsPerHourCold": 346.42984795578894,
+    "rateObservedPhysicalArmsPerHourAfterLoad": 439.87757904413905,
+    "rateObservedLocallyAdmittedArmsPerHourCold": 247.44989139699211,
+    "routeWeightedMainHoursDiagnostic": [
+      7.148678611111111,
+      33.83450862301587,
+      59.621313611111106
+    ],
+    "routeWeightedHoursAssumption": "OBSERVED FIT FASTEST, MEAN, SLOWEST BY EXECUTION MODE; APPLIED TO MAIN PHYSICAL ARMS ONLY; NOT A STATISTICAL INTERVAL OR COURSE ETA",
+    "requiredPhysicalArmsPerHourAt80Percent14Days": 169.40104166666663,
+    "remainingPhysicalReservationsWithKnownExtras": [
+      30268,
+      45535
+    ],
+    "remainingReservationsWithScopeSeparation": [
+      33701,
+      48968
+    ],
+    "capacityAt206And80Percent14Days": 55372,
+    "sampleDaySensitivityUsingColdAttemptRate": [
+      4.550584606481482,
+      6.845872540509259
+    ],
+    "sampleDaySensitivityUsingWarmAttemptRate": [
+      3.583856983024691,
+      5.3915332272376535
+    ],
+    "fullCourseUse": "DIAGNOSTIC_FIT_ATTEMPT_COST_ONLY;NO_INDEPENDENT_PHASE_RATE_OR_UNRESERVED_RECOVERY_BOUND",
+    "observedSignedCourseReceipts": 0,
+    "newVerifiedRows": 0,
+    "qualifiedFullCourseEta": null,
+    "nativePreparationsMeasuredInSeparateProbe": 3,
+    "pairDirections": {
+      "PVP_COMPARISON": {
+        "fixture": "08cd900afa6fcd5fd847240351873adcb2e493dc5842a41a96ba9f594c7625e8",
+        "formalDirectionGate": false,
+        "pressure": "ORDER_CHANGES",
+        "observedPairedUtilityDelta": 0.14950260636787738,
+        "projectedUtilityDelta": -0.10782919406352975,
+        "sameSign": false
+      },
+      "COMPARISON": {
+        "fixture": "0193a9e356215ea060711ba1ce7982ac8314c61ab7ede9b202281542913f5c35",
+        "formalDirectionGate": true,
+        "pressure": "SINGLE_OPPONENT",
+        "observedPairedUtilityDelta": 0.00036366916788632686,
+        "projectedUtilityDelta": -0.005532245789462889,
+        "sameSign": false
+      }
+    },
+    "residualEnchantedStatusAcquisition": {
+      "main": {
+        "FIT PRIMITIVE": {
+          "ordersWithEnchantedStatusAcquisition": 1,
+          "physicalArmsWithEnchantedStatusAcquisition": 1
+        },
+        "FIT POLICY_EPISODE": {
+          "ordersWithEnchantedStatusAcquisition": 4,
+          "physicalArmsWithEnchantedStatusAcquisition": 8,
+          "ordersResidualAcquisition": 4,
+          "physicalArmsResidualAcquisition": 8
+        },
+        "QUALIFICATION PRIMITIVE": {
+          "ordersWithEnchantedStatusAcquisition": 1,
+          "physicalArmsWithEnchantedStatusAcquisition": 1
+        },
+        "QUALIFICATION POLICY_EPISODE": {
+          "ordersWithEnchantedStatusAcquisition": 2,
+          "physicalArmsWithEnchantedStatusAcquisition": 4,
+          "ordersResidualAcquisition": 2,
+          "physicalArmsResidualAcquisition": 4
+        },
+        "BLIND PRIMITIVE": {
+          "ordersWithEnchantedStatusAcquisition": 1,
+          "physicalArmsWithEnchantedStatusAcquisition": 1
+        }
+      },
+      "mainFixtures": 9,
+      "mainResidualFixtures": 6,
+      "policyRecovery": {
+        "FIT POLICY_EPISODE": {
+          "ordersWithEnchantedStatusAcquisition": 3,
+          "physicalArmsWithEnchantedStatusAcquisition": 6,
+          "ordersResidualAcquisition": 3,
+          "physicalArmsResidualAcquisition": 6
+        },
+        "QUALIFICATION POLICY_EPISODE": {
+          "ordersWithEnchantedStatusAcquisition": 2,
+          "physicalArmsWithEnchantedStatusAcquisition": 4,
+          "ordersResidualAcquisition": 2,
+          "physicalArmsResidualAcquisition": 4
+        },
+        "BLIND POLICY_EPISODE": {
+          "ordersWithEnchantedStatusAcquisition": 1,
+          "physicalArmsWithEnchantedStatusAcquisition": 2,
+          "ordersResidualAcquisition": 1,
+          "physicalArmsResidualAcquisition": 2
+        }
+      },
+      "policyRecoveryFixtures": 6,
+      "policyRecoveryResidualFixtures": 6,
+      "auditedRecipeStageBindings": 26390
+    },
+    "baselineComparisonScope": "HISTORICAL_071_REFERENCE;SHORT_CANDIDATE_FIT_IS_NOT_A_SUSTAINED_MIX_ESTIMATE",
+    "errorLog": "640adaff4c9bb7485f8f3b4cd881778b97d767bba89d56569e39d9fba56aff3e",
+    "nativeRuntimeExit": 0,
+    "sampleMaxLogicalCpu": 1
+  },
   "pins": {
+    "pinned-curriculum-fit-mix": "c9b0841746eead1037ff2f279baf37a63f3a65b5ec2608fdc46f6112d5e12c7a",
+    "pinned-curriculum-fit-mix.sample.tsv": "e1d11c7c2da7bf179657391d2e5b8d7b903a3f0b6c1c6fe783afb1a9a7eeb3dc",
+    "pinned-curriculum-fit-mix.log": "9381246bd26fe861b1ac6edc4613b177c533202003564563b4cb7f6db2c865c1",
+    "pinned-curriculum-fit-mix.err": "640adaff4c9bb7485f8f3b4cd881778b97d767bba89d56569e39d9fba56aff3e",
+    "initial-fit-observations/07f882a2cc5f8d021a99855656c16d63e34b0a64cd8574ee8a1c984f9737de83.tsv": "50308362f4f2703729112c91f757f1f8be5c68030a8dae5ed683334e9e1519ca",
+    "initial-fit-observations/119aa6c3c79ac362084f7cdf06ae939ec6e1938da6e3731e5e25a0348c38eb1e.tsv": "4c26227c87f8873bab66c200433ef3ae8ee809545bd80c7236db55ff1e650089",
+    "initial-fit-observations/31a937e09ae3e87c926592ba601b7fbff321c8e6c2540ffbf903d99617ef01de.tsv": "af9120410aeef06686ac913d6b26ba908607619e2beecc0fae7d8e1f695c42b6",
+    "initial-fit-observations/34a70295e7e6034760aca3918ae411fb511c27e87a724aaa9143e4fa75e18336.tsv": "24e2d583f48d3e0ba925859621a9dec78567f9d23bff372840d83b3ec897f1dc",
+    "initial-fit-observations/433803f46be30bc4e4e53e8c4457ad0f40ac5a14b20b5d8e186d8409e95e1c46.tsv": "e399775a2376813b8b0f855ff041bc0b067fc29946a5421283db10c5cd69864d",
+    "initial-fit-observations/448ccc340c1e8de8df4841090bb33c61629fb6cec64f5f62688377004f6d6d19.tsv": "950a94e5735605f65b55e7d64e6e943e36b9fb0f66af65bd54773931b49efd25",
+    "initial-fit-observations/52302d3b777872807af1cc3064ebda7edd2aa8380b19d14c38428af0c4a32fde.tsv": "0875d5728da06f27aa1e897116357c5f5a46ac3e95a597d0ed50d10850127f8b",
+    "initial-fit-observations/62a054658526594444a8a379c35052e1c67ab500140e4b2a80c31e5f88c56f3c.tsv": "8b48875a9bd8eb5d5d5ac95153d79b102fb15acbb15fadecc8f05636889456dc",
+    "initial-fit-observations/6c8b04ac8fa19ac492cee1a59c8daf4013d7d55885e223e600143c6c78d94163.tsv": "ddf053a080729a26a664823e25621dcafa9ae9f07961c1764ece537f233e74bd",
+    "initial-fit-observations/6d15c84df4f4aa5c3380ac524b541f37e80fc1257226b6a2ab6c0c0c558da7ea.tsv": "aa467664f0197c9c7a1f1329c4c9ccd462236be00fd1b0fb1836e51f7561e25d",
+    "initial-fit-observations/6d9c35c431e976254b9aebc50b6d18542874c5a04c4f27f9c96d87d93bfe8334.tsv": "34ea3549522250444509b8098e4be943c10371d7fcdb1729948eef741e8b79c1",
+    "initial-fit-observations/8098d0f443854e5a951c691a7c8e5d552a8a79ac765e431d420c778256074e64.tsv": "a8d2cbcd1ea67961eb2e4d053ad54ea306d8c358df006315d1a05a2a80782906",
+    "initial-fit-observations/895e65d4cc38f6671af871e7d887cc59cfbdedd194373d639b2f4e029484b847.tsv": "ff30e280267fff25b19f8d22c2ff789e88ebe705aa57346e231187ff460e38f2",
+    "initial-fit-observations/95cda93944c449da562b3dbc784f915fbd47afe0a59398046373b6bc583f5501.tsv": "fac5a15c0ab85dafc8819f1e88e01b63e84a613c2b650e1c882fc508e6745681",
+    "initial-fit-observations/c27c202de4dde81353cd927a1bd42a283a83733113f46a6447e217375ea3e7a7.tsv": "cde11f6599d210f91008de1945e94bdb831d62805de3acddd630670452c53d57",
+    "initial-fit-observations/c892812787ac268da7f2ab8db0dad51d67accbba769577e0a1a6fbce340f5660.tsv": "33b100ebe733c754c708da7b27a51c1cabbfb0955c75e53b312a8e45ed6764ea",
+    "initial-fit-observations/d9c71b5e444fad22fd029593eacbc2e37229a67263540d1b54e371b3f86c5a34.tsv": "f940de0e886bce003b1d6512acb71257193b012ba1172bbdde9f68a578feafc4",
+    "initial-fit-observations/dfb72dfb0172924fd3a7619895c9e707a9d892e50356524f0596d4f530046893.tsv": "b9b650c93525f88d00ecb0b8e7b46f48a6d0b7970a4967697d1d0d49007700dd",
+    "initial-fit-observations/ed23d18f9c3161c57d003fe1ab4f08bc371a6e0ec29aadfb9781f3a47a40ecb8.tsv": "aaa7ded2ed6a0eddcbe2fe3c04203967cb4b15c2a1387d94bc996d5b9bd2bb29",
+    "initial-fit-observations/f776624092da1d10053b033c29db827c142b6d103821a506620e94cae53f2a39.tsv": "bed879a8453b4578ae703eabf14f2e3556c64fb7dc7f991677302189cbcbda44",
+    "initial-fit-observations/fcbd70ec199aab64650a04d95eabda813633b0f6b374134518b2b59df5629ec3.tsv": "dbb0eefac10bfd212689026daba1535332a7ee3321509ecea863c5d9cc708aaa",
     "automatic-pvp-course/summary.tsv": "c19e7db2136de37966cd892b7488edba603a34183c39d09423aff446bcbb627b",
     "automatic-pvp-course/initial-members.tsv.gz": "9390b539ac9a26c8ff94f518914a61444338d3470717d361e0e261c4bc667494",
     "automatic-pvp-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
