@@ -865,7 +865,11 @@ public final class AcademyScenario066
 				case AREA_SUMMON -> actor.getSummon();
 				default -> selected.getFirst().asCreature();
 			};
-			try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), source, primary, skill, roster,
+			final var swing = initialCurriculum && skill == null && linked == null && item == null
+				&& AcademyInitialComposition072.ordinaryScene(recipe.setup()) && Boolean.getBoolean("phantom.academy.basicAudit")
+				? AcademyInitialEffectOutcome072.prepare(actor, target) : null;
+			try (var audit = swing == null ? null : AcademyInitialEffectOutcome072.requestAudit();
+				var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), source, primary, skill, roster,
 				org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
 			{
 				final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
@@ -1017,7 +1021,8 @@ public final class AcademyScenario066
 					if (Boolean.getBoolean("phantom.academy.basicAudit"))
 					{
 						final var diagnostics = trace.impact().basicAuditMetrics();
-						if (diagnostics.size() + metrics.size() <= 64) { metrics.putAll(diagnostics); }
+						if (swing != null) { swing.record(metrics, diagnostics, actor, target); }
+						else if (diagnostics.size() + metrics.size() <= 64) { metrics.putAll(diagnostics); }
 					}
 					if (settlement.outcome() == AcademyImpact.Outcome.EFFECT)
 					{

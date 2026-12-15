@@ -9,6 +9,8 @@ import java.util.TreeMap;
 
 import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -21,6 +23,7 @@ final class AcademyInitialEffectOutcome072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_EFFECT_OUTCOME/1";
 	static final String BASIC_CONTRACT = "o/OFFENSE/BASIC_OR_SCENE/NATIVE_EFFECT/NO_BINDING";
+	static final String DIRECT_CONTRACT = "ACADEMY_INITIAL_STOCK_BASIC/1";
 	private static final String PREFIX = "stockSwing072_";
 	private static final List<Double> QUANTILES = List.of(.25, .50, .75);
 
@@ -28,6 +31,71 @@ final class AcademyInitialEffectOutcome072
 	{
 		return objective.product() == AcademyKnowledge.Product.EFFECT && objective.effect().equals("BASIC") && objective.domain() == 'o'
 			&& objective.first() == 0 && objective.second() == 0 && objective.blindFixturePin().isEmpty();
+	}
+
+	static AcademyBasicAttackModel.Route route(Objective objective, Recipe recipe)
+	{
+		if (!directObjective(objective) || recipe.setup() == null || !AcademyInitialComposition072.ordinaryScene(recipe.setup()))
+		{ return AcademyBasicAttackModel.Route.NATIVE_ONLY; }
+		final var work = AcademyBasicAttackModel.plan(objective, recipe);
+		return work.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL
+			&& (work.equipment().equals("EXACT_UNARMED") || work.family() == objective.weaponFamily())
+			? work.route() : AcademyBasicAttackModel.Route.NATIVE_ONLY;
+	}
+
+	static boolean directObjective(Objective objective)
+	{
+		return AcademyBasicAttackModel.directDriver(objective) && objective.selector().isEmpty() && objective.blindFixturePin().isEmpty();
+	}
+
+	/** The same launch law is evaluated on the actual native actors just before the stock attack. */
+	record Swing(Location from, Location to, double hp, double cp, AcademyBasicAttackModel.Forecast day,
+		AcademyBasicAttackModel.Forecast night, boolean shot)
+	{
+		void record(Map<String, Double> metrics, Map<String, Double> audit, Player actor, Creature target)
+		{
+			if (!audit.containsKey("basicAuditVersion") || !samePosition(from, actor) || !samePosition(to, target)) { return; }
+			final AcademyBasicAudit072.Trace trace;
+			try { trace = AcademyBasicAudit072.read(audit); }
+			catch (java.io.IOException invalid)
+			{
+				metrics.put(PREFIX + "invalid", 1d);
+				return;
+			}
+			final boolean actualNight = trace.parts().getFirst().night();
+			if (trace.hp() == hp && trace.cp() == cp && trace.parts().stream().allMatch(part -> part.night() == actualNight))
+			{ project(metrics, trace, actualNight ? night : day, shot, target.isPlayer()); }
+		}
+	}
+
+	interface AuditScope extends AutoCloseable
+	{
+		@Override
+		void close();
+	}
+
+	static AuditScope requestAudit()
+	{
+		final var scope = AcademyImpact.requestBasicAudit();
+		return () ->
+		{
+			try { scope.close(); }
+			catch (Exception failure) { throw new IllegalStateException("ACADEMY_BASIC_AUDIT_SCOPE_CLOSE", failure); }
+		};
+	}
+
+	static Swing prepare(Player actor, Creature target)
+	{
+		final boolean shot = actor.isChargedShot(ShotType.SOULSHOTS);
+		final var day = AcademyBasicAttackModel.launch(actor, target, shot, false, true);
+		final var night = AcademyBasicAttackModel.launch(actor, target, shot, true, true);
+		return day.isEmpty() || night.isEmpty() ? null : new Swing(new Location(actor), new Location(target),
+			target.getCurrentHp(), target.getCurrentCp(), day.get(), night.get(), shot);
+	}
+
+	private static boolean samePosition(Location start, Creature actor)
+	{
+		return start.getX() == actor.getX() && start.getY() == actor.getY() && start.getZ() == actor.getZ();
 	}
 
 	static Result observe(Recipe recipe, Objective objective) throws Exception
@@ -40,40 +108,24 @@ final class AcademyInitialEffectOutcome072
 		{
 			final var actor = scene.left().getFirst();
 			final var target = scene.monsters().getFirst();
-			final boolean shot = actor.isChargedShot(ShotType.SOULSHOTS);
 			final boolean weaponMatches = objective.weaponFamily() == WeaponType.NONE ? actor.getActiveWeaponInstance() == null
 				: actor.getAttackType() == objective.weaponFamily();
 			if (!weaponMatches || !actor.isInsideRadius2D(target, actor.getPhysicalAttackRange()))
 			{
 				return new Result("UNSUPPORTED_STOCK_SWING_CONTACT", List.of(), 0, 0, 0);
 			}
-			final var day = AcademyBasicAttackModel.launch(actor, target, shot, false, true);
-			final var night = AcademyBasicAttackModel.launch(actor, target, shot, true, true);
-			if (day.isEmpty() || night.isEmpty())
+			final var swing = prepare(actor, target);
+			if (swing == null)
 			{
 				return new Result("UNSUPPORTED_STOCK_SWING_FORECAST", List.of(), 0, 0, 0);
 			}
-			final var initial = new Location(actor);
-			final var targetPosition = new Location(target);
-			final double targetHp = target.getCurrentHp(), targetCp = target.getCurrentCp();
 			final var result = AcademyScenario066.measure(scene, recipe, null, AcademyScenario066.target(null), AcademyKnowledge.empty(), () -> false);
 			final var metrics = new TreeMap<String, Double>();
 			for (String key : List.of("primitiveOwnerId", "primitiveOwnerEpoch", "primitiveSourceId", "primitiveTargetId", "primitiveInstanceId"))
 			{
 				if (result.metrics().containsKey(key)) { metrics.put(key, result.metrics().get(key)); }
 			}
-			if (result.outcome().equals("MEASURED") && result.metrics().containsKey("basicAuditVersion")
-				&& initial.getX() == actor.getX() && initial.getY() == actor.getY() && initial.getZ() == actor.getZ()
-				&& targetPosition.getX() == target.getX() && targetPosition.getY() == target.getY() && targetPosition.getZ() == target.getZ())
-			{
-				final var trace = AcademyBasicAudit072.read(result.metrics());
-				final boolean actualNight = trace.parts().getFirst().night();
-				final var choice = actualNight ? night : day;
-				if (trace.hp() == targetHp && trace.cp() == targetCp && trace.parts().stream().allMatch(part -> part.night() == actualNight))
-				{
-					project(metrics, trace, choice.get(), shot);
-				}
-			}
+			if (result.outcome().equals("MEASURED")) { swing.record(metrics, result.metrics(), actor, target); }
 			return new Result(result.outcome(), result.actions(), result.leftSurvivors(), result.rightSurvivors(), result.elapsedMillis(),
 				metrics, result.opening(), result.atoms(), result.recipients());
 		}
@@ -85,9 +137,9 @@ final class AcademyInitialEffectOutcome072
 	}
 
 	private static void project(Map<String, Double> metrics, AcademyBasicAudit072.Trace trace, AcademyBasicAttackModel.Forecast model,
-		boolean shot)
+		boolean shot, boolean cpEligible)
 	{
-		final var differences = AcademyBasicAudit072.compare(trace, model, shot, false);
+		final var differences = AcademyBasicAudit072.compare(trace, model, shot, cpEligible);
 		if (!differences.isEmpty())
 		{
 			if (java.util.Set.of(AcademyBasicAudit072.Difference.DAMAGE_SUPPORT, AcademyBasicAudit072.Difference.SUBMISSION,
@@ -109,6 +161,7 @@ final class AcademyInitialEffectOutcome072
 			return;
 		}
 		metrics.put(PREFIX + "observed", trace.parts().stream().mapToDouble(AcademyBasicAudit072.Part::raw).sum());
+		metrics.put(PREFIX + "route", (double) model.route().ordinal());
 		int lower = distribution.firstKey() * (dual ? 2 : 1);
 		final int upper = distribution.lastKey() * (dual ? 2 : 1);
 		for (int i = 0; i < QUANTILES.size(); i++)
@@ -179,13 +232,21 @@ final class AcademyInitialEffectOutcome072
 
 	static AcademyNumericImpactGate072.Observation read(Objective objective, Result result)
 	{
+		return read(objective, result, null);
+	}
+
+	static AcademyNumericImpactGate072.Observation read(Objective objective, Result result, AcademyBasicAttackModel.Route route)
+	{
 		final var metrics = result.metrics();
+		if (metrics.containsKey(PREFIX + "invalid")) { return status("INVALID_MODEL_FRAME"); }
 		if (metrics.containsKey(PREFIX + "different")) { return status("OUTSIDE_STOCK_SUPPORT"); }
 		if (!metrics.containsKey(PREFIX + "observed")) { return status("NO_ADMITTED_NUMERIC_FRAME"); }
 		final var opening = result.opening();
 		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d), epoch = metrics.getOrDefault("primitiveOwnerEpoch", -1d);
 		final double instance = metrics.getOrDefault("primitiveInstanceId", -1d), target = metrics.getOrDefault("primitiveTargetId", -1d);
-		if (!supports(objective) || !result.outcome().equals("MEASURED") || opening == null || opening.compared() || opening.skillId() != 0
+		final boolean supported = route == null ? supports(objective) : directObjective(objective)
+			&& route != AcademyBasicAttackModel.Route.NATIVE_ONLY && metrics.getOrDefault(PREFIX + "route", -1d) == route.ordinal();
+		if (!supported || !result.outcome().equals("MEASURED") || opening == null || opening.compared() || opening.skillId() != 0
 			|| !AcademyKnowledge.validComponentContext(opening.relation()) || owner <= 0 || epoch <= 0 || target <= 0 || instance <= 0
 			|| metrics.getOrDefault("primitiveSourceId", -1d) != owner || result.atoms().stream().noneMatch(atom ->
 				atom.ownerId() == owner && atom.ownerEpoch() == epoch && atom.sourceId() == owner && atom.targetId() == target

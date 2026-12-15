@@ -7630,11 +7630,46 @@ D5, K0, K5, K7. Выбрана Academy 071, принято 40 фактическ
 | `initial-observed-shared-reduced/summary.tsv` | `42ac38bce9ad20351951c09bdaf0917a5627726f5d889534fefdbda22fc53fcf` |
 | `initial-observed-shared-read/family-agenda.tsv` | `858eedfa4e5443fd79319aeedb950df154edbe36deb5e26ada11b42232062e5d` |
 | `initial-observed-shared-workload.json` | `7fc7a2600ae5de5fb454fd3a272585be1c3cc1cc451e2a641ad0c755cf4eb63d` |
-| `build/AcademyInitialSharedLawTrainer.jar` | `e369b5ce6c3b12f3a4170c600c9d4e1de8262bb0d47065c2f2f001422499b4b3` |
+| `build/AcademyInitialSharedLawTrainer.jar` | `e369b5ce6c3b12f3a4170c600c9d4e1de8262bb0d47065c2d2f001422499b4b3` |
 
 **D5, K0, K5, K7.** Академия остаётся на 071. SHA принятого индекса и действующего `ACADEMY-PROGRESS.html` прежние. Academy OFF, NO_DEPLOY. GS, LS, SQL и 073 не запускались. В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` сохранены закреплённые таблицы, JAR и одно свидетельство контракта. Позднее удалены 59 файлов своей временной сборки на 4 606 622 байта после проверки владельца, пути, ссылок и writers. Backup и активных процессов этой проверки нет.
 
 Git scope включает `AcademyInitialEvidence072.java`, `AcademyInitialEvidence072Checks.java`, `AcademyInitialCurriculumFit072.java`, `AcademyInitialObservedLaw072.java`, `AcademyInitialFamilyAgenda072.java` и этот отчёт. Для ограниченной публикации используются `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Share independent Academy observations after family freeze" -- <paths>`, `git push origin HEAD:feature/phantom-world` и отдельная `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+## Параметрическая модель обычной атаки в первоначальном курсе
+
+**D1–D4, K1–K4.** Из 319 108 исходных ID 134 348 теперь ссылаются на вычислимое распределение обычной атаки. Это 80 452 PvE, 53 742 PvP и 154 сцены красной и синей сторон. Сверка всех строк показала, что у этого множества изменилось только обязательство по основному результату. Допуск, композиция побочных эффектов, тактика и внешние условия сохранены. 5 172 оставшихся обычных открытия из прежнего общего семейства остаются на нативном пути, отдельно от связанных атак, особых сцен и неподдержанных ветвей.
+
+Тренер вычисляет распределение на реальных актёрах после подготовки и штатного допуска. Штатный аудит позволяет сверить исходные пулы, попадание, критический удар, сырой урон и запись HP/CP. Для одной модели с разными входами зарезервировано по 48 независимых постановок в FIT, QUAL и BLIND. Фиксированный минимум сохраняет 24 пригодных наблюдения на фазу и именованные условия, включая ветвь оружия. Совпавшее фактическое начальное состояние не даёт второго наблюдения. При отсутствии численного кадра используются заранее закреплённые альтернативы. При контрпримере или недостаточной выборке фаза остаётся открытой.
+
+Основная очередь уменьшилась с 17 180 до 17 173 работ и покрывает 310 397 модельных входов. Доступны 433 автоматических семейства, объединяющие 13 277 основных нативных работ. Смета сохраняет до 24 дополнительных работ для пересечений с другими областями свидетельств этого семейства. Условные 669 совместных опытов разных законов по-прежнему остаются в верхнем резерве до подтверждения фактической выдачи.
+
+| Артефакт в `adaptive-discovery-admission` | SHA-256 |
+| --- | --- |
+| `initial-stock-basic-course/summary.tsv` | `70fe00238243e3d9b7ab72c9bb3bda982e2bbdd8062c1feda1cac2d0015a02e1` |
+| `initial-stock-basic-course-cost/summary.tsv` | `fa116c29e76d6640367e6146cbdd36f8b3154d87c03d477293c383fc69968dd3` |
+| `initial-stock-basic-course-reduced/summary.tsv` | `4a5fae4589aa1585de52f510792ae07727a10fa67839a07fe30db0224924ec7d` |
+| `initial-stock-basic-course-read/family-agenda.tsv` | `3bbe67d9f455a68ba9b412d8bf3df4d23f3d4e9e2f43ab9c267327d1cd8038a5` |
+| `build/AcademyStockBasicCourseTrainer.jar` | `0128ccc006423efa2e272e86a46058869d60449e32c622f5c7c30c593e951034` |
+
+**D6, K2, K6.** JDK25, Ant055, `jar --validate` и `--stock-swing-outcome` прошли. Полный пересчёт исправленного плана занял 176,263 с wall и 146,859 с CPU. Смета вычислена за 14,980 с wall, подстановка закреплённых штатных доказательств за 4,862 с, независимое чтение очереди за 28,140 с. Все JVM работали на одном логическом CPU BelowNormal.
+
+Первый закреплённый пилот дал 2 пригодных PvE-кадра из 4 попыток, с сырым уроном 24 и 12. Из двух PvP-сцен одна завершилась штатным отказом контекста, другая дошла до боя, но промежуточная проверка расстояния потеряла численный кадр. Лишняя проверка удалена. Границу определяет штатный допуск с учётом коллизий, а сборщик проверяет, что позиции и пулы не изменились между прогнозом и ударом. Повторное чтение вернуло тот же открытый FIT SHA `e3f11494b4e8b8bd2f682f480fd6c301265c822a845bc3fb85e942661564957a` без новых боёв. Первые квитанции остаются за прежними точными версиями.
+
+Исправленный пилот из семи свежих постановок дал три пригодных кадра, два PvE и один PvP. Сырой урон составил 108, 114 и 170. В одной постановке экипировка не прошла штатную проверку, в другой не применился статус. Сборщик не получил полного фиксированного кадра от двойного удара и от удара в групповой PvE-сцене. Для FIT не хватает 21 пригодного наблюдения и 31 именованного условия. В резерве 41 невыданная постановка. Пилот занял 163,801 с wall и 115,953 с CPU. Повторное чтение заняло 22,937 с, вернуло тот же SHA `167eb6fcda99ea20ffcf912587c0e6ee5664016bba9628dce71ce00f04ad2d74` и выполнило ноль боёв. Квалификационные и слепые задания ждут принятого FIT.
+
+**D1, D4, K3.** Закреплённая машиночитаемая смета `initial-stock-basic-course-workload.json` имеет SHA `f942a3f596fc188da39f096407bb0e1b435284c4fa6edcffa2eec2c56eec12d7`. В оценённой части 29 187–42 530 работ, 7,379–10,753 суток по историческим 206 jobs/h при 80% полезной загрузке. Это в 7,50–10,93 раза меньше нижней оценки старого пути из одного опыта на каждый из 319 068 открытых ID. Если исполнитель и независимые условия появятся для 21 отложенного семейства, условный сценарий составит 29 577–43 790 работ, 7,478–11,072 суток. Резерв относительно 14 суток в верхнем сценарии равен 11 582 работам. Холодный пилот заведомо содержит загрузку stock и Geo и не измеряет устойчивый темп прежней нагрузки.
+
+Открыты 501 требование к независимым фазам, 306 пост-FIT заказов без сборщика и 337 зависимостей от отложенных исполнителей. У 93 исходных ID отсутствует изолированный исполнитель в этом плане. Счётчики перекрываются. Дефициты механических исходов затрагивают 20 233 исходных ID, в числе крупнейших зависимостей пассивные расчёты и реакции. В смету не включены опыты сверх резервов для неподтверждённой доступности и несходящихся панелей. Полный квалифицированный ETA остаётся неизвестным. Принятый индекс по-прежнему содержит 40 закрытий. Новых verified rows или квитанций курса нет.
+
+**D5, K0, K5, K7.** Выбрана Academy 071. Состояние `COURSE_NATIVE_QUARANTINE_LIMIT` хранится на прежней принятой границе. Сверены SHA исходного индекса, 26 исходных BLIND и единственного `ACADEMY-PROGRESS.html`. Academy OFF, NO_DEPLOY, GS, LS и SQL не запускались. 073 не начата.
+
+В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` оставлены два закреплённых набора плана, JAR и доказательства пилотов. Их таблицы, сборки и короткие журналы занимают 165 988 152 байта, квитанции остаются в общем банке изолированной проверки. Удалены 88 файлов своего shadow на 5 184 382 байта после проверки маркера, путей, ссылок и writers. Backup и активных процессов проверки нет.
+
+Для запрошенной ограниченной публикации используется Git scope из `AcademyInitialEffectOutcome072.java`, `AcademyInitialCurriculum072.java`, `AcademyInitialCurriculumFit072.java`, `AcademyInitialFamilyAgenda072.java`, `AcademyScenario066.java` и этого отчёта. Команды включают `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Train the stock basic attack distribution across Academy discovery"` с точными путями, обычный `git push origin HEAD:feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.

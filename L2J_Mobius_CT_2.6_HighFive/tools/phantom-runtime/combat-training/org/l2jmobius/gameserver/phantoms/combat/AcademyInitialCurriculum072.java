@@ -235,6 +235,7 @@ public final class AcademyInitialCurriculum072
 
 		int distinctMinimum()
 		{
+			if (basicDistribution()) { return minimum; }
 			return switch (work)
 			{
 				case APPLICABILITY, COMPOSITION, PRIVATE_EXECUTOR -> PARITY_FIXTURES;
@@ -242,6 +243,8 @@ public final class AcademyInitialCurriculum072
 				default -> 1;
 			};
 		}
+
+		boolean basicDistribution() { return contract.equals(AcademyInitialEffectOutcome072.DIRECT_CONTRACT); }
 
 		void count(Probe probe, Stage stage, int delta)
 		{
@@ -281,6 +284,7 @@ public final class AcademyInitialCurriculum072
 	private final String dispatchControl;
 	private final Set<String> factoredDispatchCandidates;
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
+	private final Map<String, AcademyBasicAttackModel.Route> stockBasic = new HashMap<>();
 	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
 	private final Map<Execution, Map<String, Integer>> reservationShares = new java.util.EnumMap<>(Execution.class);
@@ -460,6 +464,11 @@ public final class AcademyInitialCurriculum072
 		}, (objective, recipe) ->
 		{
 			if (recipe == null) { return; }
+			if (AcademyInitialEffectOutcome072.directObjective(objective))
+			{
+				final var route = AcademyInitialEffectOutcome072.route(objective, recipe);
+				if (route != AcademyBasicAttackModel.Route.NATIVE_ONLY) { stockBasic.put(objective.id(), route); }
+			}
 			if (objective.component() && objective.first() > 0)
 			{
 				final var rank = programs.computeIfAbsent(objective.first() + ":" + objective.firstRank(), AcademyInitialCurriculum072::program);
@@ -906,7 +915,14 @@ public final class AcademyInitialCurriculum072
 			}
 		}
 		counts.merge(objective.domain() + "/" + route, 1, Integer::sum);
-		row(out, objective.id(), fields[1], lane.work(), route, primary.rules(), fields[6] + "," + fields[7], String.join(",", proof), "NONE");
+		final var basic = route.equals("MECHANICAL_PROGRAM") ? stockBasic.get(objective.id()) : null;
+		final var rules = basic == null ? primary.rules() : switch (basic)
+		{
+			case DUAL -> List.of(AcademyMechanisticModel.Rule.BASIC_FIRST_IMPACT, AcademyMechanisticModel.Rule.BASIC_FIXED_SWING);
+			case RANGED -> List.of(AcademyMechanisticModel.Rule.BASIC_FIRST_IMPACT, AcademyMechanisticModel.Rule.OWNER_PROJECTILE_DEBIT);
+			default -> List.of(AcademyMechanisticModel.Rule.BASIC_FIRST_IMPACT);
+		};
+		row(out, objective.id(), fields[1], lane.work(), route, rules, fields[6] + "," + fields[7], String.join(",", proof), "NONE");
 	}
 
 	private static RankProgram program(String key)
@@ -959,11 +975,16 @@ public final class AcademyInitialCurriculum072
 			return;
 		}
 		final var route = boundary == null ? null : boundary.route();
+		final var basic = stockBasic.get(objective.id());
 		final boolean privateDispatch = route != null && route.needsDispatchWitness();
 		final int minimum = AcademyAdaptivePlanner.eligibleJobsPerStage(Product.EFFECT);
 		final var operations = new TreeSet<String>();
 		operations.addAll(bindings);
-		if (operations.isEmpty()) { operations.add(program.route() + "/" + fields[5] + "/" + scene.encounter()); }
+		if (operations.isEmpty())
+		{
+			operations.add(basic == null ? program.route() + "/" + fields[5] + "/" + scene.encounter()
+				: AcademyInitialEffectOutcome072.DIRECT_CONTRACT);
+		}
 		final var unavailable = new HashSet<String>();
 		final var scoped = new HashSet<String>();
 		final var inactive = new HashSet<String>();
@@ -979,6 +1000,7 @@ public final class AcademyInitialCurriculum072
 		final var lawFeatures = new ArrayList<>(actualInputs);
 		scene.strata().stream().filter(feature -> feature.startsWith("opponentLevel=") || feature.startsWith("paperdoll=")
 			|| feature.startsWith("status=") || feature.startsWith("shot=")).forEach(lawFeatures::add);
+		if (basic != null) { lawFeatures.add("launchRoute=" + basic.name()); }
 		final var lawProbe = probe.within(List.copyOf(lawFeatures));
 		for (String operation : operations)
 		{
@@ -1011,6 +1033,10 @@ public final class AcademyInitialCurriculum072
 		final String target = program.route();
 		final var topology = actualInputs.stream().filter(f -> f.startsWith("participation=") || f.startsWith("opponents=")).toList();
 		final var guardProbe = probe.within(topology);
+		if (basic != null)
+		{
+			counts.merge("stockBasicLaunch/" + objective.domain() + "/" + basic.name(), 1, Integer::sum);
+		}
 		if (!program.directComposition().equals("-") && scene.ordinaryCast() && fields[5].equals("ACTION")
 			&& objective.itemId() == 0 && objective.linkedSource().isEmpty())
 		{
@@ -1027,7 +1053,9 @@ public final class AcademyInitialCurriculum072
 		else if (route == null || program.bindings().stream().anyMatch(b -> !b.handler().equals(route.binding)
 			&& !b.handler().equals(route.inactiveBinding) && !b.handler().equals("EffectPoint")))
 		{
-			add(Work.COMPOSITION, target + "/" + String.join(">", operationsInOrder(bindings, operations)),
+			final String composition = basic == null ? String.join(">", operationsInOrder(bindings, operations))
+				: program.route() + "/" + fields[5] + "/" + scene.encounter();
+			add(Work.COMPOSITION, target + "/" + composition,
 				guardProbe, PARITY_FIXTURES, proof);
 			if (program.nativeComposition() && scene.ordinaryCallbackTrace() && fields[5].equals("ACTION")
 				&& AcademyInitialComposition072.ordinarySource(objective)) { traceableCompositionDrivers.add(objective.id()); }
@@ -1488,6 +1516,8 @@ public final class AcademyInitialCurriculum072
 	private boolean bindRepresentative(Objective parent, Recipe variant, String id)
 	{
 		final String source = parent.id();
+		final var basic = stockBasic.get(source);
+		if (basic != null && basic != AcademyInitialEffectOutcome072.route(AcademyObjectivePlan.decode(id), variant)) { return false; }
 		final var boundary = privateBoundaries.get(source);
 		if (boundary != null)
 		{
@@ -1577,13 +1607,14 @@ public final class AcademyInitialCurriculum072
 					final boolean canCheckComposition = traceable.size() >= unit.minimum
 						&& traceable.stream().flatMap(p -> p.strata().stream()).collect(java.util.stream.Collectors.toSet()).containsAll(unit.scope);
 					final var chosen = reserve(unit, orders.keySet(), canCheckComposition ? traceable : candidates);
+					if (unit.basicDistribution()) { reserveBasicAlternatives(chosen, candidates); }
 					final var witnesses = new HashMap<String, String>();
 					for (var p : chosen.values())
 					{
 						for (String feature : p.strata()) { witnesses.putIfAbsent(feature, p.fixture()); }
 					}
 					final int uncovered = unit.scope.size() - witnesses.size();
-					final boolean statistical = unit.work == Work.MECHANICAL_LAW || unit.work == Work.POLICY;
+					final boolean statistical = !unit.basicDistribution() && (unit.work == Work.MECHANICAL_LAW || unit.work == Work.POLICY);
 					if (unit.work == Work.MECHANICAL_LAW)
 					{ lawPanels.put(new PanelKey(unit.id, stage), new LawPanel(unit, witnesses)); }
 					else
@@ -1643,7 +1674,13 @@ public final class AcademyInitialCurriculum072
 				for (Stage stage : Stage.values())
 				{
 					final var panel = lawPanels.get(new PanelKey(unit.id, stage));
-					for (String feature : unit.scope) { row(strata, unit.id, stage, feature, panel.witnesses.getOrDefault(feature, "-")); }
+					for (String feature : unit.scope)
+					{
+						final var witnesses = unit.basicDistribution() ? panel.fixtures.keySet().stream().sorted()
+							.filter(fixture -> unit.pool.get(fixture).strata().contains(feature)).toList() : List.<String>of();
+						row(strata, unit.id, stage, feature, witnesses.isEmpty() ? panel.witnesses.getOrDefault(feature, "-")
+							: String.join(",", witnesses));
+					}
 				}
 			}
 		}
@@ -1812,6 +1849,7 @@ public final class AcademyInitialCurriculum072
 
 	private OrderKey replacementOrder(OrderKey key, LawPanel panel, List<OrderKey> eligible, Map<OrderKey, Order> orders)
 	{
+		if (panel.unit.basicDistribution()) { return null; }
 		final boolean repeated = key.replicate() != 0;
 		final int outgoing = panel.fixtures.get(key.fixture());
 		if (repeated ? outgoing < 2 : outgoing != 1) { return null; }
@@ -2114,6 +2152,30 @@ public final class AcademyInitialCurriculum072
 		final var chosen = new TreeMap<String, Probe>();
 		fillReservations(unit, alreadyOrdered, remaining, chosen);
 		return chosen;
+	}
+
+	private static void reserveBasicAlternatives(Map<String, Probe> chosen, List<Probe> candidates)
+	{
+		final var twice = new HashSet<String>();
+		final var once = new HashSet<String>();
+		for (var probe : chosen.values())
+		{
+			for (String feature : probe.strata()) { if (!once.add(feature)) { twice.add(feature); } }
+		}
+		once.removeAll(twice);
+		final int limit = AcademyAdaptivePlanner.discoveryAttemptLimit();
+		// A failed preparation may use a predeclared distinct recipe that witnesses the same condition.
+		for (var probe : candidates)
+		{
+			if (chosen.size() >= limit || once.isEmpty()) { break; }
+			if (!java.util.Collections.disjoint(once, probe.strata()) && chosen.putIfAbsent(probe.fixture(), probe) == null)
+			{ once.removeAll(probe.strata()); }
+		}
+		for (var probe : candidates)
+		{
+			if (chosen.size() >= limit) { break; }
+			chosen.putIfAbsent(probe.fixture(), probe);
+		}
 	}
 
 	private void fillReservations(Unit unit, Set<OrderKey> alreadyOrdered, List<Probe> remaining, Map<String, Probe> chosen)
