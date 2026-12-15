@@ -27,6 +27,7 @@ import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.holders.npc.AggroInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 
@@ -34,6 +35,8 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 final class AcademyStockThreat072
 {
 	static final String SCHEMA = "ACADEMY_STOCK_EFFECT_POINT/1";
+	static final String SOURCE_SCHEMA = "ACADEMY_STOCK_EFFECT_POINT_SOURCE/1";
+	static final String NPC_LOCAL = SOURCE_SCHEMA + "/NO_LOCAL_WRITE_AFTER_EXACT_NPC_CAST_ADMISSION";
 	private static final String THREAT = "null/EffectPoint/NONE/THREAT/CAST";
 	private static final Map<Class<?>, String> STOCK = Map.of(
 		Creature.class, "9ca503624ba18ba28aec1ad9b91c1e960cbdd9162d41d68fac73ef82c17ac857",
@@ -54,6 +57,68 @@ final class AcademyStockThreat072
 	record Entry(boolean present, long hate) { }
 
 	static boolean intrinsic(String operator) { return operator.equals(THREAT); }
+
+	/** The two stock call sites are disabled for this source. Other hate writers still execute. */
+	static boolean npcLocalWriteInactive(Class<?> source)
+	{
+		if (!Npc.class.isAssignableFrom(source)) { return false; }
+		try
+		{
+			return source.getMethod("isPlayable").getDeclaringClass() == WorldObject.class
+				&& source.getMethod("asPlayer").getDeclaringClass() == WorldObject.class;
+		}
+		catch (NoSuchMethodException incompatible) { return false; }
+	}
+
+	/** One actual source and one entry, regardless of recipient role or signed rank points. */
+	static Optional<Entry> npcLocal(Skill rank, Creature source, Attackable recipient)
+	{
+		return exactRank(rank) && sameScene(source, recipient) && npcLocalWriteInactive(source.getClass())
+			&& !source.isPlayable() && source.asPlayer() == null ? Optional.of(current(source, recipient)) : Optional.empty();
+	}
+
+	static String sourcePin() throws Exception
+	{
+		final var law = load();
+		final var engine = PhantomSimCompatibility052.strictLoadedJar(WorldObject.class);
+		require(engine.equals(PhantomSimCompatibility052.strictLoadedJar(Creature.class)), "one stock engine for EffectPoint source");
+		try (var jar = new ZipFile(engine.toFile()))
+		{
+			final var entry = jar.getEntry(WorldObject.class.getName().replace('.', '/') + ".class");
+			require(entry != null && entry.getSize() > 0 && entry.getSize() <= 512 * 1024, "bounded EffectPoint source authority");
+			try (var in = jar.getInputStream(entry))
+			{
+				final var code = in.readNBytes(512 * 1024 + 1);
+				final var model = ClassFile.of().parse(code);
+				require(operations(model, "isPlayable").equals(List.of(Opcode.ICONST_0, Opcode.IRETURN))
+					&& operations(model, "asPlayer").equals(List.of(Opcode.ACONST_NULL, Opcode.ARETURN)), "stock NPC source predicates");
+				final var pin = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(code));
+				return PhantomCombatScenarioGenerator.digest(SOURCE_SCHEMA + "\n" + law.sourcePin() + "\n" + pin);
+			}
+		}
+	}
+
+	static String readSourceParity(Path path, String pin, String environment) throws Exception
+	{
+		require(Files.size(path) <= 4096 && AcademyDiscoveryPlan072.digest(path).equals(pin), "sealed EffectPoint source parity");
+		final var rows = Files.readAllLines(path);
+		final var sourcePin = sourcePin();
+		require(rows.size() == 4 && rows.getFirst().equals(SOURCE_SCHEMA) && rows.get(1).equals(environment + "\t" + sourcePin),
+			"EffectPoint source parity belongs to this exact observation environment");
+		final var first = rows.get(2).split("\t", -1);
+		final var second = rows.get(3).split("\t", -1);
+		require(matchesSource(first) && matchesSource(second) && !first[0].equals(second[0]) && !first[1].equals(second[1])
+			&& !first[2].equals(second[2]), "independent NPC cast source contrasts");
+		return sourcePin;
+	}
+
+	private static boolean matchesSource(String[] row)
+	{
+		return row.length == 7 && row[0].matches("[1-9][0-9]*") && row[1].matches("[1-9][0-9]*")
+			&& row[2].matches("[1-9][0-9]*:[1-9][0-9]*") && Long.parseLong(row[3]) > 0 && row[3].equals(row[4])
+			&& Double.isFinite(Double.parseDouble(row[5])) && Double.isFinite(Double.parseDouble(row[6]))
+			&& Double.parseDouble(row[6]) > Double.parseDouble(row[5]) && Double.parseDouble(row[5]) > 0;
+	}
 
 	static boolean stockTemplate(int id)
 	{
@@ -215,6 +280,11 @@ final class AcademyStockThreat072
 		require(matches.size() == 1 && matches.getFirst().code().isPresent(), "one stock method " + name);
 		return matches.getFirst().code().orElseThrow().elementStream().filter(Instruction.class::isInstance)
 			.map(Instruction.class::cast).toList();
+	}
+
+	private static List<Opcode> operations(java.lang.classfile.ClassModel model, String name) throws IOException
+	{
+		return instructions(model, name).stream().map(Instruction::opcode).toList();
 	}
 
 	private static int invocation(List<Instruction> code, Class<?> owner, String name) throws IOException

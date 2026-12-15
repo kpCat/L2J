@@ -37,6 +37,9 @@ import java.util.function.ToIntFunction;
 import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -320,6 +323,7 @@ public final class AcademyInitialCurriculum072
 	private final NumericStateProof calculatorPayloadProof;
 	private final NumericStateProof resourceCalculatorProof;
 	private final String threatProof;
+	private final String threatSourceProof;
 	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
 	private final Path out;
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
@@ -328,7 +332,8 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, Map<String, Map<Integer, AcademyInitialObservedLaw072.Slot>>> observedShapes = new HashMap<>();
 
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
-		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal, boolean admittedThreatDomain) { }
+		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal, boolean admittedThreatDomain,
+		Skill npcThreatRank) { }
 	private record StockWearer(int profession, AcademyScenarioSpec.Gear gear) { }
 	private record AttackProgram(String fixture, AcademyInitialEffectOutcome072.AttackSource source) { }
 	private record NumericStateProof(String pin, Set<String> handlers) { }
@@ -359,7 +364,9 @@ public final class AcademyInitialCurriculum072
 		final boolean resourceCalculator = args.length > resourceOffset && args[resourceOffset].equals("--stock-resource-calculator-proof");
 		final int threatOffset = resourceOffset + (resourceCalculator ? 3 : 0);
 		final boolean stockThreat = args.length > threatOffset && args[threatOffset].equals("--stock-threat-proof");
-		final int firstFit = threatOffset + (stockThreat ? 3 : 0);
+		final int threatSourceOffset = threatOffset + (stockThreat ? 3 : 0);
+		final boolean stockThreatSource = args.length > threatSourceOffset && args[threatSourceOffset].equals("--stock-threat-source-proof");
+		final int firstFit = threatSourceOffset + (stockThreatSource ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
 			"<owned run> <catalogue> <catalogue SHA> <source wave> <wave SHA> <programme> <new output name>"
 				+ " <applicability feedback plan> <feedback plan SHA> [--private-servitor-engine <source engine JAR> <private exit proof>]"
@@ -372,6 +379,7 @@ public final class AcademyInitialCurriculum072
 				+ " [--stock-calculator-payload-proof <qualified declarative calculator parity> <SHA>]"
 				+ " [--stock-resource-calculator-proof <qualified resource calculator parity> <SHA>]"
 				+ " [--stock-threat-proof <qualified native EffectPoint parity> <SHA>]"
+				+ " [--stock-threat-source-proof <qualified native EffectPoint source parity> <SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var catalogue = AcademyCampaign.plain(Path.of(args[1]));
@@ -444,6 +452,15 @@ public final class AcademyInitialCurriculum072
 			threat = pin + "\t" + AcademyStockThreat072.readParity(parity, pin, execution.environment());
 		}
 		else { threat = ""; }
+		final String threatSource;
+		if (stockThreatSource)
+		{
+			final var parity = AcademyCampaign.plain(Path.of(args[threatSourceOffset + 1]));
+			final String pin = args[threatSourceOffset + 2];
+			require(parity.startsWith(root) && !parity.equals(root), "owned EffectPoint source parity");
+			threatSource = pin + "\t" + AcademyStockThreat072.readSourceParity(parity, pin, execution.environment());
+		}
+		else { threatSource = ""; }
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
@@ -452,7 +469,8 @@ public final class AcademyInitialCurriculum072
 				? eligibleDispatch(AcademyCampaign.plain(Path.of(inputArgs[factorOffset + 1])), root, dispatchControl, field(source, "index"),
 					execution.environment(), args[2], args[4], args[8], rankSource) : Set.of();
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
-				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, resource, threat, dispatchControl,
+				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, resource, threat,
+				threatSource, dispatchControl,
 				factoredDispatchCandidates);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
@@ -610,7 +628,31 @@ public final class AcademyInitialCurriculum072
 		return new Scene(recipeInputFacts(recipe), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
 			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
 			!gearRefusal.isEmpty() ? gearRefusal
-				: ordinaryCallbackTrace && execution.stockPreparation() ? initialPreparationRefusal(setup) : "", admittedThreatDomain);
+				: ordinaryCallbackTrace && execution.stockPreparation() ? initialPreparationRefusal(setup) : "", admittedThreatDomain,
+			threatSourceProof.isEmpty() ? null : npcThreatRank(setup));
+	}
+
+	/** The ordinary stock roster supplies the source. Admission of this cast still needs its own proof. */
+	static Skill npcThreatRank(AcademyScenarioSpec setup)
+	{
+		final var cast = setup.npcCast();
+		if (cast == null || cast.source() >= setup.npcs().size() || AcademyVenomRaid068.exercise(setup)
+			|| !Set.of("ordinary", "red", "blue", "raid:stock").contains(setup.encounter())
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses(), cast)))
+		{ return null; }
+		final var ordinary = new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses());
+		if (!AcademyInitialComposition072.ordinaryScene(ordinary)) { return null; }
+		final var plainCast = cast.allyRecipient() < 0 ? new AcademyScenarioSpec.NpcCast(cast.source(), cast.recipient(), cast.id(), cast.rank())
+			: AcademyScenarioSpec.NpcCast.healAlly(cast.source(), cast.allyRecipient(), cast.id(), cast.rank());
+		if (!cast.equals(plainCast)) { return null; }
+		// AcademyActors.createExactMonsters and AcademyRaidRoster.exact construct these stock bodies.
+		final var sourceType = setup.encounter().equals("raid:stock") && cast.source() == 0 ? RaidBoss.class : Monster.class;
+		if (!AcademyStockThreat072.npcLocalWriteInactive(sourceType)) { return null; }
+		final var spec = setup.npcs().get(cast.source());
+		final var template = NpcData.getInstance().getTemplate(spec.id());
+		final var rank = AcademyMechanisticModel.rank(cast.id(), cast.rank());
+		return template != null && spec.level() == template.getLevel() && rank != null && rank.getEffectPoint() != 0
+			&& template.getSkills().get(cast.id()) == rank ? rank : null;
 	}
 
 	private String openingGearRefusal(Recipe recipe)
@@ -723,7 +765,7 @@ public final class AcademyInitialCurriculum072
 		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
 		AcademyInitialExecution072 execution, NumericStateProof numericStateProof, NumericStateProof traitStateProof,
 		NumericStateProof traitCalculatorProof, NumericStateProof calculatorPayloadProof, NumericStateProof resourceCalculatorProof,
-		String threatProof, String dispatchControl,
+		String threatProof, String threatSourceProof, String dispatchControl,
 		Set<String> factoredDispatchCandidates)
 		throws IOException
 	{
@@ -736,6 +778,7 @@ public final class AcademyInitialCurriculum072
 		this.calculatorPayloadProof = calculatorPayloadProof;
 		this.resourceCalculatorProof = resourceCalculatorProof;
 		this.threatProof = threatProof;
+		this.threatSourceProof = threatSourceProof;
 		this.dispatchControl = dispatchControl;
 		this.factoredDispatchCandidates = factoredDispatchCandidates;
 		fitScope = AcademyInitialEvidence072.fitScope(index, execution.environment(), AcademyCampaign.trainerPin(), rankSource);
@@ -952,6 +995,11 @@ public final class AcademyInitialCurriculum072
 			if (!threatProof.isEmpty())
 			{
 				row(summary, "stockThreatLocalWriteProof", AcademyStockThreat072.SCHEMA, threatProof, "NATIVE_ADMISSION_AND_AI_DECISIONS_RETAINED");
+			}
+			if (!threatSourceProof.isEmpty())
+			{
+				row(summary, "stockThreatSourceProof", AcademyStockThreat072.SOURCE_SCHEMA, threatSourceProof,
+					"NATIVE_SOURCE_TARGET_ADMISSION_OTHER_HATE_WRITERS_AND_AI_RETAINED");
 			}
 			row(summary, "observedLawSampleAndAttemptLimit", AcademyInitialObservedLaw072.SAMPLE, AcademyAdaptivePlanner.discoveryAttemptLimit(),
 				"FIXED_OUTPUT_SAMPLE_WITH_PREDECLARED_ALTERNATIVES");
@@ -1210,6 +1258,15 @@ public final class AcademyInitialCurriculum072
 				continue;
 			}
 			final boolean blocked = unavailable.contains(operation);
+			final var npcRank = scene.npcThreatRank();
+			if (!blocked && route == null && AcademyStockThreat072.intrinsic(operation) && npcRank != null
+				&& npcRank.getId() == objective.first() && npcRank.getLevel() == objective.firstRank()
+				&& AcademyInitialComposition072.ordinarySource(objective))
+			{
+				add(Work.STOCK_NUMERIC_STATE, AcademyStockThreat072.NPC_LOCAL, probe.within(List.of()), 0, proof);
+				counts.merge("stockThreatNpcSourceObligations", 1, Integer::sum);
+				continue;
+			}
 			if (!blocked && AcademyStockThreat072.intrinsic(operation) && scene.admittedThreatDomain()
 				&& fields[5].equals("ACTION") && AcademyInitialComposition072.ordinarySource(objective))
 			{

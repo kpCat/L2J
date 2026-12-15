@@ -10,12 +10,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.ai.AttackableAI;
 import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
@@ -30,6 +33,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
@@ -57,8 +61,9 @@ public final class AcademyTargetModelChecks
 		final String mode = args.length == 5 ? args[4] : "";
 		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
 			&& !mode.equals("--duration") && !mode.equals("--area") && !mode.equals("--direct-composition") && !mode.equals("--effect-point")
+			&& !mode.equals("--effect-point-source")
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point]"); }
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point|--effect-point-source]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -66,6 +71,7 @@ public final class AcademyTargetModelChecks
 			|| !AcademyKnowledge.enginePin().equals(args[2]) || !AcademyKnowledge.stockPin(game, true).equals(args[3]))
 		{ throw new IllegalArgumentException("ACADEMY_072_TARGET_INPUT_PIN"); }
 		final var threatLaw = mode.equals("--effect-point") ? AcademyStockThreat072.load() : null;
+		final var threatSource = mode.equals("--effect-point-source") ? AcademyStockThreat072.sourcePin() : null;
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
 		final var baseline = new AcademyActors.WorldBaseline();
@@ -107,6 +113,12 @@ public final class AcademyTargetModelChecks
 				checkEffectPoint(threatLaw, PlayerClass.CLERIC, 39, 803273L),
 				checkEffectPoint(threatLaw, PlayerClass.CARDINAL, 79, 803293L)) + "\n";
 		}
+		else if (threatSource != null)
+		{
+			threatProof = String.join("\n", AcademyStockThreat072.SOURCE_SCHEMA,
+				String.join("\t", args[2], args[3], AcademyOrdinaryGeometry.fingerprint(geo), threatSource),
+				checkNpcEffectPoint(20292, 20, 2, 1, 934403L), checkNpcEffectPoint(20657, 64, 6, 2, 934409L)) + "\n";
+		}
 		else
 		{
 			checkParty(2, false);
@@ -115,7 +127,68 @@ public final class AcademyTargetModelChecks
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (mode.equals("--area")) { writeAreaRanks(root, args[2], args[3]); }
-		if (threatProof != null) { AcademyCourseStorage.seal(root.resolve("stock-effect-point-parity.tsv"), threatProof, 4096); }
+		if (threatProof != null)
+		{
+			final var name = threatSource == null ? "stock-effect-point-parity.tsv" : "stock-effect-point-source-parity.tsv";
+			AcademyCourseStorage.seal(root.resolve(name), threatProof, 4096);
+		}
+	}
+
+	private static String checkNpcEffectPoint(int template, int level, int rank, int party, long seed) throws Exception
+	{
+		final int[] classes = new int[party];
+		Arrays.fill(classes, PlayerClass.WARRIOR.getId());
+		final var actor = new AcademyScenarioSpec.Actor(level, "good");
+		final var npc = new AcademyScenarioSpec.Npc(template, level);
+		final var cast = AcademyScenarioSpec.NpcCast.healAlly(0, 1, 4065, rank);
+		final var setup = new AcademyScenarioSpec(java.util.Collections.nCopies(party, actor), List.of(), List.of(npc, npc),
+			"ordinary", List.of(), cast);
+		final var recipe = new AcademyCampaign.Recipe("coliseum", classes, new int[0], level, 2, seed, "good", 8, false, seed, setup);
+		final var skill = AcademyInitialCurriculum072.npcThreatRank(setup);
+		require(skill != null && skill.getEffectPoint() > 0, "known positive EffectPoint on the NPC stock rank");
+		final var wrongRank = new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses(),
+			AcademyScenarioSpec.NpcCast.healAlly(0, 1, skill.getId(), rank + 1));
+		require(AcademyInitialCurriculum072.npcThreatRank(wrongRank) == null, "reject a stock rank the source template does not own");
+		try (var scene = AcademyActors.open(recipe, 0, 36, null, "ordinary", false, null, false, null))
+		{
+			final var owner = scene.left().getFirst();
+			final var caster = scene.monsters().getFirst();
+			final var target = scene.monsters().getLast();
+			caster.disableCoreAI(true);
+			target.disableCoreAI(true);
+			PlayerNativeWork.run(caster, List.of(target), "ACADEMY_NPC_EFFECT_POINT_PREPARE", () ->
+			{
+				target.setCurrentHp(target.getMaxRecoverableHp() * .5);
+				target.addDamageHate(caster, 0, 203);
+				target.getAI().setIntention(org.l2jmobius.gameserver.ai.Intention.ATTACK, caster);
+				target.setTarget(caster);
+				caster.setTarget(target);
+			});
+			final var hp = target.getCurrentHp();
+			final var expected = AcademyStockThreat072.npcLocal(skill, caster, target).orElseThrow();
+			require(expected.present() && expected.hate() > 0 && caster.getKnownSkill(skill.getId()) == skill
+				&& AttackableAI.canHealClanMember(caster, target, skill) && skill.checkCondition(caster, target, false, false)
+				&& skill.getTargetList(caster, false, target).equals(List.of(target)),
+				"real NPC ally cast with an existing local hate entry");
+			require(AcademyStockThreat072.npcLocal(skill, owner, target).isEmpty(), "player source cannot use the NPC role law");
+			final var roster = new java.util.HashSet<Creature>(scene.left());
+			roster.addAll(scene.monsters());
+			try (var trace = AcademyEffectTrace.openOpponent(owner.getNativeWorkOwner(), caster, target, skill, roster, AcademyActions::arenaPath))
+			{
+				PlayerNativeWork.run(caster, List.of(owner, target), "ACADEMY_NPC_EFFECT_POINT_CAST", () -> caster.doCast(skill));
+				final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+				while ((!trace.primaryCastFinished() || trace.impact().settlement() == null) && System.nanoTime() < end) { Thread.sleep(20); }
+				final var actual = AcademyStockThreat072.current(caster, target);
+				final var healed = target.getCurrentHp();
+				require(trace.primaryCastFinished() && trace.impact().settlement() != null && healed > hp
+					&& expected.equals(actual) && trace.atoms().stream().noneMatch(atom -> atom.handler().equals("EffectPoint")),
+					"completed stock NPC heal without either local EffectPoint write");
+				final var proof = String.join("\t", Integer.toString(template), Long.toString(seed), skill.getId() + ":" + skill.getLevel(),
+					Long.toString(expected.hate()), Long.toString(actual.hate()), Double.toString(hp), Double.toString(healed));
+				System.out.println("ACADEMY_STOCK_EFFECT_POINT_SOURCE_PARITY\t" + proof);
+				return proof;
+			}
+		}
 	}
 
 	private static String checkEffectPoint(AcademyStockThreat072.Law law, PlayerClass profession, int level, long seed) throws Exception
