@@ -17,7 +17,7 @@ final class AcademyInitialEventLaw072
 	private static final String PREFIX = "ACADEMY_NATIVE_EVENT_LAW/1/";
 	static final String ATTRIBUTE_FACTOR = "ACADEMY_STOCK_PRIVATE_STATE/1/NPC_TEMPLATE_ELEMENT_FACTOR";
 	static final String RECOVERY = "ACADEMY_NATIVE_EVENT_PHASE_RECOVERY/1";
-	private static final String INTRINSIC_EVENT = "null/Intrinsic/NONE/NO_MEASURED_HANDLER/EXCLUDED";
+	static final String INTRINSIC_EVENT = "null/Intrinsic/NONE/NO_MEASURED_HANDLER/EXCLUDED";
 
 	interface NativeOutcome
 	{
@@ -119,7 +119,9 @@ final class AcademyInitialEventLaw072
 	static NativeOutcome nativeOutcome(String contract)
 	{
 		final var event = event(contract);
-		return event == null ? AcademyInitialEffectOutcome072.Residual.fromContract(contract) : event;
+		if (event != null) { return event; }
+		final var scene = AcademyInitialSceneOutcome072.fromContract(contract);
+		return scene == null ? AcademyInitialEffectOutcome072.Residual.fromContract(contract) : scene;
 	}
 
 	/** One additional independent seed per admitted fixture, within the existing attempt cap. */

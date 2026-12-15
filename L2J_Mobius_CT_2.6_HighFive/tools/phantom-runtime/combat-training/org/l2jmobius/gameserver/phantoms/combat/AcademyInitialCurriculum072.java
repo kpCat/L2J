@@ -342,7 +342,7 @@ public final class AcademyInitialCurriculum072
 
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
 		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal, boolean admittedThreatDomain,
-		Skill npcThreatRank) { }
+		Skill npcThreatRank, AcademyInitialSceneOutcome072 opening) { }
 	private record ZoneAdmission(AcademyInitialZoneAdmission072 guard, String evidence) { }
 	private record StockWearer(int profession, AcademyScenarioSpec.Gear gear) { }
 	private record AttackProgram(String fixture, AcademyInitialEffectOutcome072.AttackSource source) { }
@@ -706,14 +706,14 @@ public final class AcademyInitialCurriculum072
 		final boolean ordinaryCast = (policy.equals("PVE") || policy.equals("PVP") || policy.equals("red") || policy.equals("blue"))
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
 		final boolean ordinaryCallbackTrace = AcademyInitialComposition072.ordinaryScene(setup);
-		final String gearRefusal = ordinaryCallbackTrace ? openingGearRefusal(recipe) : "";
+		final String preparationRefusal = ordinaryCallbackTrace ? openingGearRefusal(recipe) : AcademyInitialSceneOutcome072.preparationRefusal(setup);
 		final boolean admittedThreatDomain = !threatProof.isEmpty() && ordinaryCallbackTrace
 			&& setup.npcs().stream().allMatch(npc -> stockThreatTemplates.computeIfAbsent(npc.id(), AcademyStockThreat072::stockTemplate));
 		return new Scene(recipeInputFacts(recipe), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
 			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
-			!gearRefusal.isEmpty() ? gearRefusal
+			!preparationRefusal.isEmpty() ? preparationRefusal
 				: ordinaryCallbackTrace && execution.stockPreparation() ? initialPreparationRefusal(setup) : "", admittedThreatDomain,
-			threatSourceProof.isEmpty() ? null : npcThreatRank(setup));
+			threatSourceProof.isEmpty() ? null : npcThreatRank(setup), AcademyInitialSceneOutcome072.opening(setup));
 	}
 
 	/** The ordinary stock roster supplies the source. Admission of this cast still needs its own proof. */
@@ -1414,9 +1414,23 @@ public final class AcademyInitialCurriculum072
 			{
 				add(Work.STOCK_NUMERIC_STATE, local.contract, probe.within(List.of()), 0, proof);
 				counts.merge("stockLocalTransitionObligations/" + local.name(), 1, Integer::sum);
-				// The measured pet binding includes hunger-dependent attack and cast speeds.
-				// Its remaining outputs stay on the original proof path.
+				// Meal speed and hunger observations still need the native panel.
 				if (local != AcademyStockLocalTransition072.Kind.PET_FEED) { continue; }
+			}
+			if (!blocked && !unavailableNativeDrivers.containsKey(objective.id()))
+			{
+				final var nativeScene = AcademyInitialSceneOutcome072.bind(objective, operation, boundary,
+					scene.executor(), scene.opening(), local == AcademyStockLocalTransition072.Kind.PET_FEED);
+				if (nativeScene != null)
+				{
+					add(Work.MECHANICAL_LAW, nativeScene.contract, lawProbe, minimum, proof);
+					if (nativeScene == AcademyInitialSceneOutcome072.RAID_RECOVERY)
+					{
+						add(Work.STOCK_NUMERIC_STATE, AcademyInitialSceneOutcome072.RECOVERY_STATE, probe.within(List.of()), 0, proof);
+					}
+					counts.merge("nativeSceneOutcome/" + nativeScene, 1, Integer::sum);
+					continue;
+				}
 			}
 			final var npcRank = scene.npcThreatRank();
 			if (!blocked && route == null && AcademyStockThreat072.intrinsic(operation) && npcRank != null

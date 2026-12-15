@@ -76,7 +76,7 @@ final class AcademyPetFood068
 			if (!admitted[0] || stockBefore - stockAfter != 1 || pet.getCurrentFed() != expected || expected <= before)
 			{ throw new AcademyActors.Unsupported("EXACT_PET_MEAL_NOT_OBSERVED"); }
 		}
-		final var evidence = new TreeMap<String, Double>();
+		final var evidence = AcademyNpcScenario068.identity(pet, actor, pet);
 		evidence.put("petMealFedBefore", (double) before);
 		evidence.put("petMealFedAfter", (double) pet.getCurrentFed());
 		evidence.put("petMealMaxFed", (double) pet.getMaxFed());
