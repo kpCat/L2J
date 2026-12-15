@@ -50,7 +50,24 @@
       "incompleteBoundaryCannotAuthorizeNativeStart": true
     },
     "fullSupervisorCampaignMeasured": false,
-    "remainingSeparateStockRollApplicationArms": 52
+    "remainingStockRollArmsOutsideCommonSchedule": 0
+  },
+  "stockApplicationPass": {
+    "nativeArmsInPlan": 52,
+    "reservedByPhase": {"FIT": 14, "QUALIFICATION": 18, "BLIND": 20},
+    "exactPriorNativeMatchesBeforePilot": 0,
+    "nativeFitPilot": {
+      "resourcePauseAtCursor": 0,
+      "physicalAttemptsBeforeResume": 0,
+      "actualAttributedFitAttempts": 2,
+      "unobservedReservedAttempts": 50,
+      "attributedDrawsByPosition": [false, true]
+    },
+    "conditionedStockFamilies": 11,
+    "unroutedPhysicalMainArms": 0,
+    "requiredFamilyBoundarySchema": "ACADEMY_INITIAL_FAMILY_BOUNDARY/2",
+    "nativeOutcomeCredit": "ATTRIBUTION_ONLY",
+    "courseCredit": "NONE"
   },
   "nativeLaneIntegration": {
     "acceptedIndex": "93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f",
@@ -167,10 +184,9 @@
     },
     "mainPhysicalArms": 22511,
     "stockDisplacements": 1551,
-    "mainWithoutAutomaticBatch": 52,
-    "mainWithoutAutomaticBatchByReason": {
-      "stock_roll_only": 52
-    },
+    "automaticFamilyBatchMainArms": 22459,
+    "stockApplicationPassMainArms": 52,
+    "mainWithoutExecutableRoute": 0,
     "originalBlindFullCycleReserve": 3744,
     "retainedAllContinuationJobs": [
       7608,
@@ -232,11 +248,11 @@
   },
   "budget": {
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
-      30189,
+      30188,
       45455
     ],
     "ifNativeLawScopesRunSeparately": [
-      33622,
+      33621,
       48888
     ],
     "phaseSweepExtra": 490,
@@ -248,21 +264,30 @@
     "capacity14CalendarDays": 55372,
     "rateBeforeUtilizationToFit14DaysWithSharedPhases": 169.10342261904762,
     "conditionalCalendarDays": [
-      7.632736650485437,
+      7.632483818770226,
       11.492465614886731
     ],
     "separateScopeConditionalCalendarDays": [
-      8.500707928802589,
+      8.500455097087379,
       12.360436893203882
     ],
     "compressionVsOneNativeArmPerOpenId": [
       7.0194258057419425,
-      10.569015204213455
+      10.56936531071949
     ],
     "conditionalHeadroom14Days": 9917,
     "qualifiedFullCourseEta": null
   },
   "pins": {
+    "stock-reservation-course/summary.tsv": "42ad83365adf2222f0d48954257d0255d7e6b5220ea69af9def7ca386dc106ec",
+    "stock-reservation-course-cost/summary.tsv": "acc79252b2dc5942bec4bde895c1dee4347688400c738c5ac664d65e90e742b1",
+    "stock-reservation-agenda/summary.tsv": "9838f1db466344a4bdf45dacf0356d2e281a075b22d31e42a7b035906c407f40",
+    "stock-reservation-agenda/initial-orders.tsv": "015bede939a96f1fee974170f5fc708a7c687881170a6acd780b7bcf7f5fd2a3",
+    "stock-reservation-read/summary.tsv": "c25aaf4812eb50b52800abec465192df864a7a44624ca1c2dc6adb618bf72680",
+    "build/AcademyStockReservationTrainer.jar": "c31d79d3dd6b9610c7427db12c9e1f563950074cb69b74ad2b8f07eddb5c29e5",
+    "stock-reservation-native-0/roll-reservations.tsv": "7747538e4413e4bad4efc76958e88642473e6688dca404feb12d4f4f19ed2eaf",
+    "stock-reservation-native-resume-0/roll-reservations.tsv": "b0030cf80ef24244764777af3c71e7241f37760d93aa19234a785fbdc5f67811",
+    "stock-reservation-native-1/roll-reservations.tsv": "4a237e1f1a8f71386ea1a1051f29e2fc2ac6c1b7cb5b04ad500edd49efa9482c",
     "build/AcademyFamilySupervisorTrainer.jar": "a198c5bce97eadfd18489cac4f4e1ed3271bb37627b986f8ead53ee578917cc3",
     "initial-native-lane-stock/summary.tsv": "4ec1339cb26eab87fec8f4d062fa741390acb2978c5d3a05ba97028535f4df9c",
     "initial-native-lane-stock/native-lanes.tsv": "817f1b940ccb548f7d4ffba912782a799268c6be637e8c72e697dbcb5813cb33",

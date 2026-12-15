@@ -116,7 +116,7 @@ final class AcademyReleaseAdmission
 			.resolve("PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072").resolve(schedule[7]));
 		final String boundary = read(AcademyCampaign.plain(owner.resolve(closed[2]).resolve("summary.tsv")), 1024);
 		final String[] fields = CombatTrainingCourseLedger.checked(boundary).stripTrailing().split("\t", -1);
-		if (!digest(boundary).equals(closed[3]) || fields.length != 12 || !fields[0].equals("ACADEMY_INITIAL_FAMILY_BOUNDARY/1")
+		if (!digest(boundary).equals(closed[3]) || fields.length != 12 || !fields[0].equals("ACADEMY_INITIAL_FAMILY_BOUNDARY/2")
 			|| !fields[1].equals(schedule[2]) || !fields[2].equals(schedule[1]) || !fields[3].equals(schedule[6])
 			|| !fields[4].equals(schedule[4]) || !fields[5].equals(schedule[10]) || !fields[6].equals("COMPLETE") || !fields[7].equals("0")
 			|| !fields[8].matches("0|[1-9][0-9]{0,17}") || !fields[9].matches("0|[1-9][0-9]{0,4}")

@@ -24,7 +24,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work
 /** Select batches from sealed proof reservations without reading or promoting native results. */
 final class AcademyInitialFamilyAgenda072
 {
-	static final String SCHEMA = "ACADEMY_INITIAL_FAMILY_AGENDA/5";
+	static final String SCHEMA = "ACADEMY_INITIAL_FAMILY_AGENDA/6";
 	static final int MAX_FAMILIES = 16;
 
 	enum Selection { ALL, OBSERVED_LAW, PRIMITIVE, NON_PRIMITIVE }
@@ -148,6 +148,7 @@ final class AcademyInitialFamilyAgenda072
 	private final List<String> executable;
 	private final long physicalArms;
 	private final long batchReachableArms;
+	private final long stockApplicationArms;
 	private final long extraObservedLawArms;
 	private final long observedLawShareableArms;
 	private final long guardAndLawShareableArms;
@@ -157,13 +158,14 @@ final class AcademyInitialFamilyAgenda072
 
 	record LawSchedule(long reserved, long oldPrefix, long newPrefix, long reservedSceneSeconds, long oldSceneSeconds, long newSceneSeconds) { }
 
-	private AcademyInitialFamilyAgenda072(List<Entry> entries, long physicalArms, long batchReachableArms, long extraObservedLawArms,
+	private AcademyInitialFamilyAgenda072(List<Entry> entries, long physicalArms, long batchReachableArms, long stockApplicationArms, long extraObservedLawArms,
 		long observedLawShareableArms, long guardAndLawShareableArms, long extraBasicArms, long extraNumericArms,
 		Map<Stage, LawSchedule> lawSchedule)
 	{
 		this.entries = entries;
 		this.physicalArms = physicalArms;
 		this.batchReachableArms = batchReachableArms;
+		this.stockApplicationArms = stockApplicationArms;
 		this.extraObservedLawArms = extraObservedLawArms;
 		this.observedLawShareableArms = observedLawShareableArms;
 		this.guardAndLawShareableArms = guardAndLawShareableArms;
@@ -271,6 +273,9 @@ final class AcademyInitialFamilyAgenda072
 		}
 		final long batchArms = physicalOrders.stream().filter(order -> order.units().stream().anyMatch(batchIds::contains))
 			.mapToLong(PhysicalOrder::arms).sum();
+		final long stockApplicationArms = physicalOrders.stream()
+			.filter(order -> order.units().stream().allMatch(unit -> families.get(unit).work == Work.STOCK_ROLL))
+			.mapToLong(PhysicalOrder::arms).sum();
 		long extraObservedArms = 0;
 		long shareableArms = 0;
 		long guardAndLaw = 0;
@@ -291,7 +296,7 @@ final class AcademyInitialFamilyAgenda072
 				if (order.units().stream().anyMatch(guardIds::contains)) { guardAndLaw += order.arms(); }
 			}
 		}
-		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms, extraObservedArms, shareableArms, guardAndLaw, extraBasicArms, extraNumericArms,
+		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms, stockApplicationArms, extraObservedArms, shareableArms, guardAndLaw, extraBasicArms, extraNumericArms,
 			domains.isEmpty() ? Map.of() : lawSchedule(entries, domains, physicalOrders));
 	}
 
@@ -373,6 +378,7 @@ final class AcademyInitialFamilyAgenda072
 		{
 			row(out, SCHEMA, plan, index, agenda, "RESERVATIONS_ONLY", "NO_COURSE_CREDIT");
 			row(out, "physicalMainArms", physicalArms, "batchReachableMainArms", batchReachableArms, "autoFamilies", executable.size());
+			row(out, "stockApplicationArms", stockApplicationArms, "unroutedPhysicalMainArms", physicalArms - batchReachableArms - stockApplicationArms);
 			row(out, "additionalPostFitArmsForSeparateObservedLawScopes", extraObservedLawArms, "ALL_DECLARED_ORDERS_WORST_CASE");
 			row(out, "shareablePostFitLawArms", observedLawShareableArms, "ONLY_IF_ALL_PREDECESSORS_FREEZE_BEFORE_NATIVE_ISSUE");
 			row(out, "additionalPostFitArmsWithObservedLawPhaseSweeps", extraObservedLawArms - observedLawShareableArms,

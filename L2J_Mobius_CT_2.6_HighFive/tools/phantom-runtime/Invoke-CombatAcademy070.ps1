@@ -1394,9 +1394,10 @@ function Read-FamilyBoundary($Family, [string]$Slice) {
     $sealed = Read-Sealed071 $path 1024
     $h = $sealed.header
     $spec = $Family.spec
-    if ($h.Count -ne 12 -or $h[0] -cne 'ACADEMY_INITIAL_FAMILY_BOUNDARY/1' -or $h[1] -cne $spec.plan -or
+    $schema = if ($Family.legacyFixture) { 'ACADEMY_INITIAL_FAMILY_BOUNDARY/1' } else { 'ACADEMY_INITIAL_FAMILY_BOUNDARY/2' }
+    if ($h.Count -ne 12 -or $h[0] -cne $schema -or $h[1] -cne $spec.plan -or
         $h[2] -cne $spec.index -or $h[3] -cne $spec.trainer -or $h[4] -cne $spec.orders -or $h[5] -cne [string]$spec.page -or
-        $h[6] -cnotin 'FIT','QUALIFICATION','BLIND','INDEPENDENT','COMPLETE' -or
+        $h[6] -cnotin 'FIT','QUALIFICATION','BLIND','INDEPENDENT','STOCK_APPLICATION','COMPLETE' -or
         $h[7] -cnotmatch '^(0|[1-9][0-9]{0,8})$' -or $h[8] -cnotmatch '^(0|[1-9][0-9]{0,17})$' -or
         $h[9] -cnotmatch '^(0|[1-9][0-9]{0,4})$' -or $h[11] -cne 'NO_COURSE_CREDIT' -or
         $h[10] -cnotin 'PHYSICAL_ARM_BUDGET','STOP_AT_PAGE_BOUNDARY','PAUSED_RESOURCES','PAUSED_MEMORY','PAUSED_STORAGE',
@@ -1438,7 +1439,7 @@ function Accept-FamilySlice($Family, $Operation) {
     $after = Read-FamilyBoundary $Family $Operation.family.slice
     $before = Read-FamilyCursor $Family
     if ($after.pin -ceq $before.pin) { Seal-FamilyTerminal $Family $after; return $after }
-    $phases = @('FIT','QUALIFICATION','BLIND','INDEPENDENT','COMPLETE')
+    $phases = @('FIT','QUALIFICATION','BLIND','INDEPENDENT','STOCK_APPLICATION','COMPLETE')
     if ($before.complete -or $before.pin -cne $Operation.family.previous -or
         $after.attempts -ne ($before.attempts + $after.used) -or
         [array]::IndexOf($phases, $after.phase) -lt [array]::IndexOf($phases, $before.phase)) {
@@ -1479,9 +1480,15 @@ function Test-FamilyBoundary([string]$Stage) {
     if ((Split-Path -Parent $fixture) -cne $parent) { throw 'Проверка семейной границы требует собственного изолята 072.' }
     Confirm-Owner $fixture $familyTask (Split-Path -Leaf $fixture) @{}
     $spec = Read-FamilySchedule ((Read-Text (Join-Path $fixture 'family-schedule.tsv') 1024).TrimEnd([char]10))
-    $test = @{owner=$fixture; spec=$spec; cursor=Join-Path $fixture 'cursor.json'; terminal=Join-Path $fixture 'terminal.tsv'; selection=('e' * 64)}
+    $test = @{owner=$fixture; spec=$spec; cursor=Join-Path $fixture 'cursor.json'; terminal=Join-Path $fixture 'terminal.tsv';
+        selection=('e' * 64)}
     $first = @{operation='family072'; releaseSelection=$test.selection; family=@{slice=('family-' + 'a' * 32); previous='-'}}
     $second = @{operation='family072'; releaseSelection=$test.selection; family=@{slice=('family-' + 'b' * 32); previous='-'}}
+    $legacyRejected = $false
+    try { $null = Read-FamilyBoundary $test $first.family.slice }
+    catch { $legacyRejected = $_.Exception.Message -ceq 'Граница семейной очереди расходится с допуском или форматом доказательств.' }
+    if (!$legacyRejected) { throw 'Прежняя граница не подтверждает новый маршрут применения штатных бросков.' }
+    $test.legacyFixture = $true
     $rejected = $false
     try { $null = Accept-FamilySlice $test $second }
     catch { $rejected = $_.Exception.Message -ceq 'Семейная выдача расходится с предыдущей долговечной границей.' }
@@ -1496,7 +1503,7 @@ function Test-FamilyBoundary([string]$Stage) {
         ![IO.File]::Exists((Join-Path (Family-SlicePath $test $second.family.slice) 'STOP'))) {
         throw 'Проверка возобновления и адресного STOP семейной выдачи не прошла.'
     }
-    'ACADEMY_072_FAMILY_SUPERVISOR_CHECK_OK attempts=2 skippedBoundaryRejected=true repeatIdempotent=true externalStop=true partialDoesNotAuthorizeNative=true'
+    'ACADEMY_072_FAMILY_SUPERVISOR_CHECK_OK attempts=2 skippedBoundaryRejected=true repeatIdempotent=true externalStop=true partialDoesNotAuthorizeNative=true legacyCannotAuthorizeNewPhase=true'
 }
 
 function Prepared-ReleaseEvaluator($Prepared, [string]$Segment, $Pins) {

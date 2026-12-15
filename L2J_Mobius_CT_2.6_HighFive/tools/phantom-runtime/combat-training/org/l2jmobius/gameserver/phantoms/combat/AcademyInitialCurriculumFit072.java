@@ -67,6 +67,7 @@ public final class AcademyInitialCurriculumFit072
 	private static final String ADVANCE_POLICY_FAMILY = "--advance-policy-family";
 	private static final String ADVANCE_INITIAL_BATCH = "--advance-initial-batch";
 	private static final String READ_INITIAL_BATCH = "--read-initial-batch";
+	private static final String ADVANCE_STOCK_RESIDUAL = "--advance-roll-reservations";
 	private static final String ADVANCE_ROLL_KERNEL = "--advance-roll-kernel";
 	private static final String READ_ROLL_KERNEL = "--read-roll-kernel";
 	private static final String ADVANCE_ROLL_BRIDGE = "--advance-roll-bridge";
@@ -114,7 +115,7 @@ public final class AcademyInitialCurriculumFit072
 
 	public static void main(String[] args)
 	{
-		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY, ADVANCE_INITIAL_BATCH,
+		final boolean nativeRun = args.length > 0 && List.of("--observe-fit", MIX_BENCHMARK, ADVANCE_MECHANICAL, ADVANCE_POLICY_FAMILY, ADVANCE_INITIAL_BATCH, ADVANCE_STOCK_RESIDUAL,
 			ADVANCE_ROLL_KERNEL, ADVANCE_ROLL_BRIDGE, ADVANCE_THRESHOLD_BRIDGE, ADVANCE_ROLL_FRONTIER, ADVANCE_CONTINUOUS_APPLICATION,
 			"--prepare-pvp-fit", "--observe-prepared-fit", OBSERVE_REDUCED_FIT,
 			"--observe-qualification", "--observe-admitted-qualification", "--observe-policy-blind", "--advance-policy-fit", "--advance-policy-qualification",
@@ -159,7 +160,8 @@ public final class AcademyInitialCurriculumFit072
 		final boolean benchmark = mode.equals(MIX_BENCHMARK);
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
 		final boolean advancePolicy = mode.equals(ADVANCE_POLICY_FAMILY);
-		final boolean initialBatch = mode.equals(ADVANCE_INITIAL_BATCH) || mode.equals(READ_INITIAL_BATCH);
+		final boolean stockResidual = mode.equals(ADVANCE_STOCK_RESIDUAL);
+		final boolean initialBatch = mode.equals(ADVANCE_INITIAL_BATCH) || mode.equals(READ_INITIAL_BATCH) || stockResidual;
 		require(!observedSweep || initialBatch, "phase sweep requires the initial family batch");
 		final boolean automatic = initialBatch && args.length > 7 && args[7].equals("AUTO");
 		require(!retainedFirst || automatic && !observedSweep && !warm, "retained policy work uses the original independent policy panels");
@@ -169,6 +171,8 @@ public final class AcademyInitialCurriculumFit072
 			"a warm sweep needs a pinned reduced agenda and a positive physical-arm budget");
 		require(!curriculum || !observedSweep && Boolean.getBoolean("phantom.academy.basicAudit"),
 			"family curriculum controls the phase order and requires native basic observation");
+		require(!stockResidual || automatic && phaseAgenda && !observedSweep && !warm,
+			"standalone roll reservations require AUTO and the same reduced agenda");
 		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
 		final boolean thresholdBridge = mode.equals(ADVANCE_THRESHOLD_BRIDGE) || mode.equals(READ_THRESHOLD_BRIDGE);
 		final boolean jointApplication = mode.equals(ADVANCE_CONTINUOUS_APPLICATION) || mode.equals(READ_CONTINUOUS_APPLICATION);
@@ -242,7 +246,7 @@ public final class AcademyInitialCurriculumFit072
 		require(!retainedFirst || offset == 0, "retained policy work resumes from sealed observations");
 		require(!curriculum || offset == 0, "family curriculum resumes from the sealed boundary instead of a manual cursor");
 		require(initialBatch ? (automatic ? offset >= 0 : offset == 0)
-			&& (nativeRun ? limit >= (automatic ? 2 : 1) && limit <= POLICY_BLOCKS : limit == 0)
+			&& (nativeRun ? limit >= (automatic && !stockResidual ? 2 : 1) && limit <= POLICY_BLOCKS : limit == 0)
 			: offset >= 0 && limit >= 1 && (assessment
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit()
 			: limit <= (stockRoll && !thresholdBridge && !jointApplication ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
@@ -363,7 +367,7 @@ public final class AcademyInitialCurriculumFit072
 			args[3], summary, fitScope, agenda.pairedPolicyUnits()) : List.<AcademyInitialContinuations072.PolicyTrial>of();
 		final var selection = primitiveSweep ? AcademyInitialFamilyAgenda072.Selection.PRIMITIVE
 			: lawOnlySweep ? AcademyInitialFamilyAgenda072.Selection.OBSERVED_LAW : AcademyInitialFamilyAgenda072.Selection.ALL;
-		final var pages = automatic && !retainedFirst ? initialPages(agenda, sweep ? 0 : offset, limit, selection, warmPages)
+		final var pages = automatic && !retainedFirst && !stockResidual ? initialPages(agenda, sweep ? 0 : offset, limit, selection, warmPages)
 			: List.<AcademyInitialFamilyAgenda072.Page>of();
 		final int sweepStart = sweep && !curriculum ? java.util.stream.IntStream.range(0, pages.size())
 			.filter(i -> pages.get(i).cursor() == offset).findFirst().orElse(-1) : 0;
@@ -379,7 +383,9 @@ public final class AcademyInitialCurriculumFit072
 			? table(plan, summary, reserveTable) : null;
 		final var curriculumStart = curriculum ? readCurriculumBoundary(proofInput, limit,
 			inputArgs[warmOffset + 2], inputArgs[warmOffset + 3]) : null;
-		final var initialFamilies = initialBatch && !sweep ? initialFamilies(proofInput, units, initialReserves, selected) : List.<InitialFamily>of();
+		final var stockUnits = curriculum || stockResidual ? stockResidualUnits(root, plan, summary, inputArgs[suffix + 1], inputArgs[suffix + 2])
+			: Map.<String, String>of();
+		final var initialFamilies = initialBatch && !sweep && !stockResidual ? initialFamilies(proofInput, units, initialReserves, selected) : List.<InitialFamily>of();
 		require(!lawOnlySweep || initialFamilies.stream().allMatch(InitialFamily::observedLaw), "observed-law families only during this phase sweep");
 		require(!primitiveSweep || initialFamilies.stream().allMatch(InitialFamily::primitiveCohort), "admission and law families only during a primitive phase sweep");
 		final var retainedKernel = retainKernelFit
@@ -491,9 +497,14 @@ public final class AcademyInitialCurriculumFit072
 			{
 				final var idle = AcademyActors.idleBaseline();
 				if (retainedFirst) { retainedPolicyBatch(proofInput, initialFamilies, retainedTrials, inputArgs[suffix + 2], output, limit, idle); }
+				else if (stockResidual)
+				{
+					Files.createDirectory(output);
+					advanceRollReservations(proofInput, stockUnits, output, output.resolve("STOP"), offset, limit, idle);
+				}
 				else if (curriculum)
 				{
-					warmFamilyCurriculum(proofInput, units, initialReserves, output, limit, idle, agenda, curriculumStart, sweepBudget);
+					warmFamilyCurriculum(proofInput, units, initialReserves, stockUnits, output, limit, idle, agenda, curriculumStart, sweepBudget);
 				}
 				else if (sweep)
 				{
@@ -961,14 +972,14 @@ public final class AcademyInitialCurriculumFit072
 
 	enum FamilyPass
 	{
-		FIT(Stage.FIT), QUALIFICATION(Stage.QUALIFICATION), BLIND(Stage.BLIND), INDEPENDENT(null), COMPLETE(null);
+		FIT(Stage.FIT), QUALIFICATION(Stage.QUALIFICATION), BLIND(Stage.BLIND), INDEPENDENT(null), STOCK_APPLICATION(null), COMPLETE(null);
 
 		final Stage stage;
 
 		FamilyPass(Stage stage) { this.stage = stage; }
 	}
 
-	private static final String FAMILY_BOUNDARY = "ACADEMY_INITIAL_FAMILY_BOUNDARY/1";
+	private static final String FAMILY_BOUNDARY = "ACADEMY_INITIAL_FAMILY_BOUNDARY/2";
 	private static final String EXHAUSTED = "NO_ELIGIBLE_ARM_ON_SWEEP";
 
 	record CurriculumProgress(FamilyPass pass, int cursor, long attempts)
@@ -1006,7 +1017,7 @@ public final class AcademyInitialCurriculumFit072
 		return new CurriculumProgress(pass, Integer.parseInt(fields[7]), Long.parseLong(fields[8]));
 	}
 
-	private static void warmFamilyCurriculum(ProofInput input, Path units, Path reserves, Path output, int limit,
+	private static void warmFamilyCurriculum(ProofInput input, Path units, Path reserves, Map<String, String> stockUnits, Path output, int limit,
 		AcademyActors.WorldBaseline idle, AcademyInitialFamilyAgenda072 agenda, CurriculumProgress start, int budget) throws Exception
 	{
 		Files.createDirectory(output);
@@ -1018,15 +1029,25 @@ public final class AcademyInitialCurriculumFit072
 		while (progress.pass() != FamilyPass.COMPLETE && used < budget && Files.notExists(stop, NOFOLLOW_LINKS))
 		{
 			final var pass = progress.pass();
-			final var selection = pass.stage == null ? AcademyInitialFamilyAgenda072.Selection.NON_PRIMITIVE
-				: AcademyInitialFamilyAgenda072.Selection.PRIMITIVE;
-			final var pages = initialPages(agenda, 0, limit, selection, Integer.MAX_VALUE);
 			final int cursor = progress.cursor();
-			final int startPage = java.util.stream.IntStream.range(0, pages.size())
-				.filter(i -> pages.get(i).cursor() == cursor).findFirst().orElse(-1);
-			require(startPage >= 0, "saved cursor is on an exact family phase page boundary");
-			final var result = warmInitialSweep(input, units, reserves, output.resolve(pass.name()), stop, limit, idle, agenda,
-				pages, pass.stage, startPage, budget - used);
+			final Path selected = output.resolve(pass.name());
+			final SweepProgress result;
+			if (pass == FamilyPass.STOCK_APPLICATION)
+			{
+				Files.createDirectory(selected);
+				result = advanceRollReservations(input, stockUnits, selected, stop, cursor, budget - used, idle);
+			}
+			else
+			{
+				final var selection = pass.stage == null ? AcademyInitialFamilyAgenda072.Selection.NON_PRIMITIVE
+					: AcademyInitialFamilyAgenda072.Selection.PRIMITIVE;
+				final var pages = initialPages(agenda, 0, limit, selection, Integer.MAX_VALUE);
+				final int startPage = java.util.stream.IntStream.range(0, pages.size())
+					.filter(i -> pages.get(i).cursor() == cursor).findFirst().orElse(-1);
+				require(startPage >= 0, "saved cursor is on an exact family phase page boundary");
+				result = warmInitialSweep(input, units, reserves, selected, stop, limit, idle, agenda,
+					pages, pass.stage, startPage, budget - used);
+			}
 			used += result.attempts();
 			boundary = result.boundary();
 			progress = progress.next(result.cursor(), result.attempts(), boundary);
@@ -1037,6 +1058,89 @@ public final class AcademyInitialCurriculumFit072
 		final var result = String.join("\t", identity, progress.pass().name(), Integer.toString(progress.cursor()),
 			Long.toString(progress.attempts()), Integer.toString(used), boundary, "NO_COURSE_CREDIT") + "\n";
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), CombatTrainingCourseLedger.seal(result), 1024);
+	}
+
+	private static Map<String, String> stockResidualUnits(Path root, Path plan, List<String> summary, String agenda, String pin) throws IOException
+	{
+		final var stock = AcademyInitialNativeReduction072.units(plan, summary, "STOCK_ROLL");
+		if (stock.isEmpty()) { return stock; }
+		final var source = manifest(AcademyCampaign.plain(Path.of(agenda)), pin, AcademyInitialNativeReduction072.SCHEMA);
+		final String count = Integer.toString(stock.size());
+		require(field(source, "conditionedStockFamiliesQualified").equals(count + "\t" + count)
+			&& Path.of(agenda).toRealPath().startsWith(root), "stock reservations require independently admitted threshold families");
+		return stock;
+	}
+
+	private static SweepProgress advanceRollReservations(ProofInput input, Map<String, String> stock, Path output, Path stop,
+		int cursor, int limit, AcademyActors.WorldBaseline idle) throws Exception
+	{
+		final var candidates = batchOrders(input.orderTable(), input.index(), stock.keySet()).values().stream()
+			.flatMap(phases -> phases.values().stream()).flatMap(List::stream).distinct()
+			.filter(order -> stock.keySet().containsAll(List.of(order.units().split(",", -1))))
+			.sorted(java.util.Comparator.comparing(Order::stage).thenComparing(Order::fixture)).toList();
+		require(cursor >= 0 && cursor <= candidates.size()
+			&& candidates.stream().map(Order::fixture).distinct().count() == candidates.size()
+			&& candidates.stream().allMatch(order -> order.execution() == Execution.PRIMITIVE && order.replicate() == 0
+				&& stock.containsKey(order.units())), "independent dedicated native stock reservations");
+		final var blocks = input.resolve(candidates.subList(cursor, candidates.size()));
+		final var issues = AcademyInitialEvidence072.issued(input.root());
+		final var bank = input.root().resolve("initial-fit-observations");
+		final String agenda = digest(input.orderTable()), engine = AcademyKnowledge.enginePin();
+		final var authority = new HashMap<String, String>();
+		final long heap = Math.ceilDiv(Runtime.getRuntime().maxMemory(), 1024L * 1024);
+		int used = 0, next = cursor;
+		String outcome = "";
+		final var report = new StringWriter();
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, "ACADEMY_STOCK_APPLICATION_RESERVATIONS/1", input.plan(), input.index(), input.reader(), agenda, "ATTRIBUTION_ONLY", "NO_COURSE_CREDIT");
+			row(out, "position", "stage", "driver", "fixture", "seed", "thresholdProof", "status", "nativeReceipt", "nativeOutcome", "attributedDraw");
+			for (var block : blocks)
+			{
+				if (Files.exists(stop, NOFOLLOW_LINKS) || used == limit) { break; }
+				outcome = warmPause(input, output, heap);
+				if (!outcome.isEmpty()) { break; }
+				final var order = block.order();
+				final String contract = stock.get(order.units());
+				final var rank = AcademyMechanisticModel.rank(order.objective().first(), order.objective().firstRank());
+				require(AcademyInitialRoll072.supports(rank) && AcademyInitialRoll072.family(order.objective(), rank).equals(contract),
+					"the native reservation applies the exact stock threshold branch at this rank");
+				if (!authority.containsKey(contract)) { authority.put(contract, AcademyInitialThreshold072.proof(contract, engine)); }
+				final String proof = authority.get(contract);
+				final String scope = PhantomCombatScenarioGenerator.digest(String.join("\n", "ACADEMY_STOCK_APPLICATION_RESERVATIONS/1",
+					input.plan(), input.reader(), agenda, order.stage().name(), proof, contract));
+				final var prior = issues.get(order.fixture());
+				require(prior == null || prior.stage() == order.stage(), "never reassign an issued fixture to another independent phase");
+				var observation = readObservation(bank, scope, block, block.stockFirst());
+				if (observation == null && (prior == null || prior.plan().equals(input.plan()) && prior.scope().equals(scope)))
+				{
+					AcademyInitialEvidence072.issue(input.root(), order.fixture(), order.stage(), input.plan(), scope);
+					observation = observe(bank, scope, block, block.stockFirst(), idle);
+					used++;
+				}
+				final Boolean draw = observation == null ? null : AcademyInitialRoll072.attributedOutcome(order.objective(), observation.result(), contract);
+				final String state = observation == null ? "PRIOR_NATIVE_SCOPE_RETAINED"
+					: draw == null ? "APPLICATION_UNRESOLVED" : "STOCK_INVOCATION_WITNESSED";
+				row(out, next, order.stage(), order.objective().id(), order.fixture(), order.seed(), proof, state,
+					observation == null ? "-" : observation.pin(), observation == null ? "-" : observation.result().outcome(), draw == null ? "-" : draw);
+				next++;
+			}
+			final String status = Files.exists(stop, NOFOLLOW_LINKS) ? "STOP_AT_PAGE_BOUNDARY" : !outcome.isEmpty() ? outcome
+				: next == candidates.size() ? EXHAUSTED : "PHYSICAL_ARM_BUDGET";
+			row(out, "boundary", status, "cursor", next, "totalReservations", candidates.size(), "freshArms", used, "NO_COURSE_CREDIT");
+			outcome = status;
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+		AcademyCourseStorage.seal(output.resolve("roll-reservations.tsv"), report.toString(), 512 * 1024);
+		return new SweepProgress(outcome, next, used);
+	}
+
+	private static String warmPause(ProofInput input, Path output, long heapMiB) throws IOException
+	{
+		if (!digest(AcademyCampaign.plain(input.program().resolve("index.tsv"))).equals(input.index())) { return "ACCEPTED_INDEX_MOVED"; }
+		final int available = AcademyCampaign.availableSlots(1, heapMiB, true, true);
+		if (available < 1) { return available == -2 ? "PAUSED_MEMORY" : "PAUSED_RESOURCES"; }
+		return Files.getFileStore(output).getUsableSpace() < 20L * 1024 * 1024 * 1024 + 2L * AcademyCampaign.RESULT_LIMIT ? "PAUSED_STORAGE" : "";
 	}
 
 	private static SweepProgress warmInitialSweep(ProofInput input, Path units, Path reserves, Path output, Path stop, int limit,
@@ -1060,22 +1164,8 @@ public final class AcademyInitialCurriculumFit072
 		final long heapMiB = Math.ceilDiv(Runtime.getRuntime().maxMemory(), 1024L * 1024L);
 		while (remaining > 0 && pagesSinceArm < pages.size() && Files.notExists(stop, NOFOLLOW_LINKS))
 		{
-			if (!digest(AcademyCampaign.plain(input.program().resolve("index.tsv"))).equals(input.index()))
-			{
-				blocked = "ACCEPTED_INDEX_MOVED";
-				break;
-			}
-			final int available = AcademyCampaign.availableSlots(1, heapMiB, true, true);
-			if (available < 1)
-			{
-				blocked = available == -2 ? "PAUSED_MEMORY" : "PAUSED_RESOURCES";
-				break;
-			}
-			if (Files.getFileStore(output).getUsableSpace() < 20L * 1024 * 1024 * 1024 + 2L * AcademyCampaign.RESULT_LIMIT)
-			{
-				blocked = "PAUSED_STORAGE";
-				break;
-			}
+			blocked = warmPause(input, output, heapMiB);
+			if (!blocked.isEmpty()) { break; }
 			final var page = pages.get(current);
 			var families = preparedPages.get(current);
 			if (families == null)

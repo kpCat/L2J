@@ -32,7 +32,7 @@ public final class AcademyInitialEvidence072Checks
 		if (args.length == 1 && args[0].equals("--family-curriculum"))
 		{
 			var progress = new CurriculumProgress(FamilyPass.FIT, 0, 0);
-			for (var phase : List.of(FamilyPass.FIT, FamilyPass.QUALIFICATION, FamilyPass.BLIND, FamilyPass.INDEPENDENT))
+			for (var phase : List.of(FamilyPass.FIT, FamilyPass.QUALIFICATION, FamilyPass.BLIND, FamilyPass.INDEPENDENT, FamilyPass.STOCK_APPLICATION))
 			{
 				final long prior = progress.attempts();
 				require(progress.pass() == phase && progress.cursor() == 0, "each phase begins at the first reserved family");
@@ -44,7 +44,7 @@ public final class AcademyInitialEvidence072Checks
 				require(progress.equals(new CurriculumProgress(phase, 5, prior + 3)), "a resource pause cannot advance the phase");
 				progress = progress.next(5, 0, "NO_ELIGIBLE_ARM_ON_SWEEP");
 			}
-			require(progress.equals(new CurriculumProgress(FamilyPass.COMPLETE, 0, 12)), "completion of traversal does not add attempts");
+			require(progress.equals(new CurriculumProgress(FamilyPass.COMPLETE, 0, 15)), "completion of traversal does not add attempts");
 			System.out.println("ACADEMY_FAMILY_CURRICULUM_PHASES_OK");
 			return;
 		}
