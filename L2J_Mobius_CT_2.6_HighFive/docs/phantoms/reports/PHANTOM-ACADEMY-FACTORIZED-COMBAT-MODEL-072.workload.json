@@ -1166,7 +1166,47 @@
     "nativeRuntimeExit": 0,
     "sampleMaxLogicalCpu": 1
   },
+  "stockDispositionProofs": {
+    "laneSchema": "ACADEMY_INITIAL_NATIVE_LANE/2",
+    "initialPlan": "c19e7db2136de37966cd892b7488edba603a34183c39d09423aff446bcbb627b",
+    "sourceSummariesRelativeToTaskRoot": {
+      "pvp-opening-kernel-proof/qualified-pvp-wave/summary.tsv": "2bff52fc4dbb3fcdc739ed66e33e870c16a48474a2ecf35f8e6b5784e279c1b7",
+      "inactive-passive-program-proof/candidate-inactive/summary.tsv": "0bd1db64eafd9ee1193ddf7103c4eae8f1caa13007ff45ea7f17f8f710560623",
+      "residual-passive-proof/passive-families/summary.tsv": "88ef73e1287bac00d63a449e9f32b96a9599cc8de90f382d7cbd270f957bdfee"
+    },
+    "associations": 48255,
+    "evidenceCategories": {
+      "STOCK_PASSIVE": 5631,
+      "STOCK_PASSIVE_FAMILY": 5327,
+      "CALIBRATED_OPENING": 35015,
+      "PASSIVE_AFTER_ACQUISITION": 2282
+    },
+    "unchangedNativeShards": 10,
+    "nativeLaneObjectives": 124,
+    "retainedPartialObjectives": 98,
+    "independentOriginalBlind": 26,
+    "physicalNativeAttempts": 0,
+    "newCourseReceipts": 0,
+    "newVerifiedRows": 0,
+    "acceptedDriverClosures": 40,
+    "test": {
+      "decodedFullLaneWallMs": 57055,
+      "decodedFullLaneCpuMs": 55312,
+      "readerWallMs": 44098,
+      "readerCpuMs": 43078,
+      "selectedShard": 0,
+      "originalBlindReassignmentRejectedWithRecomputedPins": true
+    }
+  },
   "pins": {
+    "stock-obligations-lane/summary.tsv": "8233255cefff5b0738531c3ede98e522d616d81ec9006386a9e30f3f0b7dc0d6",
+    "stock-obligations-lane/initial-native-lane.tsv": "427872afad8137e7f63fd7fa2673fee49ddba6345e923b5cd988c9bbd20cef74",
+    "stock-obligations-lane/stock-obligations.tsv": "db3c86a224e9a83a390168e03976b6819406d9adeb8cf0084809b17294bbe120",
+    "stock-obligations-lane/shards.tsv": "2ee96027c59883ac5f323e1846150d8efb6ec3d38b0c3e429d283826209a1dea",
+    "build/AcademyStockObligationsTrainer.jar": "3f22ab2336badefb35255be7268704fd0373e3010513d72a86a514e787c06c3c",
+    "stock-obligations-lane.log": "0182b628da2fc681d03944600005351c47c7da29d6bd87f133ff7063ea607e30",
+    "stock-obligations-admission.log": "1ffc23f73f8f86644c905d34d96287c1ea77d18e930dbcaf9853c29b18a0d7ed",
+    "stock-obligations-reassigned-blind.err": "56040910451899de4f179897ea0110a33659a0e55a059d4e5493eece827b7dd2",
     "pinned-curriculum-fit-mix": "c9b0841746eead1037ff2f279baf37a63f3a65b5ec2608fdc46f6112d5e12c7a",
     "pinned-curriculum-fit-mix.sample.tsv": "e1d11c7c2da7bf179657391d2e5b8d7b903a3f0b6c1c6fe783afb1a9a7eeb3dc",
     "pinned-curriculum-fit-mix.log": "9381246bd26fe861b1ac6edc4613b177c533202003564563b4cb7f6db2c865c1",

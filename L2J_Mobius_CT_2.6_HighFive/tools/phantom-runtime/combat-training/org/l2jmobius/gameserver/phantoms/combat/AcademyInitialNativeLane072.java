@@ -28,6 +28,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyInitialNativeLane072
 {
 	private static final String SCHEMA = "ACADEMY_INITIAL_NATIVE_LANE/1";
+	private static final String PROVENANCE_SCHEMA = "ACADEMY_INITIAL_NATIVE_LANE/2";
 	static final String ATTACHMENT = "initial-native-lane.tsv";
 	private static final String ADMISSION = "ACADEMY_INITIAL_NATIVE_LANE_ADMISSION/1";
 	private static final String SEGMENT = "ACADEMY_INITIAL_NATIVE_LANE_SEGMENT/1";
@@ -47,14 +48,17 @@ public final class AcademyInitialNativeLane072
 	private final String initial;
 	private final String environment;
 	private final String compiler;
+	private final String sourceWave;
 	private final Map<String, Member> members;
 
-	private AcademyInitialNativeLane072(String index, String initial, String environment, String compiler, Map<String, Member> members)
+	private AcademyInitialNativeLane072(String index, String initial, String environment, String compiler, String sourceWave,
+		Map<String, Member> members)
 	{
 		this.index = index;
 		this.initial = initial;
 		this.environment = environment;
 		this.compiler = compiler;
+		this.sourceWave = sourceWave;
 		this.members = members;
 	}
 
@@ -63,9 +67,11 @@ public final class AcademyInitialNativeLane072
 		final var source = manifest(initial, initialPin, AcademyInitialCurriculum072.SCHEMA);
 		final String environment = field(source, "environment");
 		final String compiler = field(source, "compiler");
+		final String sourceWave = field(source, "sourceWave");
 		require(acceptedIndex.equals(field(source, "index"))
 			&& field(source, "scope").equals(AcademyProgram070.DRIVER_COUNT + "\t310397\t8711")
-			&& field(source, "verifiedRows").equals("0") && pin(compiler) && environment.matches("[a-f0-9]{64}(\\t[a-f0-9]{64}){2}"),
+			&& field(source, "verifiedRows").equals("0") && pin(compiler) && pin(sourceWave)
+			&& environment.matches("[a-f0-9]{64}(\\t[a-f0-9]{64}){2}"),
 			"initial work on the exact accepted boundary and environment");
 		final var units = new HashSet<String>();
 		try (var in = reader(table(initial, source, "initial-units.tsv")))
@@ -96,7 +102,7 @@ public final class AcademyInitialNativeLane072
 			}
 		}
 		require(members.size() == AcademyProgram070.DRIVER_COUNT, "complete initial native and family partition");
-		return new AcademyInitialNativeLane072(acceptedIndex, initialPin, environment, compiler, Map.copyOf(members));
+		return new AcademyInitialNativeLane072(acceptedIndex, initialPin, environment, compiler, sourceWave, Map.copyOf(members));
 	}
 
 	private static boolean pin(String value) { return value.matches("[a-f0-9]{64}"); }
@@ -126,10 +132,17 @@ public final class AcademyInitialNativeLane072
 		final Path summary = AcademyCampaign.plain(output.resolve("summary.tsv"));
 		final String projection = PhantomCombatTrainingCampaign.read(summary, 8192);
 		final var metadata = projection.lines().toList();
+		final boolean stockProvenance = projection.startsWith(PROVENANCE_SCHEMA + "\t");
+		final String schema = stockProvenance ? PROVENANCE_SCHEMA : SCHEMA;
 		require(PhantomCombatScenarioGenerator.digest(projection).equals(item[3].strip())
-			&& projection.startsWith(String.join("\t", SCHEMA, lane.index, lane.initial, "NO_COURSE_CREDIT") + "\n")
+			&& projection.startsWith(String.join("\t", schema, lane.index, lane.initial, "NO_COURSE_CREDIT") + "\n")
 			&& field(metadata, "environment").equals(lane.environment),
 			"approved native frontier for the same initial curriculum");
+		if (stockProvenance)
+		{
+			AcademyInitialStockObligations072.verify(table(output, metadata, AcademyInitialStockObligations072.FILE),
+				lane.index, lane.initial, lane.sourceWave, lane.stockMembers());
+		}
 		final var shards = new TreeMap<Integer, String>();
 		try (var in = reader(table(output, metadata, "shards.tsv")))
 		{
@@ -238,6 +251,13 @@ public final class AcademyInitialNativeLane072
 		return member;
 	}
 
+	private Map<String, String> stockMembers()
+	{
+		final var stock = new HashMap<String, String>();
+		members.forEach((id, member) -> { if (member.route() == Route.STOCK) { stock.put(id, member.fixture()); } });
+		return stock;
+	}
+
 	boolean originalHoldout(String id) throws IOException { return member(id).route() == Route.ORIGINAL_BLIND; }
 
 	boolean matchesFamilyInputs(String plan, String acceptedIndex, String engine, String trainer)
@@ -257,9 +277,9 @@ public final class AcademyInitialNativeLane072
 			inspectAdmission(args);
 			return;
 		}
-		require(args.length == 6 && Boolean.getBoolean("phantom.academy.standalone")
+		require((args.length == 6 || args.length == 9) && Boolean.getBoolean("phantom.academy.standalone")
 			&& !Boolean.getBoolean("phantom.academy.live") && args[5].matches("[a-z][a-z0-9-]{0,39}"),
-			"<owned run> <initial plan> <plan SHA> <programme> <accepted index SHA> <new output>");
+			"<owned run> <initial plan> <plan SHA> <programme> <accepted index SHA> <new output> [<source wave> <stock frontier> <passive evidence>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var source = AcademyCampaign.plain(Path.of(args[1]));
 		require(source.startsWith(root) && !source.equals(root), "owned initial curriculum");
@@ -267,7 +287,10 @@ public final class AcademyInitialNativeLane072
 		try
 		{
 			lane.loadStock(root);
-			lane.export(AcademyCampaign.plain(Path.of(args[3])), root.resolve(args[5]));
+			final var stock = args.length == 9 ? AcademyInitialStockObligations072.readOrigins(root,
+				manifest(source, lane.initial, AcademyInitialCurriculum072.SCHEMA), lane.initial, java.util.Arrays.copyOfRange(args, 6, 9),
+				lane.stockMembers()) : null;
+			lane.export(AcademyCampaign.plain(Path.of(args[3])), root.resolve(args[5]), stock);
 			StockCombatTrainingCapture.requireDatabaseFree();
 		}
 		finally { ThreadPool.shutdown(); }
@@ -327,16 +350,17 @@ public final class AcademyInitialNativeLane072
 		AcademyCampaign.loadCatalogueStock(stock, true);
 	}
 
-	private void export(Path program, Path output) throws IOException
+	private void export(Path program, Path output, AcademyInitialStockObligations072 stock) throws IOException
 	{
 		final var catalogue = AcademyProgram070.candidateCatalogue(program, index);
 		final var seen = new HashSet<String>();
 		long before = 0, after = 0;
 		int ready = 0;
+		final String schema = stock == null ? SCHEMA : PROVENANCE_SCHEMA;
 		Files.createDirectory(output);
 		try (var out = writer(output.resolve("native-lanes.tsv")); var shards = writer(output.resolve("shards.tsv")))
 		{
-			row(out, SCHEMA, index, initial, "SCHEDULING_ONLY", "NO_COURSE_CREDIT");
+			row(out, schema, index, initial, "SCHEDULING_ONLY", "NO_COURSE_CREDIT");
 			row(out, "shard", "slotCatalogue", "priority", "nativeObjective", "nativeRoute");
 			row(shards, "shard", "slotCatalogue", "frontier", "frontierSha256", "openNativeObjectives");
 			for (int shard = 0; shard < catalogue.size(); shard++)
@@ -370,9 +394,15 @@ public final class AcademyInitialNativeLane072
 		}
 		require(seen.equals(members.keySet()) && index.equals(digest(AcademyCampaign.plain(program.resolve("index.tsv")))),
 			"full exact catalogue and unchanged accepted index");
+		final Path obligations = output.resolve(AcademyInitialStockObligations072.FILE);
+		if (stock != null)
+		{
+			stock.write(obligations);
+			AcademyInitialStockObligations072.verify(obligations, index, initial, sourceWave, stockMembers());
+		}
 		try (var out = writer(output.resolve("summary.tsv")))
 		{
-			row(out, SCHEMA, index, initial, "NO_COURSE_CREDIT");
+			row(out, schema, index, initial, "NO_COURSE_CREDIT");
 			row(out, "environment", environment);
 			row(out, "decoderTrainer", AcademyCampaign.trainerPin());
 			row(out, "driverCount", members.size());
@@ -381,6 +411,7 @@ public final class AcademyInitialNativeLane072
 			row(out, "nativeShards", ready, catalogue.size());
 			row(out, "fileSha256", "native-lanes.tsv", digest(output.resolve("native-lanes.tsv")));
 			row(out, "fileSha256", "shards.tsv", digest(output.resolve("shards.tsv")));
+			if (stock != null) { row(out, "fileSha256", AcademyInitialStockObligations072.FILE, digest(obligations)); }
 		}
 		AcademyCourseStorage.seal(output.resolve(ATTACHMENT),
 			String.join("\t", ADMISSION, index, initial, digest(output.resolve("summary.tsv"))) + "\n", 1024);
