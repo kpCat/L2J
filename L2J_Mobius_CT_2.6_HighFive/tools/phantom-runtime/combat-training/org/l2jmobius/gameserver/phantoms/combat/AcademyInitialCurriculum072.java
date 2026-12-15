@@ -448,6 +448,19 @@ public final class AcademyInitialCurriculum072
 
 	private Scene scene(Recipe recipe)
 	{
+		final var setup = recipe.setup();
+		final String policy = AcademyNativeEpisode.stockPolicyContext(setup);
+		final boolean ordinaryCast = (policy.equals("PVE") || policy.equals("PVP") || policy.equals("red") || policy.equals("blue"))
+			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
+		final boolean ordinaryCallbackTrace = AcademyInitialComposition072.ordinaryScene(setup);
+		return new Scene(recipeInputFacts(recipe), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
+			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
+			ordinaryCallbackTrace && !execution.preparationParent().isEmpty() ? initialPreparationRefusal(setup) : "");
+	}
+
+	/** Input declarations only. A native dispatch establishes which conditions hold on the actual actors. */
+	static List<String> recipeInputFacts(Recipe recipe)
+	{
 		final var features = new TreeSet<String>();
 		final var setup = recipe.setup();
 		features.add("encounter=" + setup.encounter());
@@ -486,13 +499,7 @@ public final class AcademyInitialCurriculum072
 			if (gear.pieces().stream().anyMatch(piece -> piece.augment() != null)) { features.add("paperdoll=AUGMENT"); }
 			if (gear.pieces().stream().anyMatch(piece -> !piece.attributes().isEmpty())) { features.add("paperdoll=ATTRIBUTES"); }
 		});
-		final String policy = AcademyNativeEpisode.stockPolicyContext(setup);
-		final boolean ordinaryCast = (policy.equals("PVE") || policy.equals("PVP") || policy.equals("red") || policy.equals("blue"))
-			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
-		final boolean ordinaryCallbackTrace = AcademyInitialComposition072.ordinaryScene(setup);
-		return new Scene(List.copyOf(features), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
-			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
-			ordinaryCallbackTrace && !execution.preparationParent().isEmpty() ? initialPreparationRefusal(setup) : "");
+		return List.copyOf(features);
 	}
 
 	private static String initialPreparationRefusal(AcademyScenarioSpec setup)

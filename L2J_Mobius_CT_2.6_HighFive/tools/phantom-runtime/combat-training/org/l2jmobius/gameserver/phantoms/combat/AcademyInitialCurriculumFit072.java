@@ -242,8 +242,8 @@ public final class AcademyInitialCurriculumFit072
 		require(field(summary, "environment").equals(String.join("\t", AcademyKnowledge.enginePin(),
 			AcademyKnowledge.stockPin(game, true), AcademyOrdinaryGeometry.fingerprint(geo))), "exact FIT environment");
 		final var originalOrders = table(plan, summary, "initial-orders.tsv");
-		final var orderTable = reducedFit ? reducedOrders(root, args[11], args[12], args[3], summary, originalOrders)
-			: phaseAgenda ? reducedOrders(root, inputArgs[suffix + 1], inputArgs[suffix + 2], args[3], summary, originalOrders) : originalOrders;
+		final var orderTable = reducedFit ? reducedOrders(root, args[11], args[12], args[3], summary, originalOrders, args[7])
+			: phaseAgenda ? reducedOrders(root, inputArgs[suffix + 1], inputArgs[suffix + 2], args[3], summary, originalOrders, args[7]) : originalOrders;
 		if (phaseAgenda)
 		{
 			System.out.printf("ACADEMY_REDUCED_PHASE_AGENDA/1\t%s\t%s\t%s\t%s%n",
@@ -544,7 +544,8 @@ public final class AcademyInitialCurriculumFit072
 		}
 	}
 
-	private static Path reducedOrders(Path root, String name, String pin, String plan, List<String> initial, Path original) throws IOException
+	private static Path reducedOrders(Path root, String name, String pin, String plan, List<String> initial, Path original, String unit)
+		throws IOException
 	{
 		final var agenda = AcademyCampaign.plain(Path.of(name));
 		require(agenda.startsWith(root) && !agenda.equals(root), "owned reduced native agenda");
@@ -553,6 +554,13 @@ public final class AcademyInitialCurriculumFit072
 		require(base.length == 4 && base[0].equals(plan) && base[2].equals(field(initial, "index"))
 			&& base[3].equals(field(initial, "environment")) && field(reduction, "newCourseReceipts").equals("0"),
 			"reduced native agenda binds the exact accepted programme and stock reader");
+		if (reduction.stream().anyMatch(line -> line.startsWith("stockSetupInputMembersAndUnits\t")))
+		{
+			final var setup = table(agenda, reduction, AcademyInitialSetupInputs072.PROOFS);
+			table(agenda, reduction, AcademyInitialSetupInputs072.REDUCTIONS);
+			require(unit.equals("ALL") || !AcademyInitialSetupInputs072.declares(setup, unit),
+				"computed setup declaration has no independent native request; dispatch keeps its phase proofs");
+		}
 		final var surviving = table(agenda, reduction, "initial-orders.tsv");
 		final var workload = field(reduction, "wholeNativeJobsBeforeDisplacedAfter").split("\t", -1);
 		try (var before = reader(original); var after = reader(surviving))
@@ -2615,7 +2623,7 @@ public final class AcademyInitialCurriculumFit072
 		return Map.copyOf(ranks);
 	}
 
-	private record RecipeEntry(Stage stage, Set<Execution> executions, String encoded)
+	record RecipeEntry(Stage stage, Set<Execution> executions, String encoded)
 	{
 		Recipe originalRecipe() throws IOException
 		{
@@ -2655,7 +2663,7 @@ public final class AcademyInitialCurriculumFit072
 		}
 	}
 
-	private static Map<String, RecipeEntry> readRecipeBook(Path path) throws IOException
+	static Map<String, RecipeEntry> readRecipeBook(Path path) throws IOException
 	{
 		final var recipes = new HashMap<String, RecipeEntry>();
 		try (var in = reader(path))
