@@ -134,19 +134,19 @@
     "unitsByWork": {
       "STOCK_COMPOSITION": 193,
       "STOCK_EFFECT_PROGRAM": 183,
-      "STOCK_GUARD": 214,
+      "STOCK_GUARD": 215,
       "STOCK_SETUP_INPUT": 191,
       "STOCK_NUMERIC_STATE": 33,
       "MECHANICAL_LAW": 181,
-      "POLICY": 29,
+      "POLICY": 27,
       "APPLICABILITY": 387,
       "PRIVATE_EXECUTOR": 21,
       "STOCK_ROLL": 11
     },
     "unitsByRoute": {
-      "PAIRED_POLICY": 28,
+      "PAIRED_POLICY": 26,
       "ADMISSION": 387,
-      "STOCK_CONDITIONAL": 814,
+      "STOCK_CONDITIONAL": 815,
       "OBSERVED_LAW": 178,
       "PRIVATE_EXECUTOR": 21,
       "INDEPENDENT_INPUTS_MISSING": 11,
@@ -156,35 +156,35 @@
     },
     "mainPhysicalArmsByPhaseAndExecution": {
       "FIT": {
-        "PRIMITIVE": 5701,
+        "PRIMITIVE": 5700,
         "EFFECT_OBSERVATION": 41,
         "COMPARISON": 966,
         "PVP_COMPARISON": 192,
-        "POLICY_EPISODE": 578
+        "POLICY_EPISODE": 480
       },
       "QUALIFICATION": {
-        "PRIMITIVE": 5756,
+        "PRIMITIVE": 5757,
         "EFFECT_OBSERVATION": 41,
         "COMPARISON": 970,
         "PVP_COMPARISON": 192,
-        "POLICY_EPISODE": 580
+        "POLICY_EPISODE": 480
       },
       "BLIND": {
-        "PRIMITIVE": 5714,
+        "PRIMITIVE": 5713,
         "EFFECT_OBSERVATION": 41,
         "COMPARISON": 966,
         "PVP_COMPARISON": 192,
-        "POLICY_EPISODE": 580
+        "POLICY_EPISODE": 480
       }
     },
     "configuredMainSceneSecondsByPhase": {
-      "FIT": 101579,
-      "QUALIFICATION": 102841,
-      "BLIND": 102006
+      "FIT": 100155,
+      "QUALIFICATION": 101425,
+      "BLIND": 100566
     },
-    "mainPhysicalArms": 22510,
+    "mainPhysicalArms": 22211,
     "stockDisplacements": 1550,
-    "automaticFamilyBatchMainArms": 22458,
+    "automaticFamilyBatchMainArms": 22159,
     "stockApplicationPassMainArms": 52,
     "mainWithoutExecutableRoute": 0,
     "originalBlindFullCycleReserve": 3744,
@@ -192,7 +192,7 @@
       7608,
       15812
     ],
-    "knownPolicyRecoveriesArms": 4032
+    "knownPolicyRecoveriesArms": 3744
   },
   "residual": {
     "unavailableExecutorRoots": 0,
@@ -249,38 +249,119 @@
     ]
   },
   "budget": {
+    "primaryPhysicalArms": 22211,
+    "originalBlindFullCycleReserve": 3744,
+    "nativePvpPreparations": 81,
+    "historicalContinuationArmsBeforeSamePhaseSharing": [
+      7608,
+      15812
+    ],
+    "historicalSamePhaseAttemptCapReduction": 1203,
+    "successfulPathConditionalSharedLawArms": 4088,
+    "successfulPathConditionalPolicyArms": 122,
+    "upperPathPairedRecoveryArms": 3744,
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
-      30268,
-      45536
+      29996,
+      44951
     ],
     "ifNativeLawScopesRunSeparately": [
-      33700,
-      48968
+      33428,
+      48383
     ],
     "phaseSweepExtra": 490,
     "separateScopeExtra": 3922,
-    "separateBasicDistributionExtra": 55,
+    "separateBasicDistributionExtra": 56,
     "separateNumericPanelExtra": 16,
     "historicalAttemptsPerHour": 206,
     "capacityUtilizationPercent": 80,
     "capacity14CalendarDays": 55372,
-    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 169.4047619047619,
-    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 182.172619047619,
+    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 167.22842261904762,
+    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 179.99627976190476,
     "conditionalCalendarDays": [
-      7.652710355987055,
-      11.51294498381877
+      7.583940129449838,
+      11.36503843042071
     ],
     "separateScopeConditionalCalendarDays": [
-      8.520428802588997,
-      12.38066343042071
+      8.451658576051779,
+      12.232756877022652
     ],
     "compressionVsOneNativeArmPerOpenId": [
-      7.006939564300773,
-      10.541429892956257
+      7.098129073880448,
+      10.637018269102548
     ],
-    "conditionalHeadroom14Days": 9836,
-    "separateScopeHeadroom14Days": 6404,
+    "conditionalHeadroom14Days": 10421,
+    "separateScopeHeadroom14Days": 6989,
     "qualifiedFullCourseEta": null
+  },
+  "stockRoleEquivalence": {
+    "contract": "ACADEMY_STOCK_ROLE_EQUIVALENCE/1/SAME_KNOWLEDGE/SINGLETON_ROSTER",
+    "unit": "d3128d318efa32f06bcb284ca57da0dddd834b0c1040604cf7057c120f24cd34",
+    "replacedPolicyLinks": 65577,
+    "membersByContext": {
+      "PVE_SOLO": 45763,
+      "PVP_SOLO": 19660,
+      "PVP_BLUE_SOLO": 77,
+      "PVP_RED_SOLO": 77
+    },
+    "remainingSoloPolicyLinks": {
+      "PVE_SOLO": 1233,
+      "PVP_SOLO": 1225
+    },
+    "rosterAdmissionCases": 4,
+    "nativeCombatAttemptsForEquivalence": 0,
+    "priorMainPhysicalArms": 22509,
+    "removedMainPhysicalArms": 298,
+    "priorPolicyEpisodeArms": 1738,
+    "remainingPolicyEpisodeArms": 1440,
+    "removedPolicyRecoveryArms": 288,
+    "independentOriginalBlindByteIdentical": true,
+    "retainedNativeFitByteIdentical": true,
+    "proofUnits": 1442,
+    "autoFamilies": 616,
+    "independentPairedPolicyFamilies": 26,
+    "courseCredit": "NONE",
+    "coveredDiscoveryModelInputs": 310397,
+    "mainPhysicalArmsByStage": {
+      "FIT": 7379,
+      "QUALIFICATION": 7440,
+      "BLIND": 7392
+    },
+    "elapsedMs": {
+      "roster": {
+        "wall": 45439,
+        "cpu": 44125
+      },
+      "compile": {
+        "wall": 133609,
+        "cpu": 132031
+      },
+      "cost": {
+        "wall": 7190,
+        "cpu": 7141
+      },
+      "reduction": {
+        "wall": 2999,
+        "cpu": 2938
+      },
+      "reader": {
+        "wall": 20091,
+        "cpu": 19578
+      }
+    },
+    "pins": {
+      "build/AcademyRoleEquivalenceTrainer.jar": "7f37adae4e34832e160c50d00dae4c1e97e7686331b8ff53bf0280e3e8dd39b3",
+      "role-equivalence-roster.tsv": "8b2fa77fc8da1c0036ac9c37c4063ec991b4228362e691e6c9661e4e096bdc51",
+      "role-equivalence-course/summary.tsv": "f48ad0a40f91033e73b6104e746c1d494f4119f0296d50d4ca00bb6de8d063c3",
+      "role-equivalence-agenda/summary.tsv": "055a57ccf68ec6e0cb9200b9e780492b0eb1908fb4604c44915eb77ec30e378a",
+      "role-equivalence-agenda/initial-orders.tsv": "e1505614932006873cdfd7b3f81bdda823848d0edac00b81bef2127cb0bc7c8c",
+      "role-equivalence-cost/summary.tsv": "6aa5ae6f96e74e5665f055f92ce17f6d341bb2160d58713781c421b941bb9e70",
+      "role-equivalence-reader/family-agenda.tsv": "7d5ae2e890ae2ae85363dc7677fd1cf15093fbf251c642c750b4c65bc6ff18a2",
+      "role-equivalence-course/initial-members.tsv.gz": "10604b365198a9d592c3bf64570680ccb0b68087311ff8c016ad9bda9cf65325",
+      "role-equivalence-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+      "role-equivalence-course/retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
+      "role-equivalence-course/initial-phase-deficits.tsv": "cf57c5506085b1be0094ccadf0cb7a9a29da83ee6320f1ec0c22bc5d1df774f7",
+      "role-equivalence-course/initial-policy-recovery.tsv": "a1b851052da7a3a95693ddf66858e04b533da775db1dddc83edfe96952fcc626"
+    }
   },
   "candidateSchedule": {
     "compiler": "build/AcademyAutomaticPvpCurriculumTrainer.jar",

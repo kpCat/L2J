@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
@@ -29,7 +30,8 @@ public final class AcademyTacticalCurriculum072Checks
 		int exit = 1;
 		try
 		{
-			run(args);
+			if (args.length > 0 && args[0].equals("--role-equivalence")) { roleEquivalence(args); }
+			else { run(args); }
 			exit = 0;
 		}
 		catch (Exception | LinkageError | AssertionError failure) { failure.printStackTrace(System.err); }
@@ -38,6 +40,52 @@ public final class AcademyTacticalCurriculum072Checks
 			ThreadPool.shutdown();
 			System.exit(exit);
 		}
+	}
+
+	private static void roleEquivalence(String[] args) throws Exception
+	{
+		require(args.length == 11 && Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"),
+			"--role-equivalence <owned run> <prior initial plan> <SHA> <Geo> <evaluator SHA> <new file> <four original FIT drivers>");
+		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+		final var source = AcademyCampaign.plain(Path.of(args[2]));
+		final var game = AcademyCampaign.plain(Path.of("."));
+		final var geo = AcademyCampaign.plain(Path.of(args[4]));
+		require(List.of(source, game, geo).stream().allMatch(path -> path.startsWith(root) && !path.equals(root))
+			&& args[6].matches("[a-z0-9-]{1,64}") && AcademyCampaign.trainerPin().equals(args[5]), "owned native roster check");
+		final var manifest = AcademyPassiveFamily072.manifest(source, args[3], AcademyInitialCurriculum072.SCHEMA);
+		final var book = AcademyInitialCurriculumFit072.readRecipeBook(AcademyDiscoveryPlan072.table(source, manifest, AcademyInitialCurriculumFit072.RECIPES));
+		System.setProperty("phantom.academy.root", root.toString());
+		AcademyActors.bootstrap(game, geo);
+		final var idle = AcademyActors.idleBaseline();
+		require(!AcademyActions.sameStockRolePolicy(1, 1, true), "a party flag keeps the buff alternative reachable");
+		final var domains = new java.util.HashSet<String>();
+		try (var out = AcademyDiscoveryPlan072.writer(root.resolve(args[6] + ".tsv")))
+		{
+			row(out, AcademyNativeEpisode.STOCK_ROLE_EQUIVALENCE, args[3], args[5], "NO_COURSE_CREDIT");
+			row(out, "driver", "context", "left", "opponents", "inParty", "sameRolePolicy", "nativeCombatAttempts");
+			for (String id : List.of(args[7], args[8], args[9], args[10]))
+			{
+				final var recipeEntry = book.get(id);
+				require(recipeEntry != null && recipeEntry.stage() == AcademyInitialCurriculum072.Stage.FIT, "original FIT only");
+				final var recipe = recipeEntry.originalRecipe();
+				final var objective = AcademyObjectivePlan.decode(id);
+				require(objective.matchesFixture(recipe) && recipe.setup() != null && recipe.setup().statuses().isEmpty(),
+					"exact ordinary native inputs");
+				final boolean expected = AcademyNativeEpisode.equivalentStockRoleVariants(recipe);
+				final String context = AcademyNativeEpisode.stockPolicyContext(recipe.setup());
+				try (var actors = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), recipe.setup().encounter()))
+				{
+					final int opponents = actors.right().size() + actors.monsters().size();
+					final boolean party = actors.left().getFirst().isInParty();
+					final boolean actual = AcademyActions.sameStockRolePolicy(actors.left().size(), opponents, party);
+					require(actual == expected && domains.add(context + "/" + actual), "stock proof agrees with the actual native roster");
+					row(out, id, context, actors.left().size(), opponents, party, actual, 0);
+				}
+				AcademyActors.requireIdle(idle);
+			}
+			require(domains.equals(java.util.Set.of("PVE/true", "PVE/false", "PVP/true", "PVP/false")), "both sides of the solo and target roster boundary");
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void run(String[] args) throws Exception

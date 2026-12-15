@@ -1403,9 +1403,14 @@ public final class AcademyActors implements AutoCloseable
 		}
 	}
 
+	public static boolean hasTrainingParty(int seats)
+	{
+		return seats >= 2;
+	}
+
 	private void party(List<Player> team)
 	{
-		if (team.size() < 2) { return; }
+		if (!hasTrainingParty(team.size())) { return; }
 		final var leader = team.getFirst();
 		final var party = new Party(leader, PartyDistributionType.RANDOM);
 		parties.add(party);

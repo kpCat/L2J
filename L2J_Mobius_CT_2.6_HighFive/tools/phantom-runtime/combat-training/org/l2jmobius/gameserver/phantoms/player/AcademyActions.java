@@ -58,6 +58,12 @@ public final class AcademyActions
 		return chooseAndDispatch(actor, allies, opponents, pvp, variant, null);
 	}
 
+	/** For the same knowledge, none of the three role switches can change an action in this roster. */
+	public static boolean sameStockRolePolicy(int allies, int opponents, boolean inParty)
+	{
+		return allies == 1 && opponents == 1 && !inParty;
+	}
+
 	public static Pending chooseAndDispatch(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean pvp, long variant,
 		AcademyKnowledge knowledge)
 	{
@@ -77,8 +83,9 @@ public final class AcademyActions
 		if (enemies.isEmpty()) { return null; }
 		final Creature continuationTarget = knowledge == null ? null
 			: enemies.stream().filter(candidate -> AcademyFollowup.continuesAgainst(actor, candidate, knowledge)).findFirst().orElse(null);
+		final long roleVariant = sameStockRolePolicy(allies.size(), opponents.size(), actor.isInParty()) ? 0 : variant;
 		Creature selectedEnemy = continuationTarget == null ? enemies.getFirst() : continuationTarget;
-		if (continuationTarget == null && variant != 0)
+		if (continuationTarget == null && roleVariant != 0)
 		{
 			// A challenger may interrupt an announced cast or peel a monster from a wounded ally.
 			for (Creature candidate : enemies)
@@ -100,7 +107,7 @@ public final class AcademyActions
 			final var support = heal(actor, patient, skills, pvp, knowledge, false);
 			if (support != null) { return support; }
 		}
-		final Pending role = role(actor, allies, enemy, skills, pvp, variant, knowledge);
+		final Pending role = role(actor, allies, enemy, skills, pvp, roleVariant, knowledge);
 		if (role != null) { return role; }
 		actor.setTarget(enemy);
 		final var choice = PhantomTacticalDecision.chooseTraining(actor, enemy, pvp, true,

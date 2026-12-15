@@ -341,7 +341,7 @@ public final class AcademyInitialCurriculum072
 	private long stockProgramDrivers;
 	private final Map<String, Map<String, Map<Integer, AcademyInitialObservedLaw072.Slot>>> observedShapes = new HashMap<>();
 
-	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
+	private record Scene(List<String> strata, String encounter, String policyContext, boolean equivalentStockRole, boolean ordinaryCast,
 		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal, boolean unresolvedOpeningGear, boolean admittedThreatDomain,
 		Skill npcThreatRank, AcademyInitialSceneOutcome072 opening) { }
 	private record ZoneAdmission(AcademyInitialZoneAdmission072 guard, String evidence) { }
@@ -713,7 +713,7 @@ public final class AcademyInitialCurriculum072
 			: AcademyInitialSceneOutcome072.preparationRefusal(setup);
 		final boolean admittedThreatDomain = !threatProof.isEmpty() && ordinaryCallbackTrace
 			&& setup.npcs().stream().allMatch(npc -> stockThreatTemplates.computeIfAbsent(npc.id(), AcademyStockThreat072::stockTemplate));
-		return new Scene(recipeInputFacts(recipe), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
+		return new Scene(recipeInputFacts(recipe), setup.encounter(), policy, AcademyNativeEpisode.equivalentStockRoleVariants(recipe), ordinaryCast, ordinaryCallbackTrace,
 			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
 			!preparationRefusal.isEmpty() ? preparationRefusal
 				: ordinaryCallbackTrace && execution.stockPreparation() ? initialPreparationRefusal(setup) : "", gear.unresolvedConditions(), admittedThreatDomain,
@@ -1732,6 +1732,13 @@ public final class AcademyInitialCurriculum072
 	private void policyEpisode(Objective objective, Scene scene, List<String> proof)
 	{
 		if (scene.policyContext().isEmpty() || !AcademyNativeEpisode.stockPolicyContextSource(objective)) { return; }
+		if (scene.equivalentStockRole())
+		{
+			add(Work.STOCK_GUARD, AcademyNativeEpisode.STOCK_ROLE_EQUIVALENCE,
+				new Probe(objective.id(), objective.fixturePin(), stage(objective.fixturePin()), Execution.POLICY_EPISODE, List.of()), 0, proof);
+			counts.merge("stockRoleEquivalence/" + scene.policyContext(), 1, Integer::sum);
+			return;
+		}
 		final var features = new ArrayList<>(strata(objective));
 		features.addAll(scene.strata());
 		features.add("layout=" + objective.leftSize() + "x" + objective.rightSize());
@@ -2235,6 +2242,8 @@ public final class AcademyInitialCurriculum072
 								? "ORDER_FROM_STOCK_AFTER_ADMISSION" : unit.contract.startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER + "/")
 								? "ORDER_FROM_STOCK_AFTER_NATIVE_PHASE_ENTRY" : unit.contract.startsWith(AcademyInitialEffectOutcome072.SOURCE_ORDER + "/")
 								? "ATTACK_ORDER_FROM_STOCK_AFTER_NATIVE_DISPATCH"
+								: unit.contract.equals(AcademyNativeEpisode.STOCK_ROLE_EQUIVALENCE)
+								? "SAME_STOCK_DECISION_WITH_FIXED_ROSTER_AND_NO_PARTY"
 								: unit.contract.startsWith(AcademyConditionalEffects072.CALCULATOR_PAYLOAD + "/")
 								? "STAT_QUERY_FROM_STOCK_AFTER_NATIVE_ATTACHMENT" : admission(unit.work));
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, "-"); }

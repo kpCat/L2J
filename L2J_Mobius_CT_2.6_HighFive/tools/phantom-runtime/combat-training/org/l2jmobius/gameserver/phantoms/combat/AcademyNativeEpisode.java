@@ -408,6 +408,19 @@ public final class AcademyNativeEpisode
 		};
 	}
 
+	static final String STOCK_ROLE_EQUIVALENCE = "ACADEMY_STOCK_ROLE_EQUIVALENCE/1/SAME_KNOWLEDGE/SINGLETON_ROSTER";
+
+	/** The native stock pair supplies the same knowledge to both variants and a fixed opponent list to each fighter. */
+	static boolean equivalentStockRoleVariants(AcademyCampaign.Recipe recipe)
+	{
+		final var setup = recipe.setup();
+		if (setup == null || recipe.holdout() || stockPolicyContext(setup).isEmpty()
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses())))
+		{ return false; }
+		final int seats = setup.left().size();
+		return AcademyActions.sameStockRolePolicy(seats, setup.right().size() + setup.npcs().size(), AcademyActors.hasTrainingParty(seats));
+	}
+
 	static boolean stockPolicyContextSource(Objective source)
 	{
 		return source.domain() == 't' || source.component() && source.first() == 0 && source.second() == 0;
