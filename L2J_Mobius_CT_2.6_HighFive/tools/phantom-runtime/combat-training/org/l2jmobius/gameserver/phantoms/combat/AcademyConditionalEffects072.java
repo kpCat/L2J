@@ -1,6 +1,10 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.handler.EffectHandler;
@@ -9,9 +13,12 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
+import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.TraitType;
+import org.l2jmobius.gameserver.model.stats.functions.AbstractFunction;
 
 /**
  * Evaluate an admitted instantaneous state transition on private actors. The loaded
@@ -22,6 +29,8 @@ import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 final class AcademyConditionalEffects072
 {
 	static final String SCHEMA = "ACADEMY_STOCK_CONDITIONAL_INSTANT_STATE/1";
+	static final String TRAIT_STATE = "ACADEMY_STOCK_CONDITIONAL_TRAIT_STATE/1";
+	static final String TRAIT_CALCULATOR_STATE = "ACADEMY_STOCK_CONDITIONAL_TRAIT_CALCULATOR_STATE/1";
 
 	enum Field { HP, MP, CP, CHARGES, SOULS }
 
@@ -47,6 +56,54 @@ final class AcademyConditionalEffects072
 
 	record Projection(Field field, double before, double after) { }
 	record Callback(EffectScope scope, int index, String handler, Field field) { }
+	record TraitCallback(int index, String handler, boolean calculator)
+	{
+		String contract() { return traitSchema(calculator) + "/ADMITTED_PASSIVE/" + handler; }
+	}
+
+	static String traitSchema(boolean calculator) { return calculator ? TRAIT_CALCULATOR_STATE : TRAIT_STATE; }
+
+	record TraitCell(float attack, int attackCount, float defence, int defenceCount, int immunity)
+	{
+		boolean valid()
+		{
+			return Float.isFinite(attack) && Float.isFinite(defence) && attackCount >= 0 && defenceCount >= 0 && immunity >= 0;
+		}
+	}
+
+	record TraitState(List<TraitCell> cells)
+	{
+		TraitState { cells = List.copyOf(cells); }
+
+		static TraitState capture(Creature recipient)
+		{
+			final var stats = recipient.getStat();
+			final var snapshot = new ArrayList<TraitCell>();
+			for (var trait : TraitType.values())
+			{
+				final int i = trait.ordinal();
+				snapshot.add(new TraitCell(stats.getAttackTraits()[i], stats.getAttackTraitsCount()[i],
+					stats.getDefenceTraits()[i], stats.getDefenceTraitsCount()[i], stats.getTraitsInvul()[i]));
+			}
+			return new TraitState(snapshot);
+		}
+
+		private boolean valid() { return cells.size() == TraitType.values().length && cells.stream().allMatch(TraitCell::valid); }
+
+		private void install(Player recipient)
+		{
+			final var stats = recipient.getStat();
+			for (int i = 0; i < cells.size(); i++)
+			{
+				final var cell = cells.get(i);
+				stats.getAttackTraits()[i] = cell.attack();
+				stats.getAttackTraitsCount()[i] = cell.attackCount();
+				stats.getDefenceTraits()[i] = cell.defence();
+				stats.getDefenceTraitsCount()[i] = cell.defenceCount();
+				stats.getTraitsInvul()[i] = cell.immunity();
+			}
+		}
+	}
 
 	static boolean supports(Skill rank)
 	{
@@ -106,6 +163,75 @@ final class AcademyConditionalEffects072
 	static String selfContract(Callback callback)
 	{
 		return String.join("/", SCHEMA, "ADMITTED_OWNER", callback.scope().name(), callback.handler(), callback.field().name());
+	}
+
+	static Optional<TraitCallback> passiveTraitCallback(Skill rank, EffectScope scope, int index)
+	{
+		if (rank == null || !rank.isPassive() || rank.isGMSkill() || scope != EffectScope.PASSIVE || !rank.hasEffects(scope))
+		{ return Optional.empty(); }
+		final var effects = rank.getEffects(scope);
+		if (index < 0 || index >= effects.size()) { return Optional.empty(); }
+		final var effect = effects.get(index);
+		final String handler = effect.getName();
+		final boolean calculator = effect.getFuncTemplates() != null && !effect.getFuncTemplates().isEmpty();
+		return (handler.equals("AttackTrait") || handler.equals("DefenceTrait"))
+			&& effect.getClass() == EffectHandler.getInstance().getHandler(handler)
+			&& !effect.isInstant() && effect.getTicks() == 0 && effect.getEffectFlags() == EffectFlag.NONE.getMask()
+			&& (!calculator || AcademyPassiveStats.stockFunctionPayload(effect))
+			? Optional.of(new TraitCallback(index, handler, calculator)) : Optional.empty();
+	}
+
+	/** Apply the loaded callback to the supplied trait frame on unpublished scratch state. */
+	static Optional<TraitState> passiveTraitState(Player scratch, Skill rank, TraitCallback callback, TraitState input, boolean attach)
+	{
+		if (!boundTraitInput(scratch, rank, callback, input)) { return Optional.empty(); }
+		final var modeled = new TraitState[1];
+		PlayerNativeWork.run(scratch, TRAIT_STATE, () ->
+		{
+			final var effect = rank.getEffects(EffectScope.PASSIVE).get(callback.index());
+			final var original = TraitState.capture(scratch);
+			final var resources = State.of(scratch);
+			input.install(scratch);
+			try
+			{
+				if (attach) { effect.onStart(scratch, scratch, rank); }
+				else { effect.onExit(scratch, scratch, rank); }
+				final var result = TraitState.capture(scratch);
+				if (result.valid() && resources.equals(State.of(scratch))) { modeled[0] = result; }
+			}
+			finally { original.install(scratch); }
+		});
+		return Optional.ofNullable(modeled[0]);
+	}
+
+	/** Query the normal calculator using the projected trait frame and the exact admitted functions. */
+	static <T> Optional<T> passiveTraitCalculator(Player scratch, Skill rank, TraitCallback callback, TraitState frame,
+		boolean attached, Supplier<T> query)
+	{
+		if (!boundTraitInput(scratch, rank, callback, frame) || !callback.calculator()) { return Optional.empty(); }
+		final var modeled = new AtomicReference<T>();
+		PlayerNativeWork.run(scratch, TRAIT_CALCULATOR_STATE, () ->
+		{
+			final var original = TraitState.capture(scratch);
+			frame.install(scratch);
+			try
+			{
+				final List<AbstractFunction> functions = attached
+					? rank.getEffects(EffectScope.PASSIVE).get(callback.index()).getStatFuncs(scratch, scratch, rank) : List.of();
+				modeled.set(functions.isEmpty() ? query.get() : scratch.getStat().readAcademyStatsWith(
+					functions, query).orElse(null));
+			}
+			finally { original.install(scratch); }
+		});
+		return Optional.ofNullable(modeled.get());
+	}
+
+	private static boolean boundTraitInput(Player scratch, Skill rank, TraitCallback callback, TraitState input)
+	{
+		return scratch != null && rank != null && callback != null && input != null && input.valid()
+			&& Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live")
+			&& DatabaseFactory.isDisabledForProcess() && detached(scratch) && AcademyMechanisticModel.rank(rank.getId(), rank.getLevel()) == rank
+			&& passiveTraitCallback(rank, EffectScope.PASSIVE, callback.index()).filter(callback::equals).isPresent();
 	}
 
 	/**

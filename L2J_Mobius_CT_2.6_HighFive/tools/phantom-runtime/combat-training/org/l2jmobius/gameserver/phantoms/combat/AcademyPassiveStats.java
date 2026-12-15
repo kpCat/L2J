@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -25,6 +26,7 @@ import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
 import org.l2jmobius.gameserver.model.conditions.ConditionLogicOr;
 import org.l2jmobius.gameserver.model.conditions.ConditionUsingItemType;
 import org.l2jmobius.gameserver.model.conditions.ConditionUsingSlotType;
+import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -170,8 +172,13 @@ final class AcademyPassiveStats
 	/** Query the native calculator at a caller's explicit base, target and action. */
 	static Map<Stat, Double> programValues(Player actor, Skill rank, double base, Creature target, Skill action)
 	{
+		return programValues(actor, functions(rank), base, target, action);
+	}
+
+	private static Map<Stat, Double> programValues(Player actor, List<FuncTemplate> functions, double base, Creature target, Skill action)
+	{
 		final var result = new java.util.EnumMap<Stat, Double>(Stat.class);
-		functions(rank).stream().map(FuncTemplate::getStat).distinct()
+		functions.stream().map(FuncTemplate::getStat).distinct()
 			.forEach(stat -> result.put(stat, actor.calcStat(stat, base, target, action)));
 		return result;
 	}
@@ -179,9 +186,14 @@ final class AcademyPassiveStats
 	/** Two stock calculator inputs for parity. Evaluate actual combat calls with their own inputs. */
 	static Map<String, Double> programSnapshot(Player actor, Skill rank)
 	{
+		return programSnapshot(actor, functions(rank));
+	}
+
+	static Map<String, Double> programSnapshot(Player actor, List<FuncTemplate> functions)
+	{
 		final var result = new TreeMap<String, Double>();
-		programValues(actor, rank, 0, null, null).forEach((stat, value) -> result.put("CALC0_" + stat.name(), value));
-		programValues(actor, rank, 1, null, null).forEach((stat, value) -> result.put("CALC1_" + stat.name(), value));
+		programValues(actor, functions, 0, null, null).forEach((stat, value) -> result.put("CALC0_" + stat.name(), value));
+		programValues(actor, functions, 1, null, null).forEach((stat, value) -> result.put("CALC1_" + stat.name(), value));
 		return result;
 	}
 
@@ -234,6 +246,12 @@ final class AcademyPassiveStats
 		return (!legacyStats || STATS.contains(func.getStat())) && FUNCTIONS.contains(func.getFunctionName()) && Double.isFinite(func.getValue())
 			&& modelCondition(func.getAttachCondition(), false) && modelCondition(func.getApplyCondition(), true)
 			&& (!func.getFunctionName().equals("FuncDiv") || func.getValue() != 0);
+	}
+
+	static boolean stockFunctionPayload(AbstractEffect effect)
+	{
+		return effect.getFuncTemplates() != null && !effect.getFuncTemplates().isEmpty()
+			&& effect.getFuncTemplates().stream().allMatch(func -> numeric(func, false));
 	}
 
 	private static boolean modelCondition(Condition condition, boolean clockAllowed)

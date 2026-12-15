@@ -84,6 +84,10 @@ final class AcademyMechanisticModel
 			"exactAcquiredRank,orderedStatFunctions,preparedOwnerState,paperdoll,gameDayOrNight",
 			"stockStatsWithoutRank,stockStatsWithRank",
 			"detached stock actor; numeric functions with paperdoll and explicit day/night apply conditions, no reactions"),
+		PASSIVE_TRAIT_STATE("AcademyConditionalEffects072+Skill.getEffects+AbstractEffect.onStart/onExit",
+			"exactRank,effectSlot,traitMultipliers,traitCounts,immunityCounts,admittedPhase",
+			"updatedTraitMultipliers,updatedTraitCounts,updatedImmunityCounts",
+			"trait transition after entry into an admitted passive callback; acquisition and other effects retain their own proofs"),
 		STOCK_RECIPIENTS("Skill.getTargetList+AcademyTargetModel",
 			"rank,source,currentTarget,party,summons,positions,radius,alive", "orderedRecipientIds",
 			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate"),
@@ -188,6 +192,10 @@ final class AcademyMechanisticModel
 		{ result.add(Rule.BUFF_STAT_PAYLOAD); }
 		if (durationScope(skill) != DurationScope.UNSUPPORTED) { result.add(Rule.STATUS_DURATION); }
 		if (AcademyPassiveStats.stockDefinition(skill)) { result.add(Rule.PASSIVE_STATS); }
+		if (skill.isPassive() && skill.hasEffects(EffectScope.PASSIVE)
+			&& java.util.stream.IntStream.range(0, skill.getEffects(EffectScope.PASSIVE).size())
+				.anyMatch(index -> AcademyConditionalEffects072.passiveTraitCallback(skill, EffectScope.PASSIVE, index).isPresent()))
+		{ result.add(Rule.PASSIVE_TRAIT_STATE); }
 		if (AcademyStockDebit071.itemCost(skill) != null) { result.add(Rule.OWNER_ITEM_DEBIT); }
 		if (AcademyOwnerMp072.stockDefinition(skill)) { result.add(Rule.OWNER_CAST_MP); }
 		if (AcademyStockDebit071.fixedReuse(skill) > 10) { result.add(Rule.OWNER_FIXED_REUSE); }
