@@ -251,34 +251,34 @@
   "budget": {
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
       30268,
-      45535
+      45536
     ],
     "ifNativeLawScopesRunSeparately": [
-      33701,
+      33700,
       48968
     ],
     "phaseSweepExtra": 490,
-    "separateScopeExtra": 3923,
-    "separateBasicDistributionExtra": 53,
+    "separateScopeExtra": 3922,
+    "separateBasicDistributionExtra": 55,
     "separateNumericPanelExtra": 16,
     "historicalAttemptsPerHour": 206,
     "capacityUtilizationPercent": 80,
     "capacity14CalendarDays": 55372,
-    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 169.40104166666663,
+    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 169.4047619047619,
     "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 182.172619047619,
     "conditionalCalendarDays": [
       7.652710355987055,
-      11.51269215210356
+      11.51294498381877
     ],
     "separateScopeConditionalCalendarDays": [
-      8.520681634304207,
+      8.520428802588997,
       12.38066343042071
     ],
     "compressionVsOneNativeArmPerOpenId": [
-      7.007093444603052,
+      7.006939564300773,
       10.541429892956257
     ],
-    "conditionalHeadroom14Days": 9837,
+    "conditionalHeadroom14Days": 9836,
     "separateScopeHeadroom14Days": 6404,
     "qualifiedFullCourseEta": null
   },
@@ -1228,7 +1228,63 @@
     "newVerifiedRows": 0,
     "savingAppliedToFullBudget": 0
   },
+  "consolidatedCandidate": {
+    "schema": "ACADEMY_INITIAL_CURRICULUM/1",
+    "trainer": "5bcd163e530ded5bd9314aa918e6a3a8c9df86ea7d87fcaf7a34125f4cdaf9d3",
+    "engine": "eb096de00967455ee52ee4330ed8b26c00b086358c9503dfc0026659593b51ea",
+    "acceptedIndex": "93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f",
+    "drivers": 319108,
+    "discoveryDrivers": 310397,
+    "comparisonDrivers": 8711,
+    "actualAcceptedClosures": 40,
+    "proofUnits": 1443,
+    "nativeBranches": 618,
+    "suppressedNativeStartsWithStockProvenance": 48255,
+    "mainNativeArmsByPhase": {
+      "fit": 7476,
+      "qualification": 7540,
+      "blind": 7493
+    },
+    "mainNativeArms": 22509,
+    "dedicatedStockApplications": 52,
+    "plannedNativeOrdersUnrouted": 0,
+    "nativePvpPreparation": 81,
+    "stockDisplacedOrderArms": 1550,
+    "historicalContinuationWork": [
+      7608,
+      15812
+    ],
+    "preservedNativeShards": 10,
+    "preservedHistoricalFit": 67,
+    "preservedHistoricalPartial": 98,
+    "preservedOriginalBlind": 26,
+    "reissuedModelProofsAsNative": 0,
+    "verifiedRows": 0,
+    "benchmarks": {
+      "exportWallMs": 138465,
+      "exportCpuMs": 136078,
+      "costWallMs": 7294,
+      "costCpuMs": 7031,
+      "reductionWallMs": 2970,
+      "reductionCpuMs": 2812,
+      "stockLaneWallMs": 56635,
+      "stockLaneCpuMs": 55516,
+      "readerWallMs": 19793,
+      "readerCpuMs": 19172
+    },
+    "qualifiedFullCourseEta": null,
+    "releaseActivated": false
+  },
   "pins": {
+    "factorized-initial-072/summary.tsv": "580a01a2815528658410d87e07bd9708aefcddd2c91fa418a6e488fd132f8dca",
+    "factorized-cost-072/summary.tsv": "64500b99315fb10db3e22cc33359aa6a29c340a83b337646a818a187c6ce0ec4",
+    "factorized-agenda-072/summary.tsv": "681e79099b3f5d7ebda45c2dd0a4c3fbe4c865ac08143c50755e03c7dc278e1f",
+    "factorized-native-lane-072/summary.tsv": "149798a0cd77189f909d76e1406024bfc420eba0b605cbfa41a81f1b83aaf9d1",
+    "factorized-initial-072/initial-members.tsv.gz": "9390b539ac9a26c8ff94f518914a61444338d3470717d361e0e261c4bc667494",
+    "factorized-agenda-072/initial-orders.tsv": "c623508484557be0de5b00a5a7e8497609a44a316d8736753648a7c278c0f401",
+    "factorized-native-lane-072/stock-obligations.tsv": "41e61cd523febb66d469a34b40ed4ad7438da1be5ac5dbc853431e60fbcf1817",
+    "factorized-reader-072/family-agenda.tsv": "afa9e4c3e5167b1e480c66c336c780603af097c28534647ebfa5aa8b7a98793f",
+    "factorized-reader-072/summary.tsv": "2b1e93c8f96be0edd86d1cb0ba4f58fbc8df0339741c8aea3ea7fb2ea2c1bcd7",
     "build/AcademyDirectionalPolicyTrainer.jar": "5bcd163e530ded5bd9314aa918e6a3a8c9df86ea7d87fcaf7a34125f4cdaf9d3",
     "directional-policy-fit": "d1f75aaf157e0b498dd86e3da80a22fe86d18a318c6508904008e158055090f3",
     "directional-policy-bounded.log": "a187fbce2549bdeb773c255fea3deb40a2b0a8287833733a1ca4f3da3368085e",
