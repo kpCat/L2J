@@ -136,14 +136,19 @@ public final class AcademyInitialCurriculumFit072
 
 	private static void run(String[] inputArgs, boolean nativeRun) throws Exception
 	{
-		final int suffix = inputArgs.length - 3;
+		final int phaseOffset = inputArgs.length - 2;
+		final boolean observedSweep = phaseOffset > 0 && inputArgs[phaseOffset].equals("--observed-law-phase");
+		final Stage observedPhase = observedSweep ? Stage.valueOf(inputArgs[phaseOffset + 1]) : null;
+		final int argumentEnd = observedSweep ? phaseOffset : inputArgs.length;
+		final int suffix = argumentEnd - 3;
 		final boolean phaseAgenda = suffix > 0 && inputArgs[suffix].equals("--reduced-agenda");
-		final String[] args = phaseAgenda ? Arrays.copyOf(inputArgs, suffix) : inputArgs;
+		final String[] args = phaseAgenda || observedSweep ? Arrays.copyOf(inputArgs, phaseAgenda ? suffix : argumentEnd) : inputArgs;
 		final String mode = args.length == 0 ? "" : args[0];
 		final boolean benchmark = mode.equals(MIX_BENCHMARK);
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
 		final boolean advancePolicy = mode.equals(ADVANCE_POLICY_FAMILY);
 		final boolean initialBatch = mode.equals(ADVANCE_INITIAL_BATCH) || mode.equals(READ_INITIAL_BATCH);
+		require(!observedSweep || initialBatch, "phase sweep requires the initial family batch");
 		final boolean automatic = initialBatch && args.length > 7 && args[7].equals("AUTO");
 		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
 		final boolean thresholdBridge = mode.equals(ADVANCE_THRESHOLD_BRIDGE) || mode.equals(READ_THRESHOLD_BRIDGE);
@@ -207,7 +212,8 @@ public final class AcademyInitialCurriculumFit072
 				+ " [<previous roll kernel plan> <plan SHA> for conditional kernel FIT]"
 				+ " [<legacy application replay> <SHA> ... for joint continuous application]"
 				+ " [<reduced agenda> <agenda SHA> for reduced FIT]"
-				+ " [--reduced-agenda <agenda> <agenda SHA> for frozen phases]");
+				+ " [--reduced-agenda <agenda> <agenda SHA> for frozen phases]"
+				+ " [--observed-law-phase <FIT|QUALIFICATION|BLIND>]");
 		final String kernelReader = externalKernelReader ? args[11] : "";
 		require(!rollBridge || thresholdBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
 		require(!rollFrontier || thresholdFrontier || kernelReader.matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}"), "exact issued kernel evaluators");
@@ -326,7 +332,7 @@ public final class AcademyInitialCurriculumFit072
 		final String qualPin = qualified == null ? "-" : args[14];
 		final var units = initialBatch ? table(plan, summary, "initial-units.tsv") : null;
 		final var agenda = automatic ? AcademyInitialFamilyAgenda072.read(units, orderTable, strata) : null;
-		final var page = automatic ? agenda.page(offset, limit) : null;
+		final var page = automatic ? agenda.page(offset, limit, observedSweep) : null;
 		final var selected = automatic ? page.units() : initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary),
@@ -334,6 +340,7 @@ public final class AcademyInitialCurriculumFit072
 		final var initialFamilies = initialBatch ? initialFamilies(proofInput, units,
 			summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t")) ? table(plan, summary, reserveTable) : null,
 			selected) : List.<InitialFamily>of();
+		require(!observedSweep || initialFamilies.stream().allMatch(InitialFamily::observedLaw), "observed-law families only during a phase sweep");
 		final var retainedKernel = retainKernelFit
 			? kernelSource(proofInput, plan, summary, Path.of(args[priorOffset]), args[priorOffset + 1]) : null;
 		final var frontierUnits = rollFrontier ? table(plan, summary, "initial-units.tsv") : null;
@@ -353,7 +360,7 @@ public final class AcademyInitialCurriculumFit072
 				try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 					var lease = AcademyReleaseLineage.exclusive(channel))
 				{
-					initialBatch(proofInput, initialFamilies, output, 0, null, start, startCpu, agenda, page);
+					initialBatch(proofInput, initialFamilies, output, 0, null, start, startCpu, agenda, page, observedPhase);
 				}
 				return;
 			}
@@ -440,7 +447,7 @@ public final class AcademyInitialCurriculumFit072
 			AcademyActors.bootstrap(game, geo);
 			if (initialBatch)
 			{
-				initialBatch(proofInput, initialFamilies, output, limit, AcademyActors.idleBaseline(), start, startCpu, agenda, page);
+				initialBatch(proofInput, initialFamilies, output, limit, AcademyActors.idleBaseline(), start, startCpu, agenda, page, observedPhase);
 				return;
 			}
 			if (jointApplication)
@@ -845,7 +852,7 @@ public final class AcademyInitialCurriculumFit072
 
 	private static void initialBatch(ProofInput input, List<InitialFamily> families, Path output, int limit,
 		AcademyActors.WorldBaseline idle, long start, long startCpu, AcademyInitialFamilyAgenda072 agenda,
-		AcademyInitialFamilyAgenda072.Page page) throws Exception
+		AcademyInitialFamilyAgenda072.Page page, Stage observedPhase) throws Exception
 	{
 		Files.createDirectory(output);
 		final var bank = input.root().resolve("initial-fit-observations");
@@ -863,7 +870,7 @@ public final class AcademyInitialCurriculumFit072
 				final Path result = output.resolve(family.unit() + ".tsv");
 				final int allowance = Math.ceilDiv(limit - consumed, families.size() - i);
 				final boolean single = item.singleEffect();
-				final int fresh = item.observedLaw() ? advanceObservedLaw(family, guard, bank, result, allowance, idle)
+				final int fresh = item.observedLaw() ? advanceObservedLaw(family, guard, bank, result, allowance, idle, observedPhase)
 					: item.swingPanel() ? advanceEffectOutcome(family, guard, bank, result, allowance, idle)
 					: guard == null ? advancePolicyFamily(family, result, allowance, idle)
 						: advanceMechanical(family, guard, bank, result, allowance, idle);
@@ -873,6 +880,7 @@ public final class AcademyInitialCurriculumFit072
 					fresh, result.getFileName(), digest(result));
 			}
 			row(out, "totals", consumed, limit, families.size(), elapsedMillis(start), cpuSince(startCpu));
+			if (observedPhase != null) { row(out, "observedLawSweep", observedPhase, "EARLIER_PHASES_REPLAY_ONLY"); }
 			if (page != null)
 			{
 				final var pin = digest(input.orderTable());
@@ -1883,7 +1891,7 @@ public final class AcademyInitialCurriculumFit072
 			require(idle != null, "exclusive native numerical batch");
 			final Block next = progress.next();
 			AcademyInitialEvidence072.issue(input.root(), next.order().fixture(), stage, input.plan(), scope);
-			observe(bank, scope, next, next.stockFirst(), idle, guard.contract().equals(AcademyInitialEffectOutcome072.BASIC_CONTRACT));
+			observe(bank, scope, next, next.stockFirst(), idle);
 			attempts++;
 			progress = numericProgress(input, guard, stage, fitPin, qualPin, blocks, earlierStates);
 		}
@@ -2017,7 +2025,7 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private static int advanceObservedLaw(ProofInput input, MechanicalAdmission guard, Path bank, Path output, int limit,
-		AcademyActors.WorldBaseline idle) throws Exception
+		AcademyActors.WorldBaseline idle, Stage observedPhase) throws Exception
 	{
 		final var proofs = input.root().resolve("initial-observed-law-proofs");
 		if (Files.notExists(proofs, NOFOLLOW_LINKS)) { Files.createDirectory(proofs); }
@@ -2035,6 +2043,7 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "stage", "boundary", "freshAttempts", "proof", "proofSha256");
 			for (Stage stage : Stage.values())
 			{
+				if (observedPhase != null && stage.ordinal() > observedPhase.ordinal()) { break; }
 				final var proof = proofPath(input, proofs, stage);
 				final boolean frozenAtEntry = Files.exists(proof, NOFOLLOW_LINKS);
 				final String scope = stage == Stage.FIT ? input.fitScope() : PhantomCombatScenarioGenerator.digest(String.join("\n",
@@ -2042,7 +2051,7 @@ public final class AcademyInitialCurriculumFit072
 				final int before = consumed;
 				final var panel = panels.get(stage);
 				var progress = observedLawProgress(input, guard, bank, stage, scope, fitPin, qualPin, panel, panels, canSample, model);
-				while (consumed < limit && progress.next() != null)
+				while (consumed < limit && progress.next() != null && (observedPhase == null || observedPhase == stage))
 				{
 					require(idle != null, "exclusive native observed law panel");
 					final var block = progress.next();
@@ -2066,7 +2075,7 @@ public final class AcademyInitialCurriculumFit072
 				if (stage == Stage.FIT) { model = progress.model(); fitPin = pin; }
 				if (stage == Stage.QUALIFICATION) { qualPin = pin; }
 				// Give sibling families a turn to freeze the same phase before requesting the next phase.
-				if (idle != null && !frozenAtEntry) { break; }
+				if (idle != null && !frozenAtEntry && observedPhase == null) { break; }
 			}
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
@@ -3442,12 +3451,6 @@ public final class AcademyInitialCurriculumFit072
 
 	private static Observation observe(Path bank, String plan, Block block, boolean first, AcademyActors.WorldBaseline idle) throws Exception
 	{
-		return observe(bank, plan, block, first, idle, false);
-	}
-
-	private static Observation observe(Path bank, String plan, Block block, boolean first, AcademyActors.WorldBaseline idle,
-		boolean stockOutcome) throws Exception
-	{
 		final var job = block.job(first);
 		final String stem = observationKey(plan, block, job);
 		final var recorded = bank.resolve(stem + ".tsv");
@@ -3484,10 +3487,8 @@ public final class AcademyInitialCurriculumFit072
 				policyInitial = episode.initial();
 				forecast = new Forecast("STOCK_POLICY", "-", "-");
 			}
-			else if (stockOutcome)
+			else if (block.order().execution() == Execution.EFFECT_OBSERVATION && AcademyInitialEffectOutcome072.supports(objective, recipe))
 			{
-				require(block.order().execution() == Execution.EFFECT_OBSERVATION && AcademyInitialEffectOutcome072.supports(objective),
-					"native effect outcome has its exact original order");
 				result = AcademyInitialEffectOutcome072.observe(recipe, objective);
 				forecast = new Forecast("STOCK_EFFECT_OUTCOME", "-", "-");
 			}

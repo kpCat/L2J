@@ -13,8 +13,10 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /** Keep the source inventory pin separate from the exact engine that evaluates the new plan. */
-record AcademyInitialExecution072(String environment, String sourceEnvironment, String isolationProof, String preparationParent)
+record AcademyInitialExecution072(String environment, String sourceEnvironment, String isolationProof, String preparationParent,
+	String observationEngine)
 {
+	static final String OBSERVATION_SCHEMA = "ACADEMY_INITIAL_OBSERVATION_ENGINE/1";
 	private static final String TESTED_ENGINE = "a8cfa4a6134a5cdd66878f37e5d32fc2ffc1f696c526964b82de39737208a7be";
 	private static final String EXIT_PROOF = "dd78edde70035bdd56383a8a08425a99a138b106d9bc46c5221076ad81e2af52";
 	private static final String SERVITOR = "org/l2jmobius/gameserver/model/actor/instance/Servitor.class";
@@ -23,15 +25,22 @@ record AcademyInitialExecution072(String environment, String sourceEnvironment, 
 		"org/l2jmobius/gameserver/model/skill/Skill.class", "org/l2jmobius/gameserver/model/skill/Skill$1.class");
 
 	static AcademyInitialExecution072 bind(String source, Path game, Path originalJar, Path exitProof,
-		Path preparationParent, String preparationPin) throws IOException
+		Path preparationParent, String preparationPin, String observationPin) throws IOException
 	{
 		final var environment = source.split("\t", -1);
 		final String engine = AcademyKnowledge.enginePin();
 		require(environment.length == 3 && environment[1].equals(AcademyKnowledge.stockPin(game, true)), "exact isolated stock definitions");
+		if (!observationPin.isEmpty())
+		{
+			require(originalJar == null && preparationParent == null && observationPin.matches("[0-9a-f]{64}")
+				&& engine.equals(observationPin), "exact isolated observation engine");
+			return new AcademyInitialExecution072(String.join("\t", engine, environment[1], environment[2]),
+				source, "", "", engine);
+		}
 		if (originalJar == null)
 		{
 			require(preparationParent == null && engine.equals(environment[0]), "exact isolated stock definition reader");
-			return new AcademyInitialExecution072(source, source, "", "");
+			return new AcademyInitialExecution072(source, source, "", "", "");
 		}
 		final var jar = AcademyCampaign.plain(originalJar);
 		final var proof = AcademyCampaign.plain(exitProof);
@@ -50,8 +59,10 @@ record AcademyInitialExecution072(String environment, String sourceEnvironment, 
 			verifyClassChange(servitorEngine, loaded, PREPARATION_PROJECTION);
 		}
 		return new AcademyInitialExecution072(String.join("\t", engine, environment[1], environment[2]), source,
-			EXIT_PROOF, preparationParent == null ? "" : TESTED_ENGINE);
+			EXIT_PROOF, preparationParent == null ? "" : TESTED_ENGINE, "");
 	}
+
+	boolean stockPreparation() { return !preparationParent.isEmpty() || !observationEngine.isEmpty(); }
 
 	private static void verifyClassChange(Path source, Path candidate, Set<String> permitted) throws IOException
 	{

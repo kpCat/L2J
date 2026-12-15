@@ -24,6 +24,7 @@ final class AcademyInitialEffectOutcome072
 	static final String SCHEMA = "ACADEMY_INITIAL_EFFECT_OUTCOME/1";
 	static final String BASIC_CONTRACT = "o/OFFENSE/BASIC_OR_SCENE/NATIVE_EFFECT/NO_BINDING";
 	static final String DIRECT_CONTRACT = "ACADEMY_INITIAL_STOCK_BASIC/1";
+	static final String LAUNCH_COMPOSITION = "ACADEMY_STOCK_BASIC_LAUNCH_COMPOSITION/1";
 	private static final String PREFIX = "stockSwing072_";
 	private static final List<Double> QUANTILES = List.of(.25, .50, .75);
 
@@ -31,6 +32,12 @@ final class AcademyInitialEffectOutcome072
 	{
 		return objective.product() == AcademyKnowledge.Product.EFFECT && objective.effect().equals("BASIC") && objective.domain() == 'o'
 			&& objective.first() == 0 && objective.second() == 0 && objective.blindFixturePin().isEmpty();
+	}
+
+	static boolean supports(Objective objective, Recipe recipe)
+	{
+		return supports(objective) && objective.matchesFixture(recipe) && recipe.setup() != null
+			&& AcademyInitialComposition072.ordinaryScene(recipe.setup()) && !recipe.setup().npcs().isEmpty();
 	}
 
 	static AcademyBasicAttackModel.Route route(Objective objective, Recipe recipe)
@@ -46,6 +53,17 @@ final class AcademyInitialEffectOutcome072
 	static boolean directObjective(Objective objective)
 	{
 		return AcademyBasicAttackModel.directDriver(objective) && objective.selector().isEmpty() && objective.blindFixturePin().isEmpty();
+	}
+
+	/** Parent swing after admission. The launch-law panel still checks the actual parts and effects. */
+	static String launchComposition(AcademyBasicAttackModel.Route route)
+	{
+		return LAUNCH_COMPOSITION + "/" + switch (route)
+		{
+			case SINGLE, RANGED -> AcademyBasicAttackModel.SCHEMA + "/" + route;
+			case DUAL -> AcademyBasicAttackModel.FIXED_SWING_SCHEMA + "/" + route;
+			default -> throw new IllegalArgumentException("Unmodeled ordinary launch: " + route);
+		};
 	}
 
 	/** The same launch law is evaluated on the actual native actors just before the stock attack. */
@@ -100,9 +118,7 @@ final class AcademyInitialEffectOutcome072
 
 	static Result observe(Recipe recipe, Objective objective) throws Exception
 	{
-		AcademyDiscoveryPlan072.require(supports(objective) && objective.matchesFixture(recipe)
-			&& AcademyInitialComposition072.ordinaryScene(recipe.setup()) && !recipe.setup().npcs().isEmpty(),
-			"same isolated stock basic outcome");
+		AcademyDiscoveryPlan072.require(supports(objective, recipe), "same isolated stock basic outcome");
 		try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(),
 			false, null, false, null); var audit = AcademyImpact.requestBasicAudit())
 		{

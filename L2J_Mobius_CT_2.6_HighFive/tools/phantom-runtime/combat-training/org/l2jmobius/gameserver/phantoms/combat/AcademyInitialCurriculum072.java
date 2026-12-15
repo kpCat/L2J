@@ -329,13 +329,15 @@ public final class AcademyInitialCurriculum072
 		final boolean privateServitor = args.length > 9 && args[9].equals("--private-servitor-engine");
 		final int projectionOffset = privateServitor ? 12 : 9;
 		final boolean preparationEngine = args.length > projectionOffset && args[projectionOffset].equals("--stock-preparation-engine");
-		final int rankOffset = projectionOffset + (preparationEngine ? 3 : 0);
+		final boolean observationEngine = args.length > 9 && args[9].equals("--stock-observation-engine");
+		final int rankOffset = projectionOffset + (preparationEngine ? 3 : observationEngine ? 2 : 0);
 		final boolean rankPlan = args.length > rankOffset && args[rankOffset].equals("--rank-plan");
 		final int firstFit = rankOffset + (rankPlan ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
 			"<owned run> <catalogue> <catalogue SHA> <source wave> <wave SHA> <programme> <new output name>"
 				+ " <applicability feedback plan> <feedback plan SHA> [--private-servitor-engine <source engine JAR> <private exit proof>]"
 				+ " [--stock-preparation-engine <tested parent engine> <exact projector engine SHA>]"
+				+ " [--stock-observation-engine <exact observation engine SHA>]"
 				+ " [--rank-plan <qualified rank plan> <rank plan SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -362,7 +364,8 @@ public final class AcademyInitialCurriculum072
 			&& game.startsWith(root) && !game.equals(root), "owned isolated stock definition reader");
 		final var execution = AcademyInitialExecution072.bind(field(source, "environment"), game,
 			privateServitor ? Path.of(args[10]) : null, privateServitor ? Path.of(args[11]) : null,
-			preparationEngine ? Path.of(args[projectionOffset + 1]) : null, preparationEngine ? args[projectionOffset + 2] : "");
+			preparationEngine ? Path.of(args[projectionOffset + 1]) : null, preparationEngine ? args[projectionOffset + 2] : "",
+			observationEngine ? args[10] : "");
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
@@ -512,7 +515,7 @@ public final class AcademyInitialCurriculum072
 		return new Scene(recipeInputFacts(recipe), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
 			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
 			!gearRefusal.isEmpty() ? gearRefusal
-				: ordinaryCallbackTrace && !execution.preparationParent().isEmpty() ? initialPreparationRefusal(setup) : "");
+				: ordinaryCallbackTrace && execution.stockPreparation() ? initialPreparationRefusal(setup) : "");
 	}
 
 	private String openingGearRefusal(Recipe recipe)
@@ -745,10 +748,18 @@ public final class AcademyInitialCurriculum072
 			row(summary, SCHEMA);
 			row(summary, "index", index);
 			row(summary, "environment", execution.environment());
-			if (!execution.isolationProof().isEmpty())
+			if (!execution.sourceEnvironment().equals(execution.environment()))
 			{
 				row(summary, "sourceWaveEnvironment", execution.sourceEnvironment());
+			}
+			if (!execution.isolationProof().isEmpty())
+			{
 				row(summary, "privateServitorIsolationProof", execution.isolationProof(), "NATIVE_EVIDENCE_REMAINS_ON_ISSUED_ENGINE");
+			}
+			if (!execution.observationEngine().isEmpty())
+			{
+				row(summary, "stockObservationEngine", AcademyInitialExecution072.OBSERVATION_SCHEMA, execution.observationEngine(),
+					"RECIPE_INPUTS_ONLY", "NATIVE_EVIDENCE_REMAINS_ON_ISSUED_ENGINE");
 			}
 			row(summary, "compiler", AcademyCampaign.trainerPin());
 			row(summary, "fitEvidenceScope", fitScope);
@@ -793,6 +804,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "pvpRetiredFitFramesAndAdditionalReservations", pvpFrames.retiredFit(), pvpFrames.additionalFit());
 			row(summary, "hypothesizedProofUnits", units.size());
 			row(summary, "stockCompositionContract", AcademyMechanisticModel.DIRECT_COMPOSITION_SCHEMA);
+			row(summary, "stockBasicLaunchCompositionContract", AcademyInitialEffectOutcome072.LAUNCH_COMPOSITION);
 			row(summary, "stockSingleOperatorContract", AcademyMechanisticModel.SINGLE_OPERATOR_SCHEMA);
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());
@@ -1080,8 +1092,10 @@ public final class AcademyInitialCurriculum072
 		if (basic != null)
 		{
 			counts.merge("stockBasicLaunch/" + objective.domain() + "/" + basic.name(), 1, Integer::sum);
+			stockCompositionDrivers++;
+			add(Work.STOCK_COMPOSITION, AcademyInitialEffectOutcome072.launchComposition(basic), probe.within(List.of()), 0, proof);
 		}
-		if (!program.directComposition().equals("-") && scene.ordinaryCast() && fields[5].equals("ACTION")
+		else if (!program.directComposition().equals("-") && scene.ordinaryCast() && fields[5].equals("ACTION")
 			&& objective.itemId() == 0 && objective.linkedSource().isEmpty())
 		{
 			stockCompositionDrivers++;

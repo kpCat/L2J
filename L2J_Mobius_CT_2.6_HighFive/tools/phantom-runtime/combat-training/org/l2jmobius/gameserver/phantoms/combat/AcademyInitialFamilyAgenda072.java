@@ -252,12 +252,15 @@ final class AcademyInitialFamilyAgenda072
 			.collect(java.util.stream.Collectors.toUnmodifiableSet());
 	}
 
-	Page page(int cursor, int limit) throws IOException
+	Page page(int cursor, int limit, boolean observedOnly) throws IOException
 	{
-		require(cursor >= 0 && (executable.isEmpty() ? cursor == 0 : cursor < executable.size()), "cursor in exact family agenda");
+		final var scheduled = observedOnly
+			? entries.stream().filter(entry -> entry.route() == Route.OBSERVED_LAW).map(entry -> entry.family().id).toList()
+			: executable;
+		require(cursor >= 0 && (scheduled.isEmpty() ? cursor == 0 : cursor < scheduled.size()), "cursor in exact family agenda");
 		final int count = limit == 0 ? MAX_FAMILIES : Math.min(MAX_FAMILIES, limit / 2);
-		final int end = Math.min(executable.size(), cursor + count);
-		return new Page(executable.subList(cursor, end), cursor, end == executable.size() ? 0 : end, executable.size());
+		final int end = Math.min(scheduled.size(), cursor + count);
+		return new Page(scheduled.subList(cursor, end), cursor, end == scheduled.size() ? 0 : end, scheduled.size());
 	}
 
 	void write(Path output, String plan, String index, String agenda) throws IOException
@@ -268,6 +271,8 @@ final class AcademyInitialFamilyAgenda072
 			row(out, "physicalMainArms", physicalArms, "batchReachableMainArms", batchReachableArms, "autoFamilies", executable.size());
 			row(out, "additionalPostFitArmsForSeparateObservedLawScopes", extraObservedLawArms, "ALL_DECLARED_ORDERS_WORST_CASE");
 			row(out, "shareablePostFitLawArms", observedLawShareableArms, "ONLY_IF_ALL_PREDECESSORS_FREEZE_BEFORE_NATIVE_ISSUE");
+			row(out, "additionalPostFitArmsWithObservedLawPhaseSweeps", extraObservedLawArms - observedLawShareableArms,
+				"--observed-law-phase", "FIT,QUALIFICATION,BLIND", "ALL_ORDER_COHORTS_ADMITTED");
 			row(out, "additionalBasicDistributionArmsForSeparateScopes", extraBasicArms, "ALL_DECLARED_ORDERS_WORST_CASE");
 			row(out, "unit", "work", "route", "overlappingMemberLinks", "fitArms", "qualificationArms", "blindArms");
 			for (var entry : entries)
