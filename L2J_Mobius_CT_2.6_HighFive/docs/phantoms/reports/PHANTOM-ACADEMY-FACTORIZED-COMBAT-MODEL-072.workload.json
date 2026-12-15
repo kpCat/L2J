@@ -275,14 +275,14 @@
     ],
     "historicalSamePhaseAttemptCapReduction": 1203,
     "successfulPathConditionalSharedLawArms": 4088,
-    "successfulPathConditionalPolicyArms": 118,
+    "successfulPathConditionalPolicyArms": 0,
     "upperPathPairedRecoveryArms": 3744,
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
-      28791,
+      28909,
       43794
     ],
     "ifNativeLawScopesRunSeparately": [
-      32223,
+      32341,
       47226
     ],
     "phaseSweepExtra": 490,
@@ -295,22 +295,165 @@
     "rateBeforeUtilizationToFit14DaysWithSharedPhases": 162.92410714285714,
     "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 175.69196428571428,
     "conditionalCalendarDays": [
-      7.2792779126213585,
+      7.309112055016181,
       11.072512135922329
     ],
     "separateScopeConditionalCalendarDays": [
-      8.1469963592233,
+      8.176830501618122,
       11.94023058252427
     ],
     "compressionVsOneNativeArmPerOpenId": [
       7.285655569256062,
-      11.082213191622381
+      11.036978103704728
     ],
     "conditionalHeadroom14Days": 11578,
     "separateScopeHeadroom14Days": 8146,
     "qualifiedFullCourseEta": null
   },
-  "currentPlanEvidence": "policyFitReplay",
+  "currentPlanEvidence": "policyEquivalence",
+  "policyEquivalence": {
+    "contract": "ACADEMY_NATIVE_POLICY_EQUIVALENCE/1",
+    "coverage": {
+      "pairedFamilies": 26,
+      "linkedOriginalDrivers": 81771,
+      "stockPolicyLinks": 74122,
+      "projectedPolicyLinks": 7703
+    },
+    "test": {
+      "fixedIndependentPairsPerPhase": 24,
+      "maximumAbsoluteUtilityDelta": 0.025,
+      "projectedBlindChangedOpeningPairs": 24,
+      "requiresEveryNamedWitness": true,
+      "choice": "RETAIN_STOCK_EQUIVALENT",
+      "nominalZeroFailuresAt12Percent": 0.046514047453459814,
+      "nominalFitsFalseDecisionUpperBound": 0.04674
+    },
+    "nativeProbe": {
+      "native": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_FIRST_ARM",
+        "nativeArms": "2",
+        "recoveryArms": "0",
+        "paired": "1",
+        "reservedBlocks": "48",
+        "remainingBlocks": "46",
+        "credit": "NONE",
+        "fitPreparations": "2",
+        "frameAssessments": "0"
+      },
+      "replay": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_FIRST_ARM",
+        "nativeArms": "0",
+        "recoveryArms": "0",
+        "paired": "1",
+        "reservedBlocks": "48",
+        "remainingBlocks": "46",
+        "credit": "NONE",
+        "fitPreparations": "0",
+        "frameAssessments": "0"
+      },
+      "matchedMargins": [
+        -0.02141768018728951
+      ],
+      "observedWithinMargin": 1,
+      "pendingWitnesses": 8,
+      "pins": {
+        "policy-equivalence-native": "65ae2a1a6bea1b78c3eedeb6c186039a503d023af285f5be16eaef80b6f3d5c4",
+        "policy-equivalence-replay": "65ae2a1a6bea1b78c3eedeb6c186039a503d023af285f5be16eaef80b6f3d5c4",
+        "policy-equivalence-fit-run.log": "d4939b2b8f6a6c3f5d5f8c15f236262cba47be3054bc284943b5aab8b33533d4",
+        "policy-equivalence-fit-read.log": "b86cd12c43403018b5321301f95498d3839fd72d47235d6b8a5389afd20a914f",
+        "projected-policy-direction-pvp-fit": "1d27df3767e721033d1c262df75d887d181089bafc5af96d2e1e4135a1c011cf",
+        "phase-roster-recovery-pvp-fit": "43b40d2b5e319a655e7f5d73ca9e44b0f458321a5df1e87f4fb3621df6ce80d7"
+      }
+    },
+    "nativeProbePlan": {
+      "trainer": "8affe909f04773dec4331d01e1bc4bff973b0a1e07b99ac5283d7627389039a1",
+      "plan": "94be2fa2911cdf32dd4b3bb9cc59c3705abba81ac9509edd7c25b3e27f6ab09b"
+    },
+    "finalReaderOfNativePrefix": {
+      "proofSha256": "35f78354861fcddc590870b6a968fee50004b3472560b7121d35dc6e1121daf2",
+      "canonicalBodyEqual": true,
+      "freshNativeArms": 0
+    },
+    "currentPlan": {
+      "pins": {
+        "build/AcademyPolicyEquivalenceSealedTrainer.jar": "5ed869b15276b043f4c95010e831abe00381600d47ce03270184a89f8f738b24",
+        "policy-equivalence-sealed-course/summary.tsv": "3c8d5dda5924bb7cfa7e8150f735c0ba51fdc1d97fc155b583ee01c7a10c0431",
+        "policy-equivalence-sealed-course/initial-strata.tsv": "fa37a0f0c538e5d76184cfcab9bd4545638839aa0220b0e4e1d962465a939acd",
+        "policy-equivalence-sealed-cost/summary.tsv": "a2e4b871587bf231df23aa3fab0f81a0753d8674875fc9261924d4189d665a9a",
+        "policy-equivalence-sealed-agenda/summary.tsv": "282b2d173f301c05387f33d39d9e9c479fae6edbfc3b7755a894a8586d05febc",
+        "policy-equivalence-sealed-agenda/initial-orders.tsv": "a6ac79e05db9bff9fb23c6b9c5d8c81b334b4b6d7d83e9dabfe523a6b9bf54de",
+        "policy-equivalence-sealed-reader/family-agenda.tsv": "0580a5c1310a416d7f5cc8b825028321b9938710b12a40aba697751e16cb7271"
+      },
+      "phaseMapPins": {
+        "initial-members.tsv.gz": "10604b365198a9d592c3bf64570680ccb0b68087311ff8c016ad9bda9cf65325",
+        "retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
+        "original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+        "initial-units.tsv": "c2708c4b101f19b766e0158a44d355427aa0eeb6a2e9bf80c5876a11527ce65e",
+        "phase-assignments.tsv": "83778c6db0c3e64d0bb7249830f89b8502eacb9542ea593a1c0eab7fd9f366fc"
+      },
+      "newlyRecordedFitIssues": {
+        "4f0f8fff2b2efda2bcfac398d4707e873f1bb7eae984217cc10263d3366c7f87": {
+          "fixture": "4f0f8fff2b2efda2bcfac398d4707e873f1bb7eae984217cc10263d3366c7f87",
+          "originalStage": "QUALIFICATION",
+          "reservedStage": "FIT"
+        },
+        "2c0814dcc527dfb1e2738ae5714f7e187bf908e3eb3f7f2db11ffb2f14525073": {
+          "fixture": "2c0814dcc527dfb1e2738ae5714f7e187bf908e3eb3f7f2db11ffb2f14525073",
+          "originalStage": "QUALIFICATION",
+          "reservedStage": "FIT"
+        }
+      },
+      "scope": "9a9ca0cbb1193cfffb22b77976d2ac9008fe286a355b63433248b077a1eebb29",
+      "runtime": "db1d5b6faa44d38d578a2f1cbd0337a59a4050a60e716b3c75fe14eb725caac0"
+    },
+    "price": {
+      "pairedPrefixPotentialExcluded": 118,
+      "shared": [
+        28909,
+        43794
+      ],
+      "separate": [
+        32341,
+        47226
+      ],
+      "heldExactPolicyContinuations": [
+        4872,
+        9724
+      ],
+      "heldTrials": 34,
+      "qualifiedFullCourseEta": null
+    },
+    "timing": {
+      "compileWallMs": 203029,
+      "compileCpuMs": 190547,
+      "costWallMs": 9363,
+      "reductionWallMs": 3889,
+      "reducedReaderWallMs": 24100,
+      "fitWallMs": 96360,
+      "fitReplayWallMs": 11208,
+      "finalFitReadWallMs": 12329,
+      "maxWorkers": 1,
+      "maxLogicalCpu": 1,
+      "priority": "BelowNormal"
+    },
+    "acceptedNewCourseReceipts": 0,
+    "verifiedRows": 0,
+    "qualifiedIndependentPolicyPhases": 0,
+    "cutoverEligible": false,
+    "scratch": [
+      {
+        "run": "policy-equivalence-build",
+        "files": 97,
+        "logicalBytes": 5604871
+      },
+      {
+        "keptFiles": 155,
+        "keptLogicalBytes": 205318049
+      }
+    ]
+  },
   "policyFitReplay": {
     "contract": "ACADEMY_INITIAL_POLICY_FIT_EVIDENCE/1",
     "phaseReuse": "FIT_ONLY_EXACT_NATIVE_TRAINER_ENVIRONMENT_RUNTIME_RECIPE_SEED_INTERVENTION_AND_ARM",

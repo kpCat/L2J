@@ -32,6 +32,7 @@ public final class AcademyTacticalCurriculum072Checks
 		{
 			if (args.length > 0 && args[0].equals("--role-equivalence")) { roleEquivalence(args); }
 			else if (args.length == 1 && args[0].equals("--projected-policy-direction")) { projectedPolicyDirection(); }
+			else if (args.length == 1 && args[0].equals("--policy-equivalence")) { policyEquivalence(); }
 			else { run(args); }
 			exit = 0;
 		}
@@ -81,6 +82,51 @@ public final class AcademyTacticalCurriculum072Checks
 			require(expected.getMessage().contains("independent superiority"), "missing native retention gate refused");
 		}
 		System.out.println("ACADEMY_PROJECTED_POLICY_DIRECTION/1 TWO_SIDED_FIT NATIVE_RETENTION CHANGED_OPENING_BLIND");
+	}
+
+	private static void policyEquivalence() throws Exception
+	{
+		final int size = AcademyAdaptivePlanner.eligibleJobsPerStage(Product.CHOICE) / 2;
+		final var within = java.util.Collections.nCopies(size, .02d);
+		final var outside = new java.util.ArrayList<>(within);
+		outside.set(size - 1, -.026d);
+		final var prefix = within.subList(0, size - 1);
+		require(!AcademyAdaptivePlanner.stockPolicyFitReachable(prefix)
+			&& AcademyInitialCurriculumFit072.policyEquivalenceReachable(prefix, false, 0)
+			&& Double.isNaN(AcademyAdaptivePlanner.preference(prefix))
+			&& AcademyAdaptivePlanner.preference(within) == 0d, "a neutral route remains open until the complete fixed panel");
+		require(!AcademyInitialCurriculumFit072.policyEquivalenceReachable(outside, false, 0)
+			&& !AcademyInitialCurriculumFit072.policyEquivalenceReachable(within, true, size - 1)
+			&& AcademyInitialCurriculumFit072.policyEquivalenceReachable(within, true, size),
+			"outside-margin results and unchanged BLIND openings cannot establish equivalence");
+
+		final String sign = "projectedPolicyDirection\t" + AcademyInitialCurriculum072.PROJECTED_POLICY_DIRECTION + "\t0";
+		final String candidate = "referenceArmPreference\t0.0\tfrozenDirectionPreference\t0.0\tcandidate\tRETAIN_STOCK_EQUIVALENT";
+		final String phase = "stage\tBLIND\tevaluatedBlocks\t" + size + "\tnativePairs\t" + size + "\tcompleteProjectedPairs\t" + size;
+		require(AcademyInitialCurriculumFit072.projectedDirection(List.of(sign, candidate, phase,
+			AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW, "differentOpeningsInFixedSample\t" + size)) == 0,
+			"complete independent evidence freezes stock retention without claiming superiority");
+		try
+		{
+			AcademyInitialCurriculumFit072.projectedDirection(List.of(sign, candidate, phase, AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW,
+				"differentOpeningsInFixedSample\t" + (size - 1)));
+			throw new AssertionError("equivalence proof with incomplete interventions was accepted");
+		}
+		catch (java.io.IOException expected)
+		{
+			require(expected.getMessage().contains("distinct observed actions"), "incomplete independent intervention refused");
+		}
+		try
+		{
+			AcademyInitialCurriculumFit072.projectedDirection(List.of(sign, candidate, phase, AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW,
+				"differentOpeningsInFixedSample\t" + size, "projectedPolicyDirection\tFOREIGN_POLICY_RULE/1\t0"));
+			throw new AssertionError("ambiguous policy directions were accepted");
+		}
+		catch (java.io.IOException expected)
+		{
+			require(expected.getMessage().contains("one frozen policy direction"), "mixed phase codecs refused");
+		}
+		System.out.println("ACADEMY_NATIVE_POLICY_EQUIVALENCE/1 FULL_SAMPLE CHANGED_OPENINGS FROZEN_STOCK");
 	}
 
 	private static void roleEquivalence(String[] args) throws Exception

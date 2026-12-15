@@ -154,6 +154,7 @@ public final class AcademyInitialContinuations072
 		final long[] pvpPreparations = pvpPreparations(plan, initial);
 		final var deferred = deferredCost(plan, initial);
 		final boolean witnessesFirst = AcademyInitialCurriculum072.witnessesFirst(initial);
+		final boolean priceFullPolicyPanels = initial.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW);
 		final long[] policySavings = witnessesFirst ? pair(initial, "successfulPolicyArmsAndSceneSecondsAvoided", 2) : new long[2];
 		final long lawSavings = agenda.lawSchedule().values().stream().mapToLong(cost -> cost.reserved() - cost.newPrefix()).sum();
 		require(policySavings[0] >= 0 && policySavings[0] + lawSavings <= cohortWorks && policySavings[1] >= 0,
@@ -165,7 +166,8 @@ public final class AcademyInitialContinuations072
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new continuation budget");
 		Files.createDirectory(output);
 		final var history = write(programme, index, wave, source, drivers, output);
-		final long successful = outsideHistory + pvpPreparations[0] + history.successfulJobs() - policySavings[0] - lawSavings;
+		final long successful = outsideHistory + pvpPreparations[0] + history.successfulJobs()
+			- (priceFullPolicyPanels ? 0 : policySavings[0]) - lawSavings;
 		final long terminal = outsideHistory + pvpPreparations[1] + history.cappedJobsToTerminal() + policyRecovery[0];
 		final Path pending = output.resolve("summary.pending.tsv");
 		try (var out = writer(pending))
@@ -183,8 +185,11 @@ public final class AcademyInitialContinuations072
 			row(out, "pvpFitPreparations", pvpPreparations[0], pvpPreparations[1], "ONE_SCENE_PER_DISTINCT_PROSPECTIVE_FRAME");
 			if (witnessesFirst)
 			{
-				row(out, "successfulPolicyArmsAndSceneSecondsAvoided", policySavings[0], policySavings[1],
-					"FIXED_GATE_REACHED_AND_NAMED_WITNESSES_MATCH");
+				row(out, "successfulPolicyArmsAndSceneSecondsAvoided", priceFullPolicyPanels ? 0 : policySavings[0],
+					priceFullPolicyPanels ? 0 : policySavings[1],
+					priceFullPolicyPanels ? "FULL_PANELS_PRICED_FOR_EQUIVALENCE" : "FIXED_GATE_REACHED_AND_NAMED_WITNESSES_MATCH");
+				if (priceFullPolicyPanels)
+				{ row(out, "possibleDirectionalPrefixSavings", policySavings[0], policySavings[1]); }
 			}
 			for (var stage : AcademyInitialCurriculum072.Stage.values())
 			{

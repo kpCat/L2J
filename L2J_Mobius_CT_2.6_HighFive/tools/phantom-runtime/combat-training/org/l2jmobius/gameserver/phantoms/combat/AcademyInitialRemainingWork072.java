@@ -43,7 +43,8 @@ final class AcademyInitialRemainingWork072
 	private static final String NO_CREDIT = "NO_COURSE_CREDIT";
 
 	private record Input(Path root, String plan, String index, String trainer, String orders,
-		Map<String, AcademyInitialEvidence072.Issue> issued, boolean directionalPolicy, boolean directionalProjection) { }
+		Map<String, AcademyInitialEvidence072.Issue> issued, boolean directionalPolicy, boolean directionalProjection,
+		boolean policyEquivalence) { }
 	private record Phase(String unit, Stage stage) implements Comparable<Phase>
 	{
 		@Override
@@ -86,7 +87,7 @@ final class AcademyInitialRemainingWork072
 		final Path orders = table(reduction, reduced, ORDERS);
 		final var input = new Input(root, args[3], index, field(initial, "compiler"), digest(orders), AcademyInitialEvidence072.issued(root),
 			AcademyInitialCurriculum072.POLICY_AGENDA.equals(AcademyInitialCurriculum072.policyAgenda(initial)),
-			AcademyInitialCurriculum072.directionalProjection(initial));
+			AcademyInitialCurriculum072.directionalProjection(initial), initial.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW));
 		final var units = units(table(plan, initial, "initial-units.tsv"));
 		final var accepted = new TreeMap<Phase, String>();
 		final var replays = new HashSet<String>();
@@ -210,6 +211,7 @@ final class AcademyInitialRemainingWork072
 			if (policy && (stock ? input.directionalPolicy() : input.directionalProjection()))
 			{
 				final int proven = stock ? AcademyInitialCurriculumFit072.stockDirection(proof) : AcademyInitialCurriculumFit072.projectedDirection(proof);
+				require(proven != 0 || input.policyEquivalence(), "neutral policy needs the frozen equivalence contract");
 				require(stage == Stage.FIT || proven == direction, "QUAL and BLIND keep the frozen FIT direction");
 				direction = proven;
 			}
@@ -257,7 +259,8 @@ final class AcademyInitialRemainingWork072
 				&& codec.equals("ACADEMY_INITIAL_POLICY_FIT/2")
 				&& content.stream().anyMatch(line -> line.startsWith("representativeFixtures\t")
 					&& line.endsWith("\tpending\t0\tstrataWithoutFixture\t0"))
-				&& (direction != 0 || content.stream().anyMatch(line -> line.startsWith("referenceArmPreference\t")
+				&& (direction != 0 || in.policyEquivalence() && content.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW)
+					|| content.stream().anyMatch(line -> line.startsWith("referenceArmPreference\t")
 					&& (line.endsWith("\tcandidate\tSTOCK_ROLE_VARIANT") || line.endsWith("\tcandidate\tFOLLOW_CURRENT_STOCK_PROJECTION")))),
 				"accepted independent policy gate");
 		}

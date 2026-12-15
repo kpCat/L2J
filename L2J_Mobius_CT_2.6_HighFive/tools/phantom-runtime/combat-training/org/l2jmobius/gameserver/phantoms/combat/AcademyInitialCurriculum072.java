@@ -85,6 +85,7 @@ public final class AcademyInitialCurriculum072
 	private static final String POLICY_ROSTER_STRATA = "ACADEMY_POLICY_ROSTER_STRATA/1";
 	static final String PROJECTED_POLICY_DIRECTION = "ACADEMY_PROJECTED_POLICY_DIRECTION/1";
 	private static final String PROJECTED_POLICY_DIRECTION_ROW = "projectedPolicyDirection\t" + PROJECTED_POLICY_DIRECTION;
+	static final String POLICY_EQUIVALENCE_ROW = "nativePolicyEquivalence\tACADEMY_NATIVE_POLICY_EQUIVALENCE/1";
 	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
 	private static final String LEGACY_POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
 	static final String PROJECTED_ABSTENTION_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/2";
@@ -1056,6 +1057,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "policyContract", "NATIVE_PAIRED_UTILITY_AND_INDEPENDENT_FROZEN_POLICY_REQUIRED");
 			row(summary, POLICY_AGENDA_FIELD, POLICY_AGENDA);
 			row(summary, "projectedPolicyDirection", PROJECTED_POLICY_DIRECTION);
+			row(summary, POLICY_EQUIVALENCE_ROW);
 			row(summary, "independentOriginalBlind", originalBlind.size());
 			row(summary, "historicalDriverStatesRetained", historicalDrivers.size());
 			row(summary, "historicalCandidatesExcludedFromResampling", nativeHistoryCandidates);
