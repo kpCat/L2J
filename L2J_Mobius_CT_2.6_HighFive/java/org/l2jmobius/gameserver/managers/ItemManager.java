@@ -36,10 +36,12 @@ import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.EventMonster;
 import org.l2jmobius.gameserver.model.events.EventDispatcher;
 import org.l2jmobius.gameserver.model.events.EventType;
 import org.l2jmobius.gameserver.model.events.holders.item.OnItemCreate;
+import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.enums.ItemLocation;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.model.item.instance.Item;
@@ -85,8 +87,21 @@ public class ItemManager
 	 */
 	public static Item createItem(ItemProcessType process, int itemId, long count, Creature actor, Object reference)
 	{
-		// Create and Init the Item corresponding to the Item Identifier.
-		final Item item = new Item(IdManager.getInstance().getNextId(), itemId);
+		return registerItem(new Item(IdManager.getInstance().getNextId(), itemId), process, count, actor, reference);
+	}
+
+	public static Item createInventoryItem(ItemProcessType process, ItemTemplate template, long count, Player actor, Object reference)
+	{
+		if (!PlayerNativeWork.transientInventory(actor))
+		{
+			return createItem(process, template.getId(), count, actor, reference);
+		}
+		return registerItem(Item.createTransientInventoryItem(template, actor), process, count, actor, reference);
+	}
+
+	private static Item registerItem(Item item, ItemProcessType process, long count, Creature actor, Object reference)
+	{
+		final int itemId = item.getId();
 		if ((process == ItemProcessType.LOOT) && !PlayerConfig.AUTO_LOOT_ITEM_IDS.contains(itemId))
 		{
 			ScheduledFuture<?> itemLootShedule;

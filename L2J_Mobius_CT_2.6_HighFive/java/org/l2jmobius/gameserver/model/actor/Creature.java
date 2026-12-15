@@ -6571,7 +6571,7 @@ public abstract class Creature extends WorldObject
 		final List<WorldObject> frozenTargets = List.copyOf(targets);
 		// Actual effect entry is a fresh native write operation. The strict status writer
 		// still captures its exact transfer pointer and rejects any later unmanaged change.
-		PlayerNativeWork.runAtNativeWriteBoundary(this, PlayerNativeWork.damageRecipients(this, frozenTargets), "cast-native-write", () ->
+		PlayerNativeWork.runAtCastWriteBoundary(this, frozenTargets, () ->
 			PlayerNativeWork.runCombat(this, frozenTargets, "cast-skill-effects", () ->
 			org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.effects(healLearning, this, skill, frozenTargets, () ->
 			{

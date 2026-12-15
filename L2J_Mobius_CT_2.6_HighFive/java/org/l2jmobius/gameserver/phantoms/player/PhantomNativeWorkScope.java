@@ -41,6 +41,7 @@ public final class PhantomNativeWorkScope implements Owner
 	private volatile boolean _permanentSeal;
 	private volatile boolean _requiresOffensiveShots;
 	private volatile boolean _academyStockShotProfile;
+	private volatile boolean _academyTransientInventory;
 	private boolean _pendingResumeEligible;
 	private long _incidentSequence;
 	private volatile PhantomCleanupIncident _firstNativeIncident;
@@ -217,6 +218,18 @@ public final class PhantomNativeWorkScope implements Owner
 		{ throw new IllegalStateException("ACADEMY_STOCK_SHOT_PROFILE_SCOPE"); }
 		_academyStockShotProfile = true;
 	}
+
+	void enableAcademyTransientInventory()
+	{
+		if (!isCurrent() || !org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.privateOwner(_player)
+			|| Boolean.getBoolean("phantom.academy.live"))
+		{
+			throw new IllegalStateException("ACADEMY_TRANSIENT_INVENTORY_SCOPE");
+		}
+		_academyTransientInventory = true;
+	}
+
+	@Override public boolean transientInventory() { return _academyTransientInventory; }
 
 	public void requireOffensiveShots(boolean required) { _requiresOffensiveShots = required; }
 	@Override public boolean prepareOffensiveShot(boolean magic)

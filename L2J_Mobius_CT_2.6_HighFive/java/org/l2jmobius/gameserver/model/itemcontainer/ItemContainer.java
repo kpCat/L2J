@@ -278,7 +278,10 @@ public abstract class ItemContainer
 					return null;
 				}
 				
-				item = ItemManager.createItem(process, itemId, template.isStackable() ? count : 1, actor, reference);
+				final long quantity = template.isStackable() ? count : 1;
+				item = actor != null && actor.getInventory() == this
+					? ItemManager.createInventoryItem(process, template, quantity, actor, reference)
+					: ItemManager.createItem(process, itemId, quantity, actor, reference);
 				item.setOwnerId(getOwnerId());
 				item.setItemLocation(getBaseLocation());
 				item.setLastChange(Item.ADDED);

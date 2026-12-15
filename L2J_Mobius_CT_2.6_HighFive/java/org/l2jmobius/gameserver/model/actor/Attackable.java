@@ -1184,10 +1184,7 @@ public class Attackable extends Npc
 		
 		CursedWeaponsManager.getInstance().checkDrop(this, player);
 		
-		if (isSpoiled())
-		{
-			_sweepItems.set(npcTemplate.calculateDrops(DropType.SPOIL, this, player));
-		}
+		prepareSweepLoot(npcTemplate, player);
 		
 		final Collection<ItemHolder> deathItems = npcTemplate.calculateDrops(DropType.DROP, this, player);
 		if (deathItems != null)
@@ -1221,6 +1218,15 @@ public class Attackable extends Npc
 		}
 	}
 	
+	/** Prepares the native sweep claim at death independently of regular drops and experience. */
+	protected final void prepareSweepLoot(NpcTemplate npcTemplate, Player player)
+	{
+		if (isSpoiled())
+		{
+			_sweepItems.set(npcTemplate.calculateDrops(DropType.SPOIL, this, player));
+		}
+	}
+
 	/**
 	 * @return the active weapon of this Attackable (= null).
 	 */

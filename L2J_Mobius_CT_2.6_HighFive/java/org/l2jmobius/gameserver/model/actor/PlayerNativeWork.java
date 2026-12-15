@@ -39,6 +39,7 @@ public final class PlayerNativeWork
 		default long epoch() { return -1; }
 		default long profileId() { return 0; }
 		default boolean nativeObservationHealthy() { return true; }
+		default boolean transientInventory() { return false; }
 		default boolean requiresOffensiveShots() { return false; }
 		default boolean prepareOffensiveShot(boolean magic) { return !requiresOffensiveShots(); }
 		default boolean prepareSummonOffensiveShot(Summon summon, boolean magic) { return !requiresOffensiveShots(); }
@@ -334,6 +335,37 @@ public final class PlayerNativeWork
 		return outcome[0];
 	}
 
+	/** Includes potential party item recipients in an opted-in private cast before effects can claim a reward. */
+	static void runAtCastWriteBoundary(Creature actor, List<WorldObject> targets, Runnable nativeBody)
+	{
+		final var recipients = damageRecipients(actor, targets);
+		final Player caster = actor instanceof Player player ? player : null;
+		if (!transientInventory(caster) || caster.getParty() == null)
+		{
+			runAtNativeWriteBoundary(actor, recipients, "cast-native-write", nativeBody);
+			return;
+		}
+
+		final var roster = new RewardRoster(List.of(caster));
+		if (roster.recipients().stream().anyMatch(player -> player.getInstanceId() != caster.getInstanceId() || !transientInventory(player)))
+		{
+			throw new IllegalStateException("ACADEMY_TRANSIENT_REWARD_SCOPE");
+		}
+		final var affected = new ArrayList<>(recipients);
+		affected.addAll(roster.recipients());
+		runAtNativeWriteBoundary(actor, affected, "cast-native-write", () ->
+		{
+			if (caster.getParty() != roster.party(caster))
+			{
+				throw new IllegalStateException("ACADEMY_TRANSIENT_REWARD_ROSTER_CHANGED");
+			}
+			try (var ignored = roster.enter())
+			{
+				nativeBody.run();
+			}
+		});
+	}
+
 	/** Freeze direct native damage recipients and the current transfer chain before HP writes. */
 	public static List<WorldObject> damageRecipients(Creature actor, Collection<? extends WorldObject> targets)
 	{
@@ -534,6 +566,15 @@ public final class PlayerNativeWork
 			if ((frame.ticket().owner().player() == player) && frame.ticket().isRunning()) { return frame.ticket().owner(); }
 		}
 		return player.getNativeWorkOwner();
+	}
+
+	/** Newly created items may stay in memory only for their explicitly admitted private owner. */
+	public static boolean transientInventory(Player player)
+	{
+		if (!AcademyEffectTrace.privateOwner(player) || Boolean.getBoolean("phantom.academy.live")) { return false; }
+		final Owner owner = ownerFor(player);
+		return owner != null && owner == player.getNativeWorkOwner() && owner.player() == player
+			&& owner.isCurrent() && owner.nativeObservationHealthy() && owner.transientInventory();
 	}
 
 	private static final class ParticipantWork

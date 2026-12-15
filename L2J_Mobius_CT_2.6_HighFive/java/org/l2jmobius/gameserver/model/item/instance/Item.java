@@ -248,6 +248,48 @@ public class Item extends WorldObject
 	{
 		this(IdManager.getInstance().getNextId(), itemId);
 	}
+
+	/** Creates a temporary item for an explicitly opted-in, database-free Academy inventory. */
+	public static Item createTransientInventoryItem(ItemTemplate template, Player owner)
+	{
+		if (!PlayerNativeWork.transientInventory(owner) || template.isPetItem())
+		{
+			throw new IllegalStateException("ACADEMY_TRANSIENT_INVENTORY_ITEM_SCOPE");
+		}
+		final int objectId = IdManager.getInstance().getNextId();
+		try
+		{
+			return new Item(objectId, template)
+			{
+				@Override
+				public void updateDatabase(boolean force)
+				{
+					// This item belongs to an isolated, non-persistent inventory.
+				}
+
+				@Override
+				public void setElementAttr(byte element, int value)
+				{
+					((Item) this).applyAttribute(element, value);
+				}
+
+				@Override
+				public void stopAllTasks()
+				{
+					super.stopAllTasks();
+					if (isShadowItem())
+					{
+						ItemManaTaskManager.getInstance().remove(this);
+					}
+				}
+			};
+		}
+		catch (RuntimeException | Error failure)
+		{
+			IdManager.getInstance().releaseId(objectId);
+			throw failure;
+		}
+	}
 	
 	/**
 	 * Remove a Item from the world and send server->client GetItem packets.<br>

@@ -1098,6 +1098,7 @@ public final class AcademyActors implements AutoCloseable
 		});
 		owner.outbound = player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512));
 		if (setup.gear() != null || setup.beastShots() != null) { owner.scope.preserveAcademyStockShotProfile(); }
+		if (Boolean.getBoolean("phantom.academy.transientInventory")) { owner.scope.enableAcademyTransientInventory(); }
 		final var setName = Player.class.getDeclaredMethod("setUnpublishedCreationName", String.class);
 		setName.setAccessible(true);
 		setName.invoke(player, "Academy" + id);
@@ -1744,8 +1745,15 @@ public final class AcademyActors implements AutoCloseable
 	{
 		final var monster = new Monster(template)
 			{
-				// Native death/aggro/casts run normally. The private encounter has no reward recipients.
-				@Override protected void calculateRewards(Creature lastAttacker) { }
+				@Override
+				protected void calculateRewards(Creature lastAttacker)
+				{
+					final var player = lastAttacker == null ? null : lastAttacker.asPlayer();
+					if (PlayerNativeWork.transientInventory(player) && AcademyActors.this.contains(player))
+					{
+						prepareSweepLoot(getTemplate(), player);
+					}
+				}
 			};
 			monsters.add(monster);
 			if (encounter.equals("stock")) { monster.setChampionType(ChampionMonstersConfig.select(monster, instanceId())); }
