@@ -9,12 +9,14 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.holders.creature.EffectList.AbnormalSlot;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.status.CreatureStatus;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.effects.EffectType;
+import org.l2jmobius.gameserver.model.skill.CommonSkill;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
@@ -27,6 +29,15 @@ final class AcademyMechanisticModel
 {
 	static final String DIRECT_COMPOSITION_SCHEMA = "ACADEMY_STOCK_DIRECT_COMPOSITION/1";
 	static final String SINGLE_OPERATOR_SCHEMA = "ACADEMY_STOCK_SINGLE_OPERATOR/1";
+	static final String ACQUIRED_EXPERTISE = "ACADEMY_STOCK_ACQUIRED_EXPERTISE/1/AFTER_NATIVE_CLASS_BOOK";
+
+	static OptionalInt preparedExpertise(PlayerClass profession, int level, Skill acquired)
+	{
+		if (profession == null || acquired == null || acquired.getId() != CommonSkill.EXPERTISE.getId() || !acquired.isPassive()
+			|| rank(acquired.getId(), acquired.getLevel()) != acquired) { return OptionalInt.empty(); }
+		final int grade = PhantomCombatStockLoadout.expertiseAt(profession, level);
+		return grade == acquired.getLevel() ? OptionalInt.of(grade) : OptionalInt.empty();
+	}
 
 	enum Rule
 	{

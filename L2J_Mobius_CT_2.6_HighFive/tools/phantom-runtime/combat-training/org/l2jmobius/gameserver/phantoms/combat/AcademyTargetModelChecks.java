@@ -28,6 +28,7 @@ import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
+import org.l2jmobius.gameserver.model.skill.CommonSkill;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
@@ -62,9 +63,9 @@ public final class AcademyTargetModelChecks
 		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
 			&& !mode.equals("--duration") && !mode.equals("--area") && !mode.equals("--direct-composition") && !mode.equals("--effect-point")
 			&& !mode.equals("--effect-point-source") && !mode.equals("--effect-point-linked") && !mode.equals("--zone-admission")
-			&& !mode.equals("--toggle-entry")
+			&& !mode.equals("--toggle-entry") && !mode.equals("--expertise-book")
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point|--effect-point-source|--effect-point-linked|--zone-admission|--toggle-entry]"); }
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point|--effect-point-source|--effect-point-linked|--zone-admission|--toggle-entry|--expertise-book]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -80,7 +81,13 @@ public final class AcademyTargetModelChecks
 		String threatProof = null;
 		String zoneProof = null;
 		String toggleProof = null;
-		if (mode.equals("--toggle-entry"))
+		if (mode.equals("--expertise-book"))
+		{
+			final int warrior = checkExpertiseBook(PlayerClass.WARRIOR, 39, 950621L);
+			final int duelist = checkExpertiseBook(PlayerClass.DUELIST, 79, 950629L);
+			require(warrior > 0 && duelist > warrior, "independent stock class books use different acquired grades");
+		}
+		else if (mode.equals("--toggle-entry"))
 		{
 			final String environment = String.join("\t", args[2], args[3], AcademyOrdinaryGeometry.fingerprint(geo));
 			toggleProof = String.join("\n", AcademyStockToggle072.SCHEMA, environment + "\t" + AcademyStockToggle072.authority(environment),
@@ -159,6 +166,22 @@ public final class AcademyTargetModelChecks
 			final var name = linkedThreat ? "stock-effect-point-linked-parity.tsv"
 				: threatSource == null ? "stock-effect-point-parity.tsv" : "stock-effect-point-source-parity.tsv";
 			AcademyCourseStorage.seal(root.resolve(name), threatProof, 4096);
+		}
+	}
+
+	private static int checkExpertiseBook(PlayerClass profession, int level, long seed) throws Exception
+	{
+		try (var scene = AcademyActors.open("coliseum", new int[] { profession.getId() }, new int[0], level, 1, seed, "good",
+			0, 36, null, "ordinary", false))
+		{
+			final var actor = scene.left().getFirst();
+			final var rank = actor.getKnownSkill(CommonSkill.EXPERTISE.getId());
+			final var grade = AcademyMechanisticModel.preparedExpertise(profession, level, rank);
+			require(grade.isPresent() && actor.getExpertiseLevel() == grade.getAsInt()
+				&& AcademyMechanisticModel.preparedExpertise(profession, 1, rank).isEmpty(),
+				"native class book agrees with the stock entitlement and rejects a mismatched level");
+			System.out.printf("ACADEMY_STOCK_ACQUIRED_EXPERTISE_PARITY\t%s\t%d\t%d\t%d%n", profession, level, seed, grade.getAsInt());
+			return grade.getAsInt();
 		}
 	}
 

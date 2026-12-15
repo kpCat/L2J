@@ -38,6 +38,7 @@ import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
@@ -1058,6 +1059,8 @@ public final class AcademyInitialCurriculum072
 			row(summary, "stockAttackSourceOrderContract", AcademyInitialEffectOutcome072.SOURCE_ORDER,
 				"ACTUAL_ATTACK_TYPE_AT_NATIVE_ENTRY", "PREPARATION_DISPATCH_TARGETS_AND_OUTCOMES_REMAIN_NATIVE");
 			row(summary, "stockNumericStateContract", AcademyConditionalEffects072.SCHEMA);
+			row(summary, "stockAcquiredExpertiseContract", AcademyMechanisticModel.ACQUIRED_EXPERTISE,
+				"STOCK_CLASS_TREE_AND_PREPARED_OWNER_RANK");
 			if (!numericStateProof.pin().isEmpty())
 			{
 				row(summary, "stockNumericStateProof", numericStateProof.pin(), String.join(",", new TreeSet<>(numericStateProof.handlers())));
@@ -1396,6 +1399,16 @@ public final class AcademyInitialCurriculum072
 				continue;
 			}
 			final boolean blocked = unavailable.contains(operation);
+			if (!blocked && route == null && operation.equals("null/Intrinsic/NONE/STAT/ACQUIRED_PASSIVE")
+				&& scene.ordinaryCallbackTrace() && fields[5].equals("ACTION") && AcademyInitialComposition072.ordinarySource(objective)
+				&& objective.professions().size() == 1 && objective.level() == objective.lastLevel()
+				&& AcademyMechanisticModel.preparedExpertise(PlayerClass.getPlayerClass(objective.professions().getFirst()),
+					objective.level(), AcademyMechanisticModel.rank(objective.first(), objective.firstRank())).isPresent())
+			{
+				add(Work.STOCK_NUMERIC_STATE, AcademyMechanisticModel.ACQUIRED_EXPERTISE, probe.within(List.of()), 0, proof);
+				counts.merge("stockAcquiredExpertise", 1, Integer::sum);
+				continue;
+			}
 			final var local = stockLocal.get(objective.id());
 			if (!blocked && route == null && local != null && local.matches(operation))
 			{
