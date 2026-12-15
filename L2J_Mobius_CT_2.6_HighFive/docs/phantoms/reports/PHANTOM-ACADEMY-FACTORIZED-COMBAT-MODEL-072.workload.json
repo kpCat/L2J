@@ -36,6 +36,25 @@
     "newCourseReceipts": 0
   },
   "status": "CONDITIONAL_RESERVATIONS_NOT_RELEASE_ADMISSION",
+  "nativeLaneIntegration": {
+    "acceptedIndex": "93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f",
+    "routeSource": "shared-family-curriculum-course",
+    "legacyEligibleObjectives": 319025,
+    "eligibleRetainedObjectives": 98,
+    "eligibleOriginalBlindObjectives": 26,
+    "nativeFrontierShards": 10,
+    "originalCatalogueShards": 1247,
+    "firstPartyNativeFrontierReaderRoundTrips": 10,
+    "admissionBindingFixture": {
+      "proposedPlanSha256": "1aa64fc8e33a23209b148453f282d023227df2c66bab6a9585385468e16740b6",
+      "attachmentSha256": "91ab86c49c81d72c15dd19484871e1061e7c9d03bd8856c97ddf863f49115c8b",
+      "selectedShard": 0,
+      "wrongAcceptedIndexRejected": true
+    },
+    "courseCredit": "NONE",
+    "releaseAttachment": "initial-native-lane.tsv",
+    "schedulerActivatedInSelectedRelease": false
+  },
   "familyCurriculumExecutor": {
     "mainClass": "org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculumFit072",
     "mode": "--advance-initial-batch",
@@ -228,6 +247,11 @@
     "qualifiedFullCourseEta": null
   },
   "pins": {
+    "initial-native-lane-stock/summary.tsv": "4ec1339cb26eab87fec8f4d062fa741390acb2978c5d3a05ba97028535f4df9c",
+    "initial-native-lane-stock/native-lanes.tsv": "817f1b940ccb548f7d4ffba912782a799268c6be637e8c72e697dbcb5813cb33",
+    "initial-native-lane-stock/shards.tsv": "2ee96027c59883ac5f323e1846150d8efb6ec3d38b0c3e429d283826209a1dea",
+    "build/AcademyInitialNativeLaneStockTrainer.jar": "c53616e6393f7c6b0fb0e58c6d70294337b67eeb09a374248d51e02a8d4feedf",
+    "build/AcademyApprovedInitialNativeLaneTrainer.jar": "4f19206d98c8eb82374be7ec44c6fb686813a76770a4c760f2537055f585de42",
     "shared-family-curriculum-course/summary.tsv": "c9f0236bbf7f09e523b001322bf81e159d33f28b56293232a480cf58a77ab973",
     "shared-family-curriculum-course-cost/summary.tsv": "104d55de2848fcab1bededf30ac167db489c49fa44cedd1b6955537738665847",
     "shared-family-curriculum-agenda/summary.tsv": "9d82d8e098be20f8fece00efa7151d7e56953c16f031453e2b47ec408a6e6849",

@@ -36,19 +36,22 @@ final class AcademyReleaseAdmission
 		requireArtifact(bank, fields[6], ".benchmark.tsv");
 		requireArtifact(bank, fields[7], ".report.md");
 		final AcademyReleaseModelPlan model;
+		final boolean nativeLane;
 		if (factorized)
 		{
 			model = AcademyReleaseModelPlan.inspect(bank.resolve(release.plan()), summary, release.plan(), release.inputs().stock(), release.boundary().index());
 			if (model.bounds() == null) { throw new IOException("ACADEMY_RELEASE_ADMISSION_OPEN_MODEL_WORKLOAD"); }
 			model.verifyBinaries(versions.resolve(model.engine()).resolve("GameServer.jar"), AcademyProgram070.pinnedTrainer(versions, model.trainer()));
+			nativeLane = AcademyInitialNativeLane072.approved(program, release.plan(), release.boundary().index()) != null;
 		}
-		else { model = null; }
+		else { model = null; nativeLane = false; }
 		for (String binary : List.of(release.trainer(), release.evaluator()).stream().distinct().toList())
 		{
 			final Path jar = AcademyProgram070.pinnedTrainer(versions, binary);
 			try (var zip = new JarFile(jar.toFile()))
 			{
 				if (zip.getJarEntry(AcademyReleaseAdmission.class.getName().replace('.', '/') + ".class") == null
+					|| nativeLane && zip.getJarEntry(AcademyInitialNativeLane072.class.getName().replace('.', '/') + ".class") == null
 					|| factorized && binary.equals(release.trainer())
 						&& zip.getJarEntry(AcademyReleaseModelPlan.class.getName().replace('.', '/') + ".class") == null)
 				{ throw new IOException("ACADEMY_RELEASE_ADMISSION_EXECUTOR"); }

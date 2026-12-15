@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 import java.util.jar.JarFile;
 
@@ -142,6 +143,11 @@ final class AcademyProgram070
 
 		int next()
 		{
+			return next(shard -> true);
+		}
+
+		int next(IntPredicate admits)
+		{
 			if (slots.isEmpty()) { return -1; }
 			final int start = Math.floorMod(last, slots.size());
 			int explore = -1, validate = -1;
@@ -151,7 +157,7 @@ final class AcademyProgram070
 			{
 				final int i = (start + offset) % slots.size();
 				final long[] counts = slots.get(i).counts();
-				if (counts[OPEN] == 0) { continue; }
+				if (counts[OPEN] == 0 || !admits.test(i)) { continue; }
 				final double work = (double) counts[JOBS] / counts[0];
 				if (work < leastWork)
 				{
@@ -1738,13 +1744,16 @@ final class AcademyProgram070
 	static CatalogueInputs catalogueInputs(Path directory) throws IOException
 	{
 		final String rollFit = AcademyRollFitBinding072.snapshot(directory);
-		final var hashes = new StringBuilder(rollFit == null ? "ACADEMY_070_SEGMENT_CATALOGUE/1\n" : "ACADEMY_070_SEGMENT_CATALOGUE/2\n");
+		final String initialLane = AcademyInitialNativeLane072.snapshot(directory);
+		final var hashes = new StringBuilder(initialLane != null ? "ACADEMY_070_SEGMENT_CATALOGUE/3\n"
+			: rollFit == null ? "ACADEMY_070_SEGMENT_CATALOGUE/1\n" : "ACADEMY_070_SEGMENT_CATALOGUE/2\n");
 		for (String name : List.of(AcademyCourseStorage.PLAN, AcademyFitHistory.FILE, TIMING, SELECTION))
 		{
 			final Path input = AcademyCampaign.plain(directory.resolve(name));
 			if (Files.size(input) > HEAD_BYTES) { throw new IOException("ACADEMY_070_SEGMENT_CATALOGUE_SIZE"); }
 			hashes.append(pin(input)).append('\n');
 		}
+		if (initialLane != null) { hashes.append(digest(initialLane)).append('\n'); }
 		if (rollFit != null) { hashes.append(digest(rollFit)).append('\n'); }
 		return new CatalogueInputs(digest(hashes.toString()), rollFit);
 	}
@@ -1800,16 +1809,17 @@ final class AcademyProgram070
 	}
 
 	static AcademyCurriculumObjectives.Plan nativeFrontier(Target target, Map<String, Trial> trials,
-		Map<String, AcademyContinuation.State> pending, Set<String> stockSatisfied, int window)
+		Map<String, AcademyContinuation.State> pending, Set<String> deferredFresh, int window)
 	{
-		final Set<String> withHistory = stockSatisfied.isEmpty() ? Set.of()
+		final Set<String> withHistory = deferredFresh.isEmpty() ? Set.of()
 			: trials.keySet().stream().map(AcademyProgram070::driver).collect(java.util.stream.Collectors.toUnmodifiableSet());
 		final var eligible = new ArrayList<>(pending.keySet());
 		eligible.sort(Comparator.<String>comparingInt(id -> pending.get(id).phase().ordinal()).reversed().thenComparing(Comparator.naturalOrder()));
 		final Set<String> excluded = new TreeSet<>();
 		for (String id : target.drivers())
 		{
-			if (stockSatisfied.contains(id) && !withHistory.contains(id) && !pending.containsKey(id)
+			if (deferredFresh.contains(id) && !withHistory.contains(id) && !pending.containsKey(id)
+				&& AcademyObjectivePlan.decode(id).blindFixturePin().isEmpty()
 				|| trials.containsKey(id) && !trials.get(id).open()) { excluded.add(id); }
 			else if (!pending.containsKey(id) && (trials.get(id) == null || trials.get(id).active() == null)) { eligible.add(id); }
 			else if (!pending.containsKey(id)) { excluded.add(id); }
@@ -1823,22 +1833,49 @@ final class AcademyProgram070
 		return new AcademyCurriculumObjectives.Plan(eligible, eligible.stream().limit(window).toList(), true, excluded, target.fixtures());
 	}
 
+	private static Map<String, AcademyContinuation.State> pending(Map<String, Trial> trials)
+	{
+		final var pending = new TreeMap<String, AcademyContinuation.State>();
+		trials.forEach((id, trial) -> { if (trial.active() != null) { pending.put(id, trial.active()); } });
+		return pending;
+	}
+
+	private static int nextNativeLane(Path program, Index index, AcademyInitialNativeLane072.Prepared initial) throws IOException
+	{
+		final var ready = new HashSet<Integer>();
+		for (var entry : initial.shards().entrySet())
+		{
+			final int shard = entry.getKey();
+			if (shard >= index.slots().size() || !index.slots().get(shard).catalogue().equals(entry.getValue()))
+			{ throw new IOException("ACADEMY_INITIAL_NATIVE_LANE_SHARD_DRIFT"); }
+			final var slot = index.slots().get(shard);
+			final var slice = new CandidateSlice(target(program, slot), head(program, slot), slot.catalogue());
+			final var plan = initial.lane().schedule(slice, pending(slice.trials()), 1);
+			if (!plan.eligible().isEmpty()) { ready.add(shard); }
+		}
+		return index.next(ready::contains);
+	}
+
 	static Prepared prepareSegment(Path root, Path course, Limits limits, ReleaseExecution release) throws Exception
 	{
 		final Path program = programme(root);
 		requireReadyRelease(program);
 		final Index index = index(program);
-		final int shard = index.next();
-		if (shard < 0 || number(course.getFileName().toString().substring(4)) != index.last() + 1)
+		final var selectedRelease = release == null ? null : release.history().release();
+		final var initial = selectedRelease == null ? null
+			: AcademyInitialNativeLane072.approved(program, selectedRelease.plan(), selectedRelease.boundary().index());
+		if (number(course.getFileName().toString().substring(4)) != index.last() + 1 || initial == null && index.next() < 0)
 		{ throw new IOException("ACADEMY_070_SEGMENT_LINEAGE"); }
 		requireIndexedPredecessor(program, course.getParent(), index, root.resolve("versions"));
-		final Slot slot = index.slots().get(shard);
 		try { AcademyCampaign.loadCatalogueStock(root.resolve(Path.of("L2J_Mobius_CT_2.6_HighFive", "dist", "game")), true); }
 		finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+		final int shard = initial == null ? index.next() : nextNativeLane(program, index, initial);
+		if (shard < 0)
+		{ throw new IOException(initial == null ? "ACADEMY_070_SEGMENT_LINEAGE" : "ACADEMY_INITIAL_NATIVE_LANE_EXHAUSTED"); }
+		final Slot slot = index.slots().get(shard);
 		final Target target = target(program, slot);
 		final Map<String, Trial> trials = head(program, slot);
-		final Map<String, AcademyContinuation.State> pending = new TreeMap<>();
-		trials.forEach((id, trial) -> { if (trial.active() != null) { pending.put(id, trial.active()); } });
+		final var pending = pending(trials);
 		final String prior = AcademyContinuation.baseline(pending, limits);
 		if (prior == null && !pending.isEmpty()) { throw new IOException("ACADEMY_070_BASELINE_INCOMPATIBLE"); }
 		final Path bank = program.resolve("baselines");
@@ -1846,7 +1883,9 @@ final class AcademyProgram070
 			: AcademyBaseline070.summary(bank, index.baseline(), BASELINE_SCOPE, STOCK).rows() == 0 ? "-" : index.baseline();
 		final String binding = AcademyContinuation.binding(limits, baseline);
 		pending.values().removeIf(state -> !state.binding().equals(binding));
-		final var plan = nativeFrontier(target, trials, pending, Set.of(), Math.min(limits.strata(), limits.episodes() / 2));
+		final int window = Math.min(limits.strata(), limits.episodes() / 2);
+		final var plan = initial == null ? nativeFrontier(target, trials, pending, Set.of(), window)
+			: initial.lane().schedule(new CandidateSlice(target, trials, slot.catalogue()), pending, window);
 		if (plan.eligible().isEmpty()) { throw new IOException("ACADEMY_070_NO_OPEN_CANDIDATES"); }
 		final Path staging = Files.createTempDirectory(course, ".preparing-");
 		try
@@ -1858,11 +1897,11 @@ final class AcademyProgram070
 			final String history = new AcademyContinuation.Archive(new AcademyFitHistory(), pending).encode();
 			AcademyCourseStorage.seal(staging.resolve(AcademyFitHistory.FILE), history, AcademyFitHistory.LIMIT);
 			seal(staging.resolve(SELECTION), shard + "\t" + digest(index.encode()) + "\t" + slot.catalogue() + "\n", 1024);
-			if (release != null)
+			if (selectedRelease != null)
 			{
-				final var selectedRelease = release.history().release();
 				AcademyRollFitBinding072.freeze(program.resolve("admissions"), staging, selectedRelease.plan(), selectedRelease.boundary().index());
 			}
+			if (initial != null) { seal(staging.resolve(AcademyInitialNativeLane072.ATTACHMENT), initial.segment(), 1024); }
 			final String sha = cataloguePin(staging);
 			final Path destination = course.resolve(sha);
 			if (Files.notExists(destination, NOFOLLOW_LINKS))
@@ -1877,7 +1916,8 @@ final class AcademyProgram070
 			if (Files.exists(staging, NOFOLLOW_LINKS))
 			{
 				AcademyCampaign.plain(staging);
-				for (String name : List.of(AcademyCourseStorage.PLAN, AcademyFitHistory.FILE, TIMING, SELECTION, AcademyRollFitBinding072.FILE))
+				for (String name : List.of(AcademyCourseStorage.PLAN, AcademyFitHistory.FILE, TIMING, SELECTION,
+					AcademyRollFitBinding072.FILE, AcademyInitialNativeLane072.ATTACHMENT))
 				{ Files.deleteIfExists(staging.resolve(name)); }
 				Files.delete(staging);
 			}
@@ -1944,20 +1984,30 @@ final class AcademyProgram070
 	private static Projection projection(Path program, Index index, Manifest manifest, long segment, AcademyContinuation.Archive archive,
 		AcademyRepository.Contribution contribution, int jobs, long actions) throws IOException
 	{
-		final int shard = manifest.trainer().equals(PREDECESSOR_070_TRAINER) ? index.legacyNext() : index.next();
+		final Path catalogue = manifest.course().resolve(manifest.catalogue());
+		final String attachment = AcademyInitialNativeLane072.snapshot(catalogue);
+		final var initial = AcademyInitialNativeLane072.historical(program, attachment);
+		if (initial != null && !cataloguePin(catalogue).equals(manifest.catalogue()))
+		{ throw new IOException("ACADEMY_INITIAL_NATIVE_LANE_CATALOGUE"); }
+		final String frozenSelection = checked(catalogue.resolve(SELECTION), 1024);
+		final int shard = initial == null ? (manifest.trainer().equals(PREDECESSOR_070_TRAINER) ? index.legacyNext() : index.next())
+			: frozenNativeLaneShard(index, initial, frozenSelection);
 		if (segment != index.last() + 1 || shard < 0) { throw new IOException("ACADEMY_070_EVAL_LINEAGE"); }
 		final var slot = index.slots().get(shard);
-		final Path catalogue = manifest.course().resolve(manifest.catalogue());
 		final String selection = shard + "\t" + digest(index.encode()) + "\t" + slot.catalogue() + "\n";
-		if (!checked(catalogue.resolve(SELECTION), 1024).equals(selection)) { throw new IOException("ACADEMY_070_EVAL_PREDECESSOR"); }
+		if (!frozenSelection.equals(selection)) { throw new IOException("ACADEMY_070_EVAL_PREDECESSOR"); }
 		final var target = target(program, slot);
 		final var drivers = Set.copyOf(target.drivers());
 		final var trials = head(program, slot);
+		final var priorDrivers = initial == null ? Set.<String>of()
+			: trials.keySet().stream().map(AcademyProgram070::driver).collect(java.util.stream.Collectors.toUnmodifiableSet());
 		final var coverage = contribution.coverage();
 		AcademyKnowledge mpRows = null;
 		for (String id : touched(archive.states(), coverage))
 		{
-			if (!drivers.contains(driver(id))) { throw new IOException("ACADEMY_070_CONTRIBUTION_SCOPE " + id); }
+			final String base = driver(id);
+			if (!drivers.contains(base) || initial != null && !priorDrivers.contains(base) && !initial.lane().originalHoldout(base))
+			{ throw new IOException("ACADEMY_070_CONTRIBUTION_SCOPE " + id); }
 			final var state = archive.states().get(id);
 			final var merged = mergeTrial(trials.get(id), id, state, coverage, contribution.closed());
 			if (state != null && merged.mpReused())
@@ -1973,6 +2023,29 @@ final class AcademyProgram070
 		final long[] stats = counts(target.drivers(), trials, slot.counts());
 		metrics(stats, coverage, jobs, actions, coverage.getOrDefault("components/usefulScenes", 0));
 		return new Projection(shard, selection, trials, stats);
+	}
+
+	private static int frozenNativeLaneShard(Index index, AcademyInitialNativeLane072.Prepared initial, String selection) throws IOException
+	{
+		final String[] fields = selection.stripTrailing().split("\t", -1);
+		if (fields.length != 3 || !fields[0].matches("0|[1-9][0-9]{0,3}"))
+		{ throw new IOException("ACADEMY_INITIAL_NATIVE_LANE_SELECTION"); }
+		final int shard = Integer.parseInt(fields[0]);
+		if (shard >= index.slots().size() || !fields[2].equals(initial.shards().get(shard))
+			|| !fields[2].equals(index.slots().get(shard).catalogue()))
+		{ throw new IOException("ACADEMY_INITIAL_NATIVE_LANE_SELECTION"); }
+		return shard;
+	}
+
+	static int inspectInitialNativeSelection(Path program, String expectedIndex, AcademyInitialNativeLane072.Prepared initial) throws IOException
+	{
+		final var index = pinnedIndex(program, expectedIndex);
+		final int shard = nextNativeLane(program, index, initial);
+		if (shard < 0) { throw new IOException("ACADEMY_INITIAL_NATIVE_LANE_EXHAUSTED"); }
+		final String selection = shard + "\t" + digest(index.encode()) + "\t" + index.slots().get(shard).catalogue() + "\n";
+		if (frozenNativeLaneShard(index, initial, selection) != shard || !pin(program.resolve("index.tsv")).equals(expectedIndex))
+		{ throw new IOException("ACADEMY_INITIAL_NATIVE_LANE_SELECTION_MOVED"); }
+		return shard;
 	}
 
 	private static Index projectedIndex(Path program, Path output, Index index, AcademyRepository.Contribution contribution,
