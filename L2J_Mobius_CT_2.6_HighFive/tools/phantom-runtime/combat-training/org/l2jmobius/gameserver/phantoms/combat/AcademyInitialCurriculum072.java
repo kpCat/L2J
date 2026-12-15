@@ -1455,8 +1455,9 @@ public final class AcademyInitialCurriculum072
 			if (!blocked && !unavailableNativeDrivers.containsKey(objective.id()) && AcademyInitialObservedLaw072.supports(contract))
 			{
 				final var operator = contract.split("/", -1);
-				final String calculatorFamily = AcademyConditionalEffects072.calculatorFamily(
-					EffectScope.valueOf(operator[operator.length - 5]), operator[operator.length - 4]);
+				final String scope = operator[operator.length - 5];
+				final String calculatorFamily = scope.equals("null") ? "" : AcademyConditionalEffects072.calculatorFamily(
+					EffectScope.valueOf(scope), operator[operator.length - 4]);
 				final boolean useStockCalculator = calculatorPayloadProof.handlers().contains(calculatorFamily);
 				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
 				final var shapes = observedShapes.computeIfAbsent(fields[6], unused -> new HashMap<>()).computeIfAbsent(contract, unused ->
@@ -1509,7 +1510,8 @@ public final class AcademyInitialCurriculum072
 						}
 					}
 					final boolean resource = slot.stockCalculator() != null && !slot.stockCalculator().resources().isEmpty();
-					final String shaped = resource ? AcademyInitialObservedLaw072.bindResourceCalculatorResidual(contract, slot.shape())
+					final String shaped = slot.scope() == null ? AcademyInitialObservedLaw072.bindIntrinsic(contract, slot.shape())
+						: resource ? AcademyInitialObservedLaw072.bindResourceCalculatorResidual(contract, slot.shape())
 						: useStockCalculator ? AcademyInitialObservedLaw072.bindCalculatorResidual(contract, slot.shape())
 						: AcademyInitialObservedLaw072.bind(contract, slot.shape());
 					add(Work.MECHANICAL_LAW, shaped, lawProbe, minimum, proof);

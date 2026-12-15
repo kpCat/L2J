@@ -24,6 +24,7 @@ final class AcademyInitialObservedLaw072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/4";
 	private static final String SHAPE_CONTRACT = "ACADEMY_OBSERVED_STOCK_SHAPE/1/";
+	private static final String INTRINSIC_CONTRACT = "ACADEMY_OBSERVED_INTRINSIC_TRACE/1/";
 	private static final String CALCULATOR_RESIDUAL = "ACADEMY_OBSERVED_AFTER_STOCK_CALCULATOR/1/";
 	private static final String RESOURCE_CALCULATOR_RESIDUAL = "ACADEMY_OBSERVED_AFTER_STOCK_RESOURCE_CALCULATOR/1/";
 	static final String DOMAINS = "initial-observed-law-domains.tsv";
@@ -35,6 +36,39 @@ final class AcademyInitialObservedLaw072
 		AcademyConditionalEffects072.CalculatorCallback stockCalculator)
 	{
 		boolean admitsStat(String stat) { return stats.contains("*") || stats.contains(stat); }
+		String traceScope() { return scope == null ? "INTRINSIC" : scope.name(); }
+	}
+
+	/** These outputs are taken from the native trace, with its existing owner and recipient attribution. */
+	private enum Intrinsic
+	{
+		EffectPoint, AbnormalState, SkillFly, ChannelUpkeep, ChannelSkill;
+
+		static Intrinsic forHandler(String handler)
+		{
+			return switch (handler)
+			{
+				case "EffectPoint" -> EffectPoint;
+				case "AbnormalState" -> AbnormalState;
+				case "SkillFly" -> SkillFly;
+				case "ChannelUpkeep" -> ChannelUpkeep;
+				case "ChannelSkill" -> ChannelSkill;
+				default -> null;
+			};
+		}
+
+		boolean records(String phase, String operation)
+		{
+			return switch (this)
+			{
+				case EffectPoint -> (phase.equals("CAST_TARGET") || phase.equals("SKILL_SEEN")) && operation.equals("HATE");
+				case AbnormalState -> Set.of("STATUS_INSTALLED", "STATUS_EXPIRED", "DURATION_SECONDS", "SLOT_BLOCKED", "STACK_BLOCKED").contains(operation)
+					|| phase.equals("TRIAL") && operation.equals("RESIST");
+				case SkillFly -> phase.equals("FLIGHT") && operation.equals("DISTANCE");
+				case ChannelUpkeep -> phase.equals("DEBIT") && operation.equals("MP_CHANNEL_COST");
+				case ChannelSkill -> !phase.equals("TRIAL") && operation.contains("_CHILD_");
+			};
+		}
 	}
 
 	record DeclaredDomain(String shape, Set<String> strata, Map<String, Set<String>> statStrata)
@@ -184,6 +218,11 @@ final class AcademyInitialObservedLaw072
 		if (fields[fields.length - 1].equals("EXCLUDED") && !inventorySettlement(fields)) { return false; }
 		final String scope = fields[fields.length - 5], handler = fields[fields.length - 4];
 		if (!handler.matches("[A-Za-z0-9]+")) { return false; }
+		if (scope.equals("null"))
+		{
+			// The Academy slot's -1 ordinal is distinct from every XML effect.
+			return fields[fields.length - 3].equals("NONE") && Intrinsic.forHandler(handler) != null;
+		}
 		for (EffectScope value : EffectScope.values())
 		{
 			if (value.name().equals(scope)) { return true; }
@@ -209,6 +248,8 @@ final class AcademyInitialObservedLaw072
 
 	static String bind(String contract, String shape) { return SHAPE_CONTRACT + shape + "/" + contract; }
 
+	static String bindIntrinsic(String contract, String shape) { return INTRINSIC_CONTRACT + shape + "/" + contract; }
+
 	static String bindCalculatorResidual(String contract, String shape) { return CALCULATOR_RESIDUAL + shape + "/" + contract; }
 
 	static String bindResourceCalculatorResidual(String contract, String shape)
@@ -232,6 +273,7 @@ final class AcademyInitialObservedLaw072
 
 	private static int bindingLength(String contract)
 	{
+		if (contract.startsWith(INTRINSIC_CONTRACT)) { return INTRINSIC_CONTRACT.length(); }
 		if (contract.startsWith(SHAPE_CONTRACT)) { return SHAPE_CONTRACT.length(); }
 		if (contract.startsWith(RESOURCE_CALCULATOR_RESIDUAL)) { return RESOURCE_CALCULATOR_RESIDUAL.length(); }
 		return contract.startsWith(CALCULATOR_RESIDUAL) ? CALCULATOR_RESIDUAL.length() : 0;
@@ -257,8 +299,16 @@ final class AcademyInitialObservedLaw072
 		final var matches = bindings.stream().filter(b -> AcademyInitialCurriculum072.bindingKey(b).equals(key)).toList();
 		if (matches.isEmpty()) { return Map.of(); }
 		final var scope = matches.getFirst().scope();
-		final var effects = rank.getEffects(scope);
 		final String reservedShape = boundShape(contract);
+		if (scope == null)
+		{
+			final var binding = matches.getFirst();
+			if (matches.size() != 1 || binding.ordinal() != -1 || Intrinsic.forHandler(binding.handler()) == null) { return Map.of(); }
+			final String shape = PhantomCombatScenarioGenerator.digest(INTRINSIC_CONTRACT + "\n" + key);
+			return reservedShape.isEmpty() || reservedShape.equals(shape)
+				? Map.of(-1, new Slot(shape, null, binding.handler(), -1, Set.of(), "", null)) : Map.of();
+		}
+		final var effects = rank.getEffects(scope);
 		final var slots = new TreeMap<Integer, Slot>();
 		int position = 0;
 		for (int i = 0; i < effects.size(); i++)
@@ -317,10 +367,10 @@ final class AcademyInitialObservedLaw072
 		{
 			final String output = entry.getKey().substring(entry.getKey().indexOf('!') + 1);
 			final var fields = output.split(":", -1);
-			if (fields.length != 6 || !fields[0].matches("[0-9]{1,3}")) { continue; }
+			if (fields.length != 6 || !fields[0].matches("-1|[0-9]{1,3}")) { continue; }
 			final var slot = slots.get(Integer.parseInt(fields[0]));
-			if (slot == null || !slot.scope().name().equals(fields[1]) || !slot.handler().equals(fields[2])
-				|| stockOutput(rank, slot.scope(), slot.inScope(), fields)
+			if (slot == null || !slot.traceScope().equals(fields[1]) || !slot.handler().equals(fields[2])
+				|| !observedOutput(rank, slot, fields)
 				|| fields[3].equals("STAT") && slot.stockCalculator() != null) { continue; }
 			if (fields[3].equals("STAT") && !AcademyActiveStat072.proof(objective, result, entry.getKey(), entry.getValue()).isEmpty()) { continue; }
 			final String channel = slot.shape() + output.substring(output.indexOf(':'), output.lastIndexOf(':') + 1)
@@ -332,6 +382,16 @@ final class AcademyInitialObservedLaw072
 			}
 		}
 		return Map.copyOf(outputs);
+	}
+
+	private static boolean observedOutput(Skill rank, Slot slot, String[] output)
+	{
+		if (slot.scope() != null) { return !stockOutput(rank, slot.scope(), slot.inScope(), output); }
+		final var intrinsic = Intrinsic.forHandler(slot.handler());
+		return intrinsic != null && intrinsic.records(output[3], output[4])
+			&& !(intrinsic == Intrinsic.AbnormalState && output[4].equals("RESIST") && AcademyInitialRoll072.supports(rank))
+			&& !(intrinsic == Intrinsic.AbnormalState && output[4].equals("DURATION_SECONDS")
+				&& AcademyMechanisticModel.durationScope(rank) != AcademyMechanisticModel.DurationScope.UNSUPPORTED);
 	}
 
 	/** Scope a value to its native participant instead of the observing player's perspective. */

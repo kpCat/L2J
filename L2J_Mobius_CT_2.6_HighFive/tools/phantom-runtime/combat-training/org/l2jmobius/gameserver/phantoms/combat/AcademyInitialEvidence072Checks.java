@@ -27,6 +27,27 @@ public final class AcademyInitialEvidence072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 6 && args[0].equals("--intrinsic-replay"))
+		{
+			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+			final Path stock = Path.of(".").toRealPath();
+			require(stock.startsWith(root) && !stock.equals(root) && Boolean.getBoolean("phantom.academy.standalone")
+				&& !Boolean.getBoolean("phantom.academy.live"), "owned stock for native trace replay");
+			try
+			{
+				AcademyCampaign.loadCatalogueStock(stock, true);
+				final var status = replayIntrinsic(root, args[2], args[3], "null/AbnormalState/NONE/BUFF/PRIVATE_SCENE_REQUIRED");
+				require(status.keySet().stream().anyMatch(key -> key.endsWith(":STATUS:STATUS_INSTALLED:EFFECT_SOURCE"))
+					&& status.keySet().stream().anyMatch(key -> key.endsWith(":TRIAL:RESIST:EFFECT_SOURCE")),
+					"existing native frames retain installed status and the actual trial");
+				require(replayIntrinsic(root, args[4], args[5], "null/EffectPoint/NONE/THREAT/CAST").isEmpty(),
+					"an opening without the attributed threat write contributes no sample");
+				StockCombatTrainingCapture.requireDatabaseFree();
+				System.out.println("ACADEMY_INITIAL_INTRINSIC_REPLAY_OK " + status.keySet());
+			}
+			finally { ThreadPool.shutdown(); }
+			return;
+		}
 		if (args.length == 2 && args[0].equals("--lifecycle-order"))
 		{
 			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
@@ -210,6 +231,24 @@ public final class AcademyInitialEvidence072Checks
 		checkReservationReuse();
 		checkReceiptExecutors();
 		System.out.println("ACADEMY_INITIAL_EVIDENCE_OK");
+	}
+
+	private static Map<String, Double> replayIntrinsic(Path root, String opaqueId, String sha, String contract) throws IOException
+	{
+		require(opaqueId.matches("[a-f0-9]{64}") && sha.matches("[a-f0-9]{64}"), "exact native observation reference");
+		final Path file = AcademyCampaign.plain(root.resolve("initial-fit-observations").resolve(opaqueId + ".tsv"));
+		require(Files.size(file) <= AcademyCampaign.RESULT_LIMIT + 256 && AcademyDiscoveryPlan072.digest(file).equals(sha),
+			"unchanged recorded native observation");
+		final String sealed = CombatTrainingCourseLedger.checked(Files.readString(file));
+		final String[] fields = sealed.split("\n", 4);
+		require(fields.length == 4 && fields[0].startsWith("projection\t") && fields[1].matches("[a-f0-9]{64}"),
+			"native observation envelope");
+		final var job = AcademyCampaignPlan.Job.decode(fields[2]);
+		final var result = AcademyCampaignWorker.decode(sealed.substring(fields[0].length() + 1), fields[1], job);
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var slots = AcademyInitialObservedLaw072.slots(contract, objective);
+		require(slots.keySet().equals(Set.of(-1)) && result.outcome().equals("MEASURED"), "exact intrinsic callback and opening");
+		return AcademyInitialObservedLaw072.measure(slots, objective, result);
 	}
 
 	private static void checkLifecycleOrder(int profession, int level, int skillId) throws Exception
