@@ -1458,6 +1458,28 @@ public final class AcademyInitialCurriculumFit072
 	{
 		final var families = new TreeMap<>(AcademyInitialNativeReduction072.units(plan, summary, "STOCK_ROLL"));
 		families.values().removeIf(contract -> !AcademyInitialThreshold072.continuous(contract, domain));
+		if (AcademyInitialThreshold072.observationEngine(field(summary, "environment")))
+		{
+			// The sealed candidate table contains only complete phase reservations. Leave an
+			// incomplete family on its native frontier without blocking other stock families.
+			final var ready = new HashMap<String, EnumSet<Stage>>();
+			try (var in = reader(table(plan, summary, "initial-units.tsv")))
+			{
+				header(in, AcademyInitialCurriculum072.UNIT_COLUMNS);
+				for (String line; (line = in.readLine()) != null;)
+				{
+					final var fields = line.split("\t", -1);
+					require(fields.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "sealed stock phase row");
+					if (families.containsKey(fields[0]) && fields[9].equals("0") && fields[10].equals("0"))
+					{
+						require(ready.computeIfAbsent(fields[0], unused -> EnumSet.noneOf(Stage.class)).add(Stage.valueOf(fields[6])),
+							"one stock reservation per family and phase");
+					}
+				}
+			}
+			final var complete = EnumSet.allOf(Stage.class);
+			families.keySet().removeIf(unit -> !complete.equals(ready.get(unit)));
+		}
 		return java.util.Collections.unmodifiableMap(families);
 	}
 

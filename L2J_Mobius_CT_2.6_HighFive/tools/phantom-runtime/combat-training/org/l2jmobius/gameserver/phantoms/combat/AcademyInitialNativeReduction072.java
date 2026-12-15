@@ -41,7 +41,7 @@ public final class AcademyInitialNativeReduction072
 
 	private record Key(String stage, String driver, String fixture, String seed) { }
 	private record Programs(Map<String, String> byDriver, Set<String> replacedUnits) { }
-	private record Workload(long original, long displaced) { }
+	private record Workload(long original, long displaced, long issuedRetained) { }
 	record ApplicationEvidence(Stage stage, String scope, String pin, long seed) { }
 
 	static Map<String, ApplicationEvidence> retainedApplications(Path root, String[] args, String plan, String index, String engine,
@@ -100,8 +100,12 @@ public final class AcademyInitialNativeReduction072
 		{
 			final var nativeReport = bridge(root, args[i], args[i + 1]);
 			final var replay = bridge(root, args[i + 2], args[i + 3]);
+			final var boundary = replay.getFirst().split("\t", -1);
+			final boolean joint = boundary[0].equals(AcademyInitialThreshold072.APPLICATION + "/BATCH");
+			require(!joint || boundary.length == 8 && boundary[4].matches("[op]"), "pinned stock application domain");
+			final var selected = joint ? AcademyInitialCurriculumFit072.continuousFamilies(plan, initial, boundary[4]) : stockUnits;
 			final var admitted = retainBridge(root, nativeReport, replay,
-				args[2], index, engine, stockUnits, bindings);
+				args[2], index, engine, selected, bindings);
 			for (String unit : admitted) { require(families.add(unit), "one independently admitted displacement per stock family"); }
 		}
 		final var programs = stockPrograms ? stockPrograms(plan, initial, owned(root, args[7]), args[8])
@@ -116,8 +120,7 @@ public final class AcademyInitialNativeReduction072
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
-			totals = writeOrders(originalOrders, orders, retired, bindings, programs,
-				programs.replacedUnits().isEmpty() ? Set.of() : AcademyInitialEvidence072.issued(root).keySet());
+			totals = writeOrders(originalOrders, orders, retired, bindings, programs, AcademyInitialEvidence072.issued(root).keySet());
 		}
 		final long original = totals.original(), count = totals.displaced();
 		require(original == Long.parseLong(field(cost, "nativeOrders").split("\t", -1)[0]), "complete original native budget");
@@ -131,6 +134,8 @@ public final class AcademyInitialNativeReduction072
 			row(out, "modelInputsToEvaluate", field(cost, "modelInputsToEvaluate"));
 			row(out, "independentOriginalBlind", field(cost, "independentOriginalBlind"), digest(table(plan, initial, "original-blind.tsv")));
 			row(out, "wholeNativeJobsBeforeDisplacedAfter", original, count, original - count);
+			if (totals.issuedRetained() != 0)
+			{ row(out, "stockSubstitutionsRetainedIssued", totals.issuedRetained()); }
 			row(out, "conditionedStockFamiliesQualified", families.size(), stockUnits.size());
 			if (stockPrograms)
 			{
@@ -410,7 +415,7 @@ public final class AcademyInitialNativeReduction072
 	private static Workload writeOrders(Path input, Path remaining, Path retired, Map<Key, String> bindings, Programs programs,
 		Set<String> issuedFixtures) throws IOException
 	{
-		long original = 0, displaced = 0;
+		long original = 0, displaced = 0, issuedRetained = 0;
 		final var matched = new HashSet<Key>();
 		try (var in = reader(input); var out = writer(remaining); var omitted = writer(retired))
 		{
@@ -438,13 +443,20 @@ public final class AcademyInitialNativeReduction072
 				{
 					require(!replaceComposition && f[1].equals("PRIMITIVE") && f[4].equals("0") && f[6].equals("1")
 						&& f[8].equals(unit) && matched.add(key), "only a dedicated primitive may be discharged by its stock family");
+					if (issuedFixtures.contains(f[3]))
+					{
+						out.write(line);
+						out.newLine();
+						issuedRetained++;
+						continue;
+					}
 				}
 				row(omitted, key.stage(), key.driver(), key.fixture(), key.seed(), unit == null ? program : unit);
 				displaced++;
 			}
 		}
 		require(matched.size() == bindings.size(), "every proven substitution resolves to the original physical agenda");
-		return new Workload(original, displaced);
+		return new Workload(original, displaced, issuedRetained);
 	}
 
 	private AcademyInitialNativeReduction072() { }
