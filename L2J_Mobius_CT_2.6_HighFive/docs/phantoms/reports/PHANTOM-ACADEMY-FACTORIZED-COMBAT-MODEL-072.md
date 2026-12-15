@@ -1,5 +1,32 @@
 # PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072
 
+## Вход и порядок переключаемых умений
+
+**D1–D3, K1–K2.** Для 1 123 исходных ID начальное действие переключателя вычисляется по фактическому активному эффекту и точному приобретённому рангу. Порядок обработчиков этих рангов взят из общей штатной программы фаз. Оба расчёта действуют при выполнении соответствующих нативных предпосылок. В нативных контрпримерах с Accuracy 256:1 и Fake Death 60:1 первый вызов штатно установил эффект, повторный вызов его снял. Установка, статус, расход MP, тики и прочие выходы эффекта остаются самостоятельными нативными обязанностями.
+
+**D3–D4, K3–K4.** Независимая сверка всех 319 108 ID сохранила 26 исходных BLIND, 67 прежних FIT-ссылок, ту же карту дефицитов фаз и зависимостей от исполнителей. Основная физическая очередь осталась 21 574. Ранее эти постановки одновременно обслуживали другие обязанности. Совместный резерв фаз уменьшился с 660 до 585, а учтённая смета с 29 805–44 702 до 29 727–44 627 работ. При исторических 206 jobs/h и 80% полезного времени это 7,52–11,28 суток для учтённой части, сокращение в 7,15–10,73 раза относительно одной работы на каждый открытый ID. До 14 суток остаётся 10 745 работ до учёта пробелов. Полный ETA неизвестен.
+
+Для 7 782 ID остаются 18 семейств без сборщика. Их затрагивают 1 284 основных постановки, из них 777 выделенных. Остаток также включает 16 дефицитов допуска, 5 дефицитов механических фаз и 13 неполных stat-каналов. Четыре корневых маршрута у 11 ID по-прежнему удерживают 22 связи в 10 зависимых семействах. Число фактически закрытых ID равно 40. Новых квитанций курса нет.
+
+**D5–D6, K0, K5–K7.** JDK25/Ant055 и `jar --validate` прошли в изолированной сборке. Две нативные проверки с загрузкой заняли 46,314 с wall и 44,828 с CPU, полный компилятор 132,205 с и 130,094 с, расчёт сметы 7,933 с и 7,812 с, сокращение очереди 3,099 с и 3,000 с, независимое DB-free чтение 19,809 с и 19,188 с. Все запуски последовательные, один логический CPU BelowNormal. Сохраняется выбранная 071, Academy OFF и NO_DEPLOY. K3, K4, K6 и K7 остаются открытыми. 073 не начата.
+
+| Артефакт в `adaptive-discovery-admission` | SHA-256 |
+| --- | --- |
+| `stock-toggle-entry-parity.tsv` | `892d9a78af8efa3edffd4175cf3703c3544dd7a70174359ec87abe227526a7a9` |
+| `toggle-entry-workload.json` | `f447192d34dca8fcb0dddf7361ea6a97d30f788b16dc866ca75e44edfc60e96a` |
+| `toggle-entry-course/summary.tsv` | `2678782433cb6bf6985f4d7310b4f0305339b1f2bc3148e88298d99dcfee5446` |
+| `toggle-entry-course-cost/summary.tsv` | `6de45ad5549534d4781ded1f76f8fdc1245d0c99a7439c5c84d76846fb95cdba` |
+| `toggle-entry-agenda/summary.tsv` | `92eff139ada33add107fc67f389f1e8bf35e32b45662516ae3b7fe01ac85cab5` |
+| `toggle-entry-read/family-agenda.tsv` | `73b69ed9934fc5390ad834beebef6a6ae81c2783beaf4ed907c579ae0bdfffdb` |
+| `build/AcademyToggleEntryTrainer.jar` | `df11de03f27a0a369d7b487afe5ba554396fc94a42df57b7c2404a7415ffbd31` |
+
+Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` удалён закрытый `toggle-entry-build`, 45 файлов на 4 801 774 байта. Оставлен 71 файл на 100 576 685 байт, включая закреплённые карту, смету, JAR и первичные доказательства. Тестовые процессы завершены. Новых backup и блокеров уборки нет.
+
+Git scope включает `AcademyStockToggle072.java`, `AcademyInitialComposition072.java`, `AcademyInitialCurriculum072.java`, `AcademyTargetModelChecks.java` и этот отчёт. Проверка и публикация используют `git status --short -- <paths>`, `git -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git symbolic-ref --short HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Evaluate stock toggle entry from the active effect" -- <paths>`, `git push origin HEAD:feature/phantom-world` и отдельный `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
 15.12.2026 · **PARTIAL · BUDGET_NOT_PROVEN · NO_DEPLOY**. 071 остаётся выбранным релизом. Её `seg000003` завершился по пределу нативного карантина с 3 069 заданиями в долговечном журнале и 0 in flight. Приняты 40 закрытий из 319 108 ID. Открыты 319 068, в том числе 310 357 discovery и 8 711 исходных сравнений. Все 26 независимых BLIND сохранены.
 
 Последний пересчитанный кандидат содержит 21 574 основные физические постановки и 310 397 входов модели. Учтённая часть с фазовыми наблюдениями, резервами и продолжениями составляет 29 805–44 702 постановки, или 7,54–11,30 суток при исторических 206 jobs/h и 80% полезного времени. Подготовка инвентарных постановок измеряется отдельно. Полный ETA пока неизвестен. По 072 нет новых закрытий.

@@ -125,7 +125,7 @@ final class AcademyInitialComposition072
 			// An intrinsic with no sibling has no inter-operator order to learn.
 			return LIFECYCLE_ORDER + "/SINGLE_INTRINSIC/" + AcademyInitialCurriculum072.bindingKey(bindings.getFirst());
 		}
-		if (!skill.isActive() || skill.isPassive()) { return ""; }
+		if ((!skill.isActive() && !skill.isToggle()) || skill.isPassive()) { return ""; }
 		final var intrinsic = bindings.stream().filter(binding -> binding.scope() == null).toList();
 		// These are event boundaries outside the effect list. Their invocation,
 		// attribution and state changes remain separate native obligations.

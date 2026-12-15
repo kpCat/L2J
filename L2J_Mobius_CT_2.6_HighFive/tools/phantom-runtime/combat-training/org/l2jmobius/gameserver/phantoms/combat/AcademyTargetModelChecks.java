@@ -62,8 +62,9 @@ public final class AcademyTargetModelChecks
 		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
 			&& !mode.equals("--duration") && !mode.equals("--area") && !mode.equals("--direct-composition") && !mode.equals("--effect-point")
 			&& !mode.equals("--effect-point-source") && !mode.equals("--effect-point-linked") && !mode.equals("--zone-admission")
+			&& !mode.equals("--toggle-entry")
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point|--effect-point-source|--effect-point-linked|--zone-admission]"); }
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point|--effect-point-source|--effect-point-linked|--zone-admission|--toggle-entry]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -78,7 +79,15 @@ public final class AcademyTargetModelChecks
 		final var baseline = new AcademyActors.WorldBaseline();
 		String threatProof = null;
 		String zoneProof = null;
-		if (mode.equals("--zone-admission"))
+		String toggleProof = null;
+		if (mode.equals("--toggle-entry"))
+		{
+			final String environment = String.join("\t", args[2], args[3], AcademyOrdinaryGeometry.fingerprint(geo));
+			toggleProof = String.join("\n", AcademyStockToggle072.SCHEMA, environment + "\t" + AcademyStockToggle072.authority(environment),
+				checkToggleEntry(PlayerClass.WARRIOR, 39, 256, 944017L),
+				checkToggleEntry(PlayerClass.ADVENTURER, 79, 60, 944023L)) + "\n";
+		}
+		else if (mode.equals("--zone-admission"))
 		{
 			final String environment = String.join("\t", args[2], args[3], AcademyOrdinaryGeometry.fingerprint(geo));
 			final var guard = AcademyInitialZoneAdmission072.load(game, environment);
@@ -143,12 +152,42 @@ public final class AcademyTargetModelChecks
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (zoneProof != null) { AcademyCourseStorage.seal(root.resolve("stock-zone-admission-parity.tsv"), zoneProof, 4096); }
+		if (toggleProof != null) { AcademyCourseStorage.seal(root.resolve("stock-toggle-entry-parity.tsv"), toggleProof, 4096); }
 		if (mode.equals("--area")) { writeAreaRanks(root, args[2], args[3]); }
 		if (threatProof != null)
 		{
 			final var name = linkedThreat ? "stock-effect-point-linked-parity.tsv"
 				: threatSource == null ? "stock-effect-point-parity.tsv" : "stock-effect-point-source-parity.tsv";
 			AcademyCourseStorage.seal(root.resolve(name), threatProof, 4096);
+		}
+	}
+
+	private static String checkToggleEntry(PlayerClass profession, int level, int skill, long seed) throws Exception
+	{
+		try (var scene = AcademyActors.open("coliseum", new int[] { profession.getId() }, new int[0], level, 1, seed, "good",
+			0, 36, null, "ordinary", false))
+		{
+			final var actor = scene.left().getFirst();
+			scene.monsters().getFirst().disableCoreAI(true);
+			final var rank = AcademyTactics.trainingSkill(actor, skill);
+			final var inactive = AcademyStockToggle072.atNativeEntry(actor, rank);
+			require(inactive == AcademyStockToggle072.Entry.DISPATCH_IF_ADMITTED
+				&& AcademyInitialComposition072.lifecycleOrder(rank, AcademyMechanics.bindings(rank))
+					.startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER), "conditional stock toggle program for the learned exact rank");
+			final boolean[] issued = { false };
+			PlayerNativeWork.run(actor, "ACADEMY_TOGGLE_NATIVE_ENTRY", () -> issued[0] = actor.useMagic(rank, false, false));
+			require(issued[0], "native initial toggle cast issued");
+			final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+			while ((!actor.isAffectedBySkill(skill) || actor.isCastingNow()) && System.nanoTime() < end) { Thread.sleep(20); }
+			final var active = AcademyStockToggle072.atNativeEntry(actor, rank);
+			require(!actor.isCastingNow() && active == AcademyStockToggle072.Entry.REMOVE_EXISTING_EFFECTS, "actual toggle attachment");
+			PlayerNativeWork.run(actor, "ACADEMY_TOGGLE_NATIVE_REMOVAL", () -> issued[0] = actor.useMagic(rank, false, false));
+			require(!issued[0] && !actor.isAffectedBySkill(skill)
+				&& AcademyStockToggle072.atNativeEntry(actor, rank) == inactive, "second command removes the actual toggle");
+			final String row = String.join("\t", profession.name(), Long.toString(seed), rank.getId() + ":" + rank.getLevel(),
+				inactive.name(), "NATIVE_ATTACHMENT", active.name(), "NATIVE_REMOVAL");
+			System.out.println("ACADEMY_STOCK_TOGGLE_ENTRY_PARITY\t" + row);
+			return row;
 		}
 	}
 
