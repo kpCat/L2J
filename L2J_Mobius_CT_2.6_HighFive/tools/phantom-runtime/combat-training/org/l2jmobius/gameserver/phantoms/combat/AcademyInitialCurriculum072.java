@@ -82,6 +82,7 @@ public final class AcademyInitialCurriculum072
 	private static final String POLICY_SHARED_RECOVERY = "ACADEMY_POLICY_RECOVERY/3";
 	static final String POLICY_FRAME_SCREEN = "ACADEMY_POLICY_FRAME_SCREEN/1";
 	private static final String POLICY_FRAME_SCREEN_ROW = "policyFrameScreen\t" + POLICY_FRAME_SCREEN + "\tBEFORE_NATIVE_OPENING_NO_NATIVE_CREDIT";
+	private static final String POLICY_ROSTER_STRATA = "ACADEMY_POLICY_ROSTER_STRATA/1";
 	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
 	private static final String LEGACY_POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
 	static final String PROJECTED_ABSTENTION_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/2";
@@ -1194,6 +1195,8 @@ public final class AcademyInitialCurriculum072
 			row(summary, "policyRecoveryContract", POLICY_SHARED_RECOVERY, "FAILED_WITNESSES_DRAW_FROM_THE_EXISTING_PHASE_ALLOWANCE",
 				"FIXED_SAMPLE_AND_PHASE_GATES");
 			row(summary, "policyFrameScreen", POLICY_FRAME_SCREEN, "BEFORE_NATIVE_OPENING_NO_NATIVE_CREDIT");
+			row(summary, "policyRosterStrata", POLICY_ROSTER_STRATA, "ORDINARY_PARTY_CONTEXTS",
+				"EXACT_COUNTS_WITH_TACTICAL_BRANCHES_AND_BOUNDARIES", "INDEPENDENT_PHASE_GATES_REQUIRED");
 			row(summary, "policyRecoveryArmsAndSceneSeconds", budget.policyRecovery().arms(), budget.policyRecovery().seconds());
 			row(summary, "successfulPolicyArmsAndSceneSecondsAvoided", budget.successfulPolicySavings().arms(), budget.successfulPolicySavings().seconds());
 			row(summary, "originalBlindFullCycleReserve", budget.originalBlind());
@@ -1738,6 +1741,25 @@ public final class AcademyInitialCurriculum072
 		return values;
 	}
 
+	static List<String> policyRosterStrata(char domain, int allies, int opponents, String layout)
+	{
+		if (allies == 1 || domain != 'o' && domain != 'p') { return List.of("layout=" + layout); }
+		// The stock role search uses the actual roster. Cover exact counts on both sides across
+		// the single-opponent/pressure and sole-partner/multiple-partners cases.
+		final var features = new ArrayList<String>();
+		features.add("partySizeByOpposition=" + allies + "/" + (opponents == 1 ? "SINGLE" : "MULTIPLE"));
+		features.add("opponentCountByPartners=" + opponents + "/" + (allies == 2 ? "ONE" : "MULTIPLE"));
+		if (domain == 'p')
+		{
+			final int balance = Integer.compare(allies, opponents);
+			features.add("pvpNumericalBalance=" + (balance < 0 ? "OUTNUMBERED" : balance == 0 ? "EVEN" : "ADVANTAGE"));
+		}
+		// Native witnesses at both joint boundaries challenge the parameterized coverage.
+		if ((allies == 2 || allies == 9) && (opponents == 1 || opponents == 9))
+		{ features.add("rosterBoundary=" + allies + "x" + opponents); }
+		return List.copyOf(features);
+	}
+
 	private void policyEpisode(Objective objective, Scene scene, List<String> proof)
 	{
 		if (scene.policyContext().isEmpty() || !AcademyNativeEpisode.stockPolicyContextSource(objective)) { return; }
@@ -1750,7 +1772,7 @@ public final class AcademyInitialCurriculum072
 		}
 		final var features = new ArrayList<>(strata(objective));
 		features.addAll(scene.strata());
-		features.add("layout=" + objective.leftSize() + "x" + objective.rightSize());
+		features.addAll(policyRosterStrata(objective.domain(), objective.leftSize(), objective.rightSize(), objective.leftSize() + "x" + objective.rightSize()));
 		final String contract = "STOCK_POLICY/" + scene.policyContext() + "/" + (objective.leftSize() == 1 ? "SOLO" : "PARTY");
 		final var probe = new Probe(objective.id(), objective.fixturePin(), issuedStage(objective.fixturePin(), stage(objective.fixturePin())),
 			Execution.POLICY_EPISODE, List.copyOf(features));
@@ -1763,7 +1785,9 @@ public final class AcademyInitialCurriculum072
 		require(parts.length == 3 && parts[0].equals(Character.toString(objective.domain())), "tactical scope descriptor");
 		final var strata = new ArrayList<>(strata(objective));
 		strata.addAll(scenes.get(objective.fixturePin()).strata());
-		strata.add("layout=" + parts[1]);
+		if (objective.product() == Product.GROUP && AcademyTacticalProjection.projectableOpening(objective))
+		{ strata.addAll(policyRosterStrata(objective.domain(), objective.leftSize(), objective.rightSize(), parts[1])); }
+		else { strata.add("layout=" + parts[1]); }
 		final boolean paired = objective.product() != Product.EFFECT;
 		final var probe = new Probe(objective.id(), objective.fixturePin(), issuedStage(objective.fixturePin(), stage(objective.fixturePin())),
 			paired ? Execution.COMPARISON : Execution.EFFECT_OBSERVATION, List.copyOf(strata));
@@ -1937,7 +1961,7 @@ public final class AcademyInitialCurriculum072
 	{
 		final var features = new ArrayList<>(strata(objective));
 		features.addAll(profile.strata());
-		features.add("layout=" + layout);
+		features.addAll(policyRosterStrata(objective.domain(), objective.leftSize(), objective.rightSize(), layout));
 		return new Probe(objective.id(), objective.fixturePin(), stage, Execution.PVP_COMPARISON, List.copyOf(features));
 	}
 

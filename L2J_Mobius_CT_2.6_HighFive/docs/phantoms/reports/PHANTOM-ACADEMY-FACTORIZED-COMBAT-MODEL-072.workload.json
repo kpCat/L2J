@@ -158,33 +158,33 @@
       "FIT": {
         "PRIMITIVE": 5700,
         "EFFECT_OBSERVATION": 41,
-        "COMPARISON": 966,
-        "PVP_COMPARISON": 192,
-        "POLICY_EPISODE": 480
+        "COMPARISON": 864,
+        "PVP_COMPARISON": 98,
+        "POLICY_EPISODE": 288
       },
       "QUALIFICATION": {
         "PRIMITIVE": 5757,
         "EFFECT_OBSERVATION": 41,
-        "COMPARISON": 970,
-        "PVP_COMPARISON": 192,
-        "POLICY_EPISODE": 480
+        "COMPARISON": 864,
+        "PVP_COMPARISON": 100,
+        "POLICY_EPISODE": 288
       },
       "BLIND": {
         "PRIMITIVE": 5713,
         "EFFECT_OBSERVATION": 41,
-        "COMPARISON": 966,
-        "PVP_COMPARISON": 192,
-        "POLICY_EPISODE": 480
+        "COMPARISON": 864,
+        "PVP_COMPARISON": 102,
+        "POLICY_EPISODE": 288
       }
     },
     "configuredMainSceneSecondsByPhase": {
-      "FIT": 100155,
-      "QUALIFICATION": 101425,
-      "BLIND": 100566
+      "FIT": 95499,
+      "QUALIFICATION": 96769,
+      "BLIND": 95982
     },
-    "mainPhysicalArms": 22211,
+    "mainPhysicalArms": 21049,
     "stockDisplacements": 1550,
-    "automaticFamilyBatchMainArms": 22159,
+    "automaticFamilyBatchMainArms": 20997,
     "stockApplicationPassMainArms": 52,
     "mainWithoutExecutableRoute": 0,
     "originalBlindFullCycleReserve": 3744,
@@ -249,10 +249,10 @@
     ]
   },
   "budget": {
-    "primaryPhysicalArms": 22211,
+    "primaryPhysicalArms": 21049,
     "originalBlindFullCycleReserve": 3744,
-    "nativePvpPreparations": 81,
-    "upperPathAdditionalPvpPreparations": 76,
+    "nativePvpPreparations": 34,
+    "upperPathAdditionalPvpPreparations": 53,
     "historicalContinuationArmsBeforeSamePhaseSharing": [
       7608,
       15812
@@ -262,12 +262,12 @@
     "successfulPathConditionalPolicyArms": 118,
     "upperPathPairedRecoveryArms": 3744,
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
-      30000,
-      45027
+      28791,
+      43795
     ],
     "ifNativeLawScopesRunSeparately": [
-      33432,
-      48459
+      32223,
+      47227
     ],
     "phaseSweepExtra": 490,
     "separateScopeExtra": 3922,
@@ -276,23 +276,104 @@
     "historicalAttemptsPerHour": 206,
     "capacityUtilizationPercent": 80,
     "capacity14CalendarDays": 55372,
-    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 167.51116071428572,
-    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 180.27901785714286,
+    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 162.92782738095238,
+    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 175.69568452380952,
     "conditionalCalendarDays": [
-      7.584951456310679,
-      11.384253640776699
+      7.2792779126213585,
+      11.07276496763754
     ],
     "separateScopeConditionalCalendarDays": [
-      8.452669902912621,
-      12.25197208737864
+      8.1469963592233,
+      11.940483414239482
     ],
     "compressionVsOneNativeArmPerOpenId": [
-      7.086148311013392,
-      10.6356
+      7.285489211097158,
+      11.082213191622381
     ],
-    "conditionalHeadroom14Days": 10345,
-    "separateScopeHeadroom14Days": 6913,
+    "conditionalHeadroom14Days": 11577,
+    "separateScopeHeadroom14Days": 8145,
     "qualifiedFullCourseEta": null
+  },
+  "currentPlanEvidence": "policyRosterStrata",
+  "policyRosterStrata": {
+    "contract": "ACADEMY_POLICY_ROSTER_STRATA/1",
+    "evidence": "PRESPECIFIED_REPRESENTATIVE_PHASE_RESERVATIONS",
+    "pairedFamiliesReplanned": 12,
+    "otherPairedFamilies": 14,
+    "minimumAdmissiblePairsPerProjectedPhase": 24,
+    "thresholdsAndOriginalBlindPreserved": true,
+    "originalCatalogueByteIdentical": true,
+    "affectedWitnessFixtures": {
+      "before": 1308,
+      "after": 689
+    },
+    "affectedPrimaryPhysicalArms": {
+      "before": 2902,
+      "after": 1740
+    },
+    "allNativePrimaryArmsBeforeModelSubstitutions": {
+      "before": 23761,
+      "after": 22599
+    },
+    "allNativePrimaryArmsAfterModelSubstitutions": {
+      "before": 22211,
+      "after": 21049
+    },
+    "projectedGroupPvp": {
+      "reservedFixturesPerPhaseBefore": {
+        "FIT": 72,
+        "QUALIFICATION": 72,
+        "BLIND": 72
+      },
+      "reservedFixturesPerPhaseAfter": {
+        "FIT": 25,
+        "QUALIFICATION": 26,
+        "BLIND": 27
+      },
+      "rosterStrataPerPhase": 41,
+      "distinctReservedAlternateFixtures": 63,
+      "totalRequiredWitnesses": 78,
+      "fitReadyQueuePairsIncludingRecovery": 49,
+      "fitWitnessesStillPending": 25,
+      "qualifiedPhasesFromValidation": 0
+    },
+    "policyRecovery": {
+      "options": 1185,
+      "withoutARecoveryOption": 0,
+      "nativeArms": 3744,
+      "configuredSceneSeconds": 45140
+    },
+    "pvpFitPreparationsBefore": [
+      81,
+      157
+    ],
+    "pvpFitPreparationsAfter": [
+      34,
+      87
+    ],
+    "extraNativeWorkCutFromBudget": [
+      1209,
+      1232
+    ],
+    "fullPlanCompileWallSeconds": 220.148,
+    "fullPlanCompileCpuSeconds": 207.734,
+    "fullReaderWallSeconds": 24.069,
+    "fullReaderCpuSeconds": 22.75,
+    "projectedGroupFitReaderWallSeconds": 11.138,
+    "projectedGroupFitReaderCpuSeconds": 10.219,
+    "newNativeArmsFromValidation": 0,
+    "newCourseReceipts": 0,
+    "newVerifiedRows": 0,
+    "pins": {
+      "build/AcademyPolicyRosterStrataTrainer.jar": "ff3858d43036e6a6bb6ee3c28871470c43f5ab88bff50e776987b9b77fc2ad84",
+      "policy-roster-strata-course/summary.tsv": "c4ac1504aef62176e6ff99593f9afbc751db9e34300538c7029c57bde1626933",
+      "policy-roster-strata-course/initial-strata.tsv": "873018d55d52445c02558d57f5650eef480342c0a414baa04022387d21f811b5",
+      "policy-roster-strata-cost/summary.tsv": "56c53e4bbe79df5d3cf1dadda0b24df2ff0f864307e77bea2fabd6bc1d4ea879",
+      "policy-roster-strata-agenda/summary.tsv": "434661ae519af5509580df77360678284d1abe21533d7c529c4bd5f76c9a6f0e",
+      "policy-roster-strata-agenda/initial-orders.tsv": "a1698e4f8f21baad1df7ad18572daef81e92e696de6632cfaeb9ff07defe0d98",
+      "policy-roster-strata-reader/family-agenda.tsv": "ccdb9a00ff02f11ed77821049afaf9b720bf5e2edad230b88da102a8013702f0",
+      "policy-roster-strata-pvp-read": "ac0bd0b61c614e853edd259b9093f9799bf959ff8df543a068df0390f278705c"
+    }
   },
   "policyFrameScreen": {
     "contract": "ACADEMY_POLICY_FRAME_SCREEN/1",
