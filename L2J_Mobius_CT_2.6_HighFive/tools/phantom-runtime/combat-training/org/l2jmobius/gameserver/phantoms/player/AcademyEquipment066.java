@@ -388,6 +388,25 @@ public final class AcademyEquipment066
 		return !kamael || item.getItemType() != ArmorType.HEAVY && item.getItemType() != ArmorType.MAGIC;
 	}
 
+	/** A refusal that holds even if the eventual owner qualifies as a clan leader. */
+	public static int refusedOpeningItem(int classId, Gear gear)
+	{
+		final var profession = PlayerClass.getPlayerClass(classId);
+		if (profession == null) { return 0; }
+		for (var piece : gear.pieces())
+		{
+			final var item = ItemData.getInstance().getTemplate(piece.id());
+			if (item == null) { continue; }
+			if (!classEquipment(profession, item)) { return piece.id(); }
+			if (item.allowsSetWearer(profession, true)) { continue; }
+			// This stock reader rejects an unknown condition for every class. One accepting class
+			// proves that the whole condition is composed of the supported wearer predicates.
+			if (java.util.Arrays.stream(PlayerClass.values()).anyMatch(other -> item.allowsSetWearer(other, true)))
+			{ return piece.id(); }
+		}
+		return 0;
+	}
+
 	public static boolean allowsSetWearer(ItemTemplate item, PlayerClass profession)
 	{
 		return classEquipment(profession, item) && item.allowsSetWearer(profession, true);

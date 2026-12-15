@@ -7673,3 +7673,23 @@ Git scope включает `AcademyInitialEvidence072.java`, `AcademyInitialEvid
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.
+
+## Отбор достижимых постановок по штатным условиям экипировки
+
+**D2–D4, K1–K4.** Компилятор использует `ItemTemplate.allowsSetWearer` и ту же проверку типа предмета, что и штатная подготовка. Если штатный читатель отклоняет неизвестное условие у всех классов, решение остаётся нативным. Статический отказ применим, когда допустимость для другого класса доказывает, что читатель понимает всё условие, и проверяемый класс не проходит его даже при допущении ранга лидера клана. Так проверены 35 267 различных входов экипировки. Для 494 исходных PvE ID вычислены 94 причины отказа. Результат для предмета 9417 совпал с ранее записанным штатным отказом `5eca3c615e66c42388436a67dfc13d14694cd96c9ad5c4702a76e536ff39a106`. Эти входы имеют доказуемый исход подготовки и остаются в знаменателе.
+
+**D1, D6, K3, K6.** Сверены все 319 108 ID, 26 исходных BLIND и 8711 сравнений. В очереди остались 133 854 исходных входа закона обычной атаки, 433 автоматических семейства и 17 173 основных нативных работы. Очередь нашла замены, поэтому число физических работ не уменьшилось. Смета `initial-gear-guard-course-workload.json` SHA `1f9f5a0760b539b5c04670907427a07a867ffee761da1a69d8efffca7649057a` даёт 29 189–42 530 для оценённой части и 29 579–43 790 после условного учёта 21 отложенного семейства. 501 фазовый дефицит и 337 зависимостей от ещё отсутствующих исполнителей сохраняются. Полный ETA неизвестен. JDK25, Ant055 и проверка JAR прошли. Пересчёт занял 116,616 с wall и 114,078 с CPU, смета 5,790 с, подстановка 1,908 с, чтение 11,134 с. Один CPU BelowNormal, ноль новых боёв и verified rows.
+
+| Артефакт в `adaptive-discovery-admission` | SHA-256 |
+| --- | --- |
+| `initial-gear-guard-course/summary.tsv` | `b741ade029a0117c82d6193a8fc3d65bb8f07e3558f7fdfaf3f4b86e2c83dc68` |
+| `initial-gear-guard-course-reduced/summary.tsv` | `c53c81c9f4cc1cc9febd96bda27ca629640f5628d2ba9b3ea268c6507d7c45ca` |
+| `initial-gear-guard-course-read/family-agenda.tsv` | `cdb32265dbe015e47c5e872e98d5ad9942d6997de846633b44caeff98c25712c` |
+| `build/AcademyInitialGearGuardTrainer.jar` | `ca8df59241a97986a8864b966bb617a9cd9370eedf18931009f5f31082ae9eca` |
+
+**D5, K0, K5, K7.** Выбрана 071. Защищённые данные и единственная живая страница остаются на принятой границе с 40 закрытиями. Academy OFF, NO_DEPLOY, 073 не начата. В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072` оставлены 63 файла на 83 035 663 байта с точными планами, JAR и журналами. После проверки маркированного shadow удалены 46 файлов на 4 492 195 байт. Backup и активных процессов проверки нет.
+
+Разрешённый Git scope включает `AcademyEquipment066.java`, `AcademyInitialCurriculum072.java` и отчёт. Используются `git fetch --no-tags origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD`, `git status --short -- <paths>`, `git -c core.whitespace=cr-at-eol diff --check -- <paths>`, `git diff --no-renames --cached --name-only`, `git -c core.safecrlf=false add -- <paths>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <paths>`, `git -c core.safecrlf=false commit --only -m "Screen Academy fixture preparation by stock wearer rules"` с точными путями, обычный `git push origin HEAD:feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic в изменённых файлах проверен отдельно, включая XML.

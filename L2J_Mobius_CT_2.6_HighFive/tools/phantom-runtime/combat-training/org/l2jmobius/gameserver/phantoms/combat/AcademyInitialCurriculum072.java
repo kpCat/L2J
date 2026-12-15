@@ -42,6 +42,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /**
@@ -285,6 +286,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> factoredDispatchCandidates;
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
 	private final Map<String, AcademyBasicAttackModel.Route> stockBasic = new HashMap<>();
+	private final Map<StockWearer, Integer> openingGearRefusals = new HashMap<>();
 	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
 	private final Map<Execution, Map<String, Integer>> reservationShares = new java.util.EnumMap<>(Execution.class);
@@ -310,6 +312,7 @@ public final class AcademyInitialCurriculum072
 
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
 		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal) { }
+	private record StockWearer(int profession, AcademyScenarioSpec.Gear gear) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
 		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill rollRank, boolean nativeComposition,
 		AcademyInitialComposition072.StockProgram effectProgram) { }
@@ -501,9 +504,27 @@ public final class AcademyInitialCurriculum072
 		final boolean ordinaryCast = (policy.equals("PVE") || policy.equals("PVP") || policy.equals("red") || policy.equals("blue"))
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
 		final boolean ordinaryCallbackTrace = AcademyInitialComposition072.ordinaryScene(setup);
+		final String gearRefusal = ordinaryCallbackTrace ? openingGearRefusal(recipe) : "";
 		return new Scene(recipeInputFacts(recipe), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
 			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
-			ordinaryCallbackTrace && !execution.preparationParent().isEmpty() ? initialPreparationRefusal(setup) : "");
+			!gearRefusal.isEmpty() ? gearRefusal
+				: ordinaryCallbackTrace && !execution.preparationParent().isEmpty() ? initialPreparationRefusal(setup) : "");
+	}
+
+	private String openingGearRefusal(Recipe recipe)
+	{
+		final var setup = recipe.setup();
+		final int[] left = recipe.leftClasses(), right = recipe.rightClasses();
+		for (int i = 0; i < left.length + right.length; i++)
+		{
+			final var actor = i < left.length ? setup.left().get(i) : setup.right().get(i - left.length);
+			if (actor.gear() == null) { continue; }
+			final int profession = i < left.length ? left[i] : right[i - left.length];
+			final int refused = openingGearRefusals.computeIfAbsent(new StockWearer(profession, actor.gear()),
+				input -> AcademyEquipment066.refusedOpeningItem(input.profession(), input.gear()));
+			if (refused > 0) { return "ACADEMY_INITIAL_GEAR_ADMISSION/1/EXACT_STOCK_GEAR_CONDITION/" + refused; }
+		}
+		return "";
 	}
 
 	/** Input declarations only. A native dispatch establishes which conditions hold on the actual actors. */
@@ -735,6 +756,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "acceptedActualClosures", accepted);
 			row(summary, "existingStockOnly", modelOnly);
 			row(summary, "modelInputsToEvaluate", discoveries);
+			row(summary, "openingGearInputsEvaluated", openingGearRefusals.size());
 			row(summary, "distinctReadOnlyStockRankPrograms", programs.size());
 			row(summary, "mechanicalContract", "EXACT_SOURCE_AND_TARGET_BEFORE_FUNCTION,GUARDED_COMPOSITION_BEFORE_SETTLEMENT");
 			row(summary, "applicabilityContract", "EACH_ADMISSION_DEPENDENCY_REQUIRED_AT_ACTUAL_VALUES");
