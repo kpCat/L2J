@@ -298,6 +298,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
 	private final Map<String, AcademyBasicAttackModel.Route> stockBasic = new HashMap<>();
 	private final Set<String> stockBasicWithNativeSecondary = new HashSet<>();
+	private final Map<String, AcademyStockLocalTransition072.Kind> stockLocal = new HashMap<>();
 	private final Map<String, AttackProgram> stockAttackPrograms = new TreeMap<>();
 	private final Map<StockWearer, Integer> openingGearRefusals = new HashMap<>();
 	private final Map<Integer, Boolean> stockThreatTemplates = new HashMap<>();
@@ -325,6 +326,8 @@ public final class AcademyInitialCurriculum072
 	private final NumericStateProof resourceCalculatorProof;
 	private final String threatProof;
 	private final String threatSourceProof;
+	private final String localTransitionPin;
+	private final Set<AcademyStockLocalTransition072.Kind> localTransitionKinds;
 	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
 	private final Path out;
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
@@ -367,7 +370,9 @@ public final class AcademyInitialCurriculum072
 		final boolean stockThreat = args.length > threatOffset && args[threatOffset].equals("--stock-threat-proof");
 		final int threatSourceOffset = threatOffset + (stockThreat ? 3 : 0);
 		final boolean stockThreatSource = args.length > threatSourceOffset && args[threatSourceOffset].equals("--stock-threat-source-proof");
-		final int firstFit = threatSourceOffset + (stockThreatSource ? 3 : 0);
+		final int localTransitionOffset = threatSourceOffset + (stockThreatSource ? 3 : 0);
+		final boolean stockLocalTransition = args.length > localTransitionOffset && args[localTransitionOffset].equals("--stock-local-transition-proof");
+		final int firstFit = localTransitionOffset + (stockLocalTransition ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
 			"<owned run> <catalogue> <catalogue SHA> <source wave> <wave SHA> <programme> <new output name>"
 				+ " <applicability feedback plan> <feedback plan SHA> [--private-servitor-engine <source engine JAR> <private exit proof>]"
@@ -381,6 +386,7 @@ public final class AcademyInitialCurriculum072
 				+ " [--stock-resource-calculator-proof <qualified resource calculator parity> <SHA>]"
 				+ " [--stock-threat-proof <qualified native EffectPoint parity> <SHA>]"
 				+ " [--stock-threat-source-proof <qualified native EffectPoint source parity> <SHA>]"
+				+ " [--stock-local-transition-proof <qualified native local state parity> <SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var catalogue = AcademyCampaign.plain(Path.of(args[1]));
@@ -462,16 +468,27 @@ public final class AcademyInitialCurriculum072
 			threatSource = pin + "\t" + AcademyStockThreat072.readSourceParity(parity, pin, execution.environment());
 		}
 		else { threatSource = ""; }
+		final String localTransitionPin = stockLocalTransition ? args[localTransitionOffset + 2] : "";
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
+			AcademyCampaign.loadCatalogueStock(game, true);
+			AcademyInitialPrivateDispatch072.loadStockTargetGuard(game);
+			final Set<AcademyStockLocalTransition072.Kind> localTransitionKinds;
+			if (stockLocalTransition)
+			{
+				final var parity = AcademyCampaign.plain(Path.of(args[localTransitionOffset + 1]));
+				require(parity.startsWith(root) && !parity.equals(root), "owned stock local transition parity");
+				localTransitionKinds = AcademyStockLocalTransition072.readParity(parity, localTransitionPin, execution.environment());
+			}
+			else { localTransitionKinds = Set.of(); }
 			final String dispatchControl = factorStockDispatch ? inputArgs[factorOffset + 2] : "";
 			final Set<String> factoredDispatchCandidates = factorStockDispatch
 				? eligibleDispatch(AcademyCampaign.plain(Path.of(inputArgs[factorOffset + 1])), root, dispatchControl, field(source, "index"),
 					execution.environment(), args[2], args[4], args[8], rankSource) : Set.of();
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
 				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, resource, threat,
-				threatSource, dispatchControl,
+				threatSource, localTransitionPin, localTransitionKinds, dispatchControl,
 				factoredDispatchCandidates);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
@@ -480,8 +497,6 @@ public final class AcademyInitialCurriculum072
 				require(fit.startsWith(root) && !fit.equals(root), "owned initial FIT provenance");
 				compiler.protectNativeFit(fit, args[i + 1]);
 			}
-			AcademyCampaign.loadCatalogueStock(game, true);
-			AcademyInitialPrivateDispatch072.loadStockTargetGuard(game);
 			final var programme = AcademyCampaign.plain(Path.of(args[5]));
 			compiler.bindScenes(programme);
 			compiler.compile(catalogue, original, source, args[2], args[4], args[8], programme);
@@ -612,6 +627,11 @@ public final class AcademyInitialCurriculum072
 				final var scenario = scene(recipe);
 				return profiles.computeIfAbsent(scenario, key -> key);
 			});
+			if (!localTransitionKinds.isEmpty())
+			{
+				final var local = AcademyStockLocalTransition072.bind(objective, recipe, profile.executor());
+				if (local != null && localTransitionKinds.contains(local)) { stockLocal.put(objective.id(), local); }
+			}
 			if (!stockBasic.containsKey(objective.id()))
 			{
 				final var source = AcademyInitialEffectOutcome072.attackSource(objective, recipe, profile.executor());
@@ -772,7 +792,8 @@ public final class AcademyInitialCurriculum072
 		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
 		AcademyInitialExecution072 execution, NumericStateProof numericStateProof, NumericStateProof traitStateProof,
 		NumericStateProof traitCalculatorProof, NumericStateProof calculatorPayloadProof, NumericStateProof resourceCalculatorProof,
-		String threatProof, String threatSourceProof, String dispatchControl,
+		String threatProof, String threatSourceProof, String localTransitionPin, Set<AcademyStockLocalTransition072.Kind> localTransitionKinds,
+		String dispatchControl,
 		Set<String> factoredDispatchCandidates)
 		throws IOException
 	{
@@ -786,6 +807,8 @@ public final class AcademyInitialCurriculum072
 		this.resourceCalculatorProof = resourceCalculatorProof;
 		this.threatProof = threatProof;
 		this.threatSourceProof = threatSourceProof;
+		this.localTransitionPin = localTransitionPin;
+		this.localTransitionKinds = localTransitionKinds;
 		this.dispatchControl = dispatchControl;
 		this.factoredDispatchCandidates = factoredDispatchCandidates;
 		fitScope = AcademyInitialEvidence072.fitScope(index, execution.environment(), AcademyCampaign.trainerPin(), rankSource);
@@ -1007,6 +1030,12 @@ public final class AcademyInitialCurriculum072
 			{
 				row(summary, "stockThreatSourceProof", AcademyStockThreat072.SOURCE_SCHEMA, threatSourceProof,
 					"NATIVE_SOURCE_TARGET_ADMISSION_OTHER_HATE_WRITERS_AND_AI_RETAINED");
+			}
+			if (!localTransitionPin.isEmpty())
+			{
+				row(summary, "stockLocalTransitionProof", AcademyStockLocalTransition072.SCHEMA, localTransitionPin,
+					String.join(",", localTransitionKinds.stream().sorted().map(Enum::name).toList()),
+					"NATIVE_PHASE_ADMISSION_AND_DEPENDENT_EFFECTS_RETAINED");
 			}
 			row(summary, "observedLawSampleAndAttemptLimit", AcademyInitialObservedLaw072.SAMPLE, AcademyAdaptivePlanner.discoveryAttemptLimit(),
 				"FIXED_OUTPUT_SAMPLE_WITH_PREDECLARED_ALTERNATIVES");
@@ -1274,6 +1303,15 @@ public final class AcademyInitialCurriculum072
 				continue;
 			}
 			final boolean blocked = unavailable.contains(operation);
+			final var local = stockLocal.get(objective.id());
+			if (!blocked && route == null && local != null && local.matches(operation))
+			{
+				add(Work.STOCK_NUMERIC_STATE, local.contract, probe.within(List.of()), 0, proof);
+				counts.merge("stockLocalTransitionObligations/" + local.name(), 1, Integer::sum);
+				// The measured pet binding includes hunger-dependent attack and cast speeds.
+				// Its remaining outputs stay on the original proof path.
+				if (local != AcademyStockLocalTransition072.Kind.PET_FEED) { continue; }
+			}
 			final var npcRank = scene.npcThreatRank();
 			if (!blocked && route == null && AcademyStockThreat072.intrinsic(operation) && npcRank != null
 				&& npcRank.getId() == objective.first() && npcRank.getLevel() == objective.firstRank()

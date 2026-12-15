@@ -7,7 +7,6 @@ import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
-import org.l2jmobius.gameserver.config.RatesConfig;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.handler.ItemHandler;
@@ -73,13 +72,14 @@ final class AcademyPetFood068
 			final boolean[] admitted = { false };
 			PlayerNativeWork.run(actor, "ACADEMY_PET_MEAL", () -> admitted[0] = handler.onItemUse(pet, food, false));
 			stockAfter = pet.getInventory().getInventoryItemCount(meal.item(), -1);
-			final int expected = Math.min(pet.getMaxFed(), before + rank.getFeed() * RatesConfig.PET_FOOD_RATE);
+			final int expected = AcademyStockLocalTransition072.fedAfter(rank, before, pet.getMaxFed());
 			if (!admitted[0] || stockBefore - stockAfter != 1 || pet.getCurrentFed() != expected || expected <= before)
 			{ throw new AcademyActors.Unsupported("EXACT_PET_MEAL_NOT_OBSERVED"); }
 		}
 		final var evidence = new TreeMap<String, Double>();
 		evidence.put("petMealFedBefore", (double) before);
 		evidence.put("petMealFedAfter", (double) pet.getCurrentFed());
+		evidence.put("petMealMaxFed", (double) pet.getMaxFed());
 		evidence.put("petMealAttackSpeedBefore", attackSpeed);
 		evidence.put("petMealAttackSpeedAfter", pet.getPAtkSpd());
 		evidence.put("petMealCastSpeedBefore", (double) castSpeed);

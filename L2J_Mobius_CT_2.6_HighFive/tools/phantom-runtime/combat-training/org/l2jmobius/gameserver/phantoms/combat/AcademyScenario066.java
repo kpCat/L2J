@@ -884,6 +884,11 @@ public final class AcademyScenario066
 				case AREA_SUMMON -> actor.getSummon();
 				default -> selected.getFirst().asCreature();
 			};
+			if (initialCurriculum && source == actor && item == null && primary == target)
+			{
+				final var destination = AcademyStockLocalTransition072.flight(actor, target, skill);
+				if (destination != null) { metrics.put(AcademyStockLocalTransition072.FLIGHT_DISTANCE, source.calculateDistance3D(destination)); }
+			}
 			final var swing = initialCurriculum && skill == null && linked == null && item == null
 				&& AcademyInitialEffectOutcome072.playerOpening(recipe.setup()) && Boolean.getBoolean("phantom.academy.basicAudit")
 				? AcademyInitialEffectOutcome072.prepare(actor, target) : null;
