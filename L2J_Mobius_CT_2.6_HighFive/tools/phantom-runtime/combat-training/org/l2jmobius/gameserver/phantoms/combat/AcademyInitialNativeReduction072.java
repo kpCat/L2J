@@ -14,8 +14,10 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.m
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -110,7 +112,13 @@ public final class AcademyInitialNativeReduction072
 		final var orders = destination.resolve("initial-orders.tsv");
 		final var retired = destination.resolve("model-substitutions.tsv");
 		final var originalOrders = table(plan, initial, "initial-orders.tsv");
-		final var totals = writeOrders(originalOrders, orders, retired, bindings, programs);
+		final Workload totals;
+		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
+			var lease = AcademyReleaseLineage.exclusive(channel))
+		{
+			totals = writeOrders(originalOrders, orders, retired, bindings, programs,
+				programs.replacedUnits().isEmpty() ? Set.of() : AcademyInitialEvidence072.issued(root).keySet());
+		}
 		final long original = totals.original(), count = totals.displaced();
 		require(original == Long.parseLong(field(cost, "nativeOrders").split("\t", -1)[0]), "complete original native budget");
 		final var summary = new StringWriter();
@@ -128,6 +136,7 @@ public final class AcademyInitialNativeReduction072
 			{
 				row(out, "stockProgramEvidence", args[8], AcademyInitialComposition072.STOCK_PROGRAM,
 					programs.byDriver().size(), programs.replacedUnits().size(), count - bindings.size());
+				row(out, "stockLifecycleOrder", AcademyInitialComposition072.LIFECYCLE_ORDER, "NO_ISSUED_FIXTURE_DISPLACEMENT");
 				row(out, "reductionReader", AcademyCampaign.trainerPin());
 			}
 			final var interval = field(cost, "sharedCurrentPhaseConditionalInitialJobs").split("\t", -1);
@@ -187,6 +196,7 @@ public final class AcademyInitialNativeReduction072
 					&& byRank.putIfAbsent(f[0], f[1]) == null, "one conditional stock effect program per exact rank");
 			}
 		}
+		final var lifecycleByRank = lifecyclePrograms(candidate, refined, programs);
 		final var replaced = new HashSet<String>();
 		final var open = new HashSet<String>();
 		final var byDriver = new HashMap<String, String>();
@@ -215,7 +225,8 @@ public final class AcademyInitialNativeReduction072
 					continue;
 				}
 				final String rank = f[5].split(",", -1)[0], replacement = match.getFirst();
-				require(f[3].equals("MECHANICAL_PROGRAM") && programs.get(replacement).equals(byRank.get(rank))
+				final String program = programs.get(replacement);
+				require(f[3].equals("MECHANICAL_PROGRAM") && (program.equals(byRank.get(rank)) || program.equals(lifecycleByRank.get(rank)))
 					&& oldIds.stream().filter(id -> !compositions.containsKey(id)).toList()
 						.equals(newIds.stream().filter(id -> !programs.containsKey(id)).toList()),
 					"replace only composition for the same rank with every other obligation retained");
@@ -226,6 +237,30 @@ public final class AcademyInitialNativeReduction072
 		}
 		replaced.removeAll(open);
 		return new Programs(byDriver, replaced);
+	}
+
+	private static Map<String, String> lifecyclePrograms(Path candidate, List<String> manifest, Map<String, String> programs) throws IOException
+	{
+		if (manifest.stream().noneMatch(line -> line.startsWith("stockLifecycleOrderContract\t"))) { return Map.of(); }
+		require(field(manifest, "stockLifecycleOrderContract").split("\t", -1)[0].equals(AcademyInitialComposition072.LIFECYCLE_ORDER),
+			"known scope and native prerequisites for life cycle order");
+		final var known = new HashMap<String, String>();
+		units(candidate, manifest, "STOCK_COMPOSITION").forEach((id, contract) ->
+		{
+			if (contract.startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER + "/")) { programs.put(id, contract); }
+		});
+		try (var in = reader(table(candidate, manifest, AcademyInitialCurriculum072.LIFECYCLE_PROGRAMS)))
+		{
+			header(in, "exactRank", "contract");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var fields = line.split("\t", -1);
+				require(fields.length == 2 && fields[0].matches("[0-9]+:[0-9]+")
+					&& fields[1].startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER + "/")
+					&& known.putIfAbsent(fields[0], fields[1]) == null, "one life cycle order per stock rank");
+			}
+		}
+		return known;
 	}
 
 	private static Path owned(Path root, String value) throws IOException
@@ -344,7 +379,8 @@ public final class AcademyInitialNativeReduction072
 		return proofs;
 	}
 
-	private static Workload writeOrders(Path input, Path remaining, Path retired, Map<Key, String> bindings, Programs programs) throws IOException
+	private static Workload writeOrders(Path input, Path remaining, Path retired, Map<Key, String> bindings, Programs programs,
+		Set<String> issuedFixtures) throws IOException
 	{
 		long original = 0, displaced = 0;
 		final var matched = new HashSet<Key>();
@@ -362,7 +398,7 @@ public final class AcademyInitialNativeReduction072
 				final var key = new Key(f[0], f[2], f[3], f[5]);
 				final var unit = bindings.get(key);
 				final String program = programs.byDriver().get(f[2]);
-				final boolean replaceComposition = program != null && f[1].equals("PRIMITIVE") && f[4].equals("0")
+				final boolean replaceComposition = program != null && !issuedFixtures.contains(f[3]) && f[1].equals("PRIMITIVE") && f[4].equals("0")
 					&& f[6].equals("1") && Arrays.stream(f[8].split(",")).allMatch(programs.replacedUnits()::contains);
 				if (unit == null && !replaceComposition)
 				{

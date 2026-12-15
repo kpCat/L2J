@@ -64,6 +64,7 @@ public final class AcademyInitialCurriculum072
 	private static final String CONSOLIDATION = "initial-shared-law-orders.tsv";
 	private static final String INITIAL_PREPARATION = "ACADEMY_INITIAL_PREPARATION_CONDITIONS/1";
 	static final String EFFECT_PROGRAMS = "stock-effect-programs.tsv";
+	static final String LIFECYCLE_PROGRAMS = "stock-lifecycle-programs.tsv";
 	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
 	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
 	private static final String PHASE_DEFICITS = "initial-phase-deficits.tsv";
@@ -80,7 +81,7 @@ public final class AcademyInitialCurriculum072
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
-		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
+		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, LIFECYCLE_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
 		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION, ROLL_CANDIDATES, EXECUTOR_DEPENDENCIES,
 		AcademyInitialObservedLaw072.DOMAINS);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
@@ -737,13 +738,17 @@ public final class AcademyInitialCurriculum072
 				row(issued, item.getKey(), issue.stage(), issue.plan(), issue.scope());
 			}
 		}
-		try (var ranks = writer(out.resolve("stock-programs.tsv")); var effects = writer(out.resolve(EFFECT_PROGRAMS)))
+		try (var ranks = writer(out.resolve("stock-programs.tsv")); var effects = writer(out.resolve(EFFECT_PROGRAMS));
+			var lifecycle = writer(out.resolve(LIFECYCLE_PROGRAMS)))
 		{
 			row(ranks, "exactRank", "targetRoute", "candidateFunctions", "ordinal", "operator", "statDependencies", "directComposition");
 			row(effects, "exactRank", "contract", "nativeTargetType", "general", "pve", "pvp", "self");
+			row(lifecycle, "exactRank", "contract");
 			for (var entry : programs.entrySet())
 			{
 				final var program = entry.getValue();
+				if (program.declaredOrder().startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER + "/"))
+				{ row(lifecycle, entry.getKey(), program.declaredOrder()); }
 				if (program.effectProgram() != null)
 				{
 					final var phases = program.effectProgram().phases();
@@ -834,6 +839,8 @@ public final class AcademyInitialCurriculum072
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());
 			row(summary, "stockEffectProgramContract", AcademyInitialComposition072.STOCK_PROGRAM);
 			row(summary, "stockDeclaredOrderContract", AcademyInitialComposition072.DECLARED_ORDER, "PARENT_VISIT_ONLY");
+			row(summary, "stockLifecycleOrderContract", AcademyInitialComposition072.LIFECYCLE_ORDER,
+				"PARENT_ORDER_AFTER_NATIVE_PHASE_ENTRY", "NATIVE_INVOCATION_CONDITIONS_CHILDREN_AND_OUTCOMES_RETAINED");
 			row(summary, "stockEffectProgramScope", "PRIMARY_UNREFLECTED_DECLARATION_AFTER_BOUND_RANK_ENTERS_STOCK_APPLY_EFFECTS",
 				"GENERAL_FOR_NONPLAYABLE_SOURCE_ELSE_NATIVE_RECIPIENT_SCOPE", "NATIVE_TARGET_SELECTION_REQUIRED",
 				"DISPATCH,ADMISSION,REFLECTION,EVASION,CONDITIONS,VALUES,REACTIONS_AND_TIMERS_REMAIN_SEPARATE");
@@ -1006,9 +1013,11 @@ public final class AcademyInitialCurriculum072
 		final var rules = AcademyMechanisticModel.candidates(skill, bindings);
 		final String direct = AcademyMechanisticModel.directComposition(skill, bindings, rules)
 			.map(AcademyMechanisticModel.DirectComposition::contract).orElse("-");
+		final var effectProgram = AcademyInitialComposition072.stockProgram(skill, bindings).orElse(null);
+		final String declared = AcademyInitialComposition072.declaredOrder(skill, bindings);
 		return new RankProgram(target, operators, bindings, rules, direct, AcademyInitialRoll072.supports(skill) ? skill : null,
-			AcademyInitialComposition072.supports(skill, bindings), AcademyInitialComposition072.stockProgram(skill, bindings).orElse(null),
-			AcademyInitialComposition072.declaredOrder(skill, bindings));
+			AcademyInitialComposition072.supports(skill, bindings), effectProgram,
+			declared.isEmpty() && effectProgram == null ? AcademyInitialComposition072.lifecycleOrder(skill, bindings) : declared);
 	}
 
 	private static String dispatchKey(Skill skill)
@@ -1697,7 +1706,8 @@ public final class AcademyInitialCurriculum072
 						final String status = unit.work.awaitsExecutor() ? "UNQUALIFIED" : "STOCK_CONDITIONAL";
 						row(work, unit.id, unit.work, unit.contract, unit.members, 0, 0, stage, 0, 0, 0, unit.scope.size(), status,
 							unit.contract.startsWith(AcademyInitialComposition072.DECLARED_ORDER + "/")
-								? "ORDER_FROM_STOCK_AFTER_ADMISSION" : admission(unit.work));
+								? "ORDER_FROM_STOCK_AFTER_ADMISSION" : unit.contract.startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER + "/")
+								? "ORDER_FROM_STOCK_AFTER_NATIVE_PHASE_ENTRY" : admission(unit.work));
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, "-"); }
 						continue;
 					}

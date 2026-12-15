@@ -10,18 +10,40 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.skill.BuffInfo;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Execution;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Probe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Unit;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
-/** Issue and replay boundary without stock bootstrap or native dispatch. */
+/** Evidence contracts and bounded checks of native phase boundaries. */
 public final class AcademyInitialEvidence072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 2 && args[0].equals("--lifecycle-order"))
+		{
+			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+			final Path stock = Path.of(".").toRealPath();
+			require(stock.startsWith(root) && !stock.equals(root) && Boolean.getBoolean("phantom.academy.standalone")
+				&& !Boolean.getBoolean("phantom.academy.live"), "owned stock for native phase check");
+			try
+			{
+				AcademyCampaign.loadCatalogueStock(stock, true);
+				checkLifecycleOrder(88, 76, 5901);
+				checkLifecycleOrder(90, 84, 6830);
+				StockCombatTrainingCapture.requireDatabaseFree();
+				System.out.println("ACADEMY_INITIAL_LIFECYCLE_ORDER_OK");
+			}
+			finally { ThreadPool.shutdown(); }
+			return;
+		}
 		if (args.length == 2 && args[0].equals("--shared-law"))
 		{
 			final var run = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
@@ -176,6 +198,35 @@ public final class AcademyInitialEvidence072Checks
 		checkReservationReuse();
 		checkReceiptExecutors();
 		System.out.println("ACADEMY_INITIAL_EVIDENCE_OK");
+	}
+
+	private static void checkLifecycleOrder(int profession, int level, int skillId) throws Exception
+	{
+		final var rank = AcademyMechanisticModel.rank(skillId, 1);
+		require(rank != null, "exact stock lifecycle rank");
+		final String contract = AcademyInitialComposition072.lifecycleOrder(rank, AcademyMechanics.bindings(rank));
+		require(contract.startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER + "/CAST_START="), "stock scope program for this rank");
+		final String general = java.util.Arrays.stream(contract.split("/")).filter(part -> part.startsWith("APPLY_GENERAL="))
+			.findFirst().orElseThrow().substring("APPLY_GENERAL=".length());
+		final var expected = java.util.Arrays.stream(general.split(">"))
+			.filter(step -> step.contains(":GENERAL:") && step.endsWith(":ATTACH"))
+			.toList();
+		require(expected.size() >= 2, "multi-effect order rather than a singleton comparison");
+		StockCombatTrainingCapture.auditBook058(profession, level, actor ->
+		{
+			final var admitted = new BuffInfo(actor, actor, rank);
+			final var skipped = new BuffInfo(actor, actor, rank);
+			PlayerNativeWork.run(actor, AcademyInitialComposition072.LIFECYCLE_ORDER, () ->
+			{
+				rank.applyEffectScope(EffectScope.GENERAL, admitted, false, true);
+				rank.applyEffectScope(EffectScope.GENERAL, skipped, false, false);
+			});
+			final var actual = admitted.getEffects().stream().map(effect -> AcademyMechanics.ordinalOf(rank, EffectScope.GENERAL, effect)
+				+ ":GENERAL:" + effect.getClass().getSimpleName() + ":ATTACH").toList();
+			require(expected.equals(actual) && skipped.getEffects().isEmpty(), "observed order is conditional on native scope admission");
+			System.out.println("ACADEMY_SCOPE_ORDER rank=" + skillId + ":1 actual=" + actual);
+			return null;
+		});
 	}
 
 	private static void checkReservationReuse() throws IOException

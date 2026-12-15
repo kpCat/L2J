@@ -22,9 +22,11 @@ final class AcademyInitialComposition072
 	static final String VERSION = "ORDERED_NATIVE_CALLBACK_WITNESSES/1";
 	static final String STOCK_PROGRAM = "ACADEMY_STOCK_EFFECT_PROGRAM/2";
 	static final String DECLARED_ORDER = "ACADEMY_STOCK_DECLARED_ORDER/1";
+	static final String LIFECYCLE_ORDER = "ACADEMY_STOCK_LIFECYCLE_ORDER/1";
 	static final String MATCHED = "NATIVE_CALLBACK_ORDER_MATCHED";
 	private static final Set<String> VENUES = Set.of("PVP", "PVE", "red", "blue", "RAID_WITH_GUARDS", "RAID_UNGUARDED");
 	private static final Set<EffectScope> SCOPES = Set.of(EffectScope.GENERAL, EffectScope.PVE, EffectScope.PVP, EffectScope.SELF);
+	private static final Set<String> LIFECYCLE_EVENTS = Set.of("EffectPoint", "Toggle", "SkillFly", "ChannelSkill", "ChannelUpkeep");
 
 	private record Step(int ordinal, EffectScope scope, String handler, boolean instant) { }
 
@@ -107,6 +109,62 @@ final class AcademyInitialComposition072
 		final var steps = declaration(skill, Set.of(binding.scope()));
 		return steps.size() == 1 && steps.getFirst().ordinal() == binding.ordinal() && binding.ordinal() >= 0
 			? DECLARED_ORDER + "/SINGLE_PARENT_VISIT/" + StockProgram.encode(steps) : "";
+	}
+
+	/**
+	 * Order of the parent callbacks after the native phase has been entered. A
+	 * visit can be refused, and a visited effect can change state or invoke a
+	 * child. None of those outcomes is implied by this program.
+	 */
+	static String lifecycleOrder(Skill skill, List<AcademyMechanics.Binding> bindings)
+	{
+		if (skill == null || skill.isGMSkill() || bindings.isEmpty()
+			|| bindings.stream().anyMatch(binding -> !binding.researchable())) { return ""; }
+		if (bindings.size() == 1 && bindings.getFirst().scope() == null)
+		{
+			// An intrinsic with no sibling has no inter-operator order to learn.
+			return LIFECYCLE_ORDER + "/SINGLE_INTRINSIC/" + AcademyInitialCurriculum072.bindingKey(bindings.getFirst());
+		}
+		if (!skill.isActive() || skill.isPassive()) { return ""; }
+		final var intrinsic = bindings.stream().filter(binding -> binding.scope() == null).toList();
+		// These are event boundaries outside the effect list. Their invocation,
+		// attribution and state changes remain separate native obligations.
+		if (intrinsic.stream().anyMatch(binding -> !LIFECYCLE_EVENTS.contains(binding.handler()))) { return ""; }
+		final var declared = declaration(skill, java.util.EnumSet.allOf(EffectScope.class));
+		if (declared.isEmpty() || declared.stream().anyMatch(step -> step.scope() == EffectScope.PASSIVE)
+			|| declared.size() + intrinsic.size() != bindings.size()) { return ""; }
+		for (int i = 0; i < declared.size(); i++)
+		{
+			final var step = declared.get(i);
+			final var binding = bindings.get(i);
+			if (step.ordinal() != i || binding.ordinal() != i || binding.scope() != step.scope() || !binding.handler().equals(step.handler()))
+			{ return ""; }
+		}
+		final var launchScopes = skill.channelingEffectsOnlyOnTick() ? List.<EffectScope>of() : List.of(EffectScope.CHANNELING);
+		return String.join("/", LIFECYCLE_ORDER,
+			"CAST_START=" + visits(declared, false, List.of(EffectScope.START)),
+			"APPLY_GENERAL=" + visits(declared, true, List.of(EffectScope.GENERAL), launchScopes),
+			"APPLY_PVE=" + visits(declared, true, List.of(EffectScope.GENERAL, EffectScope.PVE), launchScopes),
+			"APPLY_PVP=" + visits(declared, true, List.of(EffectScope.GENERAL, EffectScope.PVP), launchScopes),
+			"APPLY_SELF=" + visits(declared, true, List.of(EffectScope.SELF)),
+			"CHANNEL_TICK=" + (skill.isChanneling() ? visits(declared, false, List.of(EffectScope.CHANNELING)) : ""),
+			"BUFF_END_CANDIDATES=" + visits(declared, false, List.of(EffectScope.END)),
+			"NATIVE_EVENTS=" + intrinsic.stream().map(AcademyMechanics.Binding::handler).collect(Collectors.joining(",")));
+	}
+
+	private static String visits(List<Step> declared, boolean attach, List<EffectScope> scopes)
+	{
+		return visits(declared, attach, scopes, List.of());
+	}
+
+	private static String visits(List<Step> declared, boolean attach, List<EffectScope> scopes, List<EffectScope> appended)
+	{
+		final var visitOrder = java.util.stream.Stream.concat(scopes.stream(), appended.stream())
+			.flatMap(scope -> declared.stream().filter(step -> step.scope() == scope)).toList();
+		final var instants = visitOrder.stream().filter(Step::instant);
+		// Skill.applyEffects completes the admitted BuffInfo after its scope visits.
+		return StockProgram.encode((attach ? java.util.stream.Stream.concat(instants,
+			visitOrder.stream().filter(step -> !step.instant())) : instants).toList());
 	}
 
 	private static List<Step> declaration(Skill skill)
