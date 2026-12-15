@@ -3736,7 +3736,7 @@ public final class AcademyInitialCurriculumFit072
 				final var choice = legacy ? new AcademyInitialPolicyFixtures072.Choice(Integer.parseInt(f[3]), Integer.parseInt(f[4]))
 					: new AcademyInitialPolicyFixtures072.Choice(AcademyInitialPolicyFixtures072.Variation.valueOf(f[3]),
 						Integer.parseInt(f[4]), Integer.parseInt(f[5]));
-				final boolean startingHealth = choice.variation() == AcademyInitialPolicyFixtures072.Variation.LEAD_STARTING_HP;
+				final boolean startingHealth = choice.variation().variesStartingHealth();
 				require(order.stage() == stage && (startingHealth ? order.execution() == Execution.PRIMITIVE && order.objective().component()
 					: order.execution() == Execution.COMPARISON || order.execution() == Execution.POLICY_EPISODE
 						|| order.execution() == Execution.PRIMITIVE && AcademyInitialComposition072.ordinarySource(order.objective())),

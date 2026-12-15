@@ -2918,6 +2918,7 @@ public final class AcademyInitialCurriculum072
 		int npcCastSourceAdded = 0;
 		int npcCastPartyMemberAdded = 0;
 		int healthAdded = 0;
+		int healthBoundaryAdded = 0;
 		int afterOpponent = residual.size();
 		try (var writer = writer(out.resolve(AcademyInitialPolicyFixtures072.FILE)))
 		{
@@ -2925,8 +2926,10 @@ public final class AcademyInitialCurriculum072
 			if (!candidates.isEmpty())
 			{
 				final var stock = new AcademyInitialPolicyFixtures072();
-				for (boolean startingHealth : List.of(false, true))
+				for (int pass = 0; pass < 3; pass++)
 				{
+					final boolean startingHealth = pass > 0;
+					final boolean healthBoundary = pass == 2;
 					final var phaseRequests = startingHealth ? healthWanted : wanted;
 					for (var request : phaseRequests.entrySet())
 					{
@@ -2940,7 +2943,8 @@ public final class AcademyInitialCurriculum072
 							final var edges = members.get(parent.id()).stream().filter(edge -> startingHealth
 								? startingHealthSource(edge.probe(), edge.unit().work) : opponentSource(edge.probe(), stage, edge.unit().work)).toList();
 							int contributed = 0;
-							final var choices = startingHealth ? AcademyInitialPolicyFixtures072.startingHealthChoices(recipe, stage) : opponents;
+							final var choices = healthBoundary ? AcademyInitialPolicyFixtures072.additionalStartingHealthChoices(recipe, stage)
+								: startingHealth ? AcademyInitialPolicyFixtures072.startingHealthChoices(recipe, stage) : opponents;
 							for (var replacement : choices)
 							{
 								if (contributed == OPPONENT_FIXTURES_PER_TEMPLATE || edges.stream().noneMatch(edge -> lacksWitness(edge, stage))) { break; }
@@ -2958,7 +2962,8 @@ public final class AcademyInitialCurriculum072
 								secondsByFixture.put(fixture, (short) variant.durationSeconds());
 								final boolean withheld = protectedFixtures.contains(parent.fixturePin()) || historicalDrivers.contains(parent.id())
 									|| issuedFixtures.containsKey(parent.fixturePin());
-								if (startingHealth) { healthAdded++; }
+								if (healthBoundary) { healthBoundaryAdded++; }
+								else if (startingHealth) { healthAdded++; }
 								else if (parent.component())
 								{
 									mechanicalAdded++;
@@ -2995,6 +3000,7 @@ public final class AcademyInitialCurriculum072
 		counts.put("stockNpcCastSourceRepresentativesReserved", npcCastSourceAdded);
 		counts.put("stockNpcCastPartyMembersReserved", npcCastPartyMemberAdded);
 		counts.put("stockStartingHealthRepresentativesReserved", healthAdded);
+		counts.put("stockStartingHealthBoundaryReserves", healthBoundaryAdded);
 		counts.put("stockStartingHealthRequirementsBefore", afterOpponent);
 		return residual.stream().filter(Need::open).toList();
 	}

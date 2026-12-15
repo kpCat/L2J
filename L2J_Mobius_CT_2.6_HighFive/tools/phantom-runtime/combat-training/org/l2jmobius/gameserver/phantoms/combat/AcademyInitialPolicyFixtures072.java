@@ -24,12 +24,20 @@ final class AcademyInitialPolicyFixtures072
 	private static final String OPPONENT_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/1";
 	private static final String PARTY_LOADOUT_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/2";
 	private static final String NPC_CAST_PARTY_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/4";
-	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/5";
+	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/6";
 	static final String FILE = "initial-policy-representatives.tsv";
 	static final String[] LEGACY_COLUMNS = { "driver", "sourceDriver", "stage", "opponentSlot", "stockOpponent" };
 	static final String[] COLUMNS = { "driver", "sourceDriver", "stage", "variation", "slot", "definitionOrOtherSlot" };
 
-	enum Variation { OPPONENT, PARTY_LOADOUT, NPC_CAST_SOURCE, NPC_CAST_PARTY_MEMBER, LEAD_STARTING_HP }
+	enum Variation
+	{
+		OPPONENT, PARTY_LOADOUT, NPC_CAST_SOURCE, NPC_CAST_PARTY_MEMBER, LEAD_STARTING_HP, LEAD_HP_BOUNDARY;
+
+		boolean variesStartingHealth()
+		{
+			return this == LEAD_STARTING_HP || this == LEAD_HP_BOUNDARY;
+		}
+	}
 	record Choice(Variation variation, int slot, int value)
 	{
 		Choice(int slot, int definition) { this(Variation.OPPONENT, slot, definition); }
@@ -83,6 +91,15 @@ final class AcademyInitialPolicyFixtures072
 			case QUALIFICATION -> List.of(new Choice(Variation.LEAD_STARTING_HP, 0, 870), new Choice(Variation.LEAD_STARTING_HP, 0, 570));
 			case BLIND -> List.of(new Choice(Variation.LEAD_STARTING_HP, 0, 820), new Choice(Variation.LEAD_STARTING_HP, 0, 520));
 		};
+	}
+
+	/** Reserve actual resource states after the existing inputs. Phases have disjoint HP values. */
+	static List<Choice> additionalStartingHealthChoices(Recipe recipe, Stage phase)
+	{
+		if (startingHealthChoices(recipe, phase).isEmpty()) { return List.of(); }
+		final int shift = 13 * phase.ordinal();
+		return java.util.stream.IntStream.of(988, 688, 958, 658, 928, 628, 898, 598, 808, 478, 778, 448)
+			.mapToObj(hp -> new Choice(Variation.LEAD_HP_BOUNDARY, 0, hp - shift)).toList();
 	}
 
 	List<Choice> choices(Recipe source)
@@ -155,6 +172,8 @@ final class AcademyInitialPolicyFixtures072
 			|| !parent.blindFixturePin().isEmpty()) { return null; }
 		if (choice.variation() == Variation.LEAD_STARTING_HP)
 		{ return parent.component() && startingHealthChoices(source, phase).contains(choice) ? substituteStartingHealth(source, choice.value()) : null; }
+		if (choice.variation() == Variation.LEAD_HP_BOUNDARY)
+		{ return parent.component() && additionalStartingHealthChoices(source, phase).contains(choice) ? substituteStartingHealth(source, choice.value()) : null; }
 		if (!supports(source)) { return null; }
 		if (choice.variation() == Variation.NPC_CAST_SOURCE) { return substituteNpcCastSource(parent, source, choice, phase); }
 		if (choice.variation() == Variation.NPC_CAST_PARTY_MEMBER) { return substituteNpcCastPartyMember(parent, source, choice, phase); }
