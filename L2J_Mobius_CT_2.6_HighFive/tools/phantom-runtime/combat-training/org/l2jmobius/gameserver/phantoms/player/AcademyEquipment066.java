@@ -388,23 +388,32 @@ public final class AcademyEquipment066
 		return !kamael || item.getItemType() != ArmorType.HEAVY && item.getItemType() != ArmorType.MAGIC;
 	}
 
-	/** A refusal that holds even if the eventual owner qualifies as a clan leader. */
-	public static int refusedOpeningItem(int classId, Gear gear)
+	public record OpeningGearAdmission(int refusedItem, boolean unresolvedConditions) { }
+
+	/** Static wearer conditions. A refusal holds even if the eventual owner qualifies as a clan leader. */
+	public static OpeningGearAdmission openingGearAdmission(int classId, Gear gear)
 	{
 		final var profession = PlayerClass.getPlayerClass(classId);
-		if (profession == null) { return 0; }
+		if (profession == null) { return new OpeningGearAdmission(0, true); }
+		boolean unresolved = false;
 		for (var piece : gear.pieces())
 		{
 			final var item = ItemData.getInstance().getTemplate(piece.id());
-			if (item == null) { continue; }
-			if (!classEquipment(profession, item)) { return piece.id(); }
-			if (item.allowsSetWearer(profession, true)) { continue; }
+			if (item == null)
+			{
+				unresolved = true;
+				continue;
+			}
+			if (!classEquipment(profession, item)) { return new OpeningGearAdmission(piece.id(), true); }
+			if (item.allowsSetWearer(profession, false)) { continue; }
 			// This stock reader rejects an unknown condition for every class. One accepting class
 			// proves that the whole condition is composed of the supported wearer predicates.
-			if (java.util.Arrays.stream(PlayerClass.values()).anyMatch(other -> item.allowsSetWearer(other, true)))
-			{ return piece.id(); }
+			if (!item.allowsSetWearer(profession, true)
+				&& java.util.Arrays.stream(PlayerClass.values()).anyMatch(other -> item.allowsSetWearer(other, true)))
+			{ return new OpeningGearAdmission(piece.id(), true); }
+			unresolved = true;
 		}
-		return 0;
+		return new OpeningGearAdmission(0, unresolved);
 	}
 
 	public static boolean allowsSetWearer(ItemTemplate item, PlayerClass profession)

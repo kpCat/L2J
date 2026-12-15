@@ -1275,7 +1275,97 @@
     "qualifiedFullCourseEta": null,
     "releaseActivated": false
   },
+  "qualifiedCommonDispatch": {
+    "initialPlan": "6bfa601dab21a59ebee340c5eb07ba85ab65b7db1bbdb6c8e92ea49883917252",
+    "trainer": "8cba9fb65e90d9f8ef16a4434687ee61ac1750ce7ca9d77b14cd9a4bddc28305",
+    "sourcePlan": "580a01a2815528658410d87e07bd9708aefcddd2c91fa418a6e488fd132f8dca",
+    "scope": "dispatch/o/BASIC_OR_SCENE/BASIC_OR_SCENE/executor/ACTOR",
+    "unit": "a24790c4e6650590150514df24888e5879aca8d576bbe4745731dd5ed0be884b",
+    "driversSharingAdmission": 81749,
+    "otherUnitCountPerDriverHistogram": {
+      "8": 20950,
+      "9": 22221,
+      "10": 37506,
+      "11": 1072
+    },
+    "baseline": {
+      "physicalAttempts": 2,
+      "phase": "FIT",
+      "boundary": "PANEL_NOT_ADMITTED",
+      "refusal": "UNSUPPORTED_EXACT_STOCK_GEAR_CONDITION"
+    },
+    "revised": {
+      "physicalAttempts": 6,
+      "replayPhysicalAttempts": 0,
+      "phasePins": {
+        "FIT": "8692cb4a835ac043aae59a417b152b1ac8a4d2f52d510e5f5afb02be212c3e07",
+        "QUALIFICATION": "c7bf7c88e38eee391882b2e02f89eea1d6761876dfdabd1dd260e4188b6d5c5b",
+        "BLIND": "e35b0a6d04b7cac3c7bdd4e8987ab80092743148c4772d1e95bffb180246bd52"
+      },
+      "phaseFixtures": {
+        "FIT": [
+          "003fbf1ac69e891137b797ec135c034fbb4f5ae25664a281843636afe58bc14d",
+          "25fee26ec5595f4b44dadfe78ea37d16d48f8172409bfdc978cccb40743ed96d"
+        ],
+        "QUALIFICATION": [
+          "19c015e039aa10abaf0381668dd16077305029c45061615c18f7419f93f76293",
+          "2875787f2e68a8bf466ad814a3f792a9596a714c9c5d95b1500fb95e35115fc2"
+        ],
+        "BLIND": [
+          "00051968112ea0aaee6a321af946db74115be85b2242ec2ac118f00ad7ab7c3f",
+          "1154d016524142909beb6b249fcf56cff4654a742fb2f817bf543ce7fc602e26"
+        ]
+      },
+      "stockBudget": [
+        30268,
+        45536
+      ],
+      "mainArms": 22509,
+      "dispatchPanelsChanged": 1,
+      "preservedDriverRows": 319108,
+      "preservedOriginalBlind": 26,
+      "preservedHistoricalFit": 67,
+      "exactRemainingReservationsForThisAdmission": 0
+    },
+    "newCourseReceipts": 0,
+    "newVerifiedRows": 0,
+    "acceptedActualClosures": 40,
+    "releaseActivated": false,
+    "qualifiedFullCourseEta": null,
+    "benchmarks": {
+      "baselineWallMs": 50064,
+      "baselineCpuMs": 47391,
+      "planWallMs": 135293,
+      "planCpuMs": 132422,
+      "fitQualBlindWallMs": 56668,
+      "fitQualBlindCpuMs": 47000,
+      "replayWallMs": 19658,
+      "replayCpuMs": 19062
+    }
+  },
   "pins": {
+    "family-admission-qualification-072": "325d8789e90fda939854de5d2ad0dbb713738a756f9f800966da715dcf7d146b",
+    "dispatch-witness-independent": "8c8b991ee858d74f03529322c40a510e2dc9e8593f716d0c7f4a0a478e9e6819",
+    "dispatch-witness-replay/a24790c4e6650590150514df24888e5879aca8d576bbe4745731dd5ed0be884b.tsv": "6e422d59c2803b98d29591ef2effaeede77494585949946d3532ee2ff0e05b7c",
+    "dispatch-witness-replay/summary.tsv": "a0fddfdf6ac2bf3ad0d4ed771e345a57ccf828fe276252e490a12c4c5c7cffc1",
+    "dispatch-witness-replay/family-agenda.tsv": "851b4270899d359e623bbd599ad74a327c56ffae85d0ac759fd7de09f7420fa3",
+    "initial-mechanical-proofs/59aeac09db209fe1c6fd6cc318c634cd2df68ba53339f3c1e97084fe86d737c0.tsv": "8692cb4a835ac043aae59a417b152b1ac8a4d2f52d510e5f5afb02be212c3e07",
+    "initial-mechanical-proofs/d712b92a241b96b7a35b2619e7b1573d8be9bd23624dee02d28ca6a7fe89212e.tsv": "c7bf7c88e38eee391882b2e02f89eea1d6761876dfdabd1dd260e4188b6d5c5b",
+    "initial-mechanical-proofs/89d63a7f5a0cf619acfc0e8a1bd18c6515b80af54b5292c0e5964b7575d14aee.tsv": "e35b0a6d04b7cac3c7bdd4e8987ab80092743148c4772d1e95bffb180246bd52",
+    "dispatch-witness-course/summary.tsv": "6bfa601dab21a59ebee340c5eb07ba85ab65b7db1bbdb6c8e92ea49883917252",
+    "dispatch-witness-cost/summary.tsv": "2d0dd9f8c516a26c3320363838c7bcc9513eee967290e2d04570675ccab85f34",
+    "dispatch-witness-agenda/summary.tsv": "b5d698e9212c7a3a4210a29c8c96aba73a7646e225dc6299de6a5e55149dcdbe",
+    "dispatch-witness-independent.log": "94ccbd5090df65313b338b5bfee9d6fc04b14e41119618287f4cbaeb15a9fdc8",
+    "dispatch-witness-replay.log": "22e7a123e6eded1019b4d9e73a31ec9b56831b80481442f4284b35e2fd9bd234",
+    "dispatch-witness-compile.err": "c6dd698b875a138c1bd451286c1bac4d37bf7bc2a04f676dfd20a3fe78778a7f",
+    "dispatch-witness-agenda/initial-orders.tsv": "5424ea836d5aa044ab25b6f692e72e3a1dd4e92f9912e864ef3f657502d24fc7",
+    "build/AcademyDispatchWitnessTrainer.jar": "8cba9fb65e90d9f8ef16a4434687ee61ac1750ce7ca9d77b14cd9a4bddc28305",
+    "initial-fit-observations/44c95b91726aad7245ebd1826b5c8fabd9684a8489ce882824a54ebacd21f302.tsv": "97ede8eba6917dbe8f2d30b0f154ff3cb510e53394463c2b6876beeb2739d244",
+    "initial-fit-observations/43f4017f8740ff8ff9136b25c6be367c4866a3b012224c3fdf9efb1657887830.tsv": "2e8b0cae8600da2d5efb0cde9075eedcab30053f653d4e039a8762f13ebfd559",
+    "dispatch-witness-course/initial-orders.tsv": "46324f7b36ed0ea99ed0d825941e4b214736af3fcfeea81ab81c51505530418d",
+    "dispatch-witness-course/initial-members.tsv.gz": "9390b539ac9a26c8ff94f518914a61444338d3470717d361e0e261c4bc667494",
+    "dispatch-witness-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+    "dispatch-witness-course/retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
     "factorized-initial-072/summary.tsv": "580a01a2815528658410d87e07bd9708aefcddd2c91fa418a6e488fd132f8dca",
     "factorized-cost-072/summary.tsv": "64500b99315fb10db3e22cc33359aa6a29c340a83b337646a818a187c6ce0ec4",
     "factorized-agenda-072/summary.tsv": "681e79099b3f5d7ebda45c2dd0a4c3fbe4c865ac08143c50755e03c7dc278e1f",

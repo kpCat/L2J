@@ -302,7 +302,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> stockBasicWithNativeSecondary = new HashSet<>();
 	private final Map<String, AcademyStockLocalTransition072.Kind> stockLocal = new HashMap<>();
 	private final Map<String, AttackProgram> stockAttackPrograms = new TreeMap<>();
-	private final Map<StockWearer, Integer> openingGearRefusals = new HashMap<>();
+	private final Map<StockWearer, AcademyEquipment066.OpeningGearAdmission> openingGear = new HashMap<>();
 	private final Map<String, String> openingZoneRefusals = new HashMap<>();
 	private final Map<Integer, Boolean> stockThreatTemplates = new HashMap<>();
 	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
@@ -342,7 +342,7 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, Map<String, Map<Integer, AcademyInitialObservedLaw072.Slot>>> observedShapes = new HashMap<>();
 
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
-		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal, boolean admittedThreatDomain,
+		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal, boolean unresolvedOpeningGear, boolean admittedThreatDomain,
 		Skill npcThreatRank, AcademyInitialSceneOutcome072 opening) { }
 	private record ZoneAdmission(AcademyInitialZoneAdmission072 guard, String evidence) { }
 	private record StockWearer(int profession, AcademyScenarioSpec.Gear gear) { }
@@ -707,13 +707,16 @@ public final class AcademyInitialCurriculum072
 		final boolean ordinaryCast = (policy.equals("PVE") || policy.equals("PVP") || policy.equals("red") || policy.equals("blue"))
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
 		final boolean ordinaryCallbackTrace = AcademyInitialComposition072.ordinaryScene(setup);
-		final String preparationRefusal = ordinaryCallbackTrace ? openingGearRefusal(recipe) : AcademyInitialSceneOutcome072.preparationRefusal(setup);
+		final var gear = openingGearAdmission(recipe);
+		final String preparationRefusal = ordinaryCallbackTrace
+			? gear.refusedItem() == 0 ? "" : "ACADEMY_INITIAL_GEAR_ADMISSION/1/EXACT_STOCK_GEAR_CONDITION/" + gear.refusedItem()
+			: AcademyInitialSceneOutcome072.preparationRefusal(setup);
 		final boolean admittedThreatDomain = !threatProof.isEmpty() && ordinaryCallbackTrace
 			&& setup.npcs().stream().allMatch(npc -> stockThreatTemplates.computeIfAbsent(npc.id(), AcademyStockThreat072::stockTemplate));
 		return new Scene(recipeInputFacts(recipe), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
 			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
 			!preparationRefusal.isEmpty() ? preparationRefusal
-				: ordinaryCallbackTrace && execution.stockPreparation() ? initialPreparationRefusal(setup) : "", admittedThreatDomain,
+				: ordinaryCallbackTrace && execution.stockPreparation() ? initialPreparationRefusal(setup) : "", gear.unresolvedConditions(), admittedThreatDomain,
 			threatSourceProof.isEmpty() ? null : npcThreatRank(setup), AcademyInitialSceneOutcome072.opening(setup));
 	}
 
@@ -740,20 +743,22 @@ public final class AcademyInitialCurriculum072
 			&& template.getSkills().get(cast.id()) == rank ? rank : null;
 	}
 
-	private String openingGearRefusal(Recipe recipe)
+	private AcademyEquipment066.OpeningGearAdmission openingGearAdmission(Recipe recipe)
 	{
 		final var setup = recipe.setup();
 		final int[] left = recipe.leftClasses(), right = recipe.rightClasses();
+		boolean unresolved = false;
 		for (int i = 0; i < left.length + right.length; i++)
 		{
 			final var actor = i < left.length ? setup.left().get(i) : setup.right().get(i - left.length);
 			if (actor.gear() == null) { continue; }
 			final int profession = i < left.length ? left[i] : right[i - left.length];
-			final int refused = openingGearRefusals.computeIfAbsent(new StockWearer(profession, actor.gear()),
-				input -> AcademyEquipment066.refusedOpeningItem(input.profession(), input.gear()));
-			if (refused > 0) { return "ACADEMY_INITIAL_GEAR_ADMISSION/1/EXACT_STOCK_GEAR_CONDITION/" + refused; }
+			final var admission = openingGear.computeIfAbsent(new StockWearer(profession, actor.gear()),
+				input -> AcademyEquipment066.openingGearAdmission(input.profession(), input.gear()));
+			if (admission.refusedItem() > 0) { return admission; }
+			unresolved |= admission.unresolvedConditions();
 		}
-		return "";
+		return new AcademyEquipment066.OpeningGearAdmission(0, unresolved);
 	}
 
 	/** Input declarations only. A native dispatch establishes which conditions hold on the actual actors. */
@@ -1023,7 +1028,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "acceptedActualClosures", accepted);
 			row(summary, "existingStockOnly", modelOnly);
 			row(summary, "modelInputsToEvaluate", discoveries);
-			row(summary, "openingGearInputsEvaluated", openingGearRefusals.size());
+			row(summary, "openingGearInputsEvaluated", openingGear.size());
 			row(summary, "distinctReadOnlyStockRankPrograms", programs.size());
 			row(summary, "mechanicalContract", "EXACT_SOURCE_AND_TARGET_BEFORE_FUNCTION,GUARDED_COMPOSITION_BEFORE_SETTLEMENT");
 			row(summary, "applicabilityContract", "EACH_ADMISSION_DEPENDENCY_REQUIRED_AT_ACTUAL_VALUES");
@@ -2863,10 +2868,17 @@ public final class AcademyInitialCurriculum072
 		// Test dispatch with independent witnesses that can open without a separate status cast.
 		// The exact status program and its outcome retain their own obligations.
 		final var ordinary = candidates.stream().filter(p -> statusCasts(p) == 0 && !recipientStatusFixtures.contains(p.fixture())).toList();
-		return ordinary.size() >= unit.minimum && ordinary.stream().flatMap(p -> p.strata().stream())
-			.collect(java.util.stream.Collectors.toSet()).containsAll(unit.scope) ? ordinary : candidates;
+		final var pool = coversPanel(unit, ordinary) ? ordinary : candidates;
+		final var predictable = pool.stream().filter(p -> !scenes.get(p.fixture()).unresolvedOpeningGear()).toList();
+		// An unproved paperdoll must not stand in for an otherwise available witness of dispatch.
+		return coversPanel(unit, predictable) ? predictable : pool;
 	}
 
+	private static boolean coversPanel(Unit unit, List<Probe> candidates)
+	{
+		return candidates.size() >= unit.minimum && candidates.stream().flatMap(p -> p.strata().stream())
+			.collect(java.util.stream.Collectors.toSet()).containsAll(unit.scope);
+	}
 
 	private int reservationShares(Probe probe)
 	{
