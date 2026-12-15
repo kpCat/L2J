@@ -905,6 +905,10 @@ public final class AcademyScenario066
 					else { issued[0] = linked == null ? actor.useMagic(skill, false, false) : linked.useMagic(skill, false, false); }
 				});
 				if (!issued[0]) { return refused("NATIVE_DISPATCH_REFUSED"); }
+				if (initialCurriculum && !guideCubic)
+				{
+					AcademyStockDispatch072.observe(metrics, recipe.setup(), skill, itemId, item != null, linked != null, pinnedLink);
+				}
 				final boolean periodic = bindings.stream().anyMatch(b -> b.mechanism().name().contains("PERIODIC"));
 				final int endSeconds = endObservationSeconds(skill);
 				final boolean waitForEnd = endSeconds > 0 && endSeconds <= recipe.durationSeconds();

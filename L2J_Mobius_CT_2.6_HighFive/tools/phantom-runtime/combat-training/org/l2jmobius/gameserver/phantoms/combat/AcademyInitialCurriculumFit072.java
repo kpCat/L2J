@@ -2027,11 +2027,20 @@ public final class AcademyInitialCurriculumFit072
 			{
 				case COMPOSITION -> AcademyInitialComposition072.assess(order.objective(), block.recipe(), guard.contract(), nativeResult.result());
 				case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.assess(order.objective(), block.recipe(), guard.contract(), nativeResult.result());
-				default -> mechanicalAdmission(order.objective(), nativeResult.result());
+				default -> stockDispatchAdmission(guard.contract(), block, nativeResult.result());
 			};
 		}
 		row(out, order.objective().id(), order.fixture(), order.seed(), nativeResult == null ? "-" : nativeResult.pin(), status, reservation);
 		return status;
+	}
+
+	private static String stockDispatchAdmission(String contract, Block block, Result result)
+	{
+		final var objective = block.order().objective();
+		final String status = mechanicalAdmission(objective, result);
+		if (!status.equals("NATIVE_ADMITTED") || !AcademyStockDispatch072.covers(contract)) { return status; }
+		return AcademyStockDispatch072.matches(objective, block.recipe().setup(), contract, result)
+			? status : "SHARED_DISPATCH_PATH_NOT_ATTRIBUTED";
 	}
 
 	private static String mechanicalAdmission(Objective objective, Result result)

@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -263,6 +264,8 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> unavailableNativeDrivers = new HashSet<>();
 	private final Map<String, String> rollByDriver = new HashMap<>();
 	private final Map<String, String> dispatchByDriver = new HashMap<>();
+	private final String dispatchControl;
+	private final Set<String> factoredDispatchCandidates;
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
 	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
@@ -293,8 +296,11 @@ public final class AcademyInitialCurriculum072
 		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill rollRank, boolean nativeComposition,
 		AcademyInitialComposition072.StockProgram effectProgram) { }
 
-	public static void main(String[] args) throws Exception
+	public static void main(String[] inputArgs) throws Exception
 	{
+		final int factorOffset = inputArgs.length - 3;
+		final boolean factorStockDispatch = factorOffset >= 9 && inputArgs[factorOffset].equals("--factor-stock-dispatch");
+		final String[] args = factorStockDispatch ? Arrays.copyOf(inputArgs, factorOffset) : inputArgs;
 		final boolean privateServitor = args.length > 9 && args[9].equals("--private-servitor-engine");
 		final int projectionOffset = privateServitor ? 12 : 9;
 		final boolean preparationEngine = args.length > projectionOffset && args[projectionOffset].equals("--stock-preparation-engine");
@@ -306,7 +312,7 @@ public final class AcademyInitialCurriculum072
 				+ " <applicability feedback plan> <feedback plan SHA> [--private-servitor-engine <source engine JAR> <private exit proof>]"
 				+ " [--stock-preparation-engine <tested parent engine> <exact projector engine SHA>]"
 				+ " [--rank-plan <qualified rank plan> <rank plan SHA>]"
-				+ " [<sealed initial FIT result> <FIT SHA>]...");
+				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var catalogue = AcademyCampaign.plain(Path.of(args[1]));
 		final var wave = AcademyCampaign.plain(Path.of(args[3]));
@@ -335,8 +341,12 @@ public final class AcademyInitialCurriculum072
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
+			final String dispatchControl = factorStockDispatch ? inputArgs[factorOffset + 2] : "";
+			final Set<String> factoredDispatchCandidates = factorStockDispatch
+				? eligibleDispatch(AcademyCampaign.plain(Path.of(inputArgs[factorOffset + 1])), root, dispatchControl, field(source, "index"),
+					execution.environment(), args[2], args[4], args[8], rankSource) : Set.of();
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
-				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution);
+				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, dispatchControl, factoredDispatchCandidates);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
 			{
@@ -352,6 +362,20 @@ public final class AcademyInitialCurriculum072
 			StockCombatTrainingCapture.requireDatabaseFree();
 		}
 		finally { ThreadPool.shutdown(); }
+	}
+
+	private static Set<String> eligibleDispatch(Path path, Path root, String sha, String index, String environment,
+		String catalogue, String wave, String feedback, String rankSource) throws IOException
+	{
+		require(path.startsWith(root) && !path.equals(root), "owned dispatch control plan");
+		final var control = manifest(path, sha, SCHEMA);
+		require(field(control, "index").equals(index) && field(control, "environment").equals(environment)
+			&& field(control, "catalogue").equals(catalogue) && field(control, "sourceWave").equals(wave)
+			&& field(control, "applicabilityFeedback").startsWith(feedback + "\t")
+			&& AcademyInitialEvidence072.rankSource(control).equals(rankSource)
+			&& control.stream().noneMatch(row -> row.startsWith("sharedStockDispatch\t")),
+			"same exact stock, source and rank inputs with separate dispatch panels");
+		return AcademyStockDispatch072.eligibleControl(table(path, control, "initial-units.tsv"));
 	}
 
 	private void protectNativeFit(Path source, String pin) throws IOException
@@ -550,12 +574,14 @@ public final class AcademyInitialCurriculum072
 
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
 		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
-		AcademyInitialExecution072 execution)
+		AcademyInitialExecution072 execution, String dispatchControl, Set<String> factoredDispatchCandidates)
 		throws IOException
 	{
 		this.out = out;
 		index = field(source, "index");
 		this.execution = execution;
+		this.dispatchControl = dispatchControl;
+		this.factoredDispatchCandidates = factoredDispatchCandidates;
 		fitScope = AcademyInitialEvidence072.fitScope(index, execution.environment(), AcademyCampaign.trainerPin(), rankSource);
 		this.rankSource = rankSource;
 		this.qualifiedRanks = qualifiedRanks;
@@ -687,6 +713,11 @@ public final class AcademyInitialCurriculum072
 			row(summary, "distinctReadOnlyStockRankPrograms", programs.size());
 			row(summary, "mechanicalContract", "EXACT_SOURCE_AND_TARGET_BEFORE_FUNCTION,GUARDED_COMPOSITION_BEFORE_SETTLEMENT");
 			row(summary, "applicabilityContract", "EACH_ADMISSION_DEPENDENCY_REQUIRED_AT_ACTUAL_VALUES");
+			if (!dispatchControl.isEmpty())
+			{
+				row(summary, "sharedStockDispatch", AcademyStockDispatch072.CONTRACT, dispatchControl, "TARGET_SIGNATURE_AND_TOPOLOGY_WITNESS_EACH_PHASE",
+					units.values().stream().filter(u -> AcademyStockDispatch072.covers(u.contract)).count());
+			}
 			row(summary, "policyContract", "NATIVE_PAIRED_UTILITY_AND_INDEPENDENT_FROZEN_POLICY_REQUIRED");
 			row(summary, POLICY_AGENDA_FIELD, POLICY_AGENDA);
 			row(summary, "independentOriginalBlind", originalBlind.size());
@@ -980,13 +1011,28 @@ public final class AcademyInitialCurriculum072
 				&& AcademyInitialComposition072.ordinarySource(objective)) { traceableCompositionDrivers.add(objective.id()); }
 		}
 		final String executor = privateDispatch ? "PRIVATE/" + boundary.family() : scene.executor();
-		final String dispatch = "dispatch/" + objective.domain() + "/" + fields[5] + "/" + target + "/executor/" + executor;
-		dispatchByDriver.put(objective.id(), add(Work.APPLICABILITY, dispatch, guardProbe, PARITY_FIXTURES, proof));
+		bindDispatch(objective, fields[5], target, executor, guardProbe, proof);
 		final var setup = scene.strata().stream().filter(f -> !f.startsWith("opponentLevel=")).toList();
 		for (String condition : setup)
 		{
 			add(Work.APPLICABILITY, "setup/" + objective.domain() + "/" + condition, guardProbe, PARITY_FIXTURES, proof);
 		}
+	}
+
+	private void bindDispatch(Objective objective, String source, String target, String executor, Probe probe, List<String> proof)
+	{
+		final String contract = "dispatch/" + objective.domain() + "/" + source + "/" + target + "/executor/" + executor;
+		final var provider = factoredDispatchCandidates.contains(contract) ? AcademyStockDispatch072.provider(objective) : null;
+		if (provider != null && source.equals(provider.source)
+			&& AcademyStockDispatch072.supports(AcademyMechanisticModel.rank(objective.first(), objective.firstRank())))
+		{
+			final var witnesses = new ArrayList<>(probe.strata());
+			witnesses.add("targetAndConditions=" + target);
+			dispatchByDriver.put(objective.id(), add(Work.APPLICABILITY, provider.contract(objective.domain()),
+				probe.within(List.copyOf(witnesses)), PARITY_FIXTURES, proof));
+			return;
+		}
+		dispatchByDriver.put(objective.id(), add(Work.APPLICABILITY, contract, probe, PARITY_FIXTURES, proof));
 	}
 
 	private static Iterable<String> operationsInOrder(List<String> bindings, Set<String> fallback)
@@ -1530,6 +1576,9 @@ public final class AcademyInitialCurriculum072
 				if (compositionPanels == Stage.values().length) { reservedCompositionUnits.add(unit.id); }
 				if (privatePanels == Stage.values().length) { reservedPrivateUnits.add(unit.id); }
 			}
+			require(units.values().stream().filter(unit -> AcademyStockDispatch072.covers(unit.contract))
+				.allMatch(unit -> reservedGuardUnits.contains(unit.id)),
+				"every shared dispatch panel must keep all independent target and topology witnesses");
 			rollBudget = shareRollOrders(work, strata, orders, reservedRollUnits);
 			consolidateLawOrders(orders, lawPanels, reserveJobs);
 			for (var unit : reservations)
@@ -2254,5 +2303,4 @@ public final class AcademyInitialCurriculum072
 		return result;
 	}
 
-	private AcademyInitialCurriculum072() { throw new UnsupportedOperationException(); }
 }
