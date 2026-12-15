@@ -112,24 +112,34 @@ public final class AcademyInitialNativeReduction072
 				&& stockUnits.equals(units(bridgePlan, bridgeManifest, "STOCK_ROLL")), "exact qualified stock roll contracts");
 		}
 		final var bindings = new HashMap<Key, String>();
+		final var priorBindings = new HashMap<Key, String>();
 		final var families = new HashSet<String>();
+		final var currentExact = new HashSet<String>();
 		for (int i = firstBridge; i < args.length; i += 4)
 		{
 			final var nativeReport = bridge(root, args[i], args[i + 1]);
 			final var replay = bridge(root, args[i + 2], args[i + 3]);
 			final var boundary = replay.getFirst().split("\t", -1);
 			final boolean joint = boundary[0].equals(AcademyInitialThreshold072.APPLICATION + "/BATCH");
-			require(!joint || boundary.length == 8 && boundary[4].matches("[op]"), "pinned stock application domain");
-			require(!priorRollPlan || joint, "only the source-proven stock application supports exact reservation continuity");
-			final var selected = joint ? AcademyInitialCurriculumFit072.continuousFamilies(bridgePlan, bridgeManifest, boundary[4]) : stockUnits;
+			require(boundary.length == 8 && (!joint || boundary[4].matches("[op]")), "pinned stock application domain");
+			final boolean inherited = !boundary[1].equals(args[2]);
+			require(!inherited || priorRollPlan && joint && boundary[1].equals(bridgePin),
+				"only source-proven stock application from the declared plan can carry exact reservations");
+			final var selected = joint ? AcademyInitialCurriculumFit072.continuousFamilies(
+				inherited ? bridgePlan : plan, inherited ? bridgeManifest : initial, boundary[4]) : stockUnits;
 			final var admitted = retainBridge(root, nativeReport, replay,
-				bridgePin, index, engine, selected, bindings);
+				inherited ? bridgePin : args[2], index, engine, selected, inherited ? priorBindings : bindings);
 			for (String unit : admitted) { require(families.add(unit), "one independently admitted displacement per stock family"); }
+			if (!inherited && !joint && boundary[6].startsWith(AcademyInitialThreshold072.AUTHORITY)) { currentExact.addAll(admitted); }
 		}
-		final int provedPriorOrders = bindings.size();
-		if (priorRollPlan)
-		{ keepExactOrders(table(bridgePlan, bridgeManifest, "initial-orders.tsv"), originalOrders, bindings); }
-		final int carriedOrders = bindings.size();
+		final int provedPriorOrders = priorBindings.size();
+		if (!priorBindings.isEmpty()) { keepExactOrders(table(bridgePlan, bridgeManifest, "initial-orders.tsv"), originalOrders, priorBindings); }
+		final int carriedOrders = priorBindings.size();
+		final long empiricalSlots = applicationCoveredSampleShortage(plan, initial, cost, currentExact);
+		for (var inherited : priorBindings.entrySet())
+		{
+			require(bindings.putIfAbsent(inherited.getKey(), inherited.getValue()) == null, "one authority per displaced physical order");
+		}
 		final var programs = stockPrograms ? stockPrograms(plan, initial, owned(root, args[programOffset + 1]), args[programOffset + 2])
 			: new Programs(Map.of(), Set.of());
 		final var destination = root.resolve(args[5]);
@@ -167,7 +177,9 @@ public final class AcademyInitialNativeReduction072
 				row(out, "reductionReader", AcademyCampaign.trainerPin());
 			}
 			final var interval = field(cost, "sharedCurrentPhaseConditionalInitialJobs").split("\t", -1);
-			row(out, "conditionalRemainingIncludingRetainedHistory", Long.parseLong(interval[0]) - count, Long.parseLong(interval[1]) - count);
+			if (empiricalSlots > 0) { row(out, "unneededEmpiricalRollSampleSlots", empiricalSlots, "CURRENT_EXACT_THRESHOLD_WITH_NATIVE_APPLICATION_PROOF"); }
+			row(out, "conditionalRemainingIncludingRetainedHistory", Long.parseLong(interval[0]) - count - empiricalSlots,
+				Long.parseLong(interval[1]) - count - empiricalSlots);
 			row(out, "rateAssumption", field(cost, "rateAssumption"));
 			row(out, "qualifiedFullCourseEta", field(cost, "qualifiedFullCourseEta"));
 			row(out, "newCourseReceipts", 0);
@@ -176,6 +188,31 @@ public final class AcademyInitialNativeReduction072
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		AcademyCourseStorage.seal(destination.resolve("summary.tsv"), summary.toString(), 64 * 1024);
+	}
+
+	private static long applicationCoveredSampleShortage(Path plan, List<String> initial, List<String> cost,
+		Set<String> currentExact) throws IOException
+	{
+		if (currentExact.isEmpty()) { return 0; }
+		long samples = 0;
+		try (var in = reader(table(plan, initial, "initial-units.tsv")))
+		{
+			header(in, AcademyInitialCurriculum072.UNIT_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var row = line.split("\t", -1);
+				require(row.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "sealed stock phase sample counts");
+				if (!currentExact.contains(row[0])) { continue; }
+				require(row[1].equals("STOCK_ROLL") && row[10].equals("0"), "only the exact threshold sample quota can be removed");
+				samples += Long.parseLong(row[9]);
+			}
+		}
+		if (samples == 0) { return 0; }
+		final var priced = field(cost, "nativeOrders").split("\t", -1);
+		final var deficits = field(initial, "stockRollDeficits").split("\t", -1);
+		require(priced.length == 6 && deficits.length == 2 && priced[4].equals(deficits[0])
+			&& samples <= Long.parseLong(priced[4]), "only previously priced empirical roll sample slots can be removed");
+		return samples;
 	}
 
 	private static void keepExactOrders(Path prior, Path current, Map<Key, String> bindings) throws IOException

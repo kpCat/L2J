@@ -1830,9 +1830,11 @@ public final class AcademyInitialCurriculum072
 		for (var need : residual)
 		{
 			if (!representativeWork(need.unit().work)) { continue; }
+			// A distribution can require more distinct conditions than an admission panel.
+			final int sources = Math.max(8, need.required());
 			java.util.stream.Stream.concat(need.unit().pool.values().stream(), withheldOpponentTemplates.getOrDefault(need.unit(), List.of()).stream())
 				.filter(need::admits).filter(probe -> healthRepresentativeSource(probe, need.unit().work)).distinct()
-				.limit(8).forEach(p -> wanted.computeIfAbsent(p.id(), unused -> java.util.EnumSet.noneOf(Stage.class)).add(need.stage()));
+				.limit(sources).forEach(p -> wanted.computeIfAbsent(p.id(), unused -> java.util.EnumSet.noneOf(Stage.class)).add(need.stage()));
 		}
 		final var members = new HashMap<String, List<Membership>>();
 		for (var unit : units.values())
@@ -1857,7 +1859,7 @@ public final class AcademyInitialCurriculum072
 			require(baseline.index().equals(index), "representative inputs use the accepted stock fixture source");
 		}
 		final var authored = new HashSet<String>();
-		int added = 0, eventAdded = 0, boundExecutorAdded = 0;
+		int added = 0, eventAdded = 0, boundExecutorAdded = 0, stockRollAdded = 0;
 		try (var out = writer(this.out.resolve(AcademyInitialRepresentative072.FILE)))
 		{
 			row(out, (Object[]) AcademyInitialRepresentative072.COLUMNS);
@@ -1888,6 +1890,7 @@ public final class AcademyInitialCurriculum072
 						policyCombatStates.add(AcademyInitialPolicyFixtures072.statePin(variant));
 						if (event) { eventAdded++; }
 						if (boundExecutor) { boundExecutorAdded++; }
+						if (edges.stream().anyMatch(edge -> edge.unit().work == Work.STOCK_ROLL)) { stockRollAdded++; }
 						authored.add(state);
 						fixedPhaseFixtures.add(fixture);
 						scenes.put(fixture, scenes.get(parent.fixturePin()));
@@ -1907,12 +1910,14 @@ public final class AcademyInitialCurriculum072
 		counts.put("mechanicalRepresentativesReserved", added);
 		counts.put("privateEventHealthRepresentativesReserved", eventAdded);
 		counts.put("boundExecutorHealthRepresentativesReserved", boundExecutorAdded);
+		counts.put("stockRollHealthRepresentativesReserved", stockRollAdded);
 		return residual.stream().filter(Need::open).toList();
 	}
 
 	private boolean healthRepresentativeSource(Probe probe, Work work)
 	{
-		if (probe.execution() != Execution.PRIMITIVE || qualifiedRanks.containsKey(probe.id())) { return false; }
+		if (probe.execution() != Execution.PRIMITIVE || qualifiedRanks.containsKey(probe.id())
+			|| work == Work.STOCK_ROLL && !rollByDriver.containsKey(probe.id())) { return false; }
 		if (stockEventSource(probe.id())) { return true; }
 		final var scene = scenes.get(probe.fixture());
 		if (scene.executor().endsWith("_REVIVAL"))
@@ -1957,7 +1962,8 @@ public final class AcademyInitialCurriculum072
 
 	private static boolean representativeWork(Work work)
 	{
-		return work == Work.APPLICABILITY || work == Work.COMPOSITION || work == Work.MECHANICAL_LAW || work == Work.PRIVATE_EXECUTOR;
+		return work == Work.APPLICABILITY || work == Work.COMPOSITION || work == Work.MECHANICAL_LAW
+			|| work == Work.PRIVATE_EXECUTOR || work == Work.STOCK_ROLL;
 	}
 
 	private Budget schedule(Path programme) throws IOException
@@ -2896,7 +2902,7 @@ public final class AcademyInitialCurriculum072
 
 	private static boolean opponentRepresentativeWork(Work work)
 	{
-		return work == Work.POLICY || work == Work.STOCK_ROLL || representativeWork(work);
+		return work == Work.POLICY || representativeWork(work);
 	}
 
 	private boolean opponentSource(Probe probe, Stage stage, Work work)

@@ -295,7 +295,7 @@ public final class AcademyInitialCurriculumFit072
 		require(!advanceMechanical || guard != null && guard.ready().equals(EnumSet.allOf(Stage.class)),
 			"all mechanical phases must have reserved independent inputs");
 		require(!stockRoll || rollFrontier || jointApplication
-			|| guard != null && guard.work() == Work.STOCK_ROLL && guard.ready().equals(EnumSet.allOf(Stage.class)),
+			|| guard != null && guard.work() == Work.STOCK_ROLL && (thresholdBridge || guard.ready().equals(EnumSet.allOf(Stage.class))),
 			"the stock kernel requires a sealed roll family with three independent panels");
 		// The exact proof concerns the conditional distribution, not an observed result.
 		final String exactThreshold = thresholdBridge ? AcademyInitialThreshold072.proof(guard.contract(), AcademyKnowledge.enginePin()) : "";
@@ -1479,6 +1479,45 @@ public final class AcademyInitialCurriculumFit072
 		return List.copyOf(selected);
 	}
 
+	/** The exact threshold needs application witnesses in every stratum, not a sample to fit its probability. */
+	private static Map<Stage, List<KernelCandidate>> plannedApplicationCandidates(ProofInput input) throws IOException
+	{
+		final var features = new EnumMap<Stage, Map<String, Set<String>>>(Stage.class);
+		try (var in = reader(input.strata()))
+		{
+			header(in, "unit", "stage", "stratum", "witness");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var fields = line.split("\t", -1);
+				require(fields.length == 4, "sealed stock application stratum");
+				if (!fields[0].equals(input.unit())) { continue; }
+				require(fields[3].matches("[a-f0-9]{64}"), "stock application needs an independent input in every named stratum");
+				features.computeIfAbsent(Stage.valueOf(fields[1]), unused -> new HashMap<>())
+					.computeIfAbsent(fields[3], unused -> new HashSet<>()).add(fields[2]);
+			}
+		}
+		final var assigned = new HashSet<String>();
+		final var agenda = new EnumMap<Stage, List<KernelCandidate>>(Stage.class);
+		for (Stage stage : Stage.values())
+		{
+			final var declared = features.get(stage);
+			require(declared != null && !declared.isEmpty(), "stock application reserves witnesses before all three phases");
+			final var candidates = new ArrayList<KernelCandidate>();
+			final var seen = new HashSet<String>();
+			for (var order : input.orders(stage))
+			{
+				require(order.execution() == Execution.PRIMITIVE && order.replicate() == 0 && assigned.add(order.fixture()),
+					"stock application uses distinct physical inputs in the original independent phases");
+				seen.add(order.fixture());
+				candidates.add(new KernelCandidate(order, Set.copyOf(declared.getOrDefault(order.fixture(), Set.of()))));
+			}
+			require(seen.containsAll(declared.keySet()) && candidates.size() >= AcademyInitialCurriculum072.PARITY_FIXTURES,
+				"stock application witnesses belong to the sealed physical agenda");
+			agenda.put(stage, List.copyOf(candidates));
+		}
+		return Map.copyOf(agenda);
+	}
+
 	private static boolean reusedStockRollOrder(Order order) { return order.units().contains(","); }
 
 	static Map<String, String> continuousFamilies(Path plan, List<String> summary, String domain) throws IOException
@@ -1734,7 +1773,8 @@ public final class AcademyInitialCurriculumFit072
 			: Map.of(Stage.FIT, exactThreshold, Stage.QUALIFICATION, exactThreshold, Stage.BLIND, exactThreshold);
 		require(kernels.size() == Stage.values().length, "conditional stock kernel proof required before application");
 		final String authority = exactThreshold.isEmpty() ? kernelReader : AcademyInitialThreshold072.AUTHORITY + exactThreshold;
-		final var agenda = kernelCandidates(input.index(), input.unit(), candidates);
+		final var agenda = !exactThreshold.isEmpty() && !guard.ready().equals(EnumSet.allOf(Stage.class))
+			? plannedApplicationCandidates(input) : kernelCandidates(input.index(), input.unit(), candidates);
 		final var bank = input.root().resolve("initial-roll-application");
 		final var sharedBank = input.root().resolve("initial-fit-observations");
 		if (idle != null && Files.notExists(bank, NOFOLLOW_LINKS)) { Files.createDirectory(bank); }
