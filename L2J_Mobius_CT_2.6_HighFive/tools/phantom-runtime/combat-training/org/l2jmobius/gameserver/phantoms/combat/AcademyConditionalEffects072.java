@@ -31,6 +31,7 @@ final class AcademyConditionalEffects072
 	static final String SCHEMA = "ACADEMY_STOCK_CONDITIONAL_INSTANT_STATE/1";
 	static final String TRAIT_STATE = "ACADEMY_STOCK_CONDITIONAL_TRAIT_STATE/1";
 	static final String TRAIT_CALCULATOR_STATE = "ACADEMY_STOCK_CONDITIONAL_TRAIT_CALCULATOR_STATE/1";
+	static final String CALCULATOR_PAYLOAD = "ACADEMY_STOCK_ADMITTED_CALCULATOR_PAYLOAD/1";
 
 	enum Field { HP, MP, CP, CHARGES, SOULS }
 
@@ -56,6 +57,15 @@ final class AcademyConditionalEffects072
 
 	record Projection(Field field, double before, double after) { }
 	record Callback(EffectScope scope, int index, String handler, Field field) { }
+	record CalculatorCallback(EffectScope scope, int index, String handler)
+	{
+		String contract() { return CALCULATOR_PAYLOAD + "/" + scope + "/" + handler; }
+	}
+
+	static String calculatorFamily(EffectScope scope, String handler)
+	{
+		return handler + "/" + (scope == EffectScope.PASSIVE ? "PASSIVE" : "ACTIVE");
+	}
 	record TraitCallback(int index, String handler, boolean calculator)
 	{
 		String contract() { return traitSchema(calculator) + "/ADMITTED_PASSIVE/" + handler; }
@@ -163,6 +173,72 @@ final class AcademyConditionalEffects072
 	static String selfContract(Callback callback)
 	{
 		return String.join("/", SCHEMA, "ADMITTED_OWNER", callback.scope().name(), callback.handler(), callback.field().name());
+	}
+
+	/** Numeric payload of the stock declarative effect, conditional on native admission. */
+	static Optional<CalculatorCallback> calculatorCallback(Skill rank, EffectScope scope, int index)
+	{
+		if (rank == null || scope == null || index < 0 || rank.isGMSkill() || !rank.hasEffects(scope)
+			|| index >= rank.getEffects(scope).size()) { return Optional.empty(); }
+		final var effect = rank.getEffects(scope).get(index);
+		final var handler = effect.getName();
+		return (handler.equals("Buff") || handler.equals("Debuff"))
+			&& effect.getClass() == EffectHandler.getInstance().getHandler(handler)
+			&& !effect.isInstant() && effect.getTicks() == 0 && effect.getEffectFlags() == EffectFlag.NONE.getMask()
+			&& AcademyPassiveStats.stockFunctionPayload(effect)
+			? Optional.of(new CalculatorCallback(scope, index, handler)) : Optional.empty();
+	}
+
+	/** Run the caller's normal stat query in the private calculator with one additional admitted slot. */
+	static <T> Optional<T> admittedCalculator(Creature source, Creature recipient, Skill rank, CalculatorCallback callback, Supplier<T> read)
+	{
+		if (callback == null || rank == null || !Boolean.getBoolean("phantom.academy.standalone") || Boolean.getBoolean("phantom.academy.live")
+			|| !DatabaseFactory.isDisabledForProcess() || !detachedCalculatorActor(source) || !detachedCalculatorActor(recipient)
+			|| source.getInstanceId() != recipient.getInstanceId() || source != recipient && callback.scope() == EffectScope.SELF
+			|| AcademyMechanisticModel.rank(rank.getId(), rank.getLevel()) != rank
+			|| calculatorCallback(rank, callback.scope(), callback.index()).filter(callback::equals).isEmpty())
+		{ return Optional.empty(); }
+		final var effect = rank.getEffects(callback.scope()).get(callback.index());
+		if (!(recipient instanceof Player player))
+		{
+			// On unpublished NPC or linked scratch state these native single-function
+			// operations have no packet audience, attachment or timer side effects.
+			synchronized (recipient)
+			{
+				if (installedCalculatorOwner(recipient, effect)) { return Optional.empty(); }
+				final var functions = effect.getStatFuncs(source, recipient, rank);
+				try
+				{
+					functions.forEach(recipient::addStatFunc);
+					return Optional.ofNullable(read.get());
+				}
+				finally { functions.reversed().forEach(recipient::removeStatFunc); }
+			}
+		}
+		final var result = new AtomicReference<T>();
+		PlayerNativeWork.run(player, CALCULATOR_PAYLOAD, () ->
+		{
+			if (installedCalculatorOwner(recipient, effect)) { return; }
+			final var functions = effect.getStatFuncs(source, recipient, rank);
+			result.set(functions.isEmpty() ? read.get() : recipient.getStat().readAcademyStatsWith(functions, read).orElse(null));
+		});
+		return Optional.ofNullable(result.get());
+	}
+
+	private static boolean installedCalculatorOwner(Creature recipient, AbstractEffect effect)
+	{
+		for (var calculator : recipient.getCalculators())
+		{
+			if (calculator != null && java.util.Arrays.stream(calculator.getFunctions())
+				.anyMatch(function -> function.getFuncOwner() == effect)) { return true; }
+		}
+		return false;
+	}
+
+	private static boolean detachedCalculatorActor(Creature actor)
+	{
+		return actor instanceof Player player ? detached(player) : actor != null && !actor.isSpawned()
+			&& World.getInstance().findObject(actor.getObjectId()) == null;
 	}
 
 	static Optional<TraitCallback> passiveTraitCallback(Skill rank, EffectScope scope, int index)

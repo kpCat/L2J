@@ -316,6 +316,7 @@ public final class AcademyInitialCurriculum072
 	private final NumericStateProof numericStateProof;
 	private final NumericStateProof traitStateProof;
 	private final NumericStateProof traitCalculatorProof;
+	private final NumericStateProof calculatorPayloadProof;
 	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
 	private final Path out;
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
@@ -349,7 +350,9 @@ public final class AcademyInitialCurriculum072
 		final boolean traitProof = args.length > traitOffset && args[traitOffset].equals("--stock-trait-proof");
 		final int traitCalculatorOffset = traitOffset + (traitProof ? 3 : 0);
 		final boolean traitCalculator = args.length > traitCalculatorOffset && args[traitCalculatorOffset].equals("--stock-trait-calculator-proof");
-		final int firstFit = traitCalculatorOffset + (traitCalculator ? 3 : 0);
+		final int calculatorOffset = traitCalculatorOffset + (traitCalculator ? 3 : 0);
+		final boolean calculatorPayload = args.length > calculatorOffset && args[calculatorOffset].equals("--stock-calculator-payload-proof");
+		final int firstFit = calculatorOffset + (calculatorPayload ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
 			"<owned run> <catalogue> <catalogue SHA> <source wave> <wave SHA> <programme> <new output name>"
 				+ " <applicability feedback plan> <feedback plan SHA> [--private-servitor-engine <source engine JAR> <private exit proof>]"
@@ -359,6 +362,7 @@ public final class AcademyInitialCurriculum072
 				+ " [--stock-numeric-proof <qualified conditional parity> <SHA>]"
 				+ " [--stock-trait-proof <qualified stock trait parity> <SHA>]"
 				+ " [--stock-trait-calculator-proof <qualified combined stock parity> <SHA>]"
+				+ " [--stock-calculator-payload-proof <qualified declarative calculator parity> <SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var catalogue = AcademyCampaign.plain(Path.of(args[1]));
@@ -396,13 +400,22 @@ public final class AcademyInitialCurriculum072
 				field(source, "index"), execution.environment()));
 		}
 		else { numeric = new NumericStateProof("", Set.of()); }
-		final String originalBlind = traitProof || traitCalculator
+		final String originalBlind = traitProof || traitCalculator || calculatorPayload
 			? AcademyInitialTraitWork072.originalBlind(table(catalogue, original, "holdout-references.tsv")) : "";
 		final String index = field(source, "index");
 		final var traits = traitProof ? traitProof(root, args, traitOffset, index, execution.environment(), originalBlind, false)
 			: new NumericStateProof("", Set.of());
 		final var calculators = traitCalculator ? traitProof(root, args, traitCalculatorOffset, index, execution.environment(), originalBlind, true)
 			: new NumericStateProof("", Set.of());
+		final NumericStateProof payload;
+		if (calculatorPayload)
+		{
+			final var parity = AcademyCampaign.plain(Path.of(args[calculatorOffset + 1]));
+			final var pin = args[calculatorOffset + 2];
+			require(parity.startsWith(root) && !parity.equals(root), "owned calculator payload parity");
+			payload = new NumericStateProof(pin, AcademyInitialCalculatorWork072.read(parity, pin, index, args[2], execution.environment(), originalBlind));
+		}
+		else { payload = new NumericStateProof("", Set.of()); }
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
@@ -411,7 +424,8 @@ public final class AcademyInitialCurriculum072
 				? eligibleDispatch(AcademyCampaign.plain(Path.of(inputArgs[factorOffset + 1])), root, dispatchControl, field(source, "index"),
 					execution.environment(), args[2], args[4], args[8], rankSource) : Set.of();
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
-				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, dispatchControl, factoredDispatchCandidates);
+				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, dispatchControl,
+				factoredDispatchCandidates);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
 			{
@@ -678,7 +692,7 @@ public final class AcademyInitialCurriculum072
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
 		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
 		AcademyInitialExecution072 execution, NumericStateProof numericStateProof, NumericStateProof traitStateProof,
-		NumericStateProof traitCalculatorProof, String dispatchControl, Set<String> factoredDispatchCandidates)
+		NumericStateProof traitCalculatorProof, NumericStateProof calculatorPayloadProof, String dispatchControl, Set<String> factoredDispatchCandidates)
 		throws IOException
 	{
 		this.out = out;
@@ -687,6 +701,7 @@ public final class AcademyInitialCurriculum072
 		this.numericStateProof = numericStateProof;
 		this.traitStateProof = traitStateProof;
 		this.traitCalculatorProof = traitCalculatorProof;
+		this.calculatorPayloadProof = calculatorPayloadProof;
 		this.dispatchControl = dispatchControl;
 		this.factoredDispatchCandidates = factoredDispatchCandidates;
 		fitScope = AcademyInitialEvidence072.fitScope(index, execution.environment(), AcademyCampaign.trainerPin(), rankSource);
@@ -889,6 +904,11 @@ public final class AcademyInitialCurriculum072
 			{
 				row(summary, "stockPassiveTraitCalculatorProof", AcademyConditionalEffects072.TRAIT_CALCULATOR_STATE, traitCalculatorProof.pin(),
 					String.join(",", new TreeSet<>(traitCalculatorProof.handlers())), "CONDITIONAL_ON_ADMITTED_PASSIVE_CALLBACK");
+			}
+			if (!calculatorPayloadProof.pin().isEmpty())
+			{
+				row(summary, "stockCalculatorPayloadProof", AcademyConditionalEffects072.CALCULATOR_PAYLOAD, calculatorPayloadProof.pin(),
+					String.join(",", new TreeSet<>(calculatorPayloadProof.handlers())), "STOCK_STAT_OUTPUT_ONLY_AFTER_NATIVE_ADMISSION");
 			}
 			row(summary, "observedLawSampleAndAttemptLimit", AcademyInitialObservedLaw072.SAMPLE, AcademyAdaptivePlanner.discoveryAttemptLimit(),
 				"FIXED_OUTPUT_SAMPLE_WITH_PREDECLARED_ALTERNATIVES");
@@ -1149,8 +1169,12 @@ public final class AcademyInitialCurriculum072
 			final String contract = scoped.contains(operation) ? boundary.contract() + "/" + operation : operation;
 			if (!blocked && !unavailableNativeDrivers.containsKey(objective.id()) && AcademyInitialObservedLaw072.supports(contract))
 			{
+				final var operator = contract.split("/", -1);
+				final boolean useStockCalculator = calculatorPayloadProof.handlers().contains(AcademyConditionalEffects072.calculatorFamily(
+					EffectScope.valueOf(operator[operator.length - 5]), operator[operator.length - 4]));
+				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
 				final var shapes = observedShapes.computeIfAbsent(fields[6], unused -> new HashMap<>()).computeIfAbsent(contract, unused ->
-					AcademyInitialObservedLaw072.slots(contract, AcademyMechanisticModel.rank(objective.first(), objective.firstRank()), program.bindings()));
+					AcademyInitialObservedLaw072.slots(contract, rank, program.bindings(), useStockCalculator));
 				if (shapes.isEmpty()) { throw new IllegalStateException("stock shape for " + fields[6] + " " + contract); }
 				for (var slot : shapes.values().stream().sorted(Comparator.comparing(AcademyInitialObservedLaw072.Slot::shape)).toList())
 				{
@@ -1178,7 +1202,21 @@ public final class AcademyInitialCurriculum072
 						counts.merge("stockNumericStateObligations", 1, Integer::sum);
 						continue;
 					}
-					final String shaped = AcademyInitialObservedLaw072.bind(contract, slot.shape());
+					if (slot.stockCalculator() != null)
+					{
+						add(Work.STOCK_NUMERIC_STATE, slot.stockCalculator().contract(), probe.within(List.of()), 0, proof);
+						counts.merge("stockCalculatorPayloadObligations/" + slot.scope() + "/" + slot.handler(), 1, Integer::sum);
+						if (slot.scope() == EffectScope.PASSIVE && rank.getAbnormalTime() <= 0 && objective.selector().isEmpty()
+							&& !rank.getEffects(slot.scope()).get(slot.inScope()).hasAttachCondition())
+						{
+							// No tick, flag or mutable callback state. The acquired rank and native attachment
+							// keep their own admission and composition obligations.
+							counts.merge("stockPassiveCalculatorWithoutResidual", 1, Integer::sum);
+							continue;
+						}
+					}
+					final String shaped = useStockCalculator ? AcademyInitialObservedLaw072.bindCalculatorResidual(contract, slot.shape())
+						: AcademyInitialObservedLaw072.bind(contract, slot.shape());
 					add(Work.MECHANICAL_LAW, shaped, lawProbe, minimum, proof);
 					final var stats = units.get(Work.MECHANICAL_LAW + "\n" + shaped).statDomains;
 					for (String stat : slot.stats()) { stats.computeIfAbsent(stat, unused -> new TreeSet<>()).addAll(lawFeatures); }
@@ -1790,7 +1828,9 @@ public final class AcademyInitialCurriculum072
 							unit.contract.startsWith(AcademyInitialComposition072.DECLARED_ORDER + "/")
 								? "ORDER_FROM_STOCK_AFTER_ADMISSION" : unit.contract.startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER + "/")
 								? "ORDER_FROM_STOCK_AFTER_NATIVE_PHASE_ENTRY" : unit.contract.startsWith(AcademyInitialEffectOutcome072.SOURCE_ORDER + "/")
-								? "ATTACK_ORDER_FROM_STOCK_AFTER_NATIVE_DISPATCH" : admission(unit.work));
+								? "ATTACK_ORDER_FROM_STOCK_AFTER_NATIVE_DISPATCH"
+								: unit.contract.startsWith(AcademyConditionalEffects072.CALCULATOR_PAYLOAD + "/")
+								? "STAT_QUERY_FROM_STOCK_AFTER_NATIVE_ATTACHMENT" : admission(unit.work));
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, "-"); }
 						continue;
 					}
@@ -2414,6 +2454,7 @@ public final class AcademyInitialCurriculum072
 			chosen.putIfAbsent(probe.fixture(), probe);
 		}
 	}
+
 
 	private void fillReservations(Unit unit, Set<OrderKey> alreadyOrdered, List<Probe> remaining, Map<String, Probe> chosen)
 	{

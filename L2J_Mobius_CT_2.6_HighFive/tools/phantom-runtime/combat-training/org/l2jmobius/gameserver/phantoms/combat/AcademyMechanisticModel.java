@@ -120,6 +120,10 @@ final class AcademyMechanisticModel
 			"exactAcquiredRank,recipientCalculator,ordinaryBuffHandler,admittedAttachment",
 			"stockStatAfterAttachment",
 			"numerical payload of one admitted Buff; legality, effect lifetime and slot eviction remain separate"),
+		ADMITTED_CALCULATOR_PAYLOAD("BuffInfo.initializeEffects+AbstractEffect.getStatFuncs+CreatureStat.readAcademyStatsWith",
+			"exactRank,scope,slot,source,recipient,calculatorAndConditionsAtAttachment",
+			"stockStatQueryAfterAdmittedAttachment",
+			"one admitted declarative callback; normal calculator query on private actors; no admission or elapsed-time inference"),
 		STATUS_DURATION("BuffInfo+Formulas.trainingEffectDuration",
 			"exactRank,casterMastery,recipientStats,traits,attributes,debuffDurationResistConfig",
 			"ordinarySeconds,masteredSeconds,masteryProbability",
@@ -190,6 +194,10 @@ final class AcademyMechanisticModel
 		if (namedAbnormalSlot(skill)) { result.add(Rule.ABNORMAL_SLOT); }
 		if (AcademyActiveStat072.available() && org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.numericBuff(skill))
 		{ result.add(Rule.BUFF_STAT_PAYLOAD); }
+		if (java.util.Arrays.stream(EffectScope.values()).filter(skill::hasEffects).anyMatch(scope ->
+			java.util.stream.IntStream.range(0, skill.getEffects(scope).size())
+				.anyMatch(index -> AcademyConditionalEffects072.calculatorCallback(skill, scope, index).isPresent())))
+		{ result.add(Rule.ADMITTED_CALCULATOR_PAYLOAD); }
 		if (durationScope(skill) != DurationScope.UNSUPPORTED) { result.add(Rule.STATUS_DURATION); }
 		if (AcademyPassiveStats.stockDefinition(skill)) { result.add(Rule.PASSIVE_STATS); }
 		if (skill.isPassive() && skill.hasEffects(EffectScope.PASSIVE)
@@ -436,6 +444,12 @@ final class AcademyMechanisticModel
 		final double chance = Formulas.healCriticalChance(actor, target, skill);
 		if (!Double.isFinite(offered) || !Double.isFinite(chance) || !Double.isFinite(deficit)) { return Optional.empty(); }
 		return Optional.of(PhantomSupportEffectAuthority.instantHealRecovery(offered, deficit, chance));
+	}
+
+	static <T> Optional<T> admittedCalculator(Creature source, Creature recipient, Skill rank, AcademyConditionalEffects072.CalculatorCallback slot,
+		java.util.function.Supplier<T> statQuery)
+	{
+		return AcademyConditionalEffects072.admittedCalculator(source, recipient, rank, slot, statQuery);
 	}
 
 	static Optional<AcademyConditionalEffects072.Projection> instantNumericState(Player source, Player recipient, Skill rank,

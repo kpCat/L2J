@@ -175,7 +175,7 @@ final class AcademyPassiveStats
 		return programValues(actor, functions(rank), base, target, action);
 	}
 
-	private static Map<Stat, Double> programValues(Player actor, List<FuncTemplate> functions, double base, Creature target, Skill action)
+	private static Map<Stat, Double> programValues(Creature actor, List<FuncTemplate> functions, double base, Creature target, Skill action)
 	{
 		final var result = new java.util.EnumMap<Stat, Double>(Stat.class);
 		functions.stream().map(FuncTemplate::getStat).distinct()
@@ -189,7 +189,7 @@ final class AcademyPassiveStats
 		return programSnapshot(actor, functions(rank));
 	}
 
-	static Map<String, Double> programSnapshot(Player actor, List<FuncTemplate> functions)
+	static Map<String, Double> programSnapshot(Creature actor, List<FuncTemplate> functions)
 	{
 		final var result = new TreeMap<String, Double>();
 		programValues(actor, functions, 0, null, null).forEach((stat, value) -> result.put("CALC0_" + stat.name(), value));

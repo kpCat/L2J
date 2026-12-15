@@ -24,12 +24,14 @@ final class AcademyInitialObservedLaw072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/4";
 	private static final String SHAPE_CONTRACT = "ACADEMY_OBSERVED_STOCK_SHAPE/1/";
+	private static final String CALCULATOR_RESIDUAL = "ACADEMY_OBSERVED_AFTER_STOCK_CALCULATOR/1/";
 	static final String DOMAINS = "initial-observed-law-domains.tsv";
 	static final String AGENDA_FIELD = "observedLawAgenda";
 	static final String WITNESSES_FIRST = "ACADEMY_OBSERVED_LAW_WITNESSES_FIRST/1";
 	static final int SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
 
-	record Slot(String shape, EffectScope scope, String handler, int inScope, Set<String> stats, String selfTransition)
+	record Slot(String shape, EffectScope scope, String handler, int inScope, Set<String> stats, String selfTransition,
+		AcademyConditionalEffects072.CalculatorCallback stockCalculator)
 	{
 		boolean admitsStat(String stat) { return stats.contains("*") || stats.contains(stat); }
 	}
@@ -194,15 +196,24 @@ final class AcademyInitialObservedLaw072
 
 	static String bind(String contract, String shape) { return SHAPE_CONTRACT + shape + "/" + contract; }
 
+	static String bindCalculatorResidual(String contract, String shape) { return CALCULATOR_RESIDUAL + shape + "/" + contract; }
+
 	static String boundShape(String contract)
 	{
-		return contract.startsWith(SHAPE_CONTRACT)
-			? contract.substring(SHAPE_CONTRACT.length(), contract.indexOf('/', SHAPE_CONTRACT.length())) : "";
+		final int binding = bindingLength(contract);
+		return binding == 0 ? "" : contract.substring(binding, contract.indexOf('/', binding));
 	}
 
 	static String unbound(String contract)
 	{
-		return contract.startsWith(SHAPE_CONTRACT) ? contract.substring(contract.indexOf('/', SHAPE_CONTRACT.length()) + 1) : contract;
+		final int binding = bindingLength(contract);
+		return binding == 0 ? contract : contract.substring(contract.indexOf('/', binding) + 1);
+	}
+
+	private static int bindingLength(String contract)
+	{
+		if (contract.startsWith(SHAPE_CONTRACT)) { return SHAPE_CONTRACT.length(); }
+		return contract.startsWith(CALCULATOR_RESIDUAL) ? CALCULATOR_RESIDUAL.length() : 0;
 	}
 
 	/**
@@ -211,6 +222,11 @@ final class AcademyInitialObservedLaw072
 	 * still have to pass the independent calibration in this domain.
 	 */
 	static Map<Integer, Slot> slots(String contract, Skill rank, List<AcademyMechanics.Binding> bindings)
+	{
+		return slots(contract, rank, bindings, contract.startsWith(CALCULATOR_RESIDUAL));
+	}
+
+	static Map<Integer, Slot> slots(String contract, Skill rank, List<AcademyMechanics.Binding> bindings, boolean useStockCalculator)
 	{
 		if (rank == null || !supports(contract)) { return Map.of(); }
 		final String key = operator(contract);
@@ -245,7 +261,10 @@ final class AcademyInitialObservedLaw072
 					? AcademyConditionalEffects072.deterministicSelfCallback(rank, scope, i)
 						.map(AcademyConditionalEffects072::selfContract).orElse("")
 					: "";
-				slots.put(ordinal, new Slot(shape, scope, binding.handler(), i, stats, selfTransition));
+				final var calculator = useStockCalculator
+					? AcademyConditionalEffects072.calculatorCallback(rank, scope, i).orElse(null) : null;
+				slots.put(ordinal, new Slot(shape, scope, binding.handler(), i,
+					calculator == null ? stats : Set.of(), selfTransition, calculator));
 			}
 		}
 		return Map.copyOf(slots);
@@ -272,7 +291,8 @@ final class AcademyInitialObservedLaw072
 			if (fields.length != 6 || !fields[0].matches("[0-9]{1,3}")) { continue; }
 			final var slot = slots.get(Integer.parseInt(fields[0]));
 			if (slot == null || !slot.scope().name().equals(fields[1]) || !slot.handler().equals(fields[2])
-				|| stockOutput(rank, slot.scope(), slot.inScope(), fields)) { continue; }
+				|| stockOutput(rank, slot.scope(), slot.inScope(), fields)
+				|| fields[3].equals("STAT") && slot.stockCalculator() != null) { continue; }
 			if (fields[3].equals("STAT") && !AcademyActiveStat072.proof(objective, result, entry.getKey(), entry.getValue()).isEmpty()) { continue; }
 			final String channel = slot.shape() + output.substring(output.indexOf(':'), output.lastIndexOf(':') + 1)
 				+ effectRecipient(fields[5], result.metrics());
