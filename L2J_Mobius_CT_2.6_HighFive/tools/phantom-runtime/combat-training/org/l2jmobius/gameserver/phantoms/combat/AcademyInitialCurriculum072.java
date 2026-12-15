@@ -1084,6 +1084,16 @@ public final class AcademyInitialCurriculum072
 			{
 				row(summary, "stockResourceCalculatorProof", AcademyConditionalEffects072.RESOURCE_CALCULATOR_PAYLOAD, resourceCalculatorProof.pin(),
 					String.join(",", new TreeSet<>(resourceCalculatorProof.handlers())), "STAT_PAYLOAD_AT_ACTUAL_RESOURCE_AFTER_NATIVE_ADMISSION");
+				if (activeBuffResourceComposition())
+				{
+					row(summary, "stockResourceOwnerComposition", "ACADEMY_STOCK_BUFF_OWNER_QUERY_COMPOSITION/1",
+						calculatorPayloadProof.pin(), resourceCalculatorProof.pin(), "SAME_NATIVE_FUNCTIONS_ON_THE_ADMITTED_OWNER");
+				}
+				if (resourceCalculatorProof.handlers().contains(AcademyInitialCalculatorWork072.LINKED_FACING_ATTACHMENT))
+				{
+					row(summary, "stockResourceLinkedComposition", "ACADEMY_STOCK_BUFF_LINKED_FACING_QUERY_COMPOSITION/1",
+						resourceCalculatorProof.pin(), "FACING_QUERY_AND_NATIVE_SERVITOR_ATTACHMENT");
+				}
 			}
 			if (!threatProof.isEmpty())
 			{
@@ -1502,9 +1512,12 @@ public final class AcademyInitialCurriculum072
 				final var shapes = observedShapes.computeIfAbsent(fields[6], unused -> new HashMap<>()).computeIfAbsent(contract, unused ->
 				{
 					final var resources = java.util.EnumSet.noneOf(AcademyPassiveStats.Resource.class);
-					for (var resource : AcademyPassiveStats.Resource.values())
+					if (scope.equals("PASSIVE"))
 					{
-						if (resourceCalculatorProof.handlers().contains(calculatorFamily + "/" + resource)) { resources.add(resource); }
+						for (var resource : AcademyPassiveStats.Resource.values())
+						{
+							if (resourceCalculatorProof.handlers().contains(calculatorFamily + "/" + resource)) { resources.add(resource); }
+						}
 					}
 					return AcademyInitialObservedLaw072.slots(contract, rank, program.bindings(), useStockCalculator, resources);
 				});
@@ -1535,9 +1548,21 @@ public final class AcademyInitialCurriculum072
 						counts.merge("stockNumericStateObligations", 1, Integer::sum);
 						continue;
 					}
-					if (slot.stockCalculator() != null)
+					var calculator = slot.stockCalculator();
+					if (calculator == null && route == null && slot.scope() != null && slot.scope() != EffectScope.PASSIVE
+						&& scene.ordinaryCallbackTrace() && fields[5].equals("ACTION") && AcademyInitialComposition072.ordinarySource(objective))
 					{
-						add(Work.STOCK_NUMERIC_STATE, slot.stockCalculator().contract(), probe.within(List.of()), 0, proof);
+						calculator = AcademyConditionalEffects072.calculatorCallback(rank, slot.scope(), slot.inScope(), true)
+							.filter(callback -> callback.resources().size() == 1 && (AcademyConditionalEffects072.ownerResourceScope(rank, slot.scope())
+								? qualifiedOwnerResourceQuery(calculatorFamily, callback.resources().iterator().next())
+								: AcademyConditionalEffects072.linkedFacingScope(rank, slot.scope()) && slot.handler().equals("Buff")
+									&& callback.resources().contains(AcademyPassiveStats.Resource.FACING)
+									&& resourceCalculatorProof.handlers().contains(AcademyInitialCalculatorWork072.LINKED_FACING_ATTACHMENT)))
+							.orElse(null);
+					}
+					if (calculator != null)
+					{
+						add(Work.STOCK_NUMERIC_STATE, calculator.contract(), probe.within(List.of()), 0, proof);
 						counts.merge("stockCalculatorPayloadObligations/" + slot.scope() + "/" + slot.handler(), 1, Integer::sum);
 						if (slot.scope() == EffectScope.PASSIVE && rank.getAbnormalTime() <= 0 && objective.selector().isEmpty()
 							&& !rank.getEffects(slot.scope()).get(slot.inScope()).hasAttachCondition())
@@ -1548,14 +1573,17 @@ public final class AcademyInitialCurriculum072
 							continue;
 						}
 					}
-					final boolean resource = slot.stockCalculator() != null && !slot.stockCalculator().resources().isEmpty();
+					final boolean resource = calculator != null && !calculator.resources().isEmpty();
 					final String shaped = slot.scope() == null ? AcademyInitialObservedLaw072.bindIntrinsic(contract, slot.shape())
 						: resource ? AcademyInitialObservedLaw072.bindResourceCalculatorResidual(contract, slot.shape())
 						: useStockCalculator ? AcademyInitialObservedLaw072.bindCalculatorResidual(contract, slot.shape())
 						: AcademyInitialObservedLaw072.bind(contract, slot.shape());
 					add(Work.MECHANICAL_LAW, shaped, lawProbe, minimum, proof);
-					final var stats = units.get(Work.MECHANICAL_LAW + "\n" + shaped).statDomains;
-					for (String stat : slot.stats()) { stats.computeIfAbsent(stat, unused -> new TreeSet<>()).addAll(lawFeatures); }
+					if (calculator == null)
+					{
+						final var stats = units.get(Work.MECHANICAL_LAW + "\n" + shaped).statDomains;
+						for (String stat : slot.stats()) { stats.computeIfAbsent(stat, unused -> new TreeSet<>()).addAll(lawFeatures); }
+					}
 				}
 			}
 			else { add(blocked ? Work.UNAVAILABLE_EXECUTOR : Work.MECHANICAL_LAW, contract, lawProbe, blocked ? 0 : minimum, proof); }
@@ -1630,6 +1658,19 @@ public final class AcademyInitialCurriculum072
 		{
 			add(Work.STOCK_SETUP_INPUT, "setup/" + objective.domain() + "/" + condition, probe.within(List.of()), 0, proof);
 		}
+	}
+
+	private boolean activeBuffResourceComposition()
+	{
+		return calculatorPayloadProof.handlers().contains("Buff/ACTIVE") && resourceCalculatorProof.handlers().contains("Buff/ACTIVE/FACING");
+	}
+
+	/** BuffInfo installs the same stock functions for passive and active Buff. Their query predicates run on the same owner state. */
+	private boolean qualifiedOwnerResourceQuery(String family, AcademyPassiveStats.Resource resource)
+	{
+		return resourceCalculatorProof.handlers().contains(family + "/" + resource)
+			|| family.equals("Buff/ACTIVE") && activeBuffResourceComposition()
+				&& resourceCalculatorProof.handlers().contains("Buff/PASSIVE/" + resource);
 	}
 
 	private void bindDispatch(Objective objective, String source, String target, String executor, Probe probe, List<String> proof)

@@ -1,0 +1,205 @@
+{
+  "schema": "ACADEMY_INITIAL_FULL_CATALOGUE_WORKLOAD/1",
+  "status": "CONDITIONAL_RESERVATIONS_NOT_RELEASE_ADMISSION",
+  "scope": {
+    "catalogueIds": 319108,
+    "discoveryModelInputs": 310397,
+    "comparisonIds": 8711,
+    "classIds": 103,
+    "classLevelPairs": 4271,
+    "actualAcceptedClosures": 40,
+    "immutableOriginalBlind": 26,
+    "retainedNativeFitFrames": 67,
+    "distinctReadOnlyStockRankPrograms": 46956,
+    "openingGearInputsEvaluated": 35267,
+    "newCourseReceipts": 0,
+    "verifiedRowsProduced": 0
+  },
+  "plan": {
+    "unitsByWork": {
+      "STOCK_COMPOSITION": 172,
+      "STOCK_EFFECT_PROGRAM": 183,
+      "STOCK_GUARD": 214,
+      "STOCK_SETUP_INPUT": 191,
+      "STOCK_NUMERIC_STATE": 33,
+      "MECHANICAL_LAW": 179,
+      "POLICY": 29,
+      "COMPOSITION": 16,
+      "APPLICABILITY": 387,
+      "PRIVATE_EXECUTOR": 21,
+      "STOCK_ROLL": 11
+    },
+    "unitsByRoute": {
+      "PAIRED_POLICY": 28,
+      "ADMISSION": 387,
+      "STOCK_CONDITIONAL": 793,
+      "INDEPENDENT_INPUTS_MISSING": 27,
+      "OBSERVED_LAW": 176,
+      "PRIVATE_EXECUTOR": 21,
+      "NUMERICAL_PANEL": 2,
+      "BASIC_DISTRIBUTION": 1,
+      "EFFECT_OUTCOME": 1
+    },
+    "mainPhysicalArmsByPhaseAndExecution": {
+      "FIT": {
+        "PRIMITIVE": 5608,
+        "EFFECT_OBSERVATION": 41,
+        "COMPARISON": 966,
+        "PVP_COMPARISON": 192,
+        "POLICY_EPISODE": 578
+      },
+      "QUALIFICATION": {
+        "PRIMITIVE": 5663,
+        "EFFECT_OBSERVATION": 41,
+        "COMPARISON": 970,
+        "PVP_COMPARISON": 192,
+        "POLICY_EPISODE": 580
+      },
+      "BLIND": {
+        "PRIMITIVE": 5617,
+        "EFFECT_OBSERVATION": 41,
+        "COMPARISON": 966,
+        "PVP_COMPARISON": 192,
+        "POLICY_EPISODE": 580
+      }
+    },
+    "configuredMainSceneSecondsByPhase": {
+      "FIT": 100408,
+      "QUALIFICATION": 101661,
+      "BLIND": 100742
+    },
+    "mainPhysicalArms": 22227,
+    "stockDisplacements": 1548,
+    "mainWithoutAutomaticBatch": 74,
+    "mainWithoutAutomaticBatchByReason": {
+      "numeric": 23,
+      "legacy_composition_or_stock_roll": 51
+    },
+    "originalBlindFullCycleReserve": 3744,
+    "retainedAllContinuationJobs": [
+      7608,
+      15812
+    ],
+    "knownPolicyRecoveriesArms": 4032
+  },
+  "residual": {
+    "unavailableExecutorRoots": 0,
+    "idsWithUnavailableExecutor": 0,
+    "unconnectedCollectors": 0,
+    "unpricedNamedStatChannelDeficits": 0,
+    "phaseInputDeficitsOutsideExactThreshold": 0,
+    "originalThresholdPhaseDeficitsCoveredByStockLaw": [
+      {
+        "unit": "d3c90ae5c41c3dbf89b764c621b630357137c7e206bf779754f95e5e28601e19",
+        "work": "STOCK_ROLL",
+        "stage": "FIT",
+        "stratum": "-",
+        "requiredDistinct": "72",
+        "availableInStage": "47",
+        "availableAcrossStages": "139",
+        "maximumWithMovableFixtures": "47",
+        "status": "PHASE_INPUT_CAPACITY"
+      },
+      {
+        "unit": "d3c90ae5c41c3dbf89b764c621b630357137c7e206bf779754f95e5e28601e19",
+        "work": "STOCK_ROLL",
+        "stage": "QUALIFICATION",
+        "stratum": "-",
+        "requiredDistinct": "72",
+        "availableInStage": "44",
+        "availableAcrossStages": "139",
+        "maximumWithMovableFixtures": "44",
+        "status": "PHASE_INPUT_CAPACITY"
+      },
+      {
+        "unit": "d3c90ae5c41c3dbf89b764c621b630357137c7e206bf779754f95e5e28601e19",
+        "work": "STOCK_ROLL",
+        "stage": "BLIND",
+        "stratum": "-",
+        "requiredDistinct": "72",
+        "availableInStage": "48",
+        "availableAcrossStages": "139",
+        "maximumWithMovableFixtures": "48",
+        "status": "PHASE_INPUT_CAPACITY"
+      }
+    ],
+    "orderedCompositionUnitsNeedingAdmissibleProof": [
+      "025c8baf33ba25c16970b0f382b38429cc8fc510234477a2dc3ea862da7144b5",
+      "0b1e16eeb0606dd3e8bafdedfce947e73b813aab5ed53dbb74522850a1ee0d0b",
+      "0c152e46c5b1f91e41cfbb190f7eba06fb76cd4cef707baf6d816e737cf55810",
+      "131217fbe705e54266d0ecf5c87b6e6d232198a23f4582cf8c634b8b89a1751d",
+      "13b7e675e59a236b50082b8b5358ef3a3853b76ff9197d36d3444185fc431f58",
+      "22b5aca66a821b36c1add6da4b1b1567145521c6c3ab5ff53da302bfa24a360f",
+      "5eab81ea854373bbf526c535a96089a5b80c43997e2da9363ceb43760c180e4a",
+      "6195c530f83ce3f251bf2370349c9a27425e30d72ddc71582de0740bc7472524",
+      "72521830e45f80a81acf32a3db5a04b71b61c9de759e06eb4fb73c693d866e7f",
+      "72f1260de3d95c1059c86cc5cc08e174f3903fdd979839909ef351ca1f166077",
+      "98ce4748f9620ef3d0ecdd0da65f67e90fc9ec51b412641044654d08cffd95f5",
+      "9c56e3029c5759dc241519f40cc82205398e2b0515ced2067a5dbefe4bc81c8e",
+      "afeb3528133dbc6f3f3e327bcf24f73df5366d69a4c73e8b0b60748a47480582",
+      "da4f7ad627101afbb6f9e6356afc0a44a1b81e8ef8481004465a2cfcefe73376",
+      "ed8001be8fe5751eebec78487781eaecac13ea800a5515f6ef07f69294af9012",
+      "fe75eb2f7e8c8d54989c979cebe34c36dbe18fb6f5ea0f8b3e33aa92756bd82e"
+    ],
+    "orderedCompositionMemberIds": 596,
+    "onlyIfReservedTrialsSucceed": true,
+    "openTerms": [
+      "SCENES_REFUSED_OUTSIDE_RESERVES",
+      "NEW_COMPONENT_OR_REOPEN",
+      "LEGACY_COMPOSITION_QUALIFICATION",
+      "CUMULATIVE_ACCEPTANCE_AND_ACTIVE_FACTOR_AGENDA_ADAPTER"
+    ]
+  },
+  "budget": {
+    "eligibleNativeAttemptsIncludingRetainedContinuations": [
+      29961,
+      45208
+    ],
+    "ifNativeLawScopesRunSeparately": [
+      33226,
+      48473
+    ],
+    "phaseSweepExtra": 543,
+    "separateScopeExtra": 3808,
+    "separateBasicDistributionExtra": 53,
+    "historicalAttemptsPerHour": 206,
+    "capacityUtilizationPercent": 80,
+    "capacity14CalendarDays": 55372,
+    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 168.1845238095238,
+    "conditionalCalendarDays": [
+      7.575091019417475,
+      11.430016181229773
+    ],
+    "separateScopeConditionalCalendarDays": [
+      8.400586569579287,
+      12.255511731391586
+    ],
+    "compressionVsOneNativeArmPerOpenId": [
+      7.057777384533711,
+      10.649444277560828
+    ],
+    "conditionalHeadroom14Days": 10164,
+    "qualifiedFullCourseEta": null
+  },
+  "pins": {
+    "factorized-proof-course/summary.tsv": "6bb8215a5cdd21495a29a75495b054a81d2f4c427b34d5961f87a0e1ccb8df8d",
+    "factorized-proof-course/initial-members.tsv.gz": "2664e4f3a4387587ba864fd8e7e1eb718b8f70b9211f483ea0d7da4093a6a989",
+    "factorized-proof-course/initial-units.tsv": "5a38ffd7f4a222b0b0a01d2079e2533decca790bbaefb2d7c6e695b335350679",
+    "factorized-proof-course/initial-phase-deficits.tsv": "10a85139e7b16678918d9f411f3df30ca46fb121ea2b59020c239be7e5a379fe",
+    "factorized-proof-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+    "factorized-proof-course/retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
+    "factorized-proof-course-cost/summary.tsv": "ee3159d5a34f726136ed30bc60c97b0b20846444a17634a4be636ba4841a3a0e",
+    "factorized-proof-course-cost/initial-retained-routing.tsv": "0676f735e4aae63f2529aaad4de12fa2888051af35824d45e3c767c71f12a3e3",
+    "factorized-proof-agenda/summary.tsv": "726b7cc7bde552c2dd2baaea93b89a7da32520e982d65784fb20d728aa7b4601",
+    "factorized-proof-agenda/initial-orders.tsv": "df34913b62f5ca2401709193c67cd8e486e36f262f4e255cebab7f0f8f00dcd3",
+    "factorized-proof-agenda/model-substitutions.tsv": "3efdcf292d761facdac3c5ced8c3abe2c8c75a474140cc059f5cec368dd1474c",
+    "factorized-proof-read/family-agenda.tsv": "27e8884a44802b6e2eccc4c618aa1dcfcf9cd168c61ccdb1aa72e1eebb196bc6",
+    "build/AcademyTransportOutcomeTrainer.jar": "f9867c3d8a9547172808fe2984f70c14e57c3902701dd8b374586981325f7293",
+    "factorized-proof-friend-read/summary.tsv": "5ea8e222098dfbdf7b40610eec4ccc078d807998db4e08f398ca2d333577657f",
+    "factorized-proof-friend-native/summary.tsv": "1b1aafa5913de8bfc2a710502342dcfad691987a8a9daed666cfd5a8b40ecbed",
+    "transport-course-target-fit/summary.tsv": "8cc25e84f0125389aaff9ec995d9d82f8f2b31dab73df35c0d43701bc4516428",
+    "transport-bound-friend-fit/summary.tsv": "e0d0250b575493b52971299e7bd9870e0b7eaf6a39e0818c52c51ee4af45607a",
+    "linked-resource-parity/summary.tsv": "08db0f508291f8fe19bc7e9632e8b326ede09f20354415bb84025679603963be",
+    "owner-resource-prepared/summary.tsv": "4c53b484e8505a3a6ec8b2e097f608fe1cca525a8e3692b35302e8c679573204"
+  }
+}

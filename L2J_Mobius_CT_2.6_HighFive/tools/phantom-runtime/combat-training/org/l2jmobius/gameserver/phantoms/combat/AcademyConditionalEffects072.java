@@ -184,6 +184,19 @@ final class AcademyConditionalEffects072
 		return calculatorCallback(rank, scope, index, false);
 	}
 
+	/** The active resource proof uses the owner's calculator after this self-targeted slot is admitted. */
+	static boolean ownerResourceScope(Skill rank, EffectScope scope)
+	{
+		return rank.isPassive() ? scope == EffectScope.PASSIVE
+			: rank.isActive() && (scope == EffectScope.SELF
+				|| scope == EffectScope.GENERAL && rank.getTargetType() == TargetType.SELF && !rank.isAOE());
+	}
+
+	static boolean linkedFacingScope(Skill rank, EffectScope scope)
+	{
+		return rank.isActive() && scope == EffectScope.GENERAL && rank.getTargetType() == TargetType.SERVITOR && !rank.isAOE();
+	}
+
 	static Optional<CalculatorCallback> calculatorCallback(Skill rank, EffectScope scope, int index, boolean currentResources)
 	{
 		if (rank == null || scope == null || index < 0 || rank.isGMSkill() || !rank.hasEffects(scope)
@@ -206,7 +219,7 @@ final class AcademyConditionalEffects072
 		if (callback == null || rank == null || !Boolean.getBoolean("phantom.academy.standalone") || Boolean.getBoolean("phantom.academy.live")
 			|| !DatabaseFactory.isDisabledForProcess() || !detachedCalculatorActor(source) || !detachedCalculatorActor(recipient)
 			|| source.getInstanceId() != recipient.getInstanceId() || source != recipient && callback.scope() == EffectScope.SELF
-			|| !callback.resources().isEmpty() && !(recipient instanceof Player)
+			|| !callback.resources().isEmpty() && !(recipient instanceof Player) && !ownedLinkedFacing(source, recipient, rank, callback)
 			|| AcademyMechanisticModel.rank(rank.getId(), rank.getLevel()) != rank
 			|| calculatorCallback(rank, callback.scope(), callback.index(), !callback.resources().isEmpty()).filter(callback::equals).isEmpty())
 		{ return Optional.empty(); }
@@ -235,6 +248,13 @@ final class AcademyConditionalEffects072
 			result.set(functions.isEmpty() ? read.get() : recipient.getStat().readAcademyStatsWith(functions, read).orElse(null));
 		});
 		return Optional.ofNullable(result.get());
+	}
+
+	private static boolean ownedLinkedFacing(Creature source, Creature recipient, Skill rank, CalculatorCallback callback)
+	{
+		return source instanceof Player owner && recipient instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor summon
+			&& owner.getSummon() == summon && summon.getOwner() == owner && linkedFacingScope(rank, callback.scope())
+			&& callback.handler().equals("Buff") && callback.resources().equals(Set.of(AcademyPassiveStats.Resource.FACING));
 	}
 
 	private static boolean installedCalculatorOwner(Creature recipient, AbstractEffect effect)

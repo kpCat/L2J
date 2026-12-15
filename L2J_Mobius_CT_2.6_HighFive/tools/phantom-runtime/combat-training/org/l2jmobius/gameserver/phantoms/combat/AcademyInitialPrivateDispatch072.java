@@ -10,6 +10,7 @@ import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
 import org.l2jmobius.gameserver.handler.TargetHandler;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
 import org.l2jmobius.gameserver.model.actor.PailakaPowderKeg;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -39,7 +40,10 @@ final class AcademyInitialPrivateDispatch072
 		STOCK_WEAPON_CONVERSION("ConvertItem", ""),
 		STOCK_CORPSE_CLAIM("Sweeper", ""),
 		STOCK_EMPTY_CORPSE_CLAIM("Sweeper", ""),
-		STOCK_SPOIL_NO_MONSTER("", "Spoil");
+		STOCK_SPOIL_NO_MONSTER("", "Spoil"),
+		CALL_FRIEND_REQUEST("CallPc", ""),
+		EMPTY_PARTY_CALL("", "CallParty"),
+		FIXED_PET_RECALL("Teleport", "");
 
 		final String binding;
 		final String inactiveBinding;
@@ -50,7 +54,7 @@ final class AcademyInitialPrivateDispatch072
 			this.inactiveBinding = inactiveBinding;
 		}
 
-		boolean needsDispatchWitness() { return this != STOCK_SPOIL_NO_MONSTER; }
+		boolean needsDispatchWitness() { return this != STOCK_SPOIL_NO_MONSTER && this != EMPTY_PARTY_CALL; }
 
 		boolean witnesses(Atom atom)
 		{
@@ -69,7 +73,11 @@ final class AcademyInitialPrivateDispatch072
 				case STOCK_WEAPON_CONVERSION -> AcademyInitialInventory072.Transaction.CONVERSION.witnesses(atom);
 				case STOCK_CORPSE_CLAIM -> AcademyInitialInventory072.Transaction.SWEEP.witnesses(atom);
 				case STOCK_EMPTY_CORPSE_CLAIM -> AcademyInitialInventory072.Transaction.EMPTY_SWEEP.witnesses(atom);
-				case STOCK_SPOIL_NO_MONSTER -> false;
+				case CALL_FRIEND_REQUEST -> atom.handler().equals(binding) && atom.phase().equals("TRIAL")
+					&& atom.operation().equals("CALL_REQUEST") && atom.before() == 0 && (atom.after() == 0 || atom.after() == 1);
+				case FIXED_PET_RECALL -> atom.handler().equals(binding) && atom.phase().equals("INSTANT")
+					&& atom.operation().equals("FIXED_RECALL_ARRIVAL") && atom.before() == 0 && atom.after() == 1;
+				case STOCK_SPOIL_NO_MONSTER, EMPTY_PARTY_CALL -> false;
 			};
 		}
 	}
@@ -118,8 +126,12 @@ final class AcademyInitialPrivateDispatch072
 	static Boundary boundary(Objective objective, Recipe recipe, Skill skill)
 	{
 		final var setup = recipe.setup();
-		if (skill == null || setup == null || !objective.component() || !objective.linkedSource().isEmpty()
+		if (skill == null || setup == null || !objective.component()
 			|| !objective.selector().isEmpty() || !objective.matchesFixture(recipe)) { return null; }
+		if (!objective.linkedSource().isEmpty())
+		{
+			return AcademyInitialRecall072.supports(objective, recipe, skill) ? new Boundary(Route.FIXED_PET_RECALL, "") : null;
+		}
 		final var gate = AcademyPaganKeys068.gate(setup.encounter());
 		if (gate != null && gate.owns(skill, objective.itemId())) { return new Boundary(Route.INSTANCE_KEY, ""); }
 		if (objective.itemId() != 0) { return null; }
@@ -155,8 +167,17 @@ final class AcademyInitialPrivateDispatch072
 		{
 			final String event = stockEvent(recipe, skill);
 			if (!event.isEmpty()) { return new Boundary(Route.STOCK_EVENT, "", event); }
+			if (cast != null && setup.npcs().size() == 1 && AcademySummonThreat068.designated(recipe, skill))
+			{
+				final var template = NpcData.getInstance().getTemplate(setup.npcs().getFirst().id());
+				// AttackableAI requires the exact passive in the native template as well as the live skill book.
+				if (template != null && !template.getSkills().containsKey(skill.getId()))
+				{ return new Boundary(null, STOCK_GUARD + "/NPC_TEMPLATE_WITHOUT_OWNER_REDIRECT"); }
+			}
 		}
 		if (!AcademyInitialComposition072.ordinaryScene(setup)) { return null; }
+		final var call = callRoute(recipe, skill);
+		if (call != null) { return new Boundary(call, ""); }
 		final var unlock = TargetHandler.getInstance().getHandler(TargetType.UNLOCKABLE);
 		if (skill.getTargetType() == TargetType.UNLOCKABLE && unlock != null
 			&& unlock.getClass().getName().equals(UNLOCKABLE)
@@ -174,6 +195,25 @@ final class AcademyInitialPrivateDispatch072
 		}
 		final var spoil = stockSpoilRoute(recipe, skill);
 		return spoil == null ? null : new Boundary(spoil, "");
+	}
+
+	static Route callRoute(Recipe recipe, Skill skill)
+	{
+		final var setup = recipe.setup();
+		if (skill == null || setup == null || !AcademyInitialComposition072.ordinaryScene(setup)
+			|| !setup.right().isEmpty() || setup.npcs().size() != 1 || !skill.hasEffects(EffectScope.GENERAL)
+			|| skill.getEffects(EffectScope.GENERAL).size() != 1) { return null; }
+		final var effect = skill.getEffects(EffectScope.GENERAL).getFirst();
+		if (setup.left().size() == 2 && skill.getTargetType() == TargetType.ONE && stockCall(effect, "CallPc"))
+		{ return Route.CALL_FRIEND_REQUEST; }
+		return setup.left().size() == 1 && skill.getTargetType() == TargetType.SELF && stockCall(effect, "CallParty")
+			? Route.EMPTY_PARTY_CALL : null;
+	}
+
+	private static boolean stockCall(org.l2jmobius.gameserver.model.effects.AbstractEffect effect, String handler)
+	{
+		return effect.isInstant() && effect.getClass() == EffectHandler.getInstance().getHandler(handler)
+			&& effect.getClass().getName().equals("handlers.skill.effects." + handler);
 	}
 
 	static Route stockSpoilRoute(Recipe recipe, Skill skill)
@@ -236,7 +276,7 @@ final class AcademyInitialPrivateDispatch072
 		if (!(owner > 0 && source > 0 && epoch > 0 && instance > 0)) { return "PRIVATE_DISPATCH_UNATTRIBUTED"; }
 		if (result.atoms().stream().anyMatch(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
 			&& atom.ownerId() == owner && atom.sourceId() == source && atom.ownerEpoch() == epoch && atom.instanceId() == instance
-			&& (boundary.route() != Route.STOCK_SPOIL || atom.targetId() == target)
+			&& (boundary.route() != Route.STOCK_SPOIL && boundary.route() != Route.CALL_FRIEND_REQUEST || atom.targetId() == target)
 			&& (boundary.route() != Route.STOCK_CORPSE_CLAIM && boundary.route() != Route.STOCK_EMPTY_CORPSE_CLAIM || atom.targetId() == target
 				|| result.recipients().get(atom.targetId()) == AcademyCampaign.Recipient.SECONDARY_ENEMY)
 			&& boundary.witnesses(atom))) { return MATCHED; }

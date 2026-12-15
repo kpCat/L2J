@@ -249,6 +249,8 @@ final class AcademyInitialObservedLaw072
 			case "LOCKPICK", "INSTANCE_KEY" -> "OpenDoor";
 			case "CHEST" -> "OpenChest";
 			case "STOCK_SPOIL" -> "Spoil";
+			case "CALL_FRIEND_REQUEST" -> "CallPc";
+			case "FIXED_PET_RECALL" -> "Teleport";
 			default -> "";
 		};
 		return !handler.isEmpty() && handler.equals(fields[index + 2])
@@ -350,9 +352,12 @@ final class AcademyInitialObservedLaw072
 					? AcademyConditionalEffects072.deterministicSelfCallback(rank, scope, i)
 						.map(AcademyConditionalEffects072::selfContract).orElse("")
 					: "";
-				final var resource = !provenResources.isEmpty() && scope == EffectScope.PASSIVE
+			final var resource = !provenResources.isEmpty()
 					? AcademyConditionalEffects072.calculatorCallback(rank, scope, i, true)
-						.filter(callback -> callback.resources().size() == 1 && provenResources.containsAll(callback.resources())).orElse(null)
+					.filter(callback -> callback.resources().size() == 1 && provenResources.containsAll(callback.resources())
+						&& (AcademyConditionalEffects072.ownerResourceScope(rank, scope)
+							|| AcademyConditionalEffects072.linkedFacingScope(rank, scope)
+								&& callback.resources().contains(AcademyPassiveStats.Resource.FACING))).orElse(null)
 					: null;
 				final var calculator = resource != null ? resource : useStockCalculator
 					? AcademyConditionalEffects072.calculatorCallback(rank, scope, i).orElse(null) : null;
@@ -403,6 +408,22 @@ final class AcademyInitialObservedLaw072
 	{
 		if (!boundary.isEmpty() && !AcademyInitialPrivateDispatch072.MATCHED.equals(
 			AcademyInitialPrivateDispatch072.assess(objective, recipe, boundary, result))) { return Map.of(); }
+		if (boundary.equals(AcademyInitialPrivateDispatch072.VERSION + "/CALL_FRIEND_REQUEST"))
+		{
+			final double target = result.metrics().getOrDefault("primitiveTargetId", -1d);
+			final double owner = result.metrics().getOrDefault("primitiveOwnerId", -1d);
+			final double epoch = result.metrics().getOrDefault("primitiveOwnerEpoch", -1d);
+			final double instance = result.metrics().getOrDefault("primitiveInstanceId", -1d);
+			final var matches = result.atoms().stream().filter(atom -> atom.targetId() == target && atom.ownerId() == owner
+				&& atom.sourceId() == owner && atom.ownerEpoch() == epoch && atom.instanceId() == instance
+				&& atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
+				&& atom.scope().equals("GENERAL") && AcademyInitialPrivateDispatch072.Route.CALL_FRIEND_REQUEST.witnesses(atom)).toList();
+			if (matches.size() != 1) { return Map.of(); }
+			final var outcome = matches.getFirst();
+			final var slot = slots.get(outcome.ordinal());
+			return slot == null || !slot.handler().equals("CallPc") ? Map.of()
+				: Map.of(slot.shape() + ":GENERAL:CallPc:TRIAL:CALL_REQUEST:SELECTED_TARGET", outcome.after());
+		}
 		return measure(slots, objective, result);
 	}
 

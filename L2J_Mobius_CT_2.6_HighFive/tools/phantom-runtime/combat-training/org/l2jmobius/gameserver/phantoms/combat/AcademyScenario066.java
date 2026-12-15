@@ -23,6 +23,7 @@ import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.actor.holders.player.SummonRequestHolder;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
@@ -423,6 +424,8 @@ public final class AcademyScenario066
 			if (paganGate != null) { return AcademyPaganKeys068.measure(scene, recipe, paganGate, skill, itemId, knowledge, cancelled); }
 			if (itemId == 0 && link.isEmpty() && petControl == 0 && AcademyEquippedEscape068.admits(recipe.setup(), skill))
 			{ return AcademyEquippedEscape068.measure(scene, recipe, skill, knowledge, cancelled); }
+			if (capturePreparationRefusal && pinnedPet > 0 && AcademyInitialRecall072.supports(objective, recipe, skill))
+			{ return AcademyInitialRecall072.measure(scene, recipe, skill, pinnedPet, cancelled); }
 			if (zoneExercise) { return AcademyZoneEfficacy068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (AcademyZoneOverlap068.ENCOUNTER.equals(encounter)) { return AcademyZoneOverlap068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (treykan) { return AcademyTreykan068.measure(scene, recipe, skill, knowledge, cancelled); }
@@ -651,10 +654,21 @@ public final class AcademyScenario066
 			? AcademyInitialPrivateDispatch072.stockSpoilRoute(recipe, skill) : null;
 		final boolean observeSpoil = spoilRoute == AcademyInitialPrivateDispatch072.Route.STOCK_SPOIL;
 		final boolean inactiveSpoil = spoilRoute == AcademyInitialPrivateDispatch072.Route.STOCK_SPOIL_NO_MONSTER;
+		final var callRoute = initialCurriculum && linked == null && itemId == 0
+			? AcademyInitialPrivateDispatch072.callRoute(recipe, skill) : null;
+		final Player friend = callRoute == AcademyInitialPrivateDispatch072.Route.CALL_FRIEND_REQUEST ? target.asPlayer() : null;
+		if (callRoute == AcademyInitialPrivateDispatch072.Route.CALL_FRIEND_REQUEST
+			&& (friend == null || friend == actor || !scene.left().contains(friend) || !AcademyEffectTrace.privateOwner(friend)
+				|| !actor.isInParty() || actor.getParty() != friend.getParty() || friend.getScript(SummonRequestHolder.class) != null
+				|| !PlayerNativeWork.transientInventory(actor) || !PlayerNativeWork.transientInventory(friend)))
+		{ return refused("EXACT_OWNED_SUMMON_REQUEST"); }
+		if (callRoute == AcademyInitialPrivateDispatch072.Route.EMPTY_PARTY_CALL && (target != actor || actor.isInParty()))
+		{ return refused("EXACT_SOLO_PARTY_CALL"); }
 		final var transaction = initialCurriculum && linked == null && itemId == 0 && AcademyInitialInventory072.enabled()
 			&& PlayerNativeWork.transientInventory(actor)
 			? AcademyInitialInventory072.transaction(recipe, skill) : null;
-		final String privateHandler = observeSpoil || inactiveSpoil ? "Spoil" : transaction == null ? "" : transaction.handler;
+		final String privateHandler = callRoute != null ? friend == null ? callRoute.inactiveBinding : callRoute.binding
+			: observeSpoil || inactiveSpoil ? "Spoil" : transaction == null ? "" : transaction.handler;
 		if (skill != null && (skill.isGMSkill() || bindings.stream().anyMatch(binding -> !binding.researchable()
 			&& !binding.handler().equals(privateHandler))))
 		{ return refused("OUTSIDE_PRIVATE_DOMAIN"); }
@@ -757,7 +771,8 @@ public final class AcademyScenario066
 			}
 		}
 		final String initial = AcademyNativeEpisode.initialDigest(scene.left(), enemies, recipe.setup());
-		final Creature contextTarget = transaction != null && transaction.sweep() && skill.getTargetType() == TargetType.AURA_CORPSE_MOB
+		// A friend request uses stock remote reach. Its scoped trial keys the initiating owner and attributes the actual recipient separately.
+		final Creature contextTarget = friend != null || transaction != null && transaction.sweep() && skill.getTargetType() == TargetType.AURA_CORPSE_MOB
 			? actor : target;
 		final String key = guideCubic ? AcademyTactics.npcLifeCubicComponentKey(actor, skill, recipe.setup().supportGrant().route())
 			: item != null ? AcademyTactics.itemComponentKey(actor, target, skill, itemId)
@@ -969,6 +984,7 @@ public final class AcademyScenario066
 				{
 					checkStop(cancelled);
 					if (claim != null && trace.primaryCastFinished() && claim.settled()) { break; }
+					if (callRoute != null && trace.primaryCastFinished() && !castingStatus(source)) { break; }
 					if (delayedRevival && trace.primaryCastFinished() && !castingStatus(source)) { break; }
 					if (talisman != null)
 					{
@@ -1089,6 +1105,19 @@ public final class AcademyScenario066
 						if (settlement.cp() > 0) { values.add(intrinsic(actor, source, target, null, "BasicAttack", "HIT", "CP_LOSS", 0, settlement.cp())); }
 					}
 					else { values.add(intrinsic(actor, source, target, null, "BasicAttack", "HIT", settlement.outcome().name(), 0, 1)); }
+				}
+				if (friend != null)
+				{
+					if (!trace.primaryCastFinished() || castingStatus(source) || !scene.contains(friend) || actor.getParty() != friend.getParty())
+					{ return refused("NATIVE_SUMMON_REQUEST_UNSETTLED"); }
+					final var request = friend.getScript(SummonRequestHolder.class);
+					if (request != null && request.getSummoner() != actor) { return refused("NATIVE_SUMMON_REQUEST_OWNER"); }
+					final var binding = bindings.stream().filter(candidate -> candidate.scope() == EffectScope.GENERAL
+						&& candidate.handler().equals(callRoute.binding)).findFirst().orElseThrow();
+					values.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(),
+						friend.getObjectId(), actor.getInstanceId(), skill.getId(), skill.getLevel(), binding.ordinal(), EffectScope.GENERAL.name(),
+						callRoute.binding, "TRIAL", "CALL_REQUEST", 0, request == null ? 0 : 1));
+					if (request != null) { PlayerNativeWork.run(friend, "ACADEMY_SUMMON_REQUEST_CLOSE", () -> friend.removeScript(SummonRequestHolder.class)); }
 				}
 				if (settlement != null && skill != null && linked == null && actor.hasSummon() && scene.contains(actor.getSummon())
 					&& bindings.stream().anyMatch(b -> b.handler().equals("Summon"))

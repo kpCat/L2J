@@ -312,7 +312,7 @@ final class AcademyPassiveStats
 			{
 				case RESTING -> Resource.RESTING;
 				case RUNNING, MOVING, STANDING -> Resource.LOCOMOTION;
-				case BEHIND -> Resource.FACING;
+				case BEHIND, FRONT -> Resource.FACING;
 				default -> null;
 			};
 			if (state == null) { return false; }
