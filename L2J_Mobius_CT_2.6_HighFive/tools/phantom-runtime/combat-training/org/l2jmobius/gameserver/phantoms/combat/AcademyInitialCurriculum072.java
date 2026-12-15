@@ -65,6 +65,7 @@ public final class AcademyInitialCurriculum072
 	private static final String INITIAL_PREPARATION = "ACADEMY_INITIAL_PREPARATION_CONDITIONS/1";
 	static final String EFFECT_PROGRAMS = "stock-effect-programs.tsv";
 	static final String LIFECYCLE_PROGRAMS = "stock-lifecycle-programs.tsv";
+	static final String ATTACK_PROGRAMS = "stock-attack-source-programs.tsv";
 	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
 	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
 	private static final String PHASE_DEFICITS = "initial-phase-deficits.tsv";
@@ -81,7 +82,8 @@ public final class AcademyInitialCurriculum072
 	private static final List<String> FILES = List.of("initial-members.tsv.gz", "initial-units.tsv", "initial-orders.tsv",
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
-		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, LIFECYCLE_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
+		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, LIFECYCLE_PROGRAMS, ATTACK_PROGRAMS,
+		AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
 		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION, ROLL_CANDIDATES, EXECUTOR_DEPENDENCIES,
 		AcademyInitialObservedLaw072.DOMAINS);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
@@ -291,6 +293,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> recipientStatusFixtures = new HashSet<>();
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
 	private final Map<String, AcademyBasicAttackModel.Route> stockBasic = new HashMap<>();
+	private final Map<String, AttackProgram> stockAttackPrograms = new TreeMap<>();
 	private final Map<StockWearer, Integer> openingGearRefusals = new HashMap<>();
 	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
@@ -320,6 +323,7 @@ public final class AcademyInitialCurriculum072
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
 		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal) { }
 	private record StockWearer(int profession, AcademyScenarioSpec.Gear gear) { }
+	private record AttackProgram(String fixture, AcademyInitialEffectOutcome072.AttackSource source) { }
 	private record NumericStateProof(String pin, Set<String> handlers) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
 		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill rollRank, boolean nativeComposition,
@@ -511,11 +515,16 @@ public final class AcademyInitialCurriculum072
 			if (AcademyInitialPolicyFixtures072.supports(recipe) || stockEventSource(objective.id())
 				|| AcademyInitialRepresentative072.revival(recipe.setup()))
 			{ policyCombatStates.add(AcademyInitialPolicyFixtures072.statePin(recipe)); }
-			scenes.computeIfAbsent(fixture, unused ->
+			final var profile = scenes.computeIfAbsent(fixture, unused ->
 			{
-				final var profile = scene(recipe);
-				return profiles.computeIfAbsent(profile, key -> key);
+				final var scenario = scene(recipe);
+				return profiles.computeIfAbsent(scenario, key -> key);
 			});
+			if (!stockBasic.containsKey(objective.id()))
+			{
+				final var source = AcademyInitialEffectOutcome072.attackSource(objective, recipe, profile.executor());
+				if (source != null) { stockAttackPrograms.put(objective.id(), new AttackProgram(fixture, source)); }
+			}
 		});
 		require(baseline.index().equals(index), "original recipes from the accepted index");
 		accepted = baseline.closed();
@@ -764,6 +773,15 @@ public final class AcademyInitialCurriculum072
 				}
 			}
 		}
+		try (var attacks = writer(out.resolve(ATTACK_PROGRAMS)))
+		{
+			row(attacks, "driver", "fixture", "source", "contract");
+			for (var entry : stockAttackPrograms.entrySet())
+			{
+				final var program = entry.getValue();
+				row(attacks, entry.getKey(), program.fixture(), program.source(), program.source().contract());
+			}
+		}
 		final var pending = out.resolve("summary.pending.tsv");
 		try (var summary = writer(pending))
 		{
@@ -827,6 +845,8 @@ public final class AcademyInitialCurriculum072
 			row(summary, "hypothesizedProofUnits", units.size());
 			row(summary, "stockCompositionContract", AcademyMechanisticModel.DIRECT_COMPOSITION_SCHEMA);
 			row(summary, "stockBasicLaunchCompositionContract", AcademyInitialEffectOutcome072.LAUNCH_COMPOSITION);
+			row(summary, "stockAttackSourceOrderContract", AcademyInitialEffectOutcome072.SOURCE_ORDER,
+				"ACTUAL_ATTACK_TYPE_AT_NATIVE_ENTRY", "PREPARATION_DISPATCH_TARGETS_AND_OUTCOMES_REMAIN_NATIVE");
 			row(summary, "stockNumericStateContract", AcademyConditionalEffects072.SCHEMA);
 			if (!numericStateProof.pin().isEmpty())
 			{
@@ -1130,11 +1150,18 @@ public final class AcademyInitialCurriculum072
 		final String target = program.route();
 		final var topology = actualInputs.stream().filter(f -> f.startsWith("participation=") || f.startsWith("opponents=")).toList();
 		final var guardProbe = probe.within(topology);
+		final var attackProgram = stockAttackPrograms.get(objective.id());
 		if (basic != null)
 		{
 			counts.merge("stockBasicLaunch/" + objective.domain() + "/" + basic.name(), 1, Integer::sum);
 			stockCompositionDrivers++;
 			add(Work.STOCK_COMPOSITION, AcademyInitialEffectOutcome072.launchComposition(basic), probe.within(List.of()), 0, proof);
+		}
+		else if (attackProgram != null)
+		{
+			stockCompositionDrivers++;
+			counts.merge("stockAttackSourceOrder/" + attackProgram.source(), 1, Integer::sum);
+			add(Work.STOCK_COMPOSITION, attackProgram.source().contract(), probe.within(List.of()), 0, proof);
 		}
 		else if (!program.directComposition().equals("-") && scene.ordinaryCast() && fields[5].equals("ACTION")
 			&& objective.itemId() == 0 && objective.linkedSource().isEmpty())
@@ -1707,7 +1734,8 @@ public final class AcademyInitialCurriculum072
 						row(work, unit.id, unit.work, unit.contract, unit.members, 0, 0, stage, 0, 0, 0, unit.scope.size(), status,
 							unit.contract.startsWith(AcademyInitialComposition072.DECLARED_ORDER + "/")
 								? "ORDER_FROM_STOCK_AFTER_ADMISSION" : unit.contract.startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER + "/")
-								? "ORDER_FROM_STOCK_AFTER_NATIVE_PHASE_ENTRY" : admission(unit.work));
+								? "ORDER_FROM_STOCK_AFTER_NATIVE_PHASE_ENTRY" : unit.contract.startsWith(AcademyInitialEffectOutcome072.SOURCE_ORDER + "/")
+								? "ATTACK_ORDER_FROM_STOCK_AFTER_NATIVE_DISPATCH" : admission(unit.work));
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, "-"); }
 						continue;
 					}

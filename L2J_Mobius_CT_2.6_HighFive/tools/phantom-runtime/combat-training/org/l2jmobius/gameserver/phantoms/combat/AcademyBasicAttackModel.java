@@ -81,6 +81,14 @@ final class AcademyBasicAttackModel
 		};
 	}
 
+	/** Primary launch order conditional on entering Creature.doAttack with these actual inputs. */
+	static Route launchShape(WeaponType family, boolean player)
+	{
+		if (family == WeaponType.POLE) { return Route.POLE_PRIMARY; }
+		if (family == WeaponType.ETC || family == WeaponType.FIST && !player) { return Route.SINGLE; }
+		return route(family);
+	}
+
 	static boolean directDriver(Objective objective)
 	{
 		return objective.component() && objective.first() == 0 && objective.second() == 0
@@ -150,12 +158,7 @@ final class AcademyBasicAttackModel
 		final Weapon weapon = actor.getActiveWeaponItem();
 		if (weapon == null) { return Optional.empty(); }
 		final WeaponType family = actor.getAttackType();
-		final Route path = switch (family)
-		{
-			case POLE -> Route.POLE_PRIMARY;
-			case ETC -> Route.SINGLE;
-			default -> Route.NATIVE_ONLY;
-		};
+		final Route path = family == WeaponType.POLE || family == WeaponType.ETC ? launchShape(family, true) : Route.NATIVE_ONLY;
 		return launch(actor, target, soulshot, night, true, weapon, family, path);
 	}
 

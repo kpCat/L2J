@@ -197,6 +197,7 @@ public final class AcademyInitialNativeReduction072
 			}
 		}
 		final var lifecycleByRank = lifecyclePrograms(candidate, refined, programs);
+		final var attacksByDriver = attackPrograms(candidate, refined, programs);
 		final var replaced = new HashSet<String>();
 		final var open = new HashSet<String>();
 		final var byDriver = new HashMap<String, String>();
@@ -226,7 +227,8 @@ public final class AcademyInitialNativeReduction072
 				}
 				final String rank = f[5].split(",", -1)[0], replacement = match.getFirst();
 				final String program = programs.get(replacement);
-				require(f[3].equals("MECHANICAL_PROGRAM") && (program.equals(byRank.get(rank)) || program.equals(lifecycleByRank.get(rank)))
+				require(f[3].equals("MECHANICAL_PROGRAM") && (program.equals(byRank.get(rank)) || program.equals(lifecycleByRank.get(rank))
+					|| program.equals(attacksByDriver.get(f[0])))
 					&& oldIds.stream().filter(id -> !compositions.containsKey(id)).toList()
 						.equals(newIds.stream().filter(id -> !programs.containsKey(id)).toList()),
 					"replace only composition for the same rank with every other obligation retained");
@@ -237,6 +239,32 @@ public final class AcademyInitialNativeReduction072
 		}
 		replaced.removeAll(open);
 		return new Programs(byDriver, replaced);
+	}
+
+	private static Map<String, String> attackPrograms(Path candidate, List<String> manifest, Map<String, String> programs) throws IOException
+	{
+		if (manifest.stream().noneMatch(line -> line.startsWith("stockAttackSourceOrderContract\t"))) { return Map.of(); }
+		require(field(manifest, "stockAttackSourceOrderContract").split("\t", -1)[0].equals(AcademyInitialEffectOutcome072.SOURCE_ORDER),
+			"known stock attack order scope");
+		final var known = new HashMap<String, String>();
+		units(candidate, manifest, "STOCK_COMPOSITION").forEach((id, contract) ->
+		{
+			if (contract.startsWith(AcademyInitialEffectOutcome072.SOURCE_ORDER + "/")) { programs.put(id, contract); }
+		});
+		try (var in = reader(table(candidate, manifest, AcademyInitialCurriculum072.ATTACK_PROGRAMS)))
+		{
+			header(in, "driver", "fixture", "source", "contract");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 4, "sealed attack source columns");
+				final var driver = AcademyObjectivePlan.decode(f[0]);
+				require(AcademyInitialEffectOutcome072.openingAttack(driver) && driver.fixturePin().equals(f[1])
+					&& f[3].equals(AcademyInitialEffectOutcome072.AttackSource.valueOf(f[2]).contract())
+					&& known.putIfAbsent(f[0], f[3]) == null, "one conditional attack program for an exact non-holdout scene");
+			}
+		}
+		return known;
 	}
 
 	private static Map<String, String> lifecyclePrograms(Path candidate, List<String> manifest, Map<String, String> programs) throws IOException

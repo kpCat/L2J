@@ -11,6 +11,7 @@ import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -25,8 +26,42 @@ final class AcademyInitialEffectOutcome072
 	static final String BASIC_CONTRACT = "o/OFFENSE/BASIC_OR_SCENE/NATIVE_EFFECT/NO_BINDING";
 	static final String DIRECT_CONTRACT = "ACADEMY_INITIAL_STOCK_BASIC/1";
 	static final String LAUNCH_COMPOSITION = "ACADEMY_STOCK_BASIC_LAUNCH_COMPOSITION/1";
+	static final String SOURCE_ORDER = "ACADEMY_STOCK_ATTACK_SOURCE_ORDER/1";
 	private static final String PREFIX = "stockSwing072_";
 	private static final List<Double> QUANTILES = List.of(.25, .50, .75);
+
+	enum AttackSource
+	{
+		PLAYER, LINKED;
+
+		String contract() { return SOURCE_ORDER + "/" + name() + "/ACADEMY_BASIC_PRIMARY_LAUNCH"; }
+
+		AcademyBasicAttackModel.Route launchShape(Creature source, WeaponType family)
+		{
+			return (this == PLAYER ? source instanceof Player : source instanceof Summon)
+				? AcademyBasicAttackModel.launchShape(family, source.isPlayer())
+				: AcademyBasicAttackModel.Route.NATIVE_ONLY;
+		}
+	}
+
+	static boolean openingAttack(Objective objective)
+	{
+		return objective.component() && objective.first() == 0 && objective.second() == 0 && objective.itemId() == 0
+			&& objective.selector().isEmpty() && objective.blindFixturePin().isEmpty();
+	}
+
+	/** These executors enter the same primitive after their own native setup has settled. */
+	static AttackSource attackSource(Objective objective, Recipe recipe, String executor)
+	{
+		if (!openingAttack(objective) || recipe.holdout() || recipe.setup() == null) { return null; }
+		return switch (executor)
+		{
+			case "ACTOR" -> objective.linkedSource().isEmpty() ? AttackSource.PLAYER : AttackSource.LINKED;
+			case "SUPPORT_GRANT" -> recipe.setup().supportGrant().servitor() == null ? AttackSource.PLAYER : AttackSource.LINKED;
+			case "PET_MEAL", "PET_CALL/ordinary" -> AttackSource.LINKED;
+			default -> null;
+		};
+	}
 
 	static boolean supports(Objective objective)
 	{

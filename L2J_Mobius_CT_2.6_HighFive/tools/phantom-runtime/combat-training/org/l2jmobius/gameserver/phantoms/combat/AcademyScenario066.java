@@ -784,6 +784,13 @@ public final class AcademyScenario066
 		metrics.put("primitiveSourceId", (double)source.getObjectId());
 		metrics.put("primitiveOwnerId", (double)actor.getObjectId());
 		metrics.put("primitiveOpeningDistance", actor.calculateDistance2D(enemy));
+		if (skill == null && item == null && Boolean.getBoolean("phantom.academy.basicAudit"))
+		{
+			final var attackSource = linked == null ? AcademyInitialEffectOutcome072.AttackSource.PLAYER : AcademyInitialEffectOutcome072.AttackSource.LINKED;
+			final var family = source.getAttackType();
+			metrics.put("primitiveAttackOrder072", (double) attackSource.launchShape(source, family).ordinal());
+			if (family != null) { metrics.put("primitiveAttackType072", (double) family.ordinal()); }
+		}
 		if (actor.getActiveWeaponItem() != null) { metrics.put("primitiveWeaponFamily", (double) actor.getActiveWeaponItem().getItemType().ordinal()); }
 		if (linked != null)
 		{
