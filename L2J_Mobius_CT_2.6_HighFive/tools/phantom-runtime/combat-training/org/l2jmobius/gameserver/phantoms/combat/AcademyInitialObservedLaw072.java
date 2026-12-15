@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -24,6 +25,8 @@ final class AcademyInitialObservedLaw072
 	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/4";
 	private static final String SHAPE_CONTRACT = "ACADEMY_OBSERVED_STOCK_SHAPE/1/";
 	static final String DOMAINS = "initial-observed-law-domains.tsv";
+	static final String AGENDA_FIELD = "observedLawAgenda";
+	static final String WITNESSES_FIRST = "ACADEMY_OBSERVED_LAW_WITNESSES_FIRST/1";
 	static final int SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
 
 	record Slot(String shape, EffectScope scope, String handler, int inScope, Set<String> stats, String selfTransition)
@@ -33,6 +36,8 @@ final class AcademyInitialObservedLaw072
 
 	record DeclaredDomain(String shape, Set<String> strata, Map<String, Set<String>> statStrata)
 	{
+		boolean singleWitnessDomain() { return statStrata.isEmpty() || statStrata.keySet().equals(Set.of("*")); }
+
 		Set<String> statConditions(String stat)
 		{
 			final var result = new HashSet<>(statStrata.getOrDefault("*", Set.of()));
@@ -70,6 +75,14 @@ final class AcademyInitialObservedLaw072
 		return domains;
 	}
 
+	static boolean witnessesFirst(List<String> manifest) throws IOException
+	{
+		final var rows = manifest.stream().filter(line -> line.startsWith(AGENDA_FIELD + "\t")).toList();
+		if (rows.isEmpty()) { return false; }
+		require(rows.equals(List.of(AGENDA_FIELD + "\t" + WITNESSES_FIRST)), "known observed law order contract");
+		return true;
+	}
+
 	record Domain(Set<String> strata, Map<String, Set<String>> witnesses, int orders, int distinctFixtures)
 	{
 		boolean canSample()
@@ -102,6 +115,50 @@ final class AcademyInitialObservedLaw072
 		{
 			return samples >= SAMPLE && distinctFixtures >= AcademyInitialCurriculum072.PARITY_FIXTURES && unwitnessableConditions.isEmpty();
 		}
+	}
+
+	record ReservationOrder<T>(List<T> orders, int successfulPrefix) { }
+
+	/** Decide the entire order from the sealed inputs, before any value in this phase is read. */
+	static <T> ReservationOrder<T> order(List<T> input, Function<T, String> fixture, Domain domain, boolean witnessesFirst)
+	{
+		if (!domain.canSample()) { return new ReservationOrder<>(input, input.size()); }
+		final var ordered = new ArrayList<T>(input.size());
+		final var remaining = new ArrayList<>(input);
+		final var pending = new HashSet<>(domain.strata());
+		final var conditionsByFixture = new TreeMap<String, Set<String>>();
+		for (var witness : domain.witnesses().entrySet())
+		{
+			for (String pin : witness.getValue())
+			{ conditionsByFixture.computeIfAbsent(pin, unused -> new HashSet<>()).add(witness.getKey()); }
+		}
+		while (witnessesFirst && !pending.isEmpty())
+		{
+			int best = -1, covered = 0;
+			for (int i = 0; i < remaining.size(); i++)
+			{
+				final int matches = (int) conditionsByFixture.getOrDefault(fixture.apply(remaining.get(i)), Set.of()).stream()
+					.filter(pending::contains).count();
+				if (matches > covered) { best = i; covered = matches; }
+			}
+			if (best < 0) { break; }
+			final var representative = remaining.remove(best);
+			ordered.add(representative);
+			pending.removeAll(conditionsByFixture.get(fixture.apply(representative)));
+		}
+		ordered.addAll(remaining);
+		pending.addAll(domain.strata());
+		final var seen = new HashSet<String>();
+		int prefix = 0;
+		for (var order : ordered)
+		{
+			final String pin = fixture.apply(order);
+			seen.add(pin);
+			pending.removeAll(conditionsByFixture.getOrDefault(pin, Set.of()));
+			prefix++;
+			if (prefix >= SAMPLE && seen.size() >= AcademyInitialCurriculum072.PARITY_FIXTURES && pending.isEmpty()) { break; }
+		}
+		return new ReservationOrder<>(List.copyOf(ordered), prefix);
 	}
 
 	record Estimate(String output, double centre, double lower, double upper)

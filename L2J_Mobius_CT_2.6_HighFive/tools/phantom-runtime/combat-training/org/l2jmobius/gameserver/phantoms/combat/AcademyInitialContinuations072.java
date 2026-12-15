@@ -92,9 +92,12 @@ public final class AcademyInitialContinuations072
 		require(field(initial, "sourceWave").equals(args[5]) && field(source, "index").equals(index)
 			&& sourceEnvironment.equals(field(source, "environment"))
 			&& field(initial, "verifiedRows").equals("0"), "same accepted curriculum, native orders and release inputs");
-		final var pairedPolicies = AcademyInitialFamilyAgenda072.read(table(plan, initial, "initial-units.tsv"),
-			table(plan, initial, "initial-orders.tsv"), table(plan, initial, "initial-strata.tsv")).pairedPolicyUnits();
-		final var drivers = historyDrivers(table(plan, initial, "initial-members.tsv.gz"), pairedPolicies);
+		final var lawDomains = AcademyInitialObservedLaw072.witnessesFirst(initial)
+			? AcademyInitialObservedLaw072.readDomains(table(plan, initial, AcademyInitialObservedLaw072.DOMAINS))
+			: Map.<String, AcademyInitialObservedLaw072.DeclaredDomain>of();
+		final var agenda = AcademyInitialFamilyAgenda072.read(table(plan, initial, "initial-units.tsv"),
+			table(plan, initial, "initial-orders.tsv"), table(plan, initial, "initial-strata.tsv"), lawDomains);
+		final var drivers = historyDrivers(table(plan, initial, "initial-members.tsv.gz"), agenda.pairedPolicyUnits());
 		require(drivers.size() == number(initial, "historicalDriverStatesRetained"), "same protected history as the initial plan");
 		final var rate = pair(initial, "rateAssumption", 3);
 		require(rate[0] > 0 && rate[1] > 0 && rate[1] <= 100, "valid rate and utilisation declared by the native plan");
@@ -108,8 +111,9 @@ public final class AcademyInitialContinuations072
 		final var deferred = deferredCost(plan, initial);
 		final boolean witnessesFirst = AcademyInitialCurriculum072.witnessesFirst(initial);
 		final long[] policySavings = witnessesFirst ? pair(initial, "successfulPolicyArmsAndSceneSecondsAvoided", 2) : new long[2];
-		require(policySavings[0] >= 0 && policySavings[0] <= cohortWorks && policySavings[1] >= 0,
-			"only existing primary policy work can be avoided");
+		final long lawSavings = agenda.lawSchedule().values().stream().mapToLong(cost -> cost.reserved() - cost.newPrefix()).sum();
+		require(policySavings[0] >= 0 && policySavings[0] + lawSavings <= cohortWorks && policySavings[1] >= 0,
+			"successful paths only omit existing reservations");
 		require(cohortWorks + blindReserve + legacyFixtureDeficits + reserve + oldHistoryComparator
 			== number(initial, "conditionalIncludingAllAdditionalAdmissionReserves"), "reproduce the original conditional scenario");
 		final long outsideHistory = cohortWorks + blindReserve + legacyFixtureDeficits + reserve + rollShortage[0] + rollShortage[1];
@@ -117,7 +121,7 @@ public final class AcademyInitialContinuations072
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new continuation budget");
 		Files.createDirectory(output);
 		final var history = write(programme, index, wave, source, drivers, output);
-		final long successful = outsideHistory + history.successfulJobs() - policySavings[0];
+		final long successful = outsideHistory + history.successfulJobs() - policySavings[0] - lawSavings;
 		final long terminal = outsideHistory + history.cappedJobsToTerminal() + policyRecovery[0];
 		final Path pending = output.resolve("summary.pending.tsv");
 		try (var out = writer(pending))
@@ -136,6 +140,19 @@ public final class AcademyInitialContinuations072
 			{
 				row(out, "successfulPolicyArmsAndSceneSecondsAvoided", policySavings[0], policySavings[1],
 					"FIXED_GATE_REACHED_AND_NAMED_WITNESSES_MATCH");
+			}
+			for (var stage : AcademyInitialCurriculum072.Stage.values())
+			{
+				final var cost = agenda.lawSchedule().get(stage);
+				if (cost == null) { continue; }
+				row(out, "observedLawSuccessfulMainArms", stage, cost.reserved(), cost.oldPrefix(), cost.newPrefix(),
+					"JOINT_IF_RESERVED_OBSERVATIONS_AND_WITNESSES_SUCCEED");
+				row(out, "observedLawSuccessfulMainSceneSeconds", stage, cost.reservedSceneSeconds(), cost.oldSceneSeconds(), cost.newSceneSeconds());
+			}
+			if (!lawDomains.isEmpty())
+			{
+				row(out, "successfulObservedLawArmsAvoided", lawSavings,
+					"EXCLUDES_ORDERS_STILL_NEEDED_BY_OTHER_OBLIGATIONS;ALL_PHASE_RESERVES_REMAIN_AVAILABLE");
 			}
 			history.summarize(out);
 			row(out, "historicalFullReplayComparator", oldHistoryComparator);

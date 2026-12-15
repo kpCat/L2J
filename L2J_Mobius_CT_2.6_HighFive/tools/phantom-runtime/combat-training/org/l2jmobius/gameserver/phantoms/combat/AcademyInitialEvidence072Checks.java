@@ -106,6 +106,18 @@ public final class AcademyInitialEvidence072Checks
 				&& !damage.remainingCapacity(size - 2, Set.of("a"), List.of("a", "a")).canSample()
 				&& damage.remainingCapacity(size - 2, Set.of("a", "c"), List.of("c", "c")).unwitnessableConditions().equals(Set.of("GROUP")),
 				"stop issuing only when the sealed phase cannot reach its sample, distinct states, or named conditions");
+			final var reserved = new java.util.ArrayList<>(java.util.Collections.nCopies(size, "a"));
+			reserved.addAll(List.of("b", "c"));
+			final var domain = new AcademyInitialObservedLaw072.Domain(damage.strata(), damage.witnesses(), reserved.size(), 3);
+			final var original = AcademyInitialObservedLaw072.order(reserved, java.util.function.Function.identity(), domain, false);
+			final var priority = AcademyInitialObservedLaw072.order(reserved, java.util.function.Function.identity(), domain, true);
+			require(original.orders().equals(reserved) && original.successfulPrefix() == size + 1
+				&& priority.orders().getFirst().equals("b") && priority.successfulPrefix() == size
+				&& priority.orders().stream().sorted().toList().equals(reserved),
+				"schedule a rare witness first and preserve the complete predeclared phase");
+			require(!AcademyInitialObservedLaw072.witnessesFirst(List.of("previousPlan"))
+				&& AcademyInitialObservedLaw072.witnessesFirst(List.of(AcademyInitialObservedLaw072.AGENDA_FIELD + "\t"
+					+ AcademyInitialObservedLaw072.WITNESSES_FIRST)), "only newly sealed plans use the new phase ordering");
 			final var actorCast = Map.of("primitiveOwnerId", 1d, "primitiveSourceId", 1d, "primitiveTargetId", 2d);
 			final var npcCast = Map.of("primitiveOwnerId", 1d, "primitiveSourceId", 3d, "primitiveTargetId", 1d);
 			require(AcademyInitialObservedLaw072.effectRecipient("OWNER", actorCast).equals("EFFECT_SOURCE")

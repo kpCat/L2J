@@ -337,14 +337,16 @@ public final class AcademyInitialCurriculumFit072
 		final String fitPin = postFit ? args[12] : "-";
 		final String qualPin = qualified == null ? "-" : args[14];
 		final var units = initialBatch ? table(plan, summary, "initial-units.tsv") : null;
-		final var agenda = automatic ? AcademyInitialFamilyAgenda072.read(units, orderTable, strata) : null;
+		final boolean lawWitnessesFirst = AcademyInitialObservedLaw072.witnessesFirst(summary);
+		final var agenda = automatic ? AcademyInitialFamilyAgenda072.read(units, orderTable, strata,
+			lawWitnessesFirst ? lawDomains : Map.of()) : null;
 		final var pages = automatic ? initialPages(agenda, offset, limit, observedSweep, warmPages) : List.<AcademyInitialFamilyAgenda072.Page>of();
 		final var page = automatic ? pages.getFirst() : null;
 		final var selected = automatic ? pages.stream().flatMap(item -> item.units().stream()).toList()
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary),
-			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains);
+			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst);
 		final var initialFamilies = initialBatch ? initialFamilies(proofInput, units,
 			summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t")) ? table(plan, summary, reserveTable) : null,
 			selected) : List.<InitialFamily>of();
@@ -1790,7 +1792,8 @@ public final class AcademyInitialCurriculumFit072
 	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
 		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, boolean witnessesFirst,
-		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains)
+		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains,
+		boolean lawWitnessesFirst)
 	{
 		ProofInput withReader(String pin)
 		{
@@ -1800,7 +1803,7 @@ public final class AcademyInitialCurriculumFit072
 		ProofInput withUnit(String id, String pin)
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope,
-				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst, batchOrders, lawDomains);
+				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst, batchOrders, lawDomains, lawWitnessesFirst);
 		}
 
 		List<Order> orders(Stage stage) throws IOException
@@ -2093,7 +2096,10 @@ public final class AcademyInitialCurriculumFit072
 			}
 			statDomains.put(stat, new AcademyInitialObservedLaw072.Domain(strata, applicable, statOrders.getOrDefault(stat, 0), eligible.size()));
 		}
-		return new ObservedLawPanel(blocks, slots, new AcademyInitialObservedLaw072.Domain(required.strata(), witnesses, blocks.size(), reserved.size()), statDomains);
+		final var domain = new AcademyInitialObservedLaw072.Domain(required.strata(), witnesses, blocks.size(), reserved.size());
+		final var ordered = input.lawWitnessesFirst() && required.singleWitnessDomain()
+			? AcademyInitialObservedLaw072.order(blocks, block -> block.order().fixture(), domain, true).orders() : blocks;
+		return new ObservedLawPanel(ordered, slots, domain, statDomains);
 	}
 
 	private static int advanceObservedLaw(ProofInput input, MechanicalAdmission guard, Path bank, Path output, int limit,

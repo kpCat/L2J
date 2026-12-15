@@ -854,6 +854,7 @@ public final class AcademyInitialCurriculum072
 			}
 			row(summary, "observedLawSampleAndAttemptLimit", AcademyInitialObservedLaw072.SAMPLE, AcademyAdaptivePlanner.discoveryAttemptLimit(),
 				"FIXED_OUTPUT_SAMPLE_WITH_PREDECLARED_ALTERNATIVES");
+			row(summary, AcademyInitialObservedLaw072.AGENDA_FIELD, AcademyInitialObservedLaw072.WITNESSES_FIRST);
 			row(summary, "stockSingleOperatorContract", AcademyMechanisticModel.SINGLE_OPERATOR_SCHEMA);
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());

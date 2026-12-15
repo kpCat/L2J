@@ -47,6 +47,8 @@ final class AcademyInitialFamilyAgenda072
 	{
 		final Set<String> fixtures = new HashSet<>();
 		final EnumSet<Execution> executions = EnumSet.noneOf(Execution.class);
+		final Map<String, Set<String>> witnesses = new TreeMap<>();
+		final List<PhysicalOrder> orders = new ArrayList<>();
 		int arms;
 		int conditions;
 		boolean repeat;
@@ -132,9 +134,12 @@ final class AcademyInitialFamilyAgenda072
 	private final long extraObservedLawArms;
 	private final long observedLawShareableArms;
 	private final long extraBasicArms;
+	private final Map<Stage, LawSchedule> lawSchedule;
+
+	record LawSchedule(long reserved, long oldPrefix, long newPrefix, long reservedSceneSeconds, long oldSceneSeconds, long newSceneSeconds) { }
 
 	private AcademyInitialFamilyAgenda072(List<Entry> entries, long physicalArms, long batchReachableArms, long extraObservedLawArms,
-		long observedLawShareableArms, long extraBasicArms)
+		long observedLawShareableArms, long extraBasicArms, Map<Stage, LawSchedule> lawSchedule)
 	{
 		this.entries = entries;
 		this.physicalArms = physicalArms;
@@ -142,10 +147,17 @@ final class AcademyInitialFamilyAgenda072
 		this.extraObservedLawArms = extraObservedLawArms;
 		this.observedLawShareableArms = observedLawShareableArms;
 		this.extraBasicArms = extraBasicArms;
+		this.lawSchedule = lawSchedule;
 		executable = entries.stream().filter(e -> e.route().batched()).map(e -> e.family().id).toList();
 	}
 
 	static AcademyInitialFamilyAgenda072 read(Path units, Path orders, Path strata) throws IOException
+	{
+		return read(units, orders, strata, Map.of());
+	}
+
+	static AcademyInitialFamilyAgenda072 read(Path units, Path orders, Path strata, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> domains)
+		throws IOException
 	{
 		final var families = new TreeMap<String, Family>();
 		try (var in = reader(units))
@@ -178,6 +190,7 @@ final class AcademyInitialFamilyAgenda072
 				final int arms = Integer.parseInt(f[6]);
 				require(arms == execution.arms(), "exact physical arm count");
 				final List<String> ids = List.of(f[8].split(",", -1));
+				final var order = new PhysicalOrder(ids, stage, arms, f[3], Long.parseLong(f[5]), Integer.parseInt(f[7]));
 				final boolean supported = switch (execution)
 				{
 					case EFFECT_OBSERVATION -> f[4].equals("0") && AcademyInitialEffectOutcome072.supports(AcademyObjectivePlan.decode(f[2]));
@@ -196,8 +209,9 @@ final class AcademyInitialFamilyAgenda072
 					panel.unsupportedOrder |= !supported;
 					family.repeatedWithinOrAcrossPhases |= !family.fixtures.add(f[3]);
 					panel.fixtures.add(f[3]);
+					if (domains.containsKey(id)) { panel.orders.add(order); }
 				}
-				physicalOrders.add(new PhysicalOrder(ids, stage, arms));
+				physicalOrders.add(order);
 				physical += arms;
 			}
 		}
@@ -212,6 +226,11 @@ final class AcademyInitialFamilyAgenda072
 				require(panel != null, "condition has a declared phase");
 				panel.conditions++;
 				panel.missingWitness |= f[3].equals("-") || !panel.fixtures.containsAll(List.of(f[3].split(",", -1)));
+				if (domains.containsKey(f[0]))
+				{
+					require(panel.witnesses.putIfAbsent(f[2], f[3].equals("-") ? Set.of() : Set.of(f[3].split(",", -1))) == null,
+						"one named condition per observed law phase");
+				}
 			}
 		}
 		final var entries = families.values().stream().map(f -> new Entry(f, f.route())).toList();
@@ -241,10 +260,55 @@ final class AcademyInitialFamilyAgenda072
 				shareableArms += (observed - 1) * order.arms();
 			}
 		}
-		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms, extraObservedArms, shareableArms, extraBasicArms);
+		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms, extraObservedArms, shareableArms, extraBasicArms,
+			domains.isEmpty() ? Map.of() : lawSchedule(entries, domains, physicalOrders));
 	}
 
-	private record PhysicalOrder(List<String> units, Stage stage, int arms) { }
+	private record PhysicalOrder(List<String> units, Stage stage, int arms, String fixture, long seed, int seconds)
+	{
+		long sceneSeconds() { return (long) arms * seconds; }
+	}
+
+	private static Map<Stage, LawSchedule> lawSchedule(List<Entry> entries, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> domains,
+		List<PhysicalOrder> physical) throws IOException
+	{
+		final var eligible = entries.stream().filter(entry -> entry.route() == Route.OBSERVED_LAW)
+			.map(Entry::family).filter(family -> domains.get(family.id) != null && domains.get(family.id).singleWitnessDomain()).toList();
+		final var ids = eligible.stream().map(family -> family.id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+		final var oldPrefix = new HashSet<PhysicalOrder>();
+		for (var order : physical)
+		{
+			if (!ids.containsAll(order.units())) { oldPrefix.add(order); }
+		}
+		final var newPrefix = new HashSet<>(oldPrefix);
+		for (var family : eligible)
+		{
+			for (var panel : family.panels.values())
+			{
+				require(domains.get(family.id).strata().equals(panel.witnesses.keySet()), "same named conditions for agenda and evidence reader");
+				final var domain = new AcademyInitialObservedLaw072.Domain(panel.witnesses.keySet(), panel.witnesses,
+					panel.orders.size(), panel.fixtures.size());
+				final var before = AcademyInitialObservedLaw072.order(panel.orders, PhysicalOrder::fixture, domain, false);
+				final var after = AcademyInitialObservedLaw072.order(panel.orders, PhysicalOrder::fixture, domain, true);
+				oldPrefix.addAll(before.orders().subList(0, before.successfulPrefix()));
+				newPrefix.addAll(after.orders().subList(0, after.successfulPrefix()));
+			}
+		}
+		final var result = new EnumMap<Stage, LawSchedule>(Stage.class);
+		for (Stage stage : Stage.values())
+		{
+			final var all = physical.stream().filter(order -> order.stage() == stage).toList();
+			final var before = all.stream().filter(oldPrefix::contains).toList();
+			final var after = all.stream().filter(newPrefix::contains).toList();
+			result.put(stage, new LawSchedule(all.stream().mapToLong(PhysicalOrder::arms).sum(),
+				before.stream().mapToLong(PhysicalOrder::arms).sum(), after.stream().mapToLong(PhysicalOrder::arms).sum(),
+				all.stream().mapToLong(PhysicalOrder::sceneSeconds).sum(), before.stream().mapToLong(PhysicalOrder::sceneSeconds).sum(),
+				after.stream().mapToLong(PhysicalOrder::sceneSeconds).sum()));
+		}
+		return Map.copyOf(result);
+	}
+
+	Map<Stage, LawSchedule> lawSchedule() { return lawSchedule; }
 
 	Set<String> pairedPolicyUnits()
 	{
@@ -274,6 +338,16 @@ final class AcademyInitialFamilyAgenda072
 			row(out, "additionalPostFitArmsWithObservedLawPhaseSweeps", extraObservedLawArms - observedLawShareableArms,
 				"--observed-law-phase", "FIT,QUALIFICATION,BLIND", "ALL_ORDER_COHORTS_ADMITTED");
 			row(out, "additionalBasicDistributionArmsForSeparateScopes", extraBasicArms, "ALL_DECLARED_ORDERS_WORST_CASE");
+			for (var stage : Stage.values())
+			{
+				final var cost = lawSchedule.get(stage);
+				if (cost != null)
+				{
+					row(out, "observedLawSuccessfulMainArms", stage, cost.reserved(), cost.oldPrefix(), cost.newPrefix(),
+						"JOINT_IF_RESERVED_OBSERVATIONS_AND_WITNESSES_SUCCEED");
+					row(out, "observedLawSuccessfulMainSceneSeconds", stage, cost.reservedSceneSeconds(), cost.oldSceneSeconds(), cost.newSceneSeconds());
+				}
+			}
 			row(out, "unit", "work", "route", "overlappingMemberLinks", "fitArms", "qualificationArms", "blindArms");
 			for (var entry : entries)
 			{
