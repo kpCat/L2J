@@ -40,8 +40,9 @@ public final class AcademyInitialNativeReduction072
 	private static final int MAX_BRIDGE = 512 * 1024;
 
 	private record Key(String stage, String driver, String fixture, String seed) { }
+	private record RollPlan(Path root, List<String> manifest) { }
 	private record Programs(Map<String, String> byDriver, Set<String> replacedUnits) { }
-	private record Workload(long original, long displaced, long issuedRetained) { }
+	private record Workload(long original, long displaced, long issuedRetained, long qualifiedConditionDisplacements) { }
 	record ApplicationEvidence(Stage stage, String scope, String pin, long seed) { }
 
 	static Map<String, ApplicationEvidence> retainedApplications(Path root, String[] args, String plan, String index, String engine,
@@ -76,8 +77,9 @@ public final class AcademyInitialNativeReduction072
 
 	public static void main(String[] args) throws IOException
 	{
-		final boolean priorRollPlan = args.length >= 9 && args[6].equals("--exact-prior-roll-plan");
-		final int programOffset = priorRollPlan ? 9 : 6;
+		int programOffset = 6;
+		while (args.length >= programOffset + 3 && args[programOffset].equals("--exact-prior-roll-plan")) { programOffset += 3; }
+		final boolean priorRollPlan = programOffset != 6;
 		final boolean stockPrograms = args.length >= programOffset + 3 && args[programOffset].equals("--stock-programs");
 		final int firstBridge = programOffset + (stockPrograms ? 3 : 0);
 		require(args.length >= (stockPrograms ? firstBridge : 10) && (args.length - firstBridge) % 4 == 0
@@ -86,7 +88,7 @@ public final class AcademyInitialNativeReduction072
 			&& Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"),
 			"<owned run> <initial plan> <plan SHA> <initial cost> <cost SHA> <new agenda>"
 				+ " [--stock-programs <verified initial plan with stock programs> <SHA>]"
-				+ " [--exact-prior-roll-plan <prior initial plan> <SHA> before --stock-programs]"
+				+ " [--exact-prior-roll-plan <prior initial plan> <SHA>]... before --stock-programs"
 				+ " <native application report> <SHA> <independent replay> <SHA> ...");
 		DatabaseFactory.disableForProcess();
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -98,23 +100,27 @@ public final class AcademyInitialNativeReduction072
 		require(field(cost, "nativePlan").split("\t", -1)[0].equals(args[2]) && field(cost, "index").equals(index),
 			"same priced native agenda");
 		final var originalOrders = table(plan, initial, "initial-orders.tsv");
-		final var bridgePlan = priorRollPlan ? owned(root, args[7]) : plan;
-		final String bridgePin = priorRollPlan ? args[8] : args[2];
-		final var bridgeManifest = priorRollPlan ? manifest(bridgePlan, bridgePin, AcademyInitialCurriculum072.SCHEMA) : initial;
 		final var stockUnits = units(plan, initial, "STOCK_ROLL");
-		if (priorRollPlan)
+		final var sources = new java.util.TreeMap<String, RollPlan>();
+		sources.put(args[2], new RollPlan(plan, initial));
+		for (int i = 6; i < programOffset; i += 3)
 		{
+			final var bridgePlan = owned(root, args[i + 1]);
+			final var bridgeManifest = manifest(bridgePlan, args[i + 2], AcademyInitialCurriculum072.SCHEMA);
 			for (String key : List.of("index", "environment", "scope", "catalogue", "sourceWave", "acceptedActualClosures"))
 			{ require(field(initial, key).equals(field(bridgeManifest, key)), "unchanged stock proof boundary " + key); }
 			for (String name : List.of("original-blind.tsv", "retained-native-fit.tsv"))
 			{ require(digest(table(plan, initial, name)).equals(digest(table(bridgePlan, bridgeManifest, name))), "preserved " + name); }
 			require(AcademyInitialEvidence072.rankSource(initial).equals(AcademyInitialEvidence072.rankSource(bridgeManifest))
 				&& stockUnits.equals(units(bridgePlan, bridgeManifest, "STOCK_ROLL")), "exact qualified stock roll contracts");
+			require(sources.putIfAbsent(args[i + 2], new RollPlan(bridgePlan, bridgeManifest)) == null, "distinct sealed stock roll source");
 		}
 		final var bindings = new HashMap<Key, String>();
-		final var priorBindings = new HashMap<Key, String>();
+		final var priorBindings = new java.util.TreeMap<String, Map<Key, String>>();
 		final var families = new HashSet<String>();
 		final var currentExact = new HashSet<String>();
+		final var inheritedExact = new HashSet<String>();
+		final var issues = AcademyInitialEvidence072.issued(root);
 		for (int i = firstBridge; i < args.length; i += 4)
 		{
 			final var nativeReport = bridge(root, args[i], args[i + 1]);
@@ -123,22 +129,41 @@ public final class AcademyInitialNativeReduction072
 			final boolean joint = boundary[0].equals(AcademyInitialThreshold072.APPLICATION + "/BATCH");
 			require(boundary.length == 8 && (!joint || boundary[4].matches("[op]")), "pinned stock application domain");
 			final boolean inherited = !boundary[1].equals(args[2]);
-			require(!inherited || priorRollPlan && joint && boundary[1].equals(bridgePin),
-				"only source-proven stock application from the declared plan can carry exact reservations");
+			final boolean exactSingle = !joint && boundary[6].startsWith(AcademyInitialThreshold072.AUTHORITY);
+			final var source = sources.get(boundary[1]);
+			require(source != null && (!inherited || joint || exactSingle),
+				"only stock authority from a declared source plan can carry exact reservations");
+			if (inherited && exactSingle)
+			{
+				require(sameFamilyConditions(source, sources.get(args[2]), boundary[4]),
+					"carry a single stock threshold only with unchanged named conditions in each independent phase");
+			}
 			final var selected = joint ? AcademyInitialCurriculumFit072.continuousFamilies(
-				inherited ? bridgePlan : plan, inherited ? bridgeManifest : initial, boundary[4]) : stockUnits;
+				source.root(), source.manifest(), boundary[4]) : stockUnits;
 			final var admitted = retainBridge(root, nativeReport, replay,
-				inherited ? bridgePin : args[2], index, engine, selected, inherited ? priorBindings : bindings);
+				boundary[1], index, engine, selected, inherited ? priorBindings.computeIfAbsent(boundary[1], unused -> new HashMap<>()) : bindings);
 			for (String unit : admitted) { require(families.add(unit), "one independently admitted displacement per stock family"); }
-			if (!inherited && !joint && boundary[6].startsWith(AcademyInitialThreshold072.AUTHORITY)) { currentExact.addAll(admitted); }
+			if (exactSingle)
+			{
+				currentExact.addAll(admitted);
+				if (inherited)
+				{
+					requireIssuedApplication(root, replay, boundary[1], issues);
+					inheritedExact.addAll(admitted);
+				}
+			}
 		}
-		final int provedPriorOrders = priorBindings.size();
-		if (!priorBindings.isEmpty()) { keepExactOrders(table(bridgePlan, bridgeManifest, "initial-orders.tsv"), originalOrders, priorBindings); }
-		final int carriedOrders = priorBindings.size();
 		final long empiricalSlots = applicationCoveredSampleShortage(plan, initial, cost, currentExact);
+		final var carryCounts = new java.util.TreeMap<String, List<Integer>>();
 		for (var inherited : priorBindings.entrySet())
 		{
-			require(bindings.putIfAbsent(inherited.getKey(), inherited.getValue()) == null, "one authority per displaced physical order");
+			final var source = sources.get(inherited.getKey());
+			final var reservations = inherited.getValue();
+			final int proved = reservations.size();
+			keepExactOrders(table(source.root(), source.manifest(), "initial-orders.tsv"), originalOrders, reservations);
+			carryCounts.put(inherited.getKey(), List.of(proved, reservations.size()));
+			for (var order : reservations.entrySet())
+			{ require(bindings.putIfAbsent(order.getKey(), order.getValue()) == null, "one authority per displaced physical order"); }
 		}
 		final var programs = stockPrograms ? stockPrograms(plan, initial, owned(root, args[programOffset + 1]), args[programOffset + 2])
 			: new Programs(Map.of(), Set.of());
@@ -151,7 +176,8 @@ public final class AcademyInitialNativeReduction072
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
-			totals = writeOrders(originalOrders, orders, retired, bindings, programs, AcademyInitialEvidence072.issued(root).keySet());
+			totals = writeOrders(originalOrders, orders, retired, bindings, programs, inheritedExact,
+				AcademyInitialEvidence072.issued(root).keySet());
 		}
 		final long original = totals.original(), count = totals.displaced();
 		require(original == Long.parseLong(field(cost, "nativeOrders").split("\t", -1)[0]), "complete original native budget");
@@ -167,17 +193,20 @@ public final class AcademyInitialNativeReduction072
 			row(out, "wholeNativeJobsBeforeDisplacedAfter", original, count, original - count);
 			if (totals.issuedRetained() != 0)
 			{ row(out, "stockSubstitutionsRetainedIssued", totals.issuedRetained()); }
+			if (!inheritedExact.isEmpty())
+			{ row(out, "inheritedExactThresholds", inheritedExact.size(), totals.qualifiedConditionDisplacements()); }
 			row(out, "conditionedStockFamiliesQualified", families.size(), stockUnits.size());
-			if (priorRollPlan) { row(out, "priorRollOrders", bridgePin, provedPriorOrders, carriedOrders, "ONLY_BYTE_IDENTICAL_RESERVATIONS"); }
+			for (var carry : carryCounts.entrySet())
+			{ row(out, "priorRollOrders", carry.getKey(), carry.getValue().get(0), carry.getValue().get(1), "ONLY_BYTE_IDENTICAL_RESERVATIONS"); }
 			if (stockPrograms)
 			{
 				row(out, "stockProgramEvidence", args[programOffset + 2], AcademyInitialComposition072.STOCK_PROGRAM,
-					programs.byDriver().size(), programs.replacedUnits().size(), count - bindings.size());
+					programs.byDriver().size(), programs.replacedUnits().size(), count - bindings.size() - totals.qualifiedConditionDisplacements());
 				row(out, "stockLifecycleOrder", AcademyInitialComposition072.LIFECYCLE_ORDER, "NO_ISSUED_FIXTURE_DISPLACEMENT");
 				row(out, "reductionReader", AcademyCampaign.trainerPin());
 			}
 			final var interval = field(cost, "sharedCurrentPhaseConditionalInitialJobs").split("\t", -1);
-			if (empiricalSlots > 0) { row(out, "unneededEmpiricalRollSampleSlots", empiricalSlots, "CURRENT_EXACT_THRESHOLD_WITH_NATIVE_APPLICATION_PROOF"); }
+			if (empiricalSlots > 0) { row(out, "unneededEmpiricalRollSampleSlots", empiricalSlots, "EXACT_THRESHOLD_WITH_NATIVE_APPLICATION_PROOF"); }
 			row(out, "conditionalRemainingIncludingRetainedHistory", Long.parseLong(interval[0]) - count - empiricalSlots,
 				Long.parseLong(interval[1]) - count - empiricalSlots);
 			row(out, "rateAssumption", field(cost, "rateAssumption"));
@@ -188,6 +217,50 @@ public final class AcademyInitialNativeReduction072
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		AcademyCourseStorage.seal(destination.resolve("summary.tsv"), summary.toString(), 64 * 1024);
+	}
+
+	private static boolean sameFamilyConditions(RollPlan first, RollPlan second, String unit) throws IOException
+	{
+		require(unit.matches("[a-f0-9]{64}"), "exact proof unit for native condition comparison");
+		final var conditions = familyConditions(first, unit);
+		return conditions.keySet().equals(java.util.EnumSet.allOf(Stage.class)) && conditions.equals(familyConditions(second, unit));
+	}
+
+	private static Map<Stage, Set<String>> familyConditions(RollPlan plan, String unit) throws IOException
+	{
+		final var result = new java.util.EnumMap<Stage, Set<String>>(Stage.class);
+		try (var in = reader(table(plan.root(), plan.manifest(), "initial-strata.tsv")))
+		{
+			header(in, "unit", "stage", "stratum", "witness");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				if (!line.startsWith(unit + "\t")) { continue; }
+				final var fields = line.split("\t", -1);
+				require(fields.length == 4 && result.computeIfAbsent(Stage.valueOf(fields[1]), unused -> new HashSet<>()).add(fields[2]),
+					"one named stock condition per phase");
+			}
+		}
+		return result;
+	}
+
+	private static void requireIssuedApplication(Path root, List<String> replay, String plan,
+		Map<String, AcademyInitialEvidence072.Issue> issues) throws IOException
+	{
+		final var proofs = proofIndex(root.resolve("initial-roll-application"));
+		for (Stage stage : Stage.values())
+		{
+			final var report = replay.get(2 + stage.ordinal()).split("\t", -1);
+			try (var in = reader(proofs.get(report[7])))
+			{
+				final var scope = in.readLine().split("\t", -1)[1];
+				for (String line; (line = in.readLine()) != null;)
+				{
+					final var issue = issues.get(line.split("\t", -1)[0]);
+					require(issue != null && issue.stage() == stage && issue.plan().equals(plan) && issue.scope().equals(scope),
+						"retained stock application must keep its recorded phase and provenance");
+				}
+			}
+		}
 	}
 
 	private static long applicationCoveredSampleShortage(Path plan, List<String> initial, List<String> cost,
@@ -505,9 +578,9 @@ public final class AcademyInitialNativeReduction072
 	}
 
 	private static Workload writeOrders(Path input, Path remaining, Path retired, Map<Key, String> bindings, Programs programs,
-		Set<String> issuedFixtures) throws IOException
+		Set<String> inheritedExact, Set<String> issuedFixtures) throws IOException
 	{
-		long original = 0, displaced = 0, issuedRetained = 0;
+		long original = 0, displaced = 0, issuedRetained = 0, qualifiedConditionDisplacements = 0;
 		final var matched = new HashSet<Key>();
 		try (var in = reader(input); var out = writer(remaining); var omitted = writer(retired))
 		{
@@ -523,9 +596,10 @@ public final class AcademyInitialNativeReduction072
 				final var key = new Key(f[0], f[2], f[3], f[5]);
 				final var unit = bindings.get(key);
 				final String program = programs.byDriver().get(f[2]);
-				final boolean replaceComposition = program != null && !issuedFixtures.contains(f[3]) && f[1].equals("PRIMITIVE") && f[4].equals("0")
-					&& f[6].equals("1") && Arrays.stream(f[8].split(",")).allMatch(programs.replacedUnits()::contains);
-				if (unit == null && !replaceComposition)
+				final boolean freshPrimitive = !issuedFixtures.contains(f[3]) && f[1].equals("PRIMITIVE") && f[4].equals("0") && f[6].equals("1");
+				final boolean replaceComposition = program != null && freshPrimitive && Arrays.stream(f[8].split(",")).allMatch(programs.replacedUnits()::contains);
+				final boolean replaceQualifiedCondition = unit == null && freshPrimitive && inheritedExact.contains(f[8]);
+				if (unit == null && !replaceComposition && !replaceQualifiedCondition)
 				{
 					out.write(line);
 					out.newLine();
@@ -543,12 +617,13 @@ public final class AcademyInitialNativeReduction072
 						continue;
 					}
 				}
-				row(omitted, key.stage(), key.driver(), key.fixture(), key.seed(), unit == null ? program : unit);
+				if (replaceQualifiedCondition) { qualifiedConditionDisplacements++; }
+				row(omitted, key.stage(), key.driver(), key.fixture(), key.seed(), replaceQualifiedCondition ? f[8] : unit == null ? program : unit);
 				displaced++;
 			}
 		}
 		require(matched.size() == bindings.size(), "every proven substitution resolves to the original physical agenda");
-		return new Workload(original, displaced, issuedRetained);
+		return new Workload(original, displaced, issuedRetained, qualifiedConditionDisplacements);
 	}
 
 	private AcademyInitialNativeReduction072() { }

@@ -61,16 +61,17 @@ public final class AcademyTargetModelChecks
 		final String mode = args.length == 5 ? args[4] : "";
 		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
 			&& !mode.equals("--duration") && !mode.equals("--area") && !mode.equals("--direct-composition") && !mode.equals("--effect-point")
-			&& !mode.equals("--effect-point-source")
+			&& !mode.equals("--effect-point-source") && !mode.equals("--effect-point-linked")
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point|--effect-point-source]"); }
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point|--effect-point-source|--effect-point-linked]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
 		if (!game.startsWith(root) || game.equals(root) || !geo.startsWith(root) || geo.equals(root)
 			|| !AcademyKnowledge.enginePin().equals(args[2]) || !AcademyKnowledge.stockPin(game, true).equals(args[3]))
 		{ throw new IllegalArgumentException("ACADEMY_072_TARGET_INPUT_PIN"); }
-		final var threatLaw = mode.equals("--effect-point") ? AcademyStockThreat072.load() : null;
+		final boolean linkedThreat = mode.equals("--effect-point-linked");
+		final var threatLaw = mode.equals("--effect-point") || linkedThreat ? AcademyStockThreat072.load() : null;
 		final var threatSource = mode.equals("--effect-point-source") ? AcademyStockThreat072.sourcePin() : null;
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
@@ -113,6 +114,12 @@ public final class AcademyTargetModelChecks
 				checkEffectPoint(threatLaw, PlayerClass.CLERIC, 39, 803273L),
 				checkEffectPoint(threatLaw, PlayerClass.CARDINAL, 79, 803293L)) + "\n";
 		}
+		else if (linkedThreat)
+		{
+			threatProof = String.join("\n", AcademyStockThreat072.LINKED_SCHEMA,
+				String.join("\t", args[2], args[3], AcademyOrdinaryGeometry.fingerprint(geo), AcademyStockThreat072.linkedSourcePin()),
+				checkLinkedEffectPoint(threatLaw, true, 934433L), checkLinkedEffectPoint(threatLaw, false, 934441L)) + "\n";
+		}
 		else if (threatSource != null)
 		{
 			threatProof = String.join("\n", AcademyStockThreat072.SOURCE_SCHEMA,
@@ -129,8 +136,70 @@ public final class AcademyTargetModelChecks
 		if (mode.equals("--area")) { writeAreaRanks(root, args[2], args[3]); }
 		if (threatProof != null)
 		{
-			final var name = threatSource == null ? "stock-effect-point-parity.tsv" : "stock-effect-point-source-parity.tsv";
+			final var name = linkedThreat ? "stock-effect-point-linked-parity.tsv"
+				: threatSource == null ? "stock-effect-point-parity.tsv" : "stock-effect-point-source-parity.tsv";
 			AcademyCourseStorage.seal(root.resolve(name), threatProof, 4096);
+		}
+	}
+
+	private static String checkLinkedEffectPoint(AcademyStockThreat072.Law law, boolean pet, long seed) throws Exception
+	{
+		final int level = pet ? 85 : 76;
+		final var skill = AcademyMechanisticModel.rank(pet ? 5590 : 4261, pet ? 6 : 8);
+		final var summoning = pet ? null : AcademyMechanisticModel.rank(1227, 18);
+		final int[] classes = { (pet ? PlayerClass.SAGITTARIUS : PlayerClass.ELEMENTAL_MASTER).getId() };
+		try (var scene = AcademyActors.open("coliseum", classes, new int[0], level, 1, seed, "good", pet ? 14064 : 0,
+			36, null, "ordinary", !pet, skill, pet, summoning))
+		{
+			final var owner = scene.left().getFirst();
+			final var caster = owner.getSummon();
+			final var observer = scene.monsters().getFirst().asAttackable();
+			final Creature target = pet ? owner : observer;
+			final var targets = skill.getTargetList(caster, false, target);
+			require(AcademyStockThreat072.linkedCastSource(caster) && AcademyTactics.legalLinkedRank(owner, caster, skill)
+				&& targets.equals(List.of(target)) && caster.isPet() == pet, "exact owners, stock linked ranks and recipients");
+			require(!AcademyStockThreat072.linkedCastSource(owner)
+				&& !AcademyStockThreat072.linkedCastSource(observer), "source contract refuses nonlinked actors");
+			observer.disableCoreAI(true);
+			PlayerNativeWork.run(owner, List.of(caster, observer), "ACADEMY_LINKED_EFFECT_POINT_PREPARE", () ->
+			{
+				owner.setCurrentHp(owner.getMaxRecoverableHp() * .5);
+				observer.addDamageHate(caster, 0, 203);
+				observer.getAI().setIntention(org.l2jmobius.gameserver.ai.Intention.ATTACK, owner);
+				observer.setTarget(owner);
+				owner.setTarget(target);
+				caster.setTarget(target);
+			});
+			final var before = AcademyStockThreat072.current(caster, observer);
+			final var ownerBefore = AcademyStockThreat072.current(owner, observer);
+			final var expected = (pet ? AcademyStockThreat072.seen(law, skill, caster, observer, targets, target)
+				: AcademyStockThreat072.direct(law, skill, caster, observer)).orElseThrow();
+			require(before.present() && expected.hate() > before.hate(), "nonzero local stock hate prediction");
+			final var roster = java.util.Set.<Creature>of(owner, caster, observer);
+			try (var trace = AcademyEffectTrace.open(owner.getNativeWorkOwner(), caster, target, skill, roster, AcademyActions::arenaPath))
+			{
+				final boolean[] issued = { false };
+				PlayerNativeWork.run(owner, List.of(caster, observer), "ACADEMY_LINKED_EFFECT_POINT_CAST",
+					() -> issued[0] = caster.useMagic(skill, false, false));
+				require(issued[0], "stock linked cast dispatched");
+				final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+				while ((!trace.primaryCastFinished() || trace.impact().settlement() == null) && System.nanoTime() < end) { Thread.sleep(20); }
+				final String phase = pet ? "SKILL_SEEN" : "CAST_TARGET";
+				final var writes = trace.atoms().stream().filter(atom -> atom.handler().equals("EffectPoint")).toList();
+				require(trace.primaryCastFinished() && trace.impact().settlement() != null && writes.size() == 1,
+					"one attributed write for the finished linked cast: " + writes);
+				final var write = writes.getFirst();
+				require(write.ownerId() == owner.getObjectId() && write.ownerEpoch() == owner.getNativeWorkOwner().epoch()
+					&& write.sourceId() == caster.getObjectId() && write.targetId() == observer.getObjectId()
+					&& write.instanceId() == caster.getInstanceId() && write.skillId() == skill.getId() && write.rank() == skill.getLevel()
+					&& write.phase().equals(phase) && write.before() == before.hate() && write.after() == expected.hate()
+					&& AcademyStockThreat072.current(owner, observer).equals(ownerBefore), "stock write belongs to the linked actor");
+				final var result = String.join("\t", pet ? "PET" : "SERVITOR", Long.toString(seed), skill.getId() + ":" + skill.getLevel(), phase,
+					Integer.toString(owner.getObjectId()), Integer.toString(caster.getObjectId()), Long.toString(before.hate()),
+					Long.toString(expected.hate()), Long.toString((long) write.after()));
+				System.out.println("ACADEMY_STOCK_EFFECT_POINT_LINKED_PARITY\t" + result);
+				return result;
+			}
 		}
 	}
 

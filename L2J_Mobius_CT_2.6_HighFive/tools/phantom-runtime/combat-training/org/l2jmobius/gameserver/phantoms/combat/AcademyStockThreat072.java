@@ -28,7 +28,12 @@ import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
+import org.l2jmobius.gameserver.model.actor.Playable;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.holders.npc.AggroInfo;
+import org.l2jmobius.gameserver.model.actor.instance.Pet;
+import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.skill.Skill;
 
 /** The local write at a stock EffectPoint call site. World selection and subsequent AI stay native. */
@@ -36,6 +41,8 @@ final class AcademyStockThreat072
 {
 	static final String SCHEMA = "ACADEMY_STOCK_EFFECT_POINT/1";
 	static final String SOURCE_SCHEMA = "ACADEMY_STOCK_EFFECT_POINT_SOURCE/1";
+	static final String LINKED_SCHEMA = "ACADEMY_STOCK_EFFECT_POINT_LINKED/1";
+	static final String LINKED_LOCAL = LINKED_SCHEMA + "/AFTER_NATIVE_LINKED_CAST_ADMISSION";
 	static final String NPC_LOCAL = SOURCE_SCHEMA + "/NO_LOCAL_WRITE_AFTER_EXACT_NPC_CAST_ADMISSION";
 	private static final String THREAT = "null/EffectPoint/NONE/THREAT/CAST";
 	private static final Map<Class<?>, String> STOCK = Map.of(
@@ -57,6 +64,71 @@ final class AcademyStockThreat072
 	record Entry(boolean present, long hate) { }
 
 	static boolean intrinsic(String operator) { return operator.equals(THREAT); }
+
+	/** The same local law applies after dispatch when the native cast uses the summon identity. */
+	static boolean linkedCastSource(Creature caster)
+	{
+		return caster instanceof Summon summon && (caster instanceof Pet || caster instanceof Servitor)
+			&& linkedCallbacks(caster.getClass()) && summon.getOwner() != null
+			&& caster.isPlayable() && caster.isSummon() && caster.asPlayer() == summon.getOwner();
+	}
+
+	private static boolean linkedCallbacks(Class<?> type)
+	{
+		try
+		{
+			return type.getMethod("isPlayable").getDeclaringClass() == Playable.class
+				&& type.getMethod("isSummon").getDeclaringClass() == Summon.class
+				&& type.getMethod("asPlayer").getDeclaringClass() == Summon.class
+				&& type.getMethod("callSkill", Skill.class, List.class).getDeclaringClass() == Creature.class;
+		}
+		catch (NoSuchMethodException incompatible) { return false; }
+	}
+
+	static String linkedSourcePin() throws Exception
+	{
+		require(linkedCallbacks(Pet.class) && linkedCallbacks(Servitor.class), "stock linked cast predicates and call site");
+		final var engine = PhantomSimCompatibility052.strictLoadedJar(Creature.class);
+		final var pins = new TreeMap<String, String>();
+		try (var jar = new ZipFile(engine.toFile()))
+		{
+			for (var type : List.of(Playable.class, Summon.class, Pet.class, Servitor.class))
+			{
+				require(engine.equals(PhantomSimCompatibility052.strictLoadedJar(type)), "one linked stock engine");
+				final var entry = jar.getEntry(type.getName().replace('.', '/') + ".class");
+				require(entry != null && entry.getSize() > 0 && entry.getSize() <= 512 * 1024, "bounded linked authority");
+				try (var in = jar.getInputStream(entry))
+				{
+					final byte[] bytes = in.readNBytes(512 * 1024 + 1);
+					pins.put(type.getName(), HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+				}
+			}
+		}
+		return PhantomCombatScenarioGenerator.digest(LINKED_SCHEMA + "\n" + load().sourcePin() + "\n" + pins);
+	}
+
+	static String readLinkedParity(Path path, String pin, String environment) throws Exception
+	{
+		require(Files.size(path) <= 4096 && AcademyDiscoveryPlan072.digest(path).equals(pin), "sealed linked EffectPoint parity");
+		final var rows = Files.readAllLines(path);
+		final var authority = linkedSourcePin();
+		require(rows.size() == 4 && rows.getFirst().equals(LINKED_SCHEMA) && rows.get(1).equals(environment + "\t" + authority),
+			"linked EffectPoint parity belongs to this exact environment");
+		final var pet = rows.get(2).split("\t", -1);
+		final var servitor = rows.get(3).split("\t", -1);
+		require(matchesLinked(pet, "PET", "SKILL_SEEN") && matchesLinked(servitor, "SERVITOR", "CAST_TARGET")
+			&& !pet[1].equals(servitor[1]) && !pet[2].equals(servitor[2]), "independent linked source and phase contrasts");
+		return authority;
+	}
+
+	private static boolean matchesLinked(String[] sample, String source, String phase)
+	{
+		return sample.length == 9 && sample[0].equals(source) && sample[1].matches("[1-9][0-9]*")
+			&& sample[2].matches("[1-9][0-9]*:[1-9][0-9]*") && sample[3].equals(phase)
+			&& sample[4].matches("[1-9][0-9]*") && sample[5].matches("[1-9][0-9]*")
+			&& !sample[4].equals(sample[5]) && sample[6].matches("[1-9][0-9]{0,17}") && sample[7].matches("[1-9][0-9]{0,17}")
+			&& Long.parseLong(sample[7]) > Long.parseLong(sample[6]) && sample[7].equals(sample[8]);
+	}
 
 	/** The two stock call sites are disabled for this source. Other hate writers still execute. */
 	static boolean npcLocalWriteInactive(Class<?> source)
@@ -170,6 +242,7 @@ final class AcademyStockThreat072
 	static Optional<Entry> direct(Law law, Skill rank, Creature source, Attackable recipient)
 	{
 		if (law == null || !exactRank(rank) || !sameScene(source, recipient) || !source.isPlayable()
+			|| !(source instanceof Player) && !linkedCastSource(source)
 			|| recipient.isPlayable() || !stockReceiver(recipient.getClass())) { return Optional.empty(); }
 		final Entry before = current(source, recipient);
 		final int points = rank.getEffectPoint();
@@ -188,6 +261,7 @@ final class AcademyStockThreat072
 	{
 		if (law == null || !exactRank(rank) || !sameScene(caster, observer) || !stockReceiver(observer.getClass())
 			|| actualRecipients == null || recipient == null || !actualRecipients.contains(recipient)
+			|| !(caster instanceof Player) && !linkedCastSource(caster)
 			|| observer.getLevel() <= 0 || observer.getLevel() + law.levelOffset() <= 0)
 		{ return Optional.empty(); }
 		final var player = caster.asPlayer();

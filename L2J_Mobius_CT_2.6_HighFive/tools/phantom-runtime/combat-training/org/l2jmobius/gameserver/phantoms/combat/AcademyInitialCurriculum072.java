@@ -326,6 +326,7 @@ public final class AcademyInitialCurriculum072
 	private final NumericStateProof resourceCalculatorProof;
 	private final String threatProof;
 	private final String threatSourceProof;
+	private final String linkedThreatProof;
 	private final String localTransitionPin;
 	private final Set<AcademyStockLocalTransition072.Kind> localTransitionKinds;
 	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
@@ -370,7 +371,9 @@ public final class AcademyInitialCurriculum072
 		final boolean stockThreat = args.length > threatOffset && args[threatOffset].equals("--stock-threat-proof");
 		final int threatSourceOffset = threatOffset + (stockThreat ? 3 : 0);
 		final boolean stockThreatSource = args.length > threatSourceOffset && args[threatSourceOffset].equals("--stock-threat-source-proof");
-		final int localTransitionOffset = threatSourceOffset + (stockThreatSource ? 3 : 0);
+		final int linkedThreatOffset = threatSourceOffset + (stockThreatSource ? 3 : 0);
+		final boolean stockLinkedThreat = args.length > linkedThreatOffset && args[linkedThreatOffset].equals("--stock-linked-threat-proof");
+		final int localTransitionOffset = linkedThreatOffset + (stockLinkedThreat ? 3 : 0);
 		final boolean stockLocalTransition = args.length > localTransitionOffset && args[localTransitionOffset].equals("--stock-local-transition-proof");
 		final int firstFit = localTransitionOffset + (stockLocalTransition ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
@@ -386,6 +389,7 @@ public final class AcademyInitialCurriculum072
 				+ " [--stock-resource-calculator-proof <qualified resource calculator parity> <SHA>]"
 				+ " [--stock-threat-proof <qualified native EffectPoint parity> <SHA>]"
 				+ " [--stock-threat-source-proof <qualified native EffectPoint source parity> <SHA>]"
+				+ " [--stock-linked-threat-proof <qualified native linked EffectPoint parity> <SHA>]"
 				+ " [--stock-local-transition-proof <qualified native local state parity> <SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -468,6 +472,15 @@ public final class AcademyInitialCurriculum072
 			threatSource = pin + "\t" + AcademyStockThreat072.readSourceParity(parity, pin, execution.environment());
 		}
 		else { threatSource = ""; }
+		final String linkedThreat;
+		if (stockLinkedThreat)
+		{
+			final var parity = AcademyCampaign.plain(Path.of(args[linkedThreatOffset + 1]));
+			final String pin = args[linkedThreatOffset + 2];
+			require(stockThreat && parity.startsWith(root) && !parity.equals(root), "owned linked parity and base EffectPoint authority");
+			linkedThreat = pin + "\t" + AcademyStockThreat072.readLinkedParity(parity, pin, execution.environment());
+		}
+		else { linkedThreat = ""; }
 		final String localTransitionPin = stockLocalTransition ? args[localTransitionOffset + 2] : "";
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
@@ -488,7 +501,7 @@ public final class AcademyInitialCurriculum072
 					execution.environment(), args[2], args[4], args[8], rankSource) : Set.of();
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
 				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, resource, threat,
-				threatSource, localTransitionPin, localTransitionKinds, dispatchControl,
+				threatSource, linkedThreat, localTransitionPin, localTransitionKinds, dispatchControl,
 				factoredDispatchCandidates);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
@@ -792,7 +805,8 @@ public final class AcademyInitialCurriculum072
 		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
 		AcademyInitialExecution072 execution, NumericStateProof numericStateProof, NumericStateProof traitStateProof,
 		NumericStateProof traitCalculatorProof, NumericStateProof calculatorPayloadProof, NumericStateProof resourceCalculatorProof,
-		String threatProof, String threatSourceProof, String localTransitionPin, Set<AcademyStockLocalTransition072.Kind> localTransitionKinds,
+		String threatProof, String threatSourceProof, String linkedThreatProof, String localTransitionPin,
+		Set<AcademyStockLocalTransition072.Kind> localTransitionKinds,
 		String dispatchControl,
 		Set<String> factoredDispatchCandidates)
 		throws IOException
@@ -807,6 +821,7 @@ public final class AcademyInitialCurriculum072
 		this.resourceCalculatorProof = resourceCalculatorProof;
 		this.threatProof = threatProof;
 		this.threatSourceProof = threatSourceProof;
+		this.linkedThreatProof = linkedThreatProof;
 		this.localTransitionPin = localTransitionPin;
 		this.localTransitionKinds = localTransitionKinds;
 		this.dispatchControl = dispatchControl;
@@ -1025,6 +1040,11 @@ public final class AcademyInitialCurriculum072
 			if (!threatProof.isEmpty())
 			{
 				row(summary, "stockThreatLocalWriteProof", AcademyStockThreat072.SCHEMA, threatProof, "NATIVE_ADMISSION_AND_AI_DECISIONS_RETAINED");
+			}
+			if (!linkedThreatProof.isEmpty())
+			{
+				row(summary, "stockLinkedThreatProof", AcademyStockThreat072.LINKED_SCHEMA, linkedThreatProof,
+					"NATIVE_LINKED_SOURCE_TARGET_OBSERVER_ADMISSION_RETAINED");
 			}
 			if (!threatSourceProof.isEmpty())
 			{
@@ -1327,6 +1347,15 @@ public final class AcademyInitialCurriculum072
 				add(Work.STOCK_NUMERIC_STATE, AcademyStockThreat072.SCHEMA + "/AFTER_NATIVE_TARGET_OR_OBSERVER_ADMISSION",
 					probe.within(List.of()), 0, proof);
 				counts.merge("stockThreatLocalWriteObligations", 1, Integer::sum);
+				continue;
+			}
+			if (!blocked && route == null && !linkedThreatProof.isEmpty() && AcademyStockThreat072.intrinsic(operation)
+				&& scene.admittedThreatDomain() && fields[5].equals("LINKED")
+				&& AcademyStockDispatch072.provider(objective) == AcademyStockDispatch072.Provider.SUMMON
+				&& AcademyStockDispatch072.supports(AcademyMechanisticModel.rank(objective.first(), objective.firstRank())))
+			{
+				add(Work.STOCK_NUMERIC_STATE, AcademyStockThreat072.LINKED_LOCAL, probe.within(List.of()), 0, proof);
+				counts.merge("stockThreatLinkedSourceObligations", 1, Integer::sum);
 				continue;
 			}
 			if (!blocked && scoped.contains(operation))
