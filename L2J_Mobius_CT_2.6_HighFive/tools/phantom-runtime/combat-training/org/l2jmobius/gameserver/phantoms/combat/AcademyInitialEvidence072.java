@@ -21,6 +21,8 @@ final class AcademyInitialEvidence072
 	private static final String FIT_SCHEMA = "ACADEMY_INITIAL_FIT_EVIDENCE/1";
 	private static final String ISSUE_SCHEMA = "ACADEMY_INITIAL_FIXTURE_ISSUE/1";
 	private static final String FIELD = "fitEvidenceScope";
+	private static final String POLICY_FIT_FIELD = "policyFitEvidenceScope";
+	private static final String POLICY_RUNTIME_FIELD = "policyFitRuntimeProfile";
 	private static final String ISSUES = "initial-fixture-issues";
 	private static final int ISSUE_LIMIT = 512;
 	private static final String LAW_SHARING = "ACADEMY_INITIAL_SHARED_LAW_OBSERVATION/1";
@@ -87,6 +89,32 @@ final class AcademyInitialEvidence072
 		if (manifest.stream().noneMatch(line -> line.startsWith(FIELD + "\t"))) { return plan; }
 		final String expected = fitScope(field(manifest, "index"), field(manifest, "environment"), field(manifest, "compiler"), rankSource(manifest));
 		require(field(manifest, FIELD).equals(expected), "FIT evidence uses the exact accepted inputs and trainer");
+		return expected;
+	}
+
+	static String policyFitRuntimeProfile()
+	{
+		return PhantomCombatScenarioGenerator.digest(String.join("\n", "ACADEMY_INITIAL_POLICY_RUNTIME/1",
+			Boolean.toString(Boolean.getBoolean("phantom.academy.transientInventory")),
+			Boolean.toString(Boolean.getBoolean("phantom.academy.componentTrace")),
+			Boolean.toString(Boolean.getBoolean("phantom.academy.basicAudit")),
+			Integer.getInteger("phantom.academy.petControl", 0).toString(),
+			PhantomCombatScenarioGenerator.digest(System.getProperty("phantom.academy.servitors", "auto")),
+			PhantomCombatScenarioGenerator.digest(System.getProperty("phantom.academy.encounter", "stock"))));
+	}
+
+	static String policyFitScope(String fitScope, String runtime)
+	{
+		return PhantomCombatScenarioGenerator.digest(String.join("\n", "ACADEMY_INITIAL_POLICY_FIT_EVIDENCE/1", fitScope, runtime));
+	}
+
+	static String policyFitScope(List<String> manifest, String plan, String fitScope) throws IOException
+	{
+		if (manifest.stream().noneMatch(line -> line.startsWith(POLICY_FIT_FIELD + "\t"))) { return plan; }
+		final String runtime = field(manifest, POLICY_RUNTIME_FIELD);
+		final String expected = policyFitScope(fitScope, runtime);
+		require(pin(runtime) && AcademyInitialCurriculum072.policyFrameScreen(manifest) && field(manifest, POLICY_FIT_FIELD).equals(expected),
+			"policy FIT evidence uses the exact accepted inputs, native runtime and trainer");
 		return expected;
 	}
 

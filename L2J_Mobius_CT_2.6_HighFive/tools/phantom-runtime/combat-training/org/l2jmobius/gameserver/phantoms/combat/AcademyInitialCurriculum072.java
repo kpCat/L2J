@@ -330,6 +330,8 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> historicalDrivers = new HashSet<>();
 	private final String index;
 	private final String fitScope;
+	private final String policyFitRuntime;
+	private final String policyFitScope;
 	private final String rankSource;
 	private final AcademyInitialExecution072 execution;
 	private final NumericStateProof numericStateProof;
@@ -889,6 +891,8 @@ public final class AcademyInitialCurriculum072
 		this.dispatchControl = dispatchControl;
 		this.factoredDispatchCandidates = factoredDispatchCandidates;
 		fitScope = AcademyInitialEvidence072.fitScope(index, execution.environment(), AcademyCampaign.trainerPin(), rankSource);
+		policyFitRuntime = AcademyInitialEvidence072.policyFitRuntimeProfile();
+		policyFitScope = AcademyInitialEvidence072.policyFitScope(fitScope, policyFitRuntime);
 		this.rankSource = rankSource;
 		this.qualifiedRanks = qualifiedRanks;
 		this.issuedFixtures = issuedFixtures;
@@ -1030,6 +1034,8 @@ public final class AcademyInitialCurriculum072
 			}
 			row(summary, "compiler", AcademyCampaign.trainerPin());
 			row(summary, "fitEvidenceScope", fitScope);
+			row(summary, "policyFitRuntimeProfile", policyFitRuntime);
+			row(summary, "policyFitEvidenceScope", policyFitScope);
 			if (!rankSource.isEmpty()) { row(summary, "preparedRankSource", rankSource); }
 			row(summary, "catalogue", cataloguePin);
 			row(summary, "sourceWave", wavePin);
@@ -3133,7 +3139,9 @@ public final class AcademyInitialCurriculum072
 	private boolean reusableFixture(Probe probe)
 	{
 		final var issue = issuedFixtures.get(probe.fixture());
-		return probe.stage() == Stage.FIT && probe.execution() == Execution.PRIMITIVE && issue != null && issue.scope().equals(fitScope);
+		if (probe.stage() != Stage.FIT || issue == null || issue.stage() != Stage.FIT) { return false; }
+		return probe.execution() == Execution.PRIMITIVE ? issue.scope().equals(fitScope)
+			: probe.arms() == 2 && issue.scope().equals(policyFitScope);
 	}
 
 	private List<Need> reserveOpponentRepresentatives(Path programme, List<Need> residual) throws IOException

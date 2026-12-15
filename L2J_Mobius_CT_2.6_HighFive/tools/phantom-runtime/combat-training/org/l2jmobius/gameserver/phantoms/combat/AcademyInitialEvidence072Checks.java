@@ -29,6 +29,11 @@ public final class AcademyInitialEvidence072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 1 && args[0].equals("--policy-fit-scope"))
+		{
+			checkPolicyFitScope();
+			return;
+		}
 		if (args.length == 1 && args[0].equals("--family-curriculum"))
 		{
 			var progress = new CurriculumProgress(FamilyPass.FIT, 0, 0);
@@ -345,6 +350,33 @@ public final class AcademyInitialEvidence072Checks
 		AcademyInitialCurriculum072.fillReservations(unit, shared::contains, probe -> false, candidates, chosen);
 		require(Set.copyOf(chosen.values()).equals(shared),
 			"two independent named strata reuse existing physical jobs and keep the distinct witness minimum");
+	}
+
+	private static void checkPolicyFitScope() throws IOException
+	{
+		final String fit = PhantomCombatScenarioGenerator.digest("exact FIT native inputs");
+		final String first = PhantomCombatScenarioGenerator.digest("first reservation");
+		final String replanned = PhantomCombatScenarioGenerator.digest("next reservation");
+		final String runtime = AcademyInitialEvidence072.policyFitRuntimeProfile();
+		final String scope = AcademyInitialEvidence072.policyFitScope(fit, runtime);
+		final String screen = "policyFrameScreen\t" + AcademyInitialCurriculum072.POLICY_FRAME_SCREEN + "\tBEFORE_NATIVE_OPENING_NO_NATIVE_CREDIT";
+		final var manifest = List.of(screen, "policyFitRuntimeProfile\t" + runtime, "policyFitEvidenceScope\t" + scope);
+		require(AcademyInitialEvidence072.policyFitScope(manifest, first, fit).equals(scope)
+			&& AcademyInitialEvidence072.policyFitScope(manifest, replanned, fit).equals(scope),
+			"unchanged native FIT inputs survive a replan");
+		require(AcademyInitialEvidence072.policyFitScope(List.of(), first, fit).equals(first), "legacy FIT remains plan scoped");
+		final String changedRuntime = PhantomCombatScenarioGenerator.digest("different runtime");
+		try
+		{
+			AcademyInitialEvidence072.policyFitScope(List.of(screen, "policyFitRuntimeProfile\t" + changedRuntime,
+				"policyFitEvidenceScope\t" + scope), replanned, fit);
+			throw new AssertionError("different runtime accepted the prior FIT scope");
+		}
+		catch (IOException expected)
+		{
+			require(expected.getMessage().contains("exact accepted inputs, native runtime and trainer"), "changed FIT runtime refused");
+		}
+		System.out.println("ACADEMY_INITIAL_POLICY_FIT_SCOPE_OK");
 	}
 
 	private static void checkReceiptExecutors() throws IOException

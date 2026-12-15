@@ -54,14 +54,21 @@
   },
   "stockApplicationPass": {
     "nativeArmsInPlan": 52,
-    "reservedByPhase": {"FIT": 14, "QUALIFICATION": 18, "BLIND": 20},
+    "reservedByPhase": {
+      "FIT": 14,
+      "QUALIFICATION": 18,
+      "BLIND": 20
+    },
     "exactPriorNativeMatchesBeforePilot": 0,
     "nativeFitPilot": {
       "resourcePauseAtCursor": 0,
       "physicalAttemptsBeforeResume": 0,
       "actualAttributedFitAttempts": 2,
       "unobservedReservedAttempts": 50,
-      "attributedDrawsByPosition": [false, true]
+      "attributedDrawsByPosition": [
+        false,
+        true
+      ]
     },
     "conditionedStockFamilies": 11,
     "unroutedPhysicalMainArms": 0,
@@ -94,7 +101,12 @@
     "schedule": "--warm-family-curriculum",
     "primitiveFamilies": 586,
     "independentlyScheduledFamilies": 32,
-    "phaseOrder": ["FIT", "QUALIFICATION", "BLIND", "INDEPENDENT"],
+    "phaseOrder": [
+      "FIT",
+      "QUALIFICATION",
+      "BLIND",
+      "INDEPENDENT"
+    ],
     "previousScopeVersionNativeReservationsPreserved": 19881,
     "physicalMainArms": 22511,
     "physicalMainArmsInAutomaticBatch": 22459,
@@ -103,7 +115,11 @@
     "maximumSharedPostFitAttemptsAvoidedInPlan": 3433,
     "nativePilot": {
       "phase": "FIT",
-      "cursorSequence": [0, 1, 2],
+      "cursorSequence": [
+        0,
+        1,
+        2
+      ],
       "freshAttempts": 2,
       "closedFamilies": 0,
       "changedBoundaryPinRejectedBeforeNativeIssue": true
@@ -120,7 +136,7 @@
     "immutableOriginalBlind": 26,
     "retainedNativeFitFrames": 67,
     "distinctReadOnlyStockRankPrograms": 46956,
-    "openingGearInputsEvaluated": 35267,
+    "openingGearInputsEvaluated": 35355,
     "newCourseReceipts": 0,
     "verifiedRowsProduced": 0
   },
@@ -252,7 +268,7 @@
     "primaryPhysicalArms": 21049,
     "originalBlindFullCycleReserve": 3744,
     "nativePvpPreparations": 34,
-    "upperPathAdditionalPvpPreparations": 53,
+    "upperPathAdditionalPvpPreparations": 52,
     "historicalContinuationArmsBeforeSamePhaseSharing": [
       7608,
       15812
@@ -263,11 +279,11 @@
     "upperPathPairedRecoveryArms": 3744,
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
       28791,
-      43795
+      43794
     ],
     "ifNativeLawScopesRunSeparately": [
       32223,
-      47227
+      47226
     ],
     "phaseSweepExtra": 490,
     "separateScopeExtra": 3922,
@@ -276,25 +292,335 @@
     "historicalAttemptsPerHour": 206,
     "capacityUtilizationPercent": 80,
     "capacity14CalendarDays": 55372,
-    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 162.92782738095238,
-    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 175.69568452380952,
+    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 162.92410714285714,
+    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 175.69196428571428,
     "conditionalCalendarDays": [
       7.2792779126213585,
-      11.07276496763754
+      11.072512135922329
     ],
     "separateScopeConditionalCalendarDays": [
       8.1469963592233,
-      11.940483414239482
+      11.94023058252427
     ],
     "compressionVsOneNativeArmPerOpenId": [
-      7.285489211097158,
+      7.285655569256062,
       11.082213191622381
     ],
-    "conditionalHeadroom14Days": 11577,
-    "separateScopeHeadroom14Days": 8145,
+    "conditionalHeadroom14Days": 11578,
+    "separateScopeHeadroom14Days": 8146,
     "qualifiedFullCourseEta": null
   },
-  "currentPlanEvidence": "projectedPolicyDisposition",
+  "currentPlanEvidence": "policyFitReplay",
+  "policyFitReplay": {
+    "contract": "ACADEMY_INITIAL_POLICY_FIT_EVIDENCE/1",
+    "phaseReuse": "FIT_ONLY_EXACT_NATIVE_TRAINER_ENVIRONMENT_RUNTIME_RECIPE_SEED_INTERVENTION_AND_ARM",
+    "independentPhases": "QUALIFICATION_AND_BLIND_KEEP_PLAN_AND_FROZEN_PREDECESSOR_PINS",
+    "priorTacticalEvidence": {
+      "scopes": 23,
+      "tacticalFitArms": 123,
+      "exactDrivers": 75,
+      "observations": {
+        "PROJECTED": 37,
+        "NATIVE_ONLY": 6,
+        "STOCK_POLICY": 67,
+        "UNAVAILABLE_FRAME": 3,
+        "INELIGIBLE_ARM": 10
+      }
+    },
+    "sameTrainerNativeReplan": {
+      "before": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_SECOND_ARM",
+        "nativeArms": "1",
+        "recoveryArms": "0",
+        "paired": "0",
+        "reservedBlocks": "48",
+        "remainingBlocks": "48",
+        "credit": "NONE",
+        "fitPreparations": "0",
+        "frameAssessments": "0"
+      },
+      "priorToResume": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_FIRST_ARM",
+        "nativeArms": "0",
+        "recoveryArms": "0",
+        "paired": "0",
+        "reservedBlocks": "48",
+        "remainingBlocks": "48",
+        "credit": "NONE",
+        "fitPreparations": "0",
+        "frameAssessments": "0"
+      },
+      "advanced": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_SECOND_ARM",
+        "nativeArms": "2",
+        "recoveryArms": "0",
+        "paired": "1",
+        "reservedBlocks": "48",
+        "remainingBlocks": "47",
+        "credit": "NONE",
+        "fitPreparations": "0",
+        "frameAssessments": "0"
+      },
+      "replay": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_SECOND_ARM",
+        "nativeArms": "0",
+        "recoveryArms": "0",
+        "paired": "1",
+        "reservedBlocks": "48",
+        "remainingBlocks": "47",
+        "credit": "NONE",
+        "fitPreparations": "0",
+        "frameAssessments": "0"
+      },
+      "evidence": {
+        "driver": "n-1_45_54_54_0_0_0_0_22_sword@p51^01da087530b251992b7a429dc683b5e91bbbe1811d1bc7a0ee95376971511a39",
+        "fixture": "01da087530b251992b7a429dc683b5e91bbbe1811d1bc7a0ee95376971511a39",
+        "seed": "-4044461920865723004",
+        "sha256": "935fa5310b666568c693dd1970ce83782dab634f24b396b694400529735235f7",
+        "file": "8cd14730430f3a0a551e3e27edd0b1d5e1a1b1bf955d7d1fd82d578afeeb302b.tsv"
+      },
+      "newArms": [
+        {
+          "driver": "n-1_17_49_49_0_0_0_0_22_blunt@p45^01325daf77959ab9641f6d9bb2b035d0630f18963006db46ccde9648fa560778",
+          "fixture": "01325daf77959ab9641f6d9bb2b035d0630f18963006db46ccde9648fa560778",
+          "seed": "-1232657666455240110",
+          "sha256": "85d681c172a9421b5450b513b3b9e5d515ff1987e623852ae661718f4f2b38db",
+          "file": "4cad1036f97e1a4ed328fca4ab106a362e07023151d99d9be937d94437494cb1.tsv"
+        },
+        {
+          "driver": "n-1_17_49_49_0_0_0_0_22_blunt@p45^01325daf77959ab9641f6d9bb2b035d0630f18963006db46ccde9648fa560778",
+          "fixture": "01325daf77959ab9641f6d9bb2b035d0630f18963006db46ccde9648fa560778",
+          "seed": "-1232657666455240110",
+          "sha256": "aeb4ad9ec8f0439614f7192849286055116b46e7087a3b667c9f6e323a34b861",
+          "file": "98bbbce4f7bf9f6a065169135f2e5e2ad65b6825422e4e7cf060ce6b1824d481.tsv"
+        }
+      ],
+      "resumed": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_FIRST_ARM",
+        "nativeArms": "1",
+        "recoveryArms": "0",
+        "paired": "2",
+        "reservedBlocks": "48",
+        "remainingBlocks": "46",
+        "credit": "NONE",
+        "fitPreparations": "0",
+        "frameAssessments": "0"
+      },
+      "resumedRead": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_FIRST_ARM",
+        "nativeArms": "0",
+        "recoveryArms": "0",
+        "paired": "2",
+        "reservedBlocks": "48",
+        "remainingBlocks": "46",
+        "credit": "NONE",
+        "fitPreparations": "0",
+        "frameAssessments": "0"
+      },
+      "matchedPair": {
+        "driver": "n-1_45_54_54_0_0_0_0_22_sword@p51^01da087530b251992b7a429dc683b5e91bbbe1811d1bc7a0ee95376971511a39",
+        "fixture": "01da087530b251992b7a429dc683b5e91bbbe1811d1bc7a0ee95376971511a39",
+        "seed": "-4044461920865723004",
+        "firstPhysical": "935fa5310b666568c693dd1970ce83782dab634f24b396b694400529735235f7",
+        "secondPhysical": "f88fc38260e384bf6512945f922b3193e354f55f73d75806d8e9fbcc16da2b89",
+        "admission": "MATCHED",
+        "rawNativeDelta": "-0x1.2092602278998p-4",
+        "projectedChoiceNativeDelta": "-0x1.2092602278998p-4"
+      },
+      "mate": {
+        "driver": "n-1_45_54_54_0_0_0_0_22_sword@p51^01da087530b251992b7a429dc683b5e91bbbe1811d1bc7a0ee95376971511a39",
+        "fixture": "01da087530b251992b7a429dc683b5e91bbbe1811d1bc7a0ee95376971511a39",
+        "seed": "-4044461920865723004",
+        "sha256": "f88fc38260e384bf6512945f922b3193e354f55f73d75806d8e9fbcc16da2b89",
+        "file": "03882c2171d63d0243ab34d5049bad9515b2be8fd4885984d5af25d792d15ff5.tsv"
+      },
+      "scope": "0064dfc2734804360a236a7e07e5f3ce8f0bda4f35fb598f86455fc35d7fdc33",
+      "firstPlan": "6a97cee4963d8f300b0c36f40fce21dac691aa78464cc3aa5343f079cdbf56f6",
+      "secondPlan": "adbcab53933d49193acd5ce173c086ae5987460ddca00e986bf35804cb5c7d7f",
+      "firstIssue": "a26ce244b4b231acb498ba10dbb653f98af57922f88ee5f66938e301d09fb208",
+      "pins": {
+        "policy-fit-replay-b-resumed": "32f7a37e4456abc62b219fb83031e1b2971a023fde497cb41e901e0483c2e980",
+        "policy-fit-replay-b-resumed-read": "32f7a37e4456abc62b219fb83031e1b2971a023fde497cb41e901e0483c2e980",
+        "build/AcademyPolicyFitReplayTrainer.jar": "1dcb038efc6c448b24098bd881ee4161f0ff0e144c856a6b2686369cfc315dee",
+        "policy-fit-replay-course-a/summary.tsv": "6a97cee4963d8f300b0c36f40fce21dac691aa78464cc3aa5343f079cdbf56f6",
+        "policy-fit-replay-course-b/summary.tsv": "adbcab53933d49193acd5ce173c086ae5987460ddca00e986bf35804cb5c7d7f",
+        "policy-fit-replay-native": "dc2b49a6473232e5506d597ea55f32765e73a518dd59e712189064e9ff44bf55",
+        "policy-fit-replay-read": "955edfd091827becfc183f4e14435be2b8b27ba1b6220f71eb81d027dca260be",
+        "policy-fit-replay-b-native": "ef6f8b7fc22bef58d4c9056a15dc449afdde597ea2d844af48968ad5cefdd101",
+        "policy-fit-replay-b-reread": "ef6f8b7fc22bef58d4c9056a15dc449afdde597ea2d844af48968ad5cefdd101",
+        "policy-fit-replay-cost/summary.tsv": "fad42ea42433e103e809f79404e340e7d3ae9ac1b7226ec2f0cd7f01aec4e146",
+        "policy-fit-replay-agenda/summary.tsv": "84babcfbe5e3663ac419bb30adb80c6607380c5f7bbccc30e978be87ca75ae37",
+        "policy-fit-replay-agenda/initial-orders.tsv": "04cf6b0e054bdb332cc179519ceb2a11b7e7e4a2c8c49813c60dd580df189ca5",
+        "policy-fit-replay-reader/family-agenda.tsv": "ccd547fecc6c4ed40445608d172ade36ba7c834d693aad6f164d69179f25f8e0"
+      }
+    },
+    "manualPvpPreparation": {
+      "manualNativePreparations": 1,
+      "manualNativeArms": 0,
+      "outcome": "READY",
+      "fixture": "1b4f7a2d7a20a4a707f50f44df91c687d42182a72bf8b11d1fc2ad55890fa038",
+      "sealed": "ee53c14adfce0cafc8159ba488aeebb666bbc0f5991a72b4c1d905015b73d79c",
+      "nativeIssue": "82f305f7837bcc9292af4f9499497ef0ca505d2846028be00f57ea711f19d1e2",
+      "preview": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_FIRST_ARM",
+        "nativeArms": "0",
+        "recoveryArms": "0",
+        "paired": "0",
+        "reservedBlocks": "48",
+        "remainingBlocks": "48",
+        "credit": "NONE",
+        "fitPreparations": "0",
+        "frameAssessments": "0"
+      },
+      "plan": "b9c3eccdef3090438f1e068c5ca84cf9b0ebb94cf470973dd378946c1902403a",
+      "prepReport": "e50ee25f3ff411d33d6a8a0444b9993741b4c3b17e12486d5786d0e4789a248a",
+      "previewReport": "1735907a304c798405becc212ae2c3d9c080a08a512ebd3ae4d9bbd59f1986fa",
+      "latestReaderOfPreviousPlan": "ff20804554b4aef03d6a5cc220ebc2a918b70ae37dafb68266c743a19430fc23",
+      "advanced": {
+        "stage": "FIT",
+        "boundary": "AWAITING_RESERVED_SECOND_ARM",
+        "nativeArms": "1",
+        "recoveryArms": "0",
+        "paired": "0",
+        "reservedBlocks": "48",
+        "remainingBlocks": "48",
+        "credit": "NONE",
+        "fitPreparations": "0",
+        "frameAssessments": "0"
+      },
+      "advancedReport": "77b8793152f1ab0b593255263b603be475df13e104a06501e9b1fd1ba84f3b59"
+    },
+    "currentPlan": {
+      "pins": {
+        "build/AcademyPolicyFitSharedTrainer.jar": "d44f08ae7fa796646f22ef057f27909be6acc47b341d61e1423e930d58649862",
+        "policy-fit-shared-course/summary.tsv": "b9c3eccdef3090438f1e068c5ca84cf9b0ebb94cf470973dd378946c1902403a",
+        "policy-fit-shared-course/initial-strata.tsv": "344eae8db8e7bd693d0476ad5e3519a27227f6c9e937dab683fd7bbcaba40c82",
+        "policy-fit-shared-cost/summary.tsv": "18e470cb5a9eaf269a85f0951ab0da70361604e9d10deaf8a2974b2922f1b42a",
+        "policy-fit-shared-agenda/summary.tsv": "f6133f3c9a876770f215502413502b1f72c3273fe7e026988f5d735c9367ef91",
+        "policy-fit-shared-agenda/initial-orders.tsv": "3c0dcff8674b09f3031523e0da838b758df12e91af993c9d5c10a4e24059ae0f",
+        "policy-fit-shared-reader/family-agenda.tsv": "77a125a94b997024e9b9105d066b170efa0b4668a88124f324fcfdbeec24754c"
+      },
+      "scope": "a4f1cee6f5485a6cc08b8493976c9c6bd642f5db5142cd05eb4491bc18dc1103",
+      "runtime": "db1d5b6faa44d38d578a2f1cbd0337a59a4050a60e716b3c75fe14eb725caac0",
+      "catalogueAndOriginalHoldouts": {
+        "initial-members.tsv.gz": [
+          "10604b365198a9d592c3bf64570680ccb0b68087311ff8c016ad9bda9cf65325",
+          "10604b365198a9d592c3bf64570680ccb0b68087311ff8c016ad9bda9cf65325"
+        ],
+        "retained-native-fit.tsv": [
+          "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
+          "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab"
+        ],
+        "original-blind.tsv": [
+          "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+          "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9"
+        ],
+        "initial-units.tsv": [
+          "c2708c4b101f19b766e0158a44d355427aa0eeb6a2e9bf80c5876a11527ce65e",
+          "c2708c4b101f19b766e0158a44d355427aa0eeb6a2e9bf80c5876a11527ce65e"
+        ],
+        "phase-assignments.tsv": [
+          "06a345a53a827d0249a2d0c03693bc111626ff2a8d34f8916f77c78a99d31ba4",
+          "06a345a53a827d0249a2d0c03693bc111626ff2a8d34f8916f77c78a99d31ba4"
+        ]
+      },
+      "primaryNativeSlots": 21049,
+      "conditionalNativeWork": [
+        28791,
+        43794
+      ],
+      "separatePhaseNativeWork": [
+        32223,
+        47226
+      ],
+      "qualifiedEta": null
+    },
+    "timing": {
+      "compileA": {
+        "wallMs": 197577,
+        "cpuMs": 183953
+      },
+      "compileB": {
+        "wallMs": 193992,
+        "cpuMs": 182156
+      },
+      "compileCurrent": {
+        "wallMs": 205958,
+        "cpuMs": 193328
+      },
+      "budget": {
+        "wallMs": 8646,
+        "cpuMs": 8141
+      },
+      "reduction": {
+        "wallMs": 3672,
+        "cpuMs": 3484
+      },
+      "familyReader": {
+        "wallMs": 24176,
+        "cpuMs": 22406
+      },
+      "firstNativeArm": {
+        "wallMs": 80608,
+        "cpuMs": 62938
+      },
+      "resumeOnlyMissingArm": {
+        "wallMs": 81141,
+        "cpuMs": 62172
+      },
+      "readResume": {
+        "wallMs": 11247,
+        "cpuMs": 10406
+      },
+      "compatibilityReader": {
+        "wallMs": 11773,
+        "cpuMs": 11016
+      },
+      "manualPvpPreparation": {
+        "wallMs": 63605,
+        "cpuMs": 58641
+      },
+      "readManualPvpPreparation": {
+        "wallMs": 11174,
+        "cpuMs": 10094
+      },
+      "nativeArmAfterManualPreparation": {
+        "wallMs": 81441,
+        "cpuMs": 64922
+      },
+      "policyScopeContract": {
+        "wallMs": 318,
+        "cpuMs": 203
+      },
+      "isolation": {
+        "maxWorkers": 1,
+        "logicalCpus": 1,
+        "priority": "BelowNormal",
+        "databaseFree": true
+      }
+    },
+    "cleanup": [
+      {
+        "files": 83,
+        "run": "policy-fit-replay-build",
+        "logicalBytes": 5507232
+      },
+      {
+        "keptLogicalBytes": 296899144,
+        "keptFiles": 207
+      }
+    ],
+    "acceptedNewCourseReceipts": 0,
+    "verifiedRows": 0,
+    "cutoverEligible": false
+  },
   "projectedPolicyDisposition": {
     "contract": "ACADEMY_PROJECTED_POLICY_DIRECTION/1",
     "coveredFamilies": 20,
@@ -454,7 +780,11 @@
     "projectedFamilies": 20,
     "automaticFamilyRoutes": 616,
     "separateStockApplicationArms": 52,
-    "provisionalNativeWorkPerPhase": {"FIT": 7379, "QUALIFICATION": 7440, "BLIND": 7392},
+    "provisionalNativeWorkPerPhase": {
+      "FIT": 7379,
+      "QUALIFICATION": 7440,
+      "BLIND": 7392
+    },
     "modelInputs": 310397,
     "acceptedActualClosures": 40,
     "originalBlind": 26,
@@ -479,7 +809,10 @@
       "workSlots": 4,
       "freshNativeArms": 2,
       "freshFrameAssessments": 2,
-      "frameAssessmentReasons": {"projectedOrderChanges": 1, "projectedZeroDelta": 1},
+      "frameAssessmentReasons": {
+        "projectedOrderChanges": 1,
+        "projectedZeroDelta": 1
+      },
       "nativeIncompleteTrajectories": 2,
       "admissiblePairs": 0,
       "openWitnesses": 14,

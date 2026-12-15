@@ -272,6 +272,7 @@ public final class AcademyInitialCurriculumFit072
 		final String index = field(summary, "index");
 		final String producer = field(summary, "compiler");
 		final String fitScope = AcademyInitialEvidence072.fitScope(summary, args[3]);
+		final String policyFitScope = AcademyInitialEvidence072.policyFitScope(summary, args[3], fitScope);
 		require((assessment || postFit || preparation || preparedRun || stockRoll || reducedFit || policyFrontier && !nativeRun || producer.equals(args[6]))
 			&& producer.matches("[a-f0-9]{64}") && AcademyCampaign.trainerPin().equals(args[6])
 			&& digest(program.resolve("index.tsv")).equals(index), "exact trainer and accepted input");
@@ -385,7 +386,7 @@ public final class AcademyInitialCurriculumFit072
 		final var selected = retainedFirst ? retainedTrials.stream().flatMap(trial -> trial.families().stream()).distinct().sorted().toList()
 			: automatic ? pages.stream().flatMap(item -> item.units().stream()).toList()
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
-		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
+		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope, policyFitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, AcademyInitialCurriculum072.policyAgenda(summary),
 			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum, frozen,
 			projectedRecovery, AcademyInitialCurriculum072.policyFrameScreen(summary), AcademyInitialCurriculum072.directionalProjection(summary));
@@ -564,6 +565,9 @@ public final class AcademyInitialCurriculumFit072
 			final var anchors = repeatAnchors(proofInput, stage, batchOrders);
 			require(!preparation && !preparedRun || blocks.primary().stream().allMatch(block -> block.order().execution() == Execution.PVP_COMPARISON),
 				"only synthetic PvP policy orders use adaptive admission");
+			final boolean sharedPolicyFit = stage == Stage.FIT && !policyFitScope.equals(args[3])
+				&& blocks.primary().stream().anyMatch(block -> block.order().execution().arms() == 2);
+			if (sharedPolicyFit) { proofInput.requirePolicyFitRuntime(); }
 			final var idle = AcademyActors.idleBaseline();
 			if (benchmark)
 			{
@@ -584,7 +588,7 @@ public final class AcademyInitialCurriculumFit072
 			final var pending = root.resolve(args[10] + ".pending");
 			if (preparation)
 			{
-				preparePolicyBlocks(preparedBank, bank, pending, args[3], index, args[6], blocks.primary(), idle);
+				preparePolicyBlocks(preparedBank, bank, pending, args[3], policyFitScope, index, args[6], blocks.primary(), idle);
 				StockCombatTrainingCapture.requireDatabaseFree();
 				require(Files.notExists(output, NOFOLLOW_LINKS), "new preparation result was not replaced");
 				Files.move(pending, output, StandardCopyOption.ATOMIC_MOVE);
@@ -608,9 +612,17 @@ public final class AcademyInitialCurriculumFit072
 						}
 					}
 					final Block block;
-					if (preparedRun)
+					final var route = original.order().execution();
+					if (preparedRun || sharedPolicyFit && route == Execution.PVP_COMPARISON)
 					{
-						final var staged = prepared(preparedBank, args[3], args[6], original);
+						final Prepared staged;
+						if (preparedRun) { staged = prepared(preparedBank, policyFitScope, args[6], original); }
+						else
+						{
+							if (Files.notExists(preparedBank, NOFOLLOW_LINKS)) { Files.createDirectory(preparedBank); }
+							staged = preparePolicyBlock(AcademyCampaign.plain(preparedBank), bank, args[3], policyFitScope, index,
+								args[6], original, idle);
+						}
 						require(staged != null, "policy preparation recorded before the FIT intervention");
 						if (staged.block() == null)
 						{
@@ -622,7 +634,8 @@ public final class AcademyInitialCurriculumFit072
 					}
 					else { block = original; }
 					final var execution = block.order().execution();
-					final String scope = !numericImpact && stage == Stage.FIT && execution == Execution.PRIMITIVE ? fitScope : evidenceScope;
+					final String scope = sharedPolicyFit && execution.arms() == 2 ? policyFitScope
+						: !numericImpact && stage == Stage.FIT && execution == Execution.PRIMITIVE ? fitScope : evidenceScope;
 					if (repeat(block.order()))
 					{
 						final var gate = repeatGate(bank, scope, block, anchors.get(block.order().fixture()));
@@ -635,8 +648,15 @@ public final class AcademyInitialCurriculumFit072
 						}
 					}
 					AcademyInitialEvidence072.issue(root, block.order().fixture(), stage, args[3], scope);
-					final var first = observeArm(bank, scope, block, block.stockFirst(), idle, benchmark);
+					final boolean screen = sharedPolicyFit && frameScreen(proofInput, block);
+					final var first = observeArm(bank, scope, block, block.stockFirst(), idle, benchmark, screen);
 					final var objective = block.order().objective();
+					if (first == null)
+					{
+						row(out, objective.id(), block.order().fixture(), block.order().units(), "-", "-", "FRAME_SCREEN_REFUSAL",
+							"-", "-", "-", "-", "NONE", execution);
+						continue;
+					}
 					if (execution.arms() == 1)
 					{
 						writePrimitive(out, block, first);
@@ -650,7 +670,8 @@ public final class AcademyInitialCurriculumFit072
 					}
 					String gate = armRefusal(block, block.stockFirst(), first);
 					if (gate.isEmpty() && !matchesPreparedState(block, first)) { gate = "PREPARED_STATE_DRIFT"; }
-					final var second = gate.isEmpty() ? observeArm(bank, scope, block, !block.stockFirst(), idle, benchmark) : null;
+					final var second = gate.isEmpty() ? observeArm(bank, scope, block, !block.stockFirst(), idle, benchmark, screen) : null;
+					if (second == null && gate.isEmpty()) { gate = "FRAME_SCREEN_REFUSAL"; }
 					if (second != null)
 					{
 						gate = pairGate(block, first, second);
@@ -836,11 +857,13 @@ public final class AcademyInitialCurriculumFit072
 		return List.copyOf(selected);
 	}
 
-	private static Observation observeArm(Path bank, String scope, Block block, boolean stock, AcademyActors.WorldBaseline idle, boolean benchmark) throws Exception
+	private static Observation observeArm(Path bank, String scope, Block block, boolean stock, AcademyActors.WorldBaseline idle,
+		boolean benchmark, boolean screen) throws Exception
 	{
-		if (!benchmark) { return observe(bank, scope, block, stock, idle); }
+		if (!benchmark) { return observe(bank, scope, block, stock, idle, screen); }
 		final long start = System.nanoTime(), cpu = cpuMillis();
-		final var observed = observe(bank, scope, block, stock, idle);
+		final var observed = observe(bank, scope, block, stock, idle, screen);
+		if (observed == null) { return null; }
 		final var order = block.order();
 		final var objective = order.objective();
 		System.out.printf("ACADEMY_MIX_ARM/1\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d%n",
@@ -2184,7 +2207,8 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
-		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
+		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, String policyFitScope,
+		Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
 		Path representatives, Path policyRepresentatives, Path policyRecovery, Path policyWitnessRetries, Map<String, RecipeEntry> recipeBook, String policyAgenda,
 		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains,
 		boolean lawWitnessesFirst, boolean primitiveSweep, Path suppliedFit, boolean projectedRecovery, boolean frameScreen,
@@ -2197,12 +2221,24 @@ public final class AcademyInitialCurriculumFit072
 
 		ProofInput withUnit(String id, String pin)
 		{
-			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope,
+			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope, policyFitScope,
 				preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, policyAgenda, batchOrders, lawDomains, lawWitnessesFirst,
 				primitiveSweep, suppliedFit, projectedRecovery, frameScreen, directionalProjection);
 		}
 
 		boolean witnessesFirst() { return !policyAgenda.isEmpty(); }
+
+		String policyScope(Stage stage, String fit, String qual)
+		{
+			return stage == Stage.FIT ? policyFitScope : phaseScope(plan, stage, fit, qual);
+		}
+
+		void requirePolicyFitRuntime() throws IOException
+		{
+			if (policyFitScope.equals(plan)) { return; }
+			require(policyFitScope.equals(AcademyInitialEvidence072.policyFitScope(fitScope, AcademyInitialEvidence072.policyFitRuntimeProfile())),
+				"native policy FIT requires its sealed runtime profile");
+		}
 
 		List<Order> orders(Stage stage) throws IOException
 		{
@@ -3316,7 +3352,8 @@ public final class AcademyInitialCurriculumFit072
 	private static PolicyAdvance advancePolicyPhase(ProofInput input, Stage stage, String fitPin, String qualPin, WorkBlocks work,
 		int maximumArms, AcademyActors.WorldBaseline idle) throws Exception
 	{
-		final String scope = phaseScope(input.plan(), stage, fitPin, qualPin);
+		final String scope = input.policyScope(stage, fitPin, qualPin);
+		if (idle != null && stage == Stage.FIT) { input.requirePolicyFitRuntime(); }
 		final var bank = input.root().resolve("initial-fit-observations");
 		int observed = 0;
 		int recoveryArms = 0;
@@ -3335,7 +3372,7 @@ public final class AcademyInitialCurriculumFit072
 			{
 				final var prepared = input.root().resolve("initial-pvp-prepared");
 				if (Files.notExists(prepared, NOFOLLOW_LINKS)) { Files.createDirectory(prepared); }
-				preparePolicyBlock(AcademyCampaign.plain(prepared), bank, scope, input.index(), input.reader(), next.block(), idle);
+				preparePolicyBlock(AcademyCampaign.plain(prepared), bank, input.plan(), scope, input.index(), input.reader(), next.block(), idle);
 				preparations++;
 				continue;
 			}
@@ -3492,7 +3529,7 @@ public final class AcademyInitialCurriculumFit072
 			"one meaning of the intervention for the entire policy family");
 		final var bank = input.root().resolve("initial-fit-observations");
 		if (Files.exists(bank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(bank); }
-		final String scope = phaseScope(input.plan(), stage, fitPin, qualPin);
+		final String scope = input.policyScope(stage, fitPin, qualPin);
 		final var margins = new ArrayList<Double>();
 		final var orientation = new ArrayList<Double>();
 		final var evidence = new ArrayList<String[]>();
@@ -3535,7 +3572,8 @@ public final class AcademyInitialCurriculumFit072
 				}
 				recoveryUsed++;
 			}
-			final var staged = stage == Stage.FIT ? prepared(input.root().resolve("initial-pvp-prepared"), scope, null, original) : null;
+			final var staged = stage == Stage.FIT ? prepared(input.root().resolve("initial-pvp-prepared"), scope,
+				scope.equals(input.plan()) ? null : input.producer(), original) : null;
 			if (staged != null && (staged.block() == null || !staged.block().order().objective().id().equals(original.order().objective().id())))
 			{
 				requireUnusedFrame(bank, scope, input.index(), original);
@@ -3835,7 +3873,7 @@ public final class AcademyInitialCurriculumFit072
 		return block.preparedInitial().isEmpty() || block.preparedInitial().equals(observation.result().opening().initial());
 	}
 
-	private static void preparePolicyBlocks(Path bank, Path nativeBank, Path output, String plan, String index, String trainer,
+	private static void preparePolicyBlocks(Path bank, Path nativeBank, Path output, String plan, String scope, String index, String trainer,
 		List<Block> blocks, AcademyActors.WorldBaseline idle)
 		throws Exception
 	{
@@ -3845,33 +3883,33 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "original", "fixture", "candidate", "outcome", "sealedPreparation");
 			for (var original : blocks)
 			{
-				final var staged = preparePolicyBlock(bank, nativeBank, plan, index, trainer, original, idle);
+				final var staged = preparePolicyBlock(bank, nativeBank, plan, scope, index, trainer, original, idle);
 				row(out, staged.original(), original.order().fixture(), staged.block() == null ? "-" : staged.block().order().objective().id(),
 					staged.outcome(), staged.pin());
 			}
 		}
 	}
 
-	private static Prepared preparePolicyBlock(Path bank, Path nativeBank, String plan, String index, String trainer,
+	private static Prepared preparePolicyBlock(Path bank, Path nativeBank, String plan, String scope, String index, String trainer,
 		Block original, AcademyActors.WorldBaseline idle) throws Exception
 	{
 		final var order = original.order();
 		require(order.stage() == Stage.FIT && order.execution() == Execution.PVP_COMPARISON,
 			"only prospective PvP FIT frames can adapt their opening rank");
-		AcademyInitialEvidence072.issue(bank.getParent(), order.fixture(), Stage.FIT, plan, plan);
-		var staged = prepared(bank, plan, trainer, original);
+		AcademyInitialEvidence072.issue(bank.getParent(), order.fixture(), Stage.FIT, plan, scope);
+		var staged = prepared(bank, scope, trainer, original);
 		if (staged == null)
 		{
-			requireUnusedFrame(nativeBank, plan, index, original);
+			requireUnusedFrame(nativeBank, scope, index, original);
 			final var candidate = AcademyNativeEpisode.preparePvpContrast(original.recipe(), order.objective());
 			AcademyActors.requireIdle(idle);
 			final var choice = candidate.contrast();
 			final boolean ready = choice != null && choice.admission().status() == AcademyActions.OpeningReadiness.READY;
 			final var id = ready ? candidateObjective(original, choice.skillId(), choice.rank()).id() : "-";
-			final var proof = String.join("\t", PREPARED, plan, trainer, order.objective().id(), order.fixture(),
+			final var proof = String.join("\t", PREPARED, scope, trainer, order.objective().id(), order.fixture(),
 				candidate.initial(), id, candidate.refusal()) + "\n";
-			AcademyCourseStorage.seal(preparationFile(bank, plan, original), CombatTrainingCourseLedger.seal(proof), 4096);
-			staged = prepared(bank, plan, trainer, original);
+			AcademyCourseStorage.seal(preparationFile(bank, scope, original), CombatTrainingCourseLedger.seal(proof), 4096);
+			staged = prepared(bank, scope, trainer, original);
 		}
 		require(staged != null, "prepared frame remains durable");
 		return staged;
