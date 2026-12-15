@@ -21,17 +21,17 @@ final class AcademyNumericImpactGate072
 		boolean conflict() { return status.equals("OUTSIDE_STOCK_SUPPORT") || status.equals("INVALID_MODEL_FRAME"); }
 	}
 
-	static boolean supports(String contract) { return model(contract) >= 0; }
+	static boolean supports(String contract) { return !handler(contract).isEmpty(); }
 
-	private static int model(String contract)
+	private static String handler(String contract)
 	{
 		if (contract.startsWith(AcademyNumericCurriculum072.CONDITION))
 		{ contract = contract.substring(AcademyNumericCurriculum072.CONDITION.length()); }
 		if (contract.startsWith("GENERAL/PhysicalDamage/") && contract.endsWith("/PHYSICAL_DAMAGE/CAST"))
-		{ return AcademyImpactNumericForecast072.Model.PHYSICAL.ordinal(); }
+		{ return "PhysicalDamage"; }
 		if (contract.startsWith("GENERAL/MagicalDamage/") && contract.endsWith("/MAGICAL_DAMAGE/CAST"))
-		{ return AcademyImpactNumericForecast072.Model.MAGICAL.ordinal(); }
-		return -1;
+		{ return "MagicalDamage"; }
+		return "";
 	}
 
 	static Observation read(Objective objective, Result nativeResult, String contract)
@@ -41,8 +41,13 @@ final class AcademyNumericImpactGate072
 		final var opening = nativeResult.opening();
 		final double owner = m.getOrDefault("primitiveOwnerId", -1d), epoch = m.getOrDefault("primitiveOwnerEpoch", -1d);
 		final double instance = m.getOrDefault("primitiveInstanceId", -1d), target = m.getOrDefault("primitiveTargetId", -1d);
-		final int model = model(contract);
-		final String handler = model == AcademyImpactNumericForecast072.Model.PHYSICAL.ordinal() ? "PhysicalDamage" : "MagicalDamage";
+		final String handler = handler(contract);
+		final int model = switch (handler)
+		{
+			case "PhysicalDamage" -> AcademyImpactNumericForecast072.Model.PHYSICAL.ordinal();
+			case "MagicalDamage" -> AcademyImpactNumericForecast072.Model.MAGICAL.ordinal();
+			default -> -1;
+		};
 		if (model < 0 || !nativeResult.outcome().equals("MEASURED") || opening == null || opening.compared()
 			|| opening.skillId() != objective.first() || !AcademyKnowledge.validComponentContext(opening.relation())
 			|| owner <= 0 || epoch <= 0 || instance <= 0 || target <= 0 || owner == target

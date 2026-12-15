@@ -144,6 +144,7 @@ public final class AcademyInitialCurriculumFit072
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
 		final boolean advancePolicy = mode.equals(ADVANCE_POLICY_FAMILY);
 		final boolean initialBatch = mode.equals(ADVANCE_INITIAL_BATCH) || mode.equals(READ_INITIAL_BATCH);
+		final boolean automatic = initialBatch && args.length > 7 && args[7].equals("AUTO");
 		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
 		final boolean thresholdBridge = mode.equals(ADVANCE_THRESHOLD_BRIDGE) || mode.equals(READ_THRESHOLD_BRIDGE);
 		final boolean jointApplication = mode.equals(ADVANCE_CONTINUOUS_APPLICATION) || mode.equals(READ_CONTINUOUS_APPLICATION);
@@ -197,7 +198,7 @@ public final class AcademyInitialCurriculumFit072
 		require((jointApplication ? args.length >= 11 && args.length <= 33 && (args.length - 11) % 2 == 0
 			: args.length == (stage == Stage.BLIND ? 15 : postFit || reducedFit ? 13 : priorOffset + (retainKernelFit ? 2 : 0)))
 			&& (nativeRun || assessment || postFit || policyFrontier || stockRoll || reducedFit || mode.equals("--read-fit") || initialBatch)
-			&& (initialBatch ? args[7].matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}")
+			&& (initialBatch ? automatic || args[7].matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}")
 				: jointApplication ? args[7].matches("[op]") : args[7].equals("ALL") || args[7].matches("[a-f0-9]{64}"))
 			&& args[10].matches("[a-z][a-z0-9-]{0,39}"),
 			"<initial work route> <owned run> <initial plan> <plan SHA> <programme> <Geo>"
@@ -211,7 +212,8 @@ public final class AcademyInitialCurriculumFit072
 		require(!rollBridge || thresholdBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
 		require(!rollFrontier || thresholdFrontier || kernelReader.matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}"), "exact issued kernel evaluators");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
-		require(initialBatch ? offset == 0 && (nativeRun ? limit > 0 && limit <= POLICY_BLOCKS : limit == 0)
+		require(initialBatch ? (automatic ? offset >= 0 : offset == 0)
+			&& (nativeRun ? limit >= (automatic ? 2 : 1) && limit <= POLICY_BLOCKS : limit == 0)
 			: offset >= 0 && limit >= 1 && (assessment
 			? offset == 0 && limit == AcademyAdaptivePlanner.discoveryAttemptLimit()
 			: limit <= (stockRoll && !thresholdBridge && !jointApplication ? 3 * AcademyInitialRoll072.PANEL : POLICY_BLOCKS)),
@@ -319,11 +321,16 @@ public final class AcademyInitialCurriculumFit072
 		final var qualified = stage == Stage.BLIND ? phaseProof(root, args[13], args[14]) : null;
 		final String fitPin = postFit ? args[12] : "-";
 		final String qualPin = qualified == null ? "-" : args[14];
+		final var units = initialBatch ? table(plan, summary, "initial-units.tsv") : null;
+		final var agenda = automatic ? AcademyInitialFamilyAgenda072.read(units, orderTable, strata) : null;
+		final var page = automatic ? agenda.page(offset, limit) : null;
+		final var selected = automatic ? page.units() : initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
-			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary));
-		final var initialFamilies = initialBatch ? initialFamilies(proofInput, table(plan, summary, "initial-units.tsv"),
+			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary),
+			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of());
+		final var initialFamilies = initialBatch ? initialFamilies(proofInput, units,
 			summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t")) ? table(plan, summary, reserveTable) : null,
-			List.of(args[7].split(","))) : List.<InitialFamily>of();
+			selected) : List.<InitialFamily>of();
 		final var retainedKernel = retainKernelFit
 			? kernelSource(proofInput, plan, summary, Path.of(args[priorOffset]), args[priorOffset + 1]) : null;
 		final var frontierUnits = rollFrontier ? table(plan, summary, "initial-units.tsv") : null;
@@ -343,7 +350,7 @@ public final class AcademyInitialCurriculumFit072
 				try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 					var lease = AcademyReleaseLineage.exclusive(channel))
 				{
-					initialBatch(proofInput, initialFamilies, output, 0, null, start, startCpu);
+					initialBatch(proofInput, initialFamilies, output, 0, null, start, startCpu, agenda, page);
 				}
 				return;
 			}
@@ -428,7 +435,7 @@ public final class AcademyInitialCurriculumFit072
 			AcademyActors.bootstrap(game, geo);
 			if (initialBatch)
 			{
-				initialBatch(proofInput, initialFamilies, output, limit, AcademyActors.idleBaseline(), start, startCpu);
+				initialBatch(proofInput, initialFamilies, output, limit, AcademyActors.idleBaseline(), start, startCpu, agenda, page);
 				return;
 			}
 			if (jointApplication)
@@ -817,7 +824,8 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private static void initialBatch(ProofInput input, List<InitialFamily> families, Path output, int limit,
-		AcademyActors.WorldBaseline idle, long start, long startCpu) throws Exception
+		AcademyActors.WorldBaseline idle, long start, long startCpu, AcademyInitialFamilyAgenda072 agenda,
+		AcademyInitialFamilyAgenda072.Page page) throws Exception
 	{
 		Files.createDirectory(output);
 		final var bank = input.root().resolve("initial-fit-observations");
@@ -844,6 +852,12 @@ public final class AcademyInitialCurriculumFit072
 					fresh, result.getFileName(), digest(result));
 			}
 			row(out, "totals", consumed, limit, families.size(), elapsedMillis(start), cpuSince(startCpu));
+			if (page != null)
+			{
+				final var pin = digest(input.orderTable());
+				row(out, "autoCursor", page.cursor(), page.next(), page.executable(), pin);
+				if (limit == 0) { agenda.write(output.resolve("family-agenda.tsv"), input.plan(), input.index(), pin); }
+			}
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), report.toString(), 64 * 1024);
@@ -1684,7 +1698,8 @@ public final class AcademyInitialCurriculumFit072
 
 	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
-		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, boolean witnessesFirst)
+		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, boolean witnessesFirst,
+		Map<String, Map<Stage, List<Order>>> batchOrders)
 	{
 		ProofInput withReader(String pin)
 		{
@@ -1694,7 +1709,7 @@ public final class AcademyInitialCurriculumFit072
 		ProofInput withUnit(String id, String pin)
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope,
-				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst);
+				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst, batchOrders);
 		}
 
 		List<Order> orders(Stage stage) throws IOException
@@ -1704,6 +1719,13 @@ public final class AcademyInitialCurriculumFit072
 
 		List<Order> orders(Stage stage, String selectedUnit) throws IOException
 		{
+			final var family = batchOrders.get(selectedUnit);
+			if (family != null)
+			{
+				final var phase = family.get(stage);
+				require(phase != null && !phase.isEmpty(), "reservation for this phase and proof unit");
+				return phase;
+			}
 			return AcademyInitialCurriculumFit072.orders(orderTable, index, stage, selectedUnit, 0, Integer.MAX_VALUE, null);
 		}
 
@@ -2751,19 +2773,50 @@ public final class AcademyInitialCurriculumFit072
 				final boolean reserved = dispatchSeeds == null ? entireAgenda || List.of(f[8].split(",")).contains(unit) : dispatchSeeds.contains(seed);
 				if (!reserved) { continue; }
 				if (offset > 0) { offset--; continue; }
-				final var execution = Execution.valueOf(f[1]);
-				final var objective = AcademyObjectivePlan.decode(f[2]);
-				final int replicate = Integer.parseInt(f[4]);
-				require(objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(f[3])
-					&& Integer.parseInt(f[6]) == execution.arms() && replicate >= 0
-					&& (dispatchSeeds == null || execution == Execution.PRIMITIVE)
-					&& seed == AcademyInitialCurriculum072.orderSeed(index, stage, execution, f[3], f[2], replicate),
-					"phase-local reservation with original holdouts sealed");
-				selected.add(new Order(stage, execution, objective, f[3], replicate, seed, Integer.parseInt(f[7]), f[8]));
+				final var order = decodeOrder(f, index, stage, seed);
+				require(dispatchSeeds == null || order.execution() == Execution.PRIMITIVE, "dispatch uses the sealed primitive");
+				selected.add(order);
 			}
 		}
 		require(!selected.isEmpty(), "reservation for this phase and proof unit");
 		return List.copyOf(selected);
+	}
+
+	private static Map<String, Map<Stage, List<Order>>> batchOrders(Path table, String index, Set<String> units) throws IOException
+	{
+		final var result = new HashMap<String, Map<Stage, List<Order>>>();
+		for (String unit : units) { result.put(unit, new EnumMap<>(Stage.class)); }
+		if (result.isEmpty()) { return Map.of(); }
+		try (var in = reader(table))
+		{
+			require(AcademyInitialCurriculum072.ORDERS.equals(in.readLine()), "initial curriculum work columns");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 9, "initial curriculum order");
+				Order order = null;
+				for (String unit : f[8].split(",", -1))
+				{
+					final var phaseOrders = result.get(unit);
+					if (phaseOrders == null) { continue; }
+					if (order == null) { order = decodeOrder(f, index, Stage.valueOf(f[0]), Long.parseLong(f[5])); }
+					phaseOrders.computeIfAbsent(order.stage(), unused -> new ArrayList<>()).add(order);
+				}
+			}
+		}
+		return Map.copyOf(result);
+	}
+
+	private static Order decodeOrder(String[] f, String index, Stage stage, long seed) throws IOException
+	{
+		final var execution = Execution.valueOf(f[1]);
+		final var objective = AcademyObjectivePlan.decode(f[2]);
+		final int replicate = Integer.parseInt(f[4]);
+		require(objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(f[3])
+			&& Integer.parseInt(f[6]) == execution.arms() && replicate >= 0
+			&& seed == AcademyInitialCurriculum072.orderSeed(index, stage, execution, f[3], f[2], replicate),
+			"phase-local reservation with original holdouts sealed");
+		return new Order(stage, execution, objective, f[3], replicate, seed, Integer.parseInt(f[7]), f[8]);
 	}
 
 	private static PolicyRecovery recoveryOrders(Path table, String index, String unit, Stage stage, List<Order> primary,

@@ -1,0 +1,237 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.header;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.reader;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.require;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.row;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.writer;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Execution;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work;
+
+/** Select batches from sealed proof reservations without reading or promoting native results. */
+final class AcademyInitialFamilyAgenda072
+{
+	static final String SCHEMA = "ACADEMY_INITIAL_FAMILY_AGENDA/1";
+	static final int MAX_FAMILIES = 16;
+
+	enum Route
+	{
+		ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME,
+		NUMERICAL_PANEL, STOCK_ROLL_PANEL, STOCK_CONDITIONAL,
+		INDEPENDENT_INPUTS_MISSING, EXECUTOR_REQUIRED, COLLECTOR_REQUIRED;
+
+		boolean batched()
+		{
+			return switch (this)
+			{
+				case ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME -> true;
+				default -> false;
+			};
+		}
+	}
+
+	private static final class Panel
+	{
+		final Set<String> fixtures = new HashSet<>();
+		final EnumSet<Execution> executions = EnumSet.noneOf(Execution.class);
+		int arms;
+		int conditions;
+		boolean repeat;
+		boolean reserved;
+		boolean missingWitness;
+		boolean unsupportedOrder;
+	}
+
+	private static final class Family
+	{
+		final String id;
+		final Work work;
+		final String contract;
+		final int members;
+		final Map<Stage, Panel> panels = new EnumMap<>(Stage.class);
+		final Set<String> fixtures = new HashSet<>();
+		boolean repeatedWithinOrAcrossPhases;
+
+		Family(String[] f)
+		{
+			id = f[0];
+			work = Work.valueOf(f[1]);
+			contract = f[2];
+			members = Integer.parseInt(f[3]);
+		}
+
+		Route route()
+		{
+			switch (work)
+			{
+				case UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR: return Route.EXECUTOR_REQUIRED;
+				case STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_GUARD, STOCK_SETUP_INPUT: return Route.STOCK_CONDITIONAL;
+				default: break;
+			}
+			if (panels.size() != Stage.values().length || panels.values().stream().anyMatch(p -> !p.reserved || p.missingWitness || p.conditions == 0))
+			{ return Route.INDEPENDENT_INPUTS_MISSING; }
+			if (work == Work.STOCK_ROLL) { return Route.STOCK_ROLL_PANEL; }
+			if (work == Work.MECHANICAL_LAW)
+			{
+				return AcademyNumericImpactGate072.supports(contract) ? Route.NUMERICAL_PANEL : Route.COLLECTOR_REQUIRED;
+			}
+			if (work == Work.POLICY)
+			{
+				if (panels.values().stream().anyMatch(p -> p.unsupportedOrder)) { return Route.COLLECTOR_REQUIRED; }
+				final var executions = EnumSet.noneOf(Execution.class);
+				panels.values().forEach(p -> executions.addAll(p.executions));
+				if (executions.equals(EnumSet.of(Execution.EFFECT_OBSERVATION)) && !repeatedWithinOrAcrossPhases
+					&& contract.equals(AcademyInitialEffectOutcome072.BASIC_CONTRACT)) { return Route.EFFECT_OUTCOME; }
+				if (!executions.isEmpty() && (executions.equals(EnumSet.of(Execution.POLICY_EPISODE))
+					|| executions.stream().allMatch(e -> e == Execution.COMPARISON || e == Execution.PVP_COMPARISON)))
+				{ return Route.PAIRED_POLICY; }
+				return Route.COLLECTOR_REQUIRED;
+			}
+			if (repeatedWithinOrAcrossPhases || panels.values().stream().anyMatch(p -> p.repeat
+				|| !p.executions.equals(EnumSet.of(Execution.PRIMITIVE)))) { return Route.COLLECTOR_REQUIRED; }
+			return switch (work)
+			{
+				case APPLICABILITY -> Route.ADMISSION;
+				case COMPOSITION -> Route.COMPOSITION;
+				case PRIVATE_EXECUTOR -> Route.PRIVATE_EXECUTOR;
+				default -> Route.COLLECTOR_REQUIRED;
+			};
+		}
+	}
+
+	private record Entry(Family family, Route route) { }
+	record Page(List<String> units, int cursor, int next, int executable) { }
+
+	private final List<Entry> entries;
+	private final List<String> executable;
+	private final long physicalArms;
+	private final long batchReachableArms;
+
+	private AcademyInitialFamilyAgenda072(List<Entry> entries, long physicalArms, long batchReachableArms)
+	{
+		this.entries = entries;
+		this.physicalArms = physicalArms;
+		this.batchReachableArms = batchReachableArms;
+		executable = entries.stream().filter(e -> e.route().batched()).map(e -> e.family().id).toList();
+	}
+
+	static AcademyInitialFamilyAgenda072 read(Path units, Path orders, Path strata) throws IOException
+	{
+		final var families = new TreeMap<String, Family>();
+		try (var in = reader(units))
+		{
+			header(in, AcademyInitialCurriculum072.UNIT_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "sealed family phase columns");
+				final var family = families.computeIfAbsent(f[0], unused -> new Family(f));
+				final var panel = new Panel();
+				panel.reserved = f[9].equals("0") && f[10].equals("0")
+					&& (family.work != Work.COMPOSITION || f[12].equals(AcademyInitialComposition072.VERSION));
+				require(family.work.name().equals(f[1]) && family.contract.equals(f[2])
+					&& family.members == Integer.parseInt(f[3]) && family.panels.putIfAbsent(Stage.valueOf(f[6]), panel) == null,
+					"one sealed reservation per family phase");
+			}
+		}
+		final var physicalOrders = new ArrayList<PhysicalOrder>();
+		long physical = 0;
+		try (var in = reader(orders))
+		{
+			require(AcademyInitialCurriculum072.ORDERS.equals(in.readLine()), "sealed physical agenda columns");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 9, "sealed physical reservation");
+				final Stage stage = Stage.valueOf(f[0]);
+				final Execution execution = Execution.valueOf(f[1]);
+				final int arms = Integer.parseInt(f[6]);
+				require(arms == execution.arms(), "exact physical arm count");
+				final List<String> ids = List.of(f[8].split(",", -1));
+				final boolean supported = switch (execution)
+				{
+					case EFFECT_OBSERVATION -> f[4].equals("0") && AcademyInitialEffectOutcome072.supports(AcademyObjectivePlan.decode(f[2]));
+					case COMPARISON, PVP_COMPARISON, POLICY_EPISODE ->
+						stage == Stage.FIT || execution.hasIndependentPolicyRoute(AcademyObjectivePlan.decode(f[2]), stage);
+					case PRIMITIVE -> true;
+				};
+				for (String id : ids)
+				{
+					final var family = families.get(id);
+					require(family != null && family.panels.containsKey(stage), "physical reservation has a declared family phase");
+					final var panel = family.panels.get(stage);
+					panel.arms += arms;
+					panel.executions.add(execution);
+					panel.repeat |= !f[4].equals("0");
+					panel.unsupportedOrder |= !supported;
+					family.repeatedWithinOrAcrossPhases |= !family.fixtures.add(f[3]);
+					panel.fixtures.add(f[3]);
+				}
+				physicalOrders.add(new PhysicalOrder(ids, arms));
+				physical += arms;
+			}
+		}
+		try (var in = reader(strata))
+		{
+			header(in, "unit", "stage", "stratum", "witness");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == 4 && families.containsKey(f[0]), "sealed condition witness");
+				final var panel = families.get(f[0]).panels.get(Stage.valueOf(f[1]));
+				require(panel != null, "condition has a declared phase");
+				panel.conditions++;
+				panel.missingWitness |= f[3].equals("-") || !panel.fixtures.containsAll(List.of(f[3].split(",", -1)));
+			}
+		}
+		final var entries = families.values().stream().map(f -> new Entry(f, f.route())).toList();
+		final var batchIds = new HashSet<String>();
+		for (var entry : entries)
+		{
+			if (entry.route().batched()) { batchIds.add(entry.family().id); }
+		}
+		final long batchArms = physicalOrders.stream().filter(order -> order.units().stream().anyMatch(batchIds::contains))
+			.mapToLong(PhysicalOrder::arms).sum();
+		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms);
+	}
+
+	private record PhysicalOrder(List<String> units, int arms) { }
+
+	Page page(int cursor, int limit) throws IOException
+	{
+		require(cursor >= 0 && (executable.isEmpty() ? cursor == 0 : cursor < executable.size()), "cursor in exact family agenda");
+		final int count = limit == 0 ? MAX_FAMILIES : Math.min(MAX_FAMILIES, limit / 2);
+		final int end = Math.min(executable.size(), cursor + count);
+		return new Page(executable.subList(cursor, end), cursor, end == executable.size() ? 0 : end, executable.size());
+	}
+
+	void write(Path output, String plan, String index, String agenda) throws IOException
+	{
+		try (var out = writer(output))
+		{
+			row(out, SCHEMA, plan, index, agenda, "RESERVATIONS_ONLY", "NO_COURSE_CREDIT");
+			row(out, "physicalMainArms", physicalArms, "batchReachableMainArms", batchReachableArms, "autoFamilies", executable.size());
+			row(out, "unit", "work", "route", "overlappingMemberLinks", "fitArms", "qualificationArms", "blindArms");
+			for (var entry : entries)
+			{
+				final var f = entry.family();
+				require(f.panels.size() == Stage.values().length, "all stages declared for the family");
+				row(out, f.id, f.work, entry.route(), f.members, f.panels.get(Stage.FIT).arms,
+					f.panels.get(Stage.QUALIFICATION).arms, f.panels.get(Stage.BLIND).arms);
+			}
+		}
+	}
+}

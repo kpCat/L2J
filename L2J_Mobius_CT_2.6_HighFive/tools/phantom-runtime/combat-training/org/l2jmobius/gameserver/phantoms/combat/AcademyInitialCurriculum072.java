@@ -90,13 +90,14 @@ public final class AcademyInitialCurriculum072
 	enum Work
 	{
 		MECHANICAL_LAW, COMPOSITION, APPLICABILITY, POLICY, STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_ROLL,
-		PRIVATE_EXECUTOR, STOCK_GUARD, UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR;
+		PRIVATE_EXECUTOR, STOCK_GUARD, STOCK_SETUP_INPUT, UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR;
 
 		boolean needsNativeOrders()
 		{
 			return switch (this)
 			{
-				case STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_GUARD, UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR -> false;
+				case STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_GUARD, STOCK_SETUP_INPUT,
+					UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR -> false;
 				default -> true;
 			};
 		}
@@ -763,6 +764,9 @@ public final class AcademyInitialCurriculum072
 				"DISPATCH,ADMISSION,REFLECTION,EVASION,CONDITIONS,VALUES,REACTIONS_AND_TIMERS_REMAIN_SEPARATE");
 			row(summary, "driversWithStockEffectProgram", stockProgramDrivers);
 			row(summary, "stockEffectProgramUnits", units.values().stream().filter(u -> u.work == Work.STOCK_EFFECT_PROGRAM).count());
+			final var stockSetup = units.values().stream().filter(unit -> unit.work == Work.STOCK_SETUP_INPUT).toList();
+			row(summary, "stockSetupDeclarations", stockSetup.size(), stockSetup.stream().mapToLong(unit -> unit.members).sum(),
+				AcademyInitialSetupInputs072.CONTRACT, "MEMBER_DISPATCH_REMAINS_REQUIRED");
 			row(summary, "stockRollContract", AcademyInitialRoll072.VERSION);
 			row(summary, "stockInstantRollContract", AcademyInitialRoll072.INSTANT_VERSION);
 			row(summary, "stockRollMinimumPerPhase", AcademyInitialRoll072.PANEL);
@@ -1031,9 +1035,11 @@ public final class AcademyInitialCurriculum072
 		final String executor = privateDispatch ? "PRIVATE/" + boundary.family() : scene.executor();
 		bindDispatch(objective, fields[5], target, executor, guardProbe, proof);
 		final var setup = scene.strata().stream().filter(f -> !f.startsWith("opponentLevel=")).toList();
+		// Facts from the exact recipe constrain a model input. The member's dispatch
+		// and outcome still have their own proofs on the actual admitted actors.
 		for (String condition : setup)
 		{
-			add(Work.APPLICABILITY, "setup/" + objective.domain() + "/" + condition, guardProbe, PARITY_FIXTURES, proof);
+			add(Work.STOCK_SETUP_INPUT, "setup/" + objective.domain() + "/" + condition, probe.within(List.of()), 0, proof);
 		}
 	}
 
@@ -2332,6 +2338,7 @@ public final class AcademyInitialCurriculum072
 			case STOCK_ROLL -> "NATIVE_FIRST_RECIPIENT_ROLL_CALIBRATION";
 			case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.VERSION;
 			case STOCK_GUARD -> AcademyInitialPrivateDispatch072.STOCK_GUARD;
+			case STOCK_SETUP_INPUT -> AcademyInitialSetupInputs072.CONTRACT;
 			case UNAVAILABLE_EXECUTOR -> "NO_ISOLATED_NATIVE_EXECUTOR";
 			case DEFERRED_BY_EXECUTOR -> "REQUIRES_UNAVAILABLE_NATIVE_EXECUTOR";
 		};
