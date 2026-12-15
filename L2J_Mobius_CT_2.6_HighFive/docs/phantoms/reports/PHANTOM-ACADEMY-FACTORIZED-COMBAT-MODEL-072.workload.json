@@ -1,5 +1,22 @@
 {
   "schema": "ACADEMY_INITIAL_FULL_CATALOGUE_WORKLOAD/1",
+  "operationalCheckpoint": {
+    "selectedAcademyRelease": 71,
+    "segment": "seg000003",
+    "courseState": "COURSE_NATIVE_QUARANTINE_LIMIT",
+    "ownerDecision": "OWNER_UNPROVEN",
+    "qualifiedFullCourseEta": null,
+    "approvedScheduleInSelectedSupervisor": false
+  },
+  "nativeDiagnostics": {
+    "freshExactNumericalPhysicalSamples": 1,
+    "freshExactNumericalMagicalSamples": 1,
+    "physicalNativeChannelsOnPrimary": 0,
+    "physicalNativeChannelsAfterReserve": 2,
+    "magicalNativeChannels": 3,
+    "numericSampleMinimumPerPhase": 24,
+    "newCourseReceipts": 0
+  },
   "status": "CONDITIONAL_RESERVATIONS_NOT_RELEASE_ADMISSION",
   "scope": {
     "catalogueIds": 319108,
@@ -16,13 +33,19 @@
     "verifiedRowsProduced": 0
   },
   "plan": {
+    "damageMemberLinks": {
+      "stockDamageForecastIds": 16212,
+      "nativeDamageTransitionIds": 13481,
+      "stockDamageForecastBindings": 16212,
+      "nativeDamageTransitionBindings": 13481
+    },
     "unitsByWork": {
       "STOCK_COMPOSITION": 193,
       "STOCK_EFFECT_PROGRAM": 183,
       "STOCK_GUARD": 214,
       "STOCK_SETUP_INPUT": 191,
       "STOCK_NUMERIC_STATE": 33,
-      "MECHANICAL_LAW": 179,
+      "MECHANICAL_LAW": 181,
       "POLICY": 29,
       "APPLICABILITY": 387,
       "PRIVATE_EXECUTOR": 21,
@@ -32,7 +55,7 @@
       "PAIRED_POLICY": 28,
       "ADMISSION": 387,
       "STOCK_CONDITIONAL": 814,
-      "OBSERVED_LAW": 176,
+      "OBSERVED_LAW": 178,
       "PRIVATE_EXECUTOR": 21,
       "INDEPENDENT_INPUTS_MISSING": 11,
       "NUMERICAL_PANEL": 2,
@@ -41,21 +64,21 @@
     },
     "mainPhysicalArmsByPhaseAndExecution": {
       "FIT": {
-        "PRIMITIVE": 5607,
+        "PRIMITIVE": 5702,
         "EFFECT_OBSERVATION": 41,
         "COMPARISON": 966,
         "PVP_COMPARISON": 192,
         "POLICY_EPISODE": 578
       },
       "QUALIFICATION": {
-        "PRIMITIVE": 5661,
+        "PRIMITIVE": 5756,
         "EFFECT_OBSERVATION": 41,
         "COMPARISON": 970,
         "PVP_COMPARISON": 192,
         "POLICY_EPISODE": 580
       },
       "BLIND": {
-        "PRIMITIVE": 5617,
+        "PRIMITIVE": 5714,
         "EFFECT_OBSERVATION": 41,
         "COMPARISON": 966,
         "PVP_COMPARISON": 192,
@@ -63,16 +86,15 @@
       }
     },
     "configuredMainSceneSecondsByPhase": {
-      "FIT": 100396,
-      "QUALIFICATION": 101637,
-      "BLIND": 100742
+      "FIT": 101591,
+      "QUALIFICATION": 102841,
+      "BLIND": 102022
     },
-    "mainPhysicalArms": 22224,
-    "stockDisplacements": 1553,
-    "mainWithoutAutomaticBatch": 73,
+    "mainPhysicalArms": 22511,
+    "stockDisplacements": 1551,
+    "mainWithoutAutomaticBatch": 52,
     "mainWithoutAutomaticBatchByReason": {
-      "numeric": 23,
-      "stock_roll_only": 50
+      "stock_roll_only": 52
     },
     "originalBlindFullCycleReserve": 3744,
     "retainedAllContinuationJobs": [
@@ -135,51 +157,57 @@
   },
   "budget": {
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
-      29942,
-      45194
+      30190,
+      45455
     ],
     "ifNativeLawScopesRunSeparately": [
-      33208,
-      48460
+      33623,
+      48888
     ],
-    "phaseSweepExtra": 532,
-    "separateScopeExtra": 3798,
+    "phaseSweepExtra": 490,
+    "separateScopeExtra": 3923,
     "separateBasicDistributionExtra": 53,
+    "separateNumericPanelExtra": 16,
     "historicalAttemptsPerHour": 206,
     "capacityUtilizationPercent": 80,
     "capacity14CalendarDays": 55372,
-    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 168.13244047619048,
+    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 169.10342261904762,
     "conditionalCalendarDays": [
-      7.570287216828478,
-      11.426476537216828
+      7.632989482200647,
+      11.492465614886731
     ],
     "separateScopeConditionalCalendarDays": [
-      8.3960355987055,
-      12.25222491909385
+      8.500960760517799,
+      12.360436893203882
     ],
     "compressionVsOneNativeArmPerOpenId": [
-      7.059963711997168,
-      10.656201990514996
+      7.0194258057419425,
+      10.568665120900961
     ],
-    "conditionalHeadroom14Days": 10178,
+    "conditionalHeadroom14Days": 9917,
     "qualifiedFullCourseEta": null
   },
   "pins": {
-    "parent-proof-course/summary.tsv": "e834b672eba5e79ce07238f304b15f2abfac9909749f8edd81d259945ae6eea0",
-    "parent-proof-course/initial-members.tsv.gz": "8fb69b4ffaf5c5a313e5b3db72d92cc6aef1455158420c6f13d259a2bc83161e",
-    "parent-proof-course/initial-units.tsv": "122d93613850f6cf3ef79b9a2289cac16b7d2d4f9da7c7e76823f029869426c8",
-    "parent-proof-course/initial-phase-deficits.tsv": "10a85139e7b16678918d9f411f3df30ca46fb121ea2b59020c239be7e5a379fe",
-    "parent-proof-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
-    "parent-proof-course/retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
-    "parent-proof-course-cost/summary.tsv": "e6a1cafab6bd6e24b57dcb20b056c6d89597eecacc9e7d07f543f01fff123d72",
-    "parent-proof-course-cost/initial-retained-routing.tsv": "0676f735e4aae63f2529aaad4de12fa2888051af35824d45e3c767c71f12a3e3",
-    "parent-proof-agenda/summary.tsv": "6bcc28d7e58c5d587effacded8cd152e6b51808fe5d3d0895bccfa8a17cdeb5e",
-    "parent-proof-agenda/initial-orders.tsv": "5f2e570919dbc547d0426cc1813bf8b8f513ea13511003fb1ec779125af918b1",
-    "parent-proof-agenda/model-substitutions.tsv": "16fbf4836451f273394fe3d2eb7e06ce9b08db6e5065de69cc6cfc4e5b2e7614",
-    "parent-proof-read/family-agenda.tsv": "82d766367a053ae6937be79382eda793cd34cc8962f68402ebf0d86214add4f2",
-    "build/AcademyParentOrderTrainer.jar": "3b3fe0d68898a5fb54f9bd25cbbbbd4938a560d597a3fd6b64a7db208a3ce203",
-    "factorized-proof-workload.json": "27fc5742c86910c52758a0402975a00244218a0c8624872ef5b5efae172b9e67",
-    "parent-proof-native-order.log": "c7986b4700cae735a3fcb4c57fbfb6e168c23e3b7ce0017a8cb564bdb07765f7",
+    "damage-domain-proof-course/summary.tsv": "b97eac117a8fc9998dfbae2ae6d13a6057ca08b05f051eaaa696c4f2df51b3b3",
+    "damage-domain-proof-course/initial-members.tsv.gz": "9390b539ac9a26c8ff94f518914a61444338d3470717d361e0e261c4bc667494",
+    "damage-domain-proof-course/initial-units.tsv": "2f3f72648aaa76bd5c8a8bd48a3e43907f464ce99c8be023ce7dc9f8b007ae2a",
+    "damage-domain-proof-course/initial-phase-deficits.tsv": "10a85139e7b16678918d9f411f3df30ca46fb121ea2b59020c239be7e5a379fe",
+    "damage-domain-proof-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+    "damage-domain-proof-course/retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
+    "damage-domain-proof-course-cost/summary.tsv": "12a9adc2b57cddf6b7535088a89c5acc6661829248b2f0b445be888675bda9e0",
+    "damage-domain-proof-course-cost/initial-retained-routing.tsv": "0676f735e4aae63f2529aaad4de12fa2888051af35824d45e3c767c71f12a3e3",
+    "damage-domain-proof-agenda/summary.tsv": "02ca3bf5544b14fd5e0eeee435199ebb3b8e6cdac3d21be97288e6b50710ed64",
+    "damage-domain-proof-agenda/initial-orders.tsv": "e028e11270752a5af71eb863838dd887450e0edaf5ecfe83461578791bb82885",
+    "damage-domain-proof-agenda/model-substitutions.tsv": "7cfc1ab75aced271e0824a2771ffd906e1fd5d81d7e73a7ef0442263a13aa5ed",
+    "damage-domain-proof-read/family-agenda.tsv": "23a7923dbf297f90bba96e7c8db4bcf52873f3d8fe459fd3e2c773003721100e",
+    "build/AcademyDamageDomainsTrainer.jar": "5b82f02934bfa423bc48714d5d0749a5621c83ce0445a51f77f26b2c4b90a571",
+    "parent-proof-workload-final.json": "c7f2f2d0f25f5a52808b9a4c5836fb786ece9a60292085e9e64cb37c2e46cb45",
+    "warm-sweep-proof-policy/summary.tsv": "2bdba41f9cea2de4cefcb8720c616e1f4669e0bd4ade0b6abd0b1da5a5cdc74e",
+    "warm-sweep-proof-fit-a/summary.tsv": "a3ee7a375098532aff44f7511f58b1f29c285d1efe8603e8b7f2f720594c41fd",
+    "warm-sweep-proof-fit-b/summary.tsv": "5a9169ce8bf6bf74d528644dd48d5084d4b0767470e48816baca72459e559091",
+    "numeric-agenda-proof-fit/summary.tsv": "2e5d07e4ac705d821f212a79fd3fc0f452031890a075545569bcab7da5c5c317",
+    "damage-domain-proof-fit/summary.tsv": "b05ce66eb4f8d90a16199ea4851a5bcf1d53dfe138688beeda6e3b735736ac8d",
+    "damage-domain-proof-physical-reserve/summary.tsv": "3d6fe07da195520ea7a6e70af05abbd910c7965fa86e49ce1f4aba2552e48a78",
     "factorized-proof-friend-read/summary.tsv": "5ea8e222098dfbdf7b40610eec4ccc078d807998db4e08f398ca2d333577657f",
     "factorized-proof-friend-native/summary.tsv": "1b1aafa5913de8bfc2a710502342dcfad691987a8a9daed666cfd5a8b40ecbed",
     "transport-course-target-fit/summary.tsv": "8cc25e84f0125389aaff9ec995d9d82f8f2b31dab73df35c0d43701bc4516428",

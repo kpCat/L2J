@@ -24,7 +24,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work
 /** Select batches from sealed proof reservations without reading or promoting native results. */
 final class AcademyInitialFamilyAgenda072
 {
-	static final String SCHEMA = "ACADEMY_INITIAL_FAMILY_AGENDA/4";
+	static final String SCHEMA = "ACADEMY_INITIAL_FAMILY_AGENDA/5";
 	static final int MAX_FAMILIES = 16;
 
 	enum Selection { ALL, OBSERVED_LAW, PRIMITIVE }
@@ -39,7 +39,7 @@ final class AcademyInitialFamilyAgenda072
 		{
 			return switch (this)
 			{
-				case ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME, OBSERVED_LAW, BASIC_DISTRIBUTION -> true;
+				case ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME, OBSERVED_LAW, BASIC_DISTRIBUTION, NUMERICAL_PANEL -> true;
 				default -> false;
 			};
 		}
@@ -101,7 +101,12 @@ final class AcademyInitialFamilyAgenda072
 						&& panel.arms >= AcademyNumericImpactGate072.SAMPLE && panel.executions.equals(EnumSet.of(Execution.PRIMITIVE)))
 						? Route.BASIC_DISTRIBUTION : Route.INDEPENDENT_INPUTS_MISSING;
 				}
-				if (AcademyNumericImpactGate072.supports(contract)) { return Route.NUMERICAL_PANEL; }
+				if (AcademyNumericImpactGate072.supports(contract))
+				{
+					return panels.values().stream().allMatch(panel -> panel.fixtures.size() >= AcademyInitialCurriculum072.PARITY_FIXTURES
+						&& panel.arms >= AcademyNumericImpactGate072.SAMPLE && panel.executions.equals(EnumSet.of(Execution.PRIMITIVE)))
+						? Route.NUMERICAL_PANEL : Route.INDEPENDENT_INPUTS_MISSING;
+				}
 				if (!AcademyInitialObservedLaw072.supports(contract)) { return Route.COLLECTOR_REQUIRED; }
 				return panels.values().stream().allMatch(panel -> panel.fixtures.size() >= AcademyInitialCurriculum072.PARITY_FIXTURES
 					&& panel.arms >= AcademyInitialObservedLaw072.SAMPLE && panel.executions.equals(EnumSet.of(Execution.PRIMITIVE)))
@@ -142,12 +147,14 @@ final class AcademyInitialFamilyAgenda072
 	private final long observedLawShareableArms;
 	private final long guardAndLawShareableArms;
 	private final long extraBasicArms;
+	private final long extraNumericArms;
 	private final Map<Stage, LawSchedule> lawSchedule;
 
 	record LawSchedule(long reserved, long oldPrefix, long newPrefix, long reservedSceneSeconds, long oldSceneSeconds, long newSceneSeconds) { }
 
 	private AcademyInitialFamilyAgenda072(List<Entry> entries, long physicalArms, long batchReachableArms, long extraObservedLawArms,
-		long observedLawShareableArms, long guardAndLawShareableArms, long extraBasicArms, Map<Stage, LawSchedule> lawSchedule)
+		long observedLawShareableArms, long guardAndLawShareableArms, long extraBasicArms, long extraNumericArms,
+		Map<Stage, LawSchedule> lawSchedule)
 	{
 		this.entries = entries;
 		this.physicalArms = physicalArms;
@@ -156,6 +163,7 @@ final class AcademyInitialFamilyAgenda072
 		this.observedLawShareableArms = observedLawShareableArms;
 		this.guardAndLawShareableArms = guardAndLawShareableArms;
 		this.extraBasicArms = extraBasicArms;
+		this.extraNumericArms = extraNumericArms;
 		this.lawSchedule = lawSchedule;
 		executable = entries.stream().filter(e -> e.route().batched()).map(e -> e.family().id).toList();
 	}
@@ -247,12 +255,14 @@ final class AcademyInitialFamilyAgenda072
 		final var observedIds = new HashSet<String>();
 		final var guardIds = new HashSet<String>();
 		final var basicIds = new HashSet<String>();
+		final var numericIds = new HashSet<String>();
 		for (var entry : entries)
 		{
 			if (entry.route().batched()) { batchIds.add(entry.family().id); }
 			if (entry.route() == Route.OBSERVED_LAW) { observedIds.add(entry.family().id); }
 			if (entry.route().primitiveCohort()) { guardIds.add(entry.family().id); }
 			if (entry.route() == Route.BASIC_DISTRIBUTION) { basicIds.add(entry.family().id); }
+			if (entry.route() == Route.NUMERICAL_PANEL) { numericIds.add(entry.family().id); }
 		}
 		final long batchArms = physicalOrders.stream().filter(order -> order.units().stream().anyMatch(batchIds::contains))
 			.mapToLong(PhysicalOrder::arms).sum();
@@ -260,10 +270,13 @@ final class AcademyInitialFamilyAgenda072
 		long shareableArms = 0;
 		long guardAndLaw = 0;
 		long extraBasicArms = 0;
+		long extraNumericArms = 0;
 		for (var order : physicalOrders)
 		{
 			if (order.units().stream().anyMatch(basicIds::contains) && order.units().stream().anyMatch(id -> !basicIds.contains(id)))
 			{ extraBasicArms += order.arms(); }
+			final long numeric = order.units().stream().filter(numericIds::contains).count();
+			if (numeric > 0) { extraNumericArms += (numeric - (numeric == order.units().size() ? 1 : 0)) * order.arms(); }
 			if (order.stage() == Stage.FIT) { continue; }
 			final long observed = order.units().stream().filter(observedIds::contains).count();
 			if (observed != 0)
@@ -273,7 +286,7 @@ final class AcademyInitialFamilyAgenda072
 				if (order.units().stream().anyMatch(guardIds::contains)) { guardAndLaw += order.arms(); }
 			}
 		}
-		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms, extraObservedArms, shareableArms, guardAndLaw, extraBasicArms,
+		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms, extraObservedArms, shareableArms, guardAndLaw, extraBasicArms, extraNumericArms,
 			domains.isEmpty() ? Map.of() : lawSchedule(entries, domains, physicalOrders));
 	}
 
@@ -359,6 +372,7 @@ final class AcademyInitialFamilyAgenda072
 			row(out, "additionalPostFitArmsWithPrimitivePhaseSweeps", extraObservedLawArms - observedLawShareableArms - guardAndLawShareableArms,
 				"--primitive-phase", "FIT,QUALIFICATION,BLIND", "ALL_ORDER_COHORTS_ADMITTED");
 			row(out, "additionalBasicDistributionArmsForSeparateScopes", extraBasicArms, "ALL_DECLARED_ORDERS_WORST_CASE");
+			row(out, "additionalNumericPanelArmsForSeparateScopes", extraNumericArms, "ALL_DECLARED_ORDERS_WORST_CASE");
 			for (var stage : Stage.values())
 			{
 				final var cost = lawSchedule.get(stage);

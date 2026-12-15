@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 
@@ -22,6 +23,16 @@ final class AcademyNumericImpactGate072
 	}
 
 	static boolean supports(String contract) { return !handler(contract).isEmpty(); }
+
+	static boolean forecastable(Skill rank, String contract)
+	{
+		return switch (handler(contract))
+		{
+			case "PhysicalDamage" -> AcademyPhysicalDamageLaw.supports(rank);
+			case "MagicalDamage" -> AcademyMagicDamageLaw.supportsFirstImpact(rank);
+			default -> false;
+		};
+	}
 
 	private static String handler(String contract)
 	{

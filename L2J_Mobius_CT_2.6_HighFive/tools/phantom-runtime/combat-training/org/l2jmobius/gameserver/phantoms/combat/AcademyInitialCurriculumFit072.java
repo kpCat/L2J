@@ -798,8 +798,8 @@ public final class AcademyInitialCurriculumFit072
 	private record InitialFamily(ProofInput input, MechanicalAdmission guard)
 	{
 		boolean singleEffect() { return guard != null && guard.contract().equals(AcademyInitialEffectOutcome072.BASIC_CONTRACT); }
-		boolean swingPanel() { return singleEffect() || guard != null && guard.basicDistribution(); }
-		boolean observedLaw() { return guard != null && guard.work() == Work.MECHANICAL_LAW && !guard.basicDistribution(); }
+		boolean swingPanel() { return singleEffect() || guard != null && (guard.basicDistribution() || guard.numericDistribution()); }
+		boolean observedLaw() { return guard != null && guard.work() == Work.MECHANICAL_LAW && !swingPanel(); }
 		boolean primitiveCohort()
 		{ return guard != null && (observedLaw() || guard.work() == Work.APPLICABILITY || guard.work() == Work.COMPOSITION || guard.work() == Work.PRIVATE_EXECUTOR); }
 	}
@@ -819,7 +819,8 @@ public final class AcademyInitialCurriculumFit072
 				final var fields = line.split("\t", -1);
 				require(fields.length == AcademyInitialCurriculum072.UNIT_COLUMNS.length, "sealed batch proof unit");
 				if (ids.contains(fields[0]) && fields[1].equals(Work.MECHANICAL_LAW.name())
-					&& (AcademyInitialObservedLaw072.supports(fields[2]) || fields[2].equals(AcademyInitialEffectOutcome072.DIRECT_CONTRACT)))
+					&& (AcademyInitialObservedLaw072.supports(fields[2]) || fields[2].equals(AcademyInitialEffectOutcome072.DIRECT_CONTRACT)
+						|| AcademyNumericImpactGate072.supports(fields[2])))
 				{ observedLaws.add(fields[0]); }
 				if (ids.contains(fields[0]) && fields[1].equals(Work.POLICY.name())
 					&& fields[9].equals("0") && fields[10].equals("0"))
@@ -853,7 +854,8 @@ public final class AcademyInitialCurriculumFit072
 			else if (!single)
 			{
 				require((guard.work() == Work.APPLICABILITY || guard.work() == Work.COMPOSITION || guard.work() == Work.PRIVATE_EXECUTOR
-					|| guard.work() == Work.MECHANICAL_LAW && (guard.basicDistribution() || AcademyInitialObservedLaw072.supports(guard.contract())))
+					|| guard.work() == Work.MECHANICAL_LAW && (guard.basicDistribution() || guard.numericDistribution()
+						|| AcademyInitialObservedLaw072.supports(guard.contract())))
 					&& guard.ready().equals(EnumSet.allOf(Stage.class)), "the mechanical proof needs an independently reserved executor");
 			}
 			final var agenda = new ArrayList<Order>();
@@ -2127,7 +2129,18 @@ public final class AcademyInitialCurriculumFit072
 			require(idle != null, "exclusive native numerical batch");
 			final Block next = progress.next();
 			AcademyInitialEvidence072.issue(input.root(), next.order().fixture(), stage, input.plan(), scope);
-			observe(bank, scope, next, next.stockFirst(), idle);
+			if (guard.numericDistribution())
+			{
+				final String key = "phantom.academy.impactNumericForecast";
+				final String previous = System.setProperty(key, "true");
+				try { observe(bank, scope, next, next.stockFirst(), idle); }
+				finally
+				{
+					if (previous == null) { System.clearProperty(key); }
+					else { System.setProperty(key, previous); }
+				}
+			}
+			else { observe(bank, scope, next, next.stockFirst(), idle); }
 			attempts++;
 			progress = numericProgress(input, guard, stage, fitPin, qualPin, blocks, earlierStates);
 		}
@@ -2152,12 +2165,14 @@ public final class AcademyInitialCurriculumFit072
 		final var report = new StringWriter();
 		try (var out = new BufferedWriter(report))
 		{
-			row(out, guard.swingSchema(), input.plan(), input.index(), input.reader(), input.unit(), "NO_COURSE_CREDIT");
+			row(out, guard.numericDistribution() ? "ACADEMY_INITIAL_NUMERIC_BATCH/1" : guard.swingSchema(),
+				input.plan(), input.index(), input.reader(), input.unit(), "NO_COURSE_CREDIT");
 			row(out, "stage", "boundary", "freshAttempts", "proof", "proofSha256");
 			for (Stage stage : Stage.values())
 			{
 				final var blocks = input.blocks(input.orders(stage), null).primary();
-				final String scope = effectScope(input, guard, stage, fitPin, qualPin);
+				final String scope = guard.numericDistribution() ? numericImpactScope(input.plan(), stage, fitPin, qualPin)
+					: effectScope(input, guard, stage, fitPin, qualPin);
 				final var current = advanceNumericPanel(input, guard, stage, fitPin, qualPin, blocks, bank, scope, limit - consumed, idle, earlierStates);
 				consumed += current.attempts();
 				final var progress = current.progress();
@@ -2726,6 +2741,7 @@ public final class AcademyInitialCurriculumFit072
 	private record MechanicalAdmission(String contract, Work work, EnumSet<Stage> ready, Map<String, Order> reserves)
 	{
 		boolean basicDistribution() { return contract.equals(AcademyInitialEffectOutcome072.DIRECT_CONTRACT); }
+		boolean numericDistribution() { return AcademyNumericImpactGate072.supports(contract); }
 		String swingSchema() { return basicDistribution() ? AcademyInitialEffectOutcome072.DIRECT_CONTRACT : AcademyInitialEffectOutcome072.SCHEMA; }
 
 		boolean mayUseReserve(Result result)

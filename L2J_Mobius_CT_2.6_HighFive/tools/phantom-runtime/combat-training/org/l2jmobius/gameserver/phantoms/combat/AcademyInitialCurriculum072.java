@@ -349,7 +349,7 @@ public final class AcademyInitialCurriculum072
 	private record NumericStateProof(String pin, Set<String> handlers) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
 		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill rollRank, boolean nativeComposition,
-		AcademyInitialComposition072.StockProgram effectProgram, String declaredOrder) { }
+		AcademyInitialComposition072.StockProgram effectProgram, String declaredOrder, String numericFirstImpact) { }
 
 	public static void main(String[] inputArgs) throws Exception
 	{
@@ -1306,7 +1306,7 @@ public final class AcademyInitialCurriculum072
 		final var skill = AcademyMechanisticModel.rank(id, rank);
 		if (skill == null)
 		{
-			return new RankProgram(id == 0 ? "BASIC_OR_SCENE" : "EXACT_STOCK_RANK_UNAVAILABLE", List.of(), List.of(), List.of(), "-", null, false, null, "");
+			return new RankProgram(id == 0 ? "BASIC_OR_SCENE" : "EXACT_STOCK_RANK_UNAVAILABLE", List.of(), List.of(), List.of(), "-", null, false, null, "", "");
 		}
 		final var bindings = AcademyMechanics.bindings(skill);
 		final var operators = bindings.stream().map(AcademyInitialCurriculum072::bindingKey).toList();
@@ -1316,9 +1316,11 @@ public final class AcademyInitialCurriculum072
 			.map(AcademyMechanisticModel.DirectComposition::contract).orElse("-");
 		final var effectProgram = AcademyInitialComposition072.stockProgram(skill, bindings).orElse(null);
 		final String declared = AcademyInitialComposition072.declaredOrder(skill, bindings);
+		final String numeric = bindings.stream().filter(binding -> binding.ordinal() == 0).map(AcademyInitialCurriculum072::bindingKey)
+			.filter(contract -> AcademyNumericImpactGate072.forecastable(skill, contract)).findFirst().orElse("");
 		return new RankProgram(target, operators, bindings, rules, direct, AcademyInitialRoll072.supports(skill) ? skill : null,
 			AcademyInitialComposition072.supports(skill, bindings), effectProgram,
-			declared.isEmpty() && effectProgram == null ? AcademyInitialComposition072.lifecycleOrder(skill, bindings) : declared);
+			declared.isEmpty() && effectProgram == null ? AcademyInitialComposition072.lifecycleOrder(skill, bindings) : declared, numeric);
 	}
 
 	private static String dispatchKey(Skill skill)
@@ -1503,7 +1505,13 @@ public final class AcademyInitialCurriculum072
 					continue;
 				}
 			}
-			final String contract = scoped.contains(operation) ? boundary.contract() + "/" + operation : operation;
+			final String raw = scoped.contains(operation) ? boundary.contract() + "/" + operation : operation;
+			final boolean numeric = AcademyNumericImpactGate072.supports(raw);
+			final boolean admittedForecast = numeric && raw.equals(program.numericFirstImpact()) && scene.ordinaryCallbackTrace()
+				&& fields[5].equals("ACTION") && AcademyInitialComposition072.ordinarySource(objective);
+			final String contract = numeric && !admittedForecast ? AcademyInitialObservedLaw072.nativeDamage(raw) : raw;
+			if (admittedForecast) { counts.merge("stockDamageForecastInputs", 1, Integer::sum); }
+			else if (numeric) { counts.merge("nativeDamageTransitionInputs", 1, Integer::sum); }
 			if (!blocked && !unavailableNativeDrivers.containsKey(objective.id()) && AcademyInitialObservedLaw072.supports(contract))
 			{
 				final var operator = contract.split("/", -1);
@@ -2232,7 +2240,8 @@ public final class AcademyInitialCurriculum072
 					final boolean canCheckComposition = traceable.size() >= unit.minimum
 						&& traceable.stream().flatMap(p -> p.strata().stream()).collect(java.util.stream.Collectors.toSet()).containsAll(unit.scope);
 					final var chosen = reserve(unit, orders.keySet(), canCheckComposition ? traceable : candidates);
-					if (unit.basicDistribution() || unit.work == Work.MECHANICAL_LAW && AcademyInitialObservedLaw072.supports(unit.contract))
+					if (unit.basicDistribution() || unit.work == Work.MECHANICAL_LAW
+						&& (AcademyInitialObservedLaw072.supports(unit.contract) || AcademyNumericImpactGate072.supports(unit.contract)))
 					{ reserveConditionAlternatives(chosen, candidates); }
 					final var witnesses = new HashMap<String, String>();
 					for (var p : chosen.values())

@@ -215,9 +215,9 @@ public final class AcademyNumericCurriculum072
 	private static String contract(Objective objective)
 	{
 		final var skill = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
-		if (skill == null || !(AcademyPhysicalDamageLaw.supports(skill) || AcademyMagicDamageLaw.supportsFirstImpact(skill))) { return ""; }
+		if (skill == null) { return ""; }
 		return AcademyMechanics.bindings(skill).stream().filter(binding -> binding.ordinal() == 0)
-			.map(AcademyInitialCurriculum072::bindingKey).filter(AcademyNumericImpactGate072::supports)
+			.map(AcademyInitialCurriculum072::bindingKey).filter(key -> AcademyNumericImpactGate072.forecastable(skill, key))
 			.findFirst().map(value -> CONDITION + value).orElse("");
 	}
 

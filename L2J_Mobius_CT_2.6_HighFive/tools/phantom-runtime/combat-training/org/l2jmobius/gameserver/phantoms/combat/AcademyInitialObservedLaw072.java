@@ -25,6 +25,7 @@ final class AcademyInitialObservedLaw072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/4";
 	private static final String SHAPE_CONTRACT = "ACADEMY_OBSERVED_STOCK_SHAPE/1/";
+	private static final String NATIVE_DAMAGE = "ACADEMY_OBSERVED_DAMAGE_TRANSITION/1/";
 	private static final String INTRINSIC_CONTRACT = "ACADEMY_OBSERVED_INTRINSIC_TRACE/1/";
 	private static final String CALCULATOR_RESIDUAL = "ACADEMY_OBSERVED_AFTER_STOCK_CALCULATOR/1/";
 	private static final String RESOURCE_CALCULATOR_RESIDUAL = "ACADEMY_OBSERVED_AFTER_STOCK_RESOURCE_CALCULATOR/1/";
@@ -34,7 +35,7 @@ final class AcademyInitialObservedLaw072
 	static final int SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
 
 	record Slot(String shape, EffectScope scope, String handler, int inScope, Set<String> stats, String selfTransition,
-		AcademyConditionalEffects072.CalculatorCallback stockCalculator)
+		AcademyConditionalEffects072.CalculatorCallback stockCalculator, boolean nativeDamage)
 	{
 		boolean admitsStat(String stat) { return stats.contains("*") || stats.contains(stat); }
 		String traceScope() { return scope == null ? "INTRINSIC" : scope.name(); }
@@ -264,6 +265,7 @@ final class AcademyInitialObservedLaw072
 	}
 
 	static String bind(String contract, String shape) { return SHAPE_CONTRACT + shape + "/" + contract; }
+	static String nativeDamage(String contract) { return NATIVE_DAMAGE + contract; }
 
 	static String bindIntrinsic(String contract, String shape) { return INTRINSIC_CONTRACT + shape + "/" + contract; }
 
@@ -317,13 +319,14 @@ final class AcademyInitialObservedLaw072
 		if (matches.isEmpty()) { return Map.of(); }
 		final var scope = matches.getFirst().scope();
 		final String reservedShape = boundShape(contract);
+		final boolean nativeDamage = unbound(contract).startsWith(NATIVE_DAMAGE);
 		if (scope == null)
 		{
 			final var binding = matches.getFirst();
 			if (matches.size() != 1 || binding.ordinal() != -1 || Intrinsic.forHandler(binding.handler()) == null) { return Map.of(); }
 			final String shape = PhantomCombatScenarioGenerator.digest(INTRINSIC_CONTRACT + "\n" + key);
 			return reservedShape.isEmpty() || reservedShape.equals(shape)
-				? Map.of(-1, new Slot(shape, null, binding.handler(), -1, Set.of(), "", null)) : Map.of();
+				? Map.of(-1, new Slot(shape, null, binding.handler(), -1, Set.of(), "", null, false)) : Map.of();
 		}
 		final var effects = rank.getEffects(scope);
 		final var slots = new TreeMap<Integer, Slot>();
@@ -363,7 +366,7 @@ final class AcademyInitialObservedLaw072
 					? AcademyConditionalEffects072.calculatorCallback(rank, scope, i).orElse(null) : null;
 				if (contract.startsWith(RESOURCE_CALCULATOR_RESIDUAL) && resource == null) { continue; }
 				slots.put(ordinal, new Slot(shape, scope, binding.handler(), i,
-					calculator == null ? stats : Set.of(), selfTransition, calculator));
+					calculator == null && !nativeDamage ? stats : Set.of(), selfTransition, calculator, nativeDamage));
 			}
 		}
 		return Map.copyOf(slots);
@@ -429,6 +432,11 @@ final class AcademyInitialObservedLaw072
 
 	private static boolean observedOutput(Skill rank, Slot slot, String[] output)
 	{
+		if (slot.nativeDamage())
+		{
+			return output[3].equals("INSTANT") && (output[4].equals("HP") || output[4].equals("CP"))
+				|| output[3].equals("TRIAL") && output[4].equals("INSTANT_RESIST");
+		}
 		if (slot.scope() != null) { return !stockOutput(rank, slot.scope(), slot.inScope(), output); }
 		final var intrinsic = Intrinsic.forHandler(slot.handler());
 		return intrinsic != null && intrinsic.records(output[3], output[4])
