@@ -124,6 +124,10 @@ final class AcademyMechanisticModel
 			"exactRank,scope,slot,source,recipient,calculatorAndConditionsAtAttachment",
 			"stockStatQueryAfterAdmittedAttachment",
 			"one admitted declarative callback; normal calculator query on private actors; no admission or elapsed-time inference"),
+		NPC_TEMPLATE_ATTRIBUTE_FACTOR("NpcTemplate+Creature.getAttackElement+Formulas.calcAttributeBonus",
+			"exactNpcBookAnnotation,npcTemplate,observerPaperdoll,actualAttackDirection,attackAndDefenceAttributes",
+			"conditionalBasicAttackAttributeMultiplier",
+			"NPC template annotation in a private same-instance scene; does not select a target or predict a hit"),
 		STATUS_DURATION("BuffInfo+Formulas.trainingEffectDuration",
 			"exactRank,casterMastery,recipientStats,traits,attributes,debuffDurationResistConfig",
 			"ordinarySeconds,masteredSeconds,masteryProbability",
@@ -200,6 +204,7 @@ final class AcademyMechanisticModel
 		{ result.add(Rule.ADMITTED_CALCULATOR_PAYLOAD); }
 		if (durationScope(skill) != DurationScope.UNSUPPORTED) { result.add(Rule.STATUS_DURATION); }
 		if (AcademyPassiveStats.stockDefinition(skill)) { result.add(Rule.PASSIVE_STATS); }
+		if (AcademyNpcElement068.annotation(skill)) { result.add(Rule.NPC_TEMPLATE_ATTRIBUTE_FACTOR); }
 		if (skill.isPassive() && skill.hasEffects(EffectScope.PASSIVE)
 			&& java.util.stream.IntStream.range(0, skill.getEffects(EffectScope.PASSIVE).size())
 				.anyMatch(index -> AcademyConditionalEffects072.passiveTraitCallback(skill, EffectScope.PASSIVE, index).isPresent()))
@@ -450,6 +455,19 @@ final class AcademyMechanisticModel
 		java.util.function.Supplier<T> statQuery)
 	{
 		return AcademyConditionalEffects072.admittedCalculator(source, recipient, rank, slot, statQuery);
+	}
+
+	static OptionalDouble npcTemplateAttributeFactor(Monster npc, Player observer, Skill skill)
+	{
+		if (skill == null || !sameScene(observer, npc) || !AcademyNpcElement068.annotation(skill)
+			|| npc.getTemplate().getSkills().get(skill.getId()) != skill || AcademyNpcElement068.strength(npc.getTemplate(), skill) <= 0)
+		{ return OptionalDouble.empty(); }
+		final byte element = AcademyNpcElement068.element(skill);
+		final boolean weakness = AcademyNpcElement068.holyWeakness(skill);
+		if (weakness ? observer.getAttackElement() != element || npc.getDefenseElementValue(element) >= 0
+			: npc.getAttackElement() != element || npc.getAttackElementValue(element) <= 0) { return OptionalDouble.empty(); }
+		return OptionalDouble.of(weakness ? Formulas.calcAttributeBonus(observer, npc, null)
+			: Formulas.calcAttributeBonus(npc, observer, null));
 	}
 
 	static Optional<AcademyConditionalEffects072.Projection> instantNumericState(Player source, Player recipient, Skill rank,

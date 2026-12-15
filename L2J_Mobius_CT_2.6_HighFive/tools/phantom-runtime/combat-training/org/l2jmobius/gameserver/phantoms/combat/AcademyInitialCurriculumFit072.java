@@ -2035,7 +2035,8 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private record ObservedLawPanel(List<Block> blocks, Map<String, Map<Integer, AcademyInitialObservedLaw072.Slot>> slots,
-		AcademyInitialObservedLaw072.Domain domain, Map<String, AcademyInitialObservedLaw072.Domain> statDomains)
+		AcademyInitialObservedLaw072.Domain domain, Map<String, AcademyInitialObservedLaw072.Domain> statDomains,
+		AcademyInitialEventLaw072.Event event)
 	{
 		AcademyInitialObservedLaw072.Domain domain(String channel)
 		{
@@ -2052,6 +2053,13 @@ public final class AcademyInitialCurriculumFit072
 				.map(Order::fixture).toList();
 			return domain(channel).remainingCapacity(samples, seen, remaining);
 		}
+
+		Map<String, Double> measure(Block block, Result result)
+		{
+			final var objective = block.order().objective();
+			return event == null ? AcademyInitialObservedLaw072.measure(slots.get(objective.id()), objective, result)
+				: event.measure(objective, block.recipe(), result);
+		}
 	}
 
 	private static ObservedLawPanel observedLawPanel(ProofInput input, MechanicalAdmission guard, Stage stage) throws IOException
@@ -2059,6 +2067,8 @@ public final class AcademyInitialCurriculumFit072
 		final var required = input.lawDomains().get(input.unit());
 		require(required != null && AcademyInitialObservedLaw072.boundShape(guard.contract()).equals(required.shape()),
 			"observed law needs its sealed catalogue domain");
+		final var event = AcademyInitialEventLaw072.event(guard.contract());
+		require(event == null || required.statStrata().isEmpty(), "an intrinsic event has a declared observation channel");
 		final var blocks = input.blocks(input.orders(stage), null).primary();
 		final var slots = new HashMap<String, Map<Integer, AcademyInitialObservedLaw072.Slot>>();
 		final var statOrders = new TreeMap<String, Integer>();
@@ -2068,6 +2078,11 @@ public final class AcademyInitialCurriculumFit072
 		{
 			final var order = block.order();
 			reserved.add(order.fixture());
+			if (event != null)
+			{
+				require(event.matches(order.objective(), block.recipe()), "exact private event for every declared reservation");
+				continue;
+			}
 			final var profile = slots.computeIfAbsent(order.objective().id(), unused -> AcademyInitialObservedLaw072.slots(guard.contract(), order.objective()));
 			require(profile.size() == 1 && profile.values().iterator().next().shape().equals(required.shape()),
 				"reserved order belongs to a declared stock observation domain");
@@ -2099,7 +2114,7 @@ public final class AcademyInitialCurriculumFit072
 		final var domain = new AcademyInitialObservedLaw072.Domain(required.strata(), witnesses, blocks.size(), reserved.size());
 		final var ordered = input.lawWitnessesFirst() && required.singleWitnessDomain()
 			? AcademyInitialObservedLaw072.order(blocks, block -> block.order().fixture(), domain, true).orders() : blocks;
-		return new ObservedLawPanel(ordered, slots, domain, statDomains);
+		return new ObservedLawPanel(ordered, slots, domain, statDomains, event);
 	}
 
 	private static int advanceObservedLaw(ProofInput input, MechanicalAdmission guard, Path bank, Path output, int limit,
@@ -2259,7 +2274,7 @@ public final class AcademyInitialCurriculumFit072
 					else { boundary = "WAITING_FOR_RESERVED_OBSERVATIONS"; next = block; }
 					break;
 				}
-				final var measured = AcademyInitialObservedLaw072.measure(panel.slots().get(order.objective().id()), order.objective(), observation.result());
+				final var measured = panel.measure(block, observation.result());
 				row(out, order.fixture(), order.seed(), observation.pin(), evidenceScope, measured.size(),
 					PhantomCombatScenarioGenerator.digest(new TreeMap<>(measured).toString()));
 				if (measured.keySet().stream().anyMatch(channel -> panel.domain(channel) == null))

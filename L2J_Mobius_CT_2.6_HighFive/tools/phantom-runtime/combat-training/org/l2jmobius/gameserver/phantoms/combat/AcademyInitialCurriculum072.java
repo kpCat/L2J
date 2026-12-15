@@ -912,6 +912,7 @@ public final class AcademyInitialCurriculum072
 			}
 			row(summary, "observedLawSampleAndAttemptLimit", AcademyInitialObservedLaw072.SAMPLE, AcademyAdaptivePlanner.discoveryAttemptLimit(),
 				"FIXED_OUTPUT_SAMPLE_WITH_PREDECLARED_ALTERNATIVES");
+			row(summary, "nativeEventRecovery", AcademyInitialEventLaw072.RECOVERY, "ONE_EXTRA_SEED_PER_PHASE_FIXTURE_WITHIN_ATTEMPT_LIMIT");
 			row(summary, AcademyInitialObservedLaw072.AGENDA_FIELD, AcademyInitialObservedLaw072.WITNESSES_FIRST);
 			row(summary, "stockSingleOperatorContract", AcademyMechanisticModel.SINGLE_OPERATOR_SCHEMA);
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
@@ -1166,6 +1167,23 @@ public final class AcademyInitialCurriculum072
 				continue;
 			}
 			final boolean blocked = unavailable.contains(operation);
+			if (!blocked && scoped.contains(operation))
+			{
+				final String stock = AcademyInitialEventLaw072.exactState(boundary, operation);
+				if (!stock.isEmpty())
+				{
+					add(Work.STOCK_NUMERIC_STATE, stock, probe.within(List.of()), 0, proof);
+					counts.merge("nativeEventStockState/" + stock, 1, Integer::sum);
+					continue;
+				}
+				final var event = AcademyInitialEventLaw072.bind(boundary, operation, scene.encounter());
+				if (event != null)
+				{
+					add(Work.MECHANICAL_LAW, event.contract, lawProbe, minimum, proof);
+					counts.merge("nativeEventOutcome/" + event.name(), 1, Integer::sum);
+					continue;
+				}
+			}
 			final String contract = scoped.contains(operation) ? boundary.contract() + "/" + operation : operation;
 			if (!blocked && !unavailableNativeDrivers.containsKey(objective.id()) && AcademyInitialObservedLaw072.supports(contract))
 			{
@@ -1855,7 +1873,11 @@ public final class AcademyInitialCurriculum072
 					{
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, witnesses.getOrDefault(feature, "-")); }
 					}
-					final var repeatsForUnit = statistical && !chosen.isEmpty() ? Math.max(0, unit.minimum - chosen.size()) : 0;
+					final int neededRepeats = statistical && !chosen.isEmpty() ? Math.max(0, unit.minimum - chosen.size()) : 0;
+					final int recovery = uncovered == 0 && chosen.size() >= PARITY_FIXTURES && AcademyInitialEventLaw072.event(unit.contract) != null
+						? AcademyInitialEventLaw072.recovery(chosen.size() + neededRepeats, chosen.size()) : 0;
+					final int repeatsForUnit = neededRepeats + recovery;
+					if (recovery != 0) { counts.merge("nativeEventRecoveryReservations/" + stage, recovery, Integer::sum); }
 					final int reserved = chosen.size() + repeatsForUnit;
 					final int missing = Math.max(0, unit.minimum - reserved);
 					if (unit.work == Work.POLICY && missing == 0 && uncovered == 0)
@@ -1919,16 +1941,19 @@ public final class AcademyInitialCurriculum072
 				}
 				if (shape.isEmpty()) { continue; }
 				final String operator = AcademyInitialObservedLaw072.unbound(unit.contract);
+				final var event = AcademyInitialEventLaw072.event(unit.contract);
 				final var arms = new long[Stage.values().length];
 				final var statArms = new TreeMap<String, long[]>();
 				for (String stat : unit.statDomains.keySet()) { statArms.put(stat, new long[Stage.values().length]); }
 				for (Stage stage : Stage.values())
 				{
 					final var panel = lawPanels.get(new PanelKey(unit.id, stage));
-					for (var order : panel.orders)
+					if (event == null)
 					{
-						final var objective = AcademyObjectivePlan.decode(order.driver());
-						final var shapes = observedShapes.get(objective.first() + ":" + objective.firstRank());
+						for (var order : panel.orders)
+						{
+							final var objective = AcademyObjectivePlan.decode(order.driver());
+							final var shapes = observedShapes.get(objective.first() + ":" + objective.firstRank());
 							final var slot = shapes == null ? null : shapes.getOrDefault(operator, Map.of()).values().stream()
 								.filter(candidate -> candidate.shape().equals(shape)).findFirst().orElse(null);
 							require(slot != null, "reserved observation has the admitted catalogue shape");
@@ -1936,6 +1961,7 @@ public final class AcademyInitialCurriculum072
 							{
 								if (slot.admitsStat(stat)) { statArms.get(stat)[stage.ordinal()]++; }
 							}
+						}
 					}
 					arms[stage.ordinal()] = panel.orders.size();
 				}

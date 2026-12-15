@@ -107,6 +107,9 @@ final class AcademyNpcElement068
 		});
 		if (observer.getInventory().getPaperdollItem(slot) != item || observerAttribute(observer, weakness, element) != equipped[0])
 		{ throw new IllegalStateException("ACADEMY_NPC_ELEMENT_RESTORE"); }
+		final var projection = AcademyMechanisticModel.npcTemplateAttributeFactor(npc, observer, rank);
+		if (projection.isEmpty() || projection.getAsDouble() != equipped[1])
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_TEMPLATE_ELEMENT_FACTOR"); }
 		final var atoms = List.of(atom(observer, npc, observer, rank, "PAIRED", weakness ? "ATTACK_ELEMENT_POWER" : "DEFENCE_ELEMENT_POWER",
 			control[0], equipped[0]), atom(observer, npc, target, rank, "PAIRED", "ATTRIBUTE_FACTOR", control[1], equipped[1]),
 			atom(observer, npc, npc, rank, "OBSERVE", weakness ? "STOCK_HOLY_DEFENCE" : "STOCK_ATTACK_ELEMENT_POWER", 0,

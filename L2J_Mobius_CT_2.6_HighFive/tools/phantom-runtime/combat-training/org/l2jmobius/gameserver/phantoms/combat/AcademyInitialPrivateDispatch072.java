@@ -75,6 +75,20 @@ final class AcademyInitialPrivateDispatch072
 		String family() { return route.name() + (event.isEmpty() ? "" : "/" + event); }
 
 		String contract() { return VERSION + "/" + family(); }
+
+		boolean witnesses(Atom atom)
+		{
+			if (!route.witnesses(atom)) { return false; }
+			if (route == Route.STOCK_EVENT && event.equals("SUMMON_OWNER_THREAT"))
+			{
+				return atom.handler().equals("SearchingMaster") && atom.phase().equals("OBSERVE")
+					&& atom.operation().equals("OWNER_PRESSURE") && atom.targetId() == atom.ownerId()
+					&& atom.before() == 0 && atom.after() == 1;
+			}
+			return route != Route.NPC_TEMPLATE_ELEMENT || atom.ordinal() == -1 && atom.scope().equals("INTRINSIC")
+				&& atom.phase().equals("PAIRED") && atom.before() > 0 && atom.after() > 0
+				&& Double.isFinite(atom.before()) && Double.isFinite(atom.after());
+		}
 	}
 
 	static boolean permitsEventReserve(String contract)
@@ -206,7 +220,7 @@ final class AcademyInitialPrivateDispatch072
 		if (result.atoms().stream().anyMatch(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
 			&& atom.ownerId() == owner && atom.sourceId() == source && atom.ownerEpoch() == epoch && atom.instanceId() == instance
 			&& (boundary.route() != Route.STOCK_SPOIL || atom.targetId() == target)
-			&& boundary.route().witnesses(atom))) { return MATCHED; }
+			&& boundary.witnesses(atom))) { return MATCHED; }
 		return "PRIVATE_DISPATCH_UNATTRIBUTED";
 	}
 
