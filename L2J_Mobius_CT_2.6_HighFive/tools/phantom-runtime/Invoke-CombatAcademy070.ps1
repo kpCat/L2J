@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','InspectRelease','InspectAcceptedRelease','InspectReleasePartial','ApplyRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','CheckFamilyBoundary','InspectRelease','InspectAcceptedRelease','InspectReleasePartial','ApplyRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -123,7 +123,7 @@ function Segment-TrainerPin([string]$Manifest, $Expected) {
 }
 
 function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Index) {
-    if ($Output.Count -lt 1 -or $Output.Count -gt 2) { throw 'Проверяющий процесс должен вернуть одну запись выбора и не более одного плана.' }
+    if ($Output.Count -lt 1 -or $Output.Count -gt 3) { throw 'Проверяющий процесс вернул неизвестный набор записей запуска.' }
     $fields = $Output[0].Split([char]9)
     if ($fields.Count -ne 11 -or $fields[0] -cne 'ACADEMY_RELEASE_EXECUTION/3' -or $fields[6] -cne $Index -or
         $fields[7] -cne $Segment -or $fields[10] -cnotmatch '^[1-9][0-9]{0,18}$' -or
@@ -131,8 +131,8 @@ function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Ind
         @($fields[2,3,4,5,6,9] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count) {
         throw 'Проверяющий процесс вернул незакреплённую запись выбора.'
     }
-    $execution = @{record=$Output[0]; release=$fields[2]; trainer=$fields[3]; evaluator=$fields[4]; selection=$fields[9]; ordinal=$fields[10]; modelPlan=$null}
-    if ($Output.Count -eq 2) {
+    $execution = @{record=$Output[0]; release=$fields[2]; trainer=$fields[3]; evaluator=$fields[4]; selection=$fields[9]; ordinal=$fields[10]; modelPlan=$null; familySchedule=$null}
+    if ($Output.Count -ge 2) {
         $model = $Output[1].Split([char]9)
         if ($Segment -cne '-' -or $model.Count -ne 17 -or $model[0] -cne 'ACADEMY_RELEASE_MODEL_PLAN/1' -or
             @($model[1..5] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count -or
@@ -149,7 +149,21 @@ function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Ind
             candidates=$values[0]; acceptedAtPlan=$values[1]; modelCovered=$values[2]; rate=$values[3]; utilization=$values[4];
             nativeLow=$values[5]; nativeHigh=$values[6]; modelHigh=$values[7]; etaLow=$values[8]; etaHigh=$values[9]}
     }
+    if ($Output.Count -eq 3) {
+        $execution.familySchedule = Read-FamilySchedule $Output[2]
+        if ($execution.familySchedule.index -cne $execution.modelPlan.baseline) { throw 'Семейная очередь закреплена за другой границей плана.' }
+    }
     $execution
+}
+
+function Read-FamilySchedule([string]$Record) {
+    $f = $Record.Split([char]9)
+    if ($f.Count -ne 12 -or $f[0] -cne 'ACADEMY_RELEASE_FAMILY_EXECUTION/1' -or
+        @($f[1..6] | Where-Object { $_ -cnotmatch '^[a-f0-9]{64}$' }).Count -or
+        @($f[7..9] | Where-Object { $_ -cnotmatch '^[a-z][a-z0-9-]{0,39}$' }).Count -or $f[8] -ceq $f[9] -or
+        $f[10] -cnotmatch '^(?:[2-9]|1[0-9]|2[0-4])$' -or $f[11] -cnotmatch '^[1-9][0-9]{0,3}$') { throw 'Некорректная запись запуска семейной очереди.' }
+    @{index=$f[1]; plan=$f[2]; agenda=$f[3]; orders=$f[4]; engine=$f[5]; trainer=$f[6]; owner=$f[7]; planDir=$f[8]; agendaDir=$f[9];
+        page=[int]$f[10]; budget=[int]$f[11]}
 }
 
 function Render-ReleaseModelPlan($Plan) {
@@ -311,6 +325,17 @@ if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) {
         if (!$refused) { throw "An incomplete plan field was accepted at $field" }
     }
     'ACADEMY_072_MODEL_PROGRESS_CHECK_OK exactRoles=3 boundedPlan=true openPlanRejected=true'
+    $declaredFamily = @('ACADEMY_RELEASE_FAMILY_EXECUTION/1',('5' * 64),('6' * 64),('7' * 64),('8' * 64),('2' * 64),('3' * 64),
+        'owned-family','initial-plan','reduced-agenda','12','48')
+    $familyExecution = Read-ReleaseExecution @($trainingRecord,($modelFields -join "`t"),($declaredFamily -join "`t")) '-' ('e' * 64)
+    $declaredFamily[1] = 'd' * 64
+    $rejectedFamily = $false
+    try { $null = Read-ReleaseExecution @($trainingRecord,($modelFields -join "`t"),($declaredFamily -join "`t")) '-' ('e' * 64) }
+    catch { $rejectedFamily = $_.Exception.Message -ceq 'Семейная очередь закреплена за другой границей плана.' }
+    if (!$rejectedFamily -or $familyExecution.familySchedule.budget -ne 48 -or $withPlan.familySchedule) {
+        throw 'Семейная очередь потеряла версионную привязку.'
+    }
+    'ACADEMY_072_FAMILY_EXECUTION_RECORD_CHECK_OK exactSchedule=true differentIndexRejected=true compatibleLegacy=true'
     Confirm-ReleaseLaunch @{selection=('f' * 64)} $parsed
     Confirm-ReleaseStop ('a' * 64) ('a' * 64)
     $badSelection = $false
@@ -733,13 +758,14 @@ function Read-Cpu {
     $null
 }
 
-function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [string]$Operation, [string]$Segment) {
+function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [string]$Operation, [string]$Segment, $Family = $null) {
     if ($Arguments -match '["\r\n]') { throw 'Недопустимый аргумент процесса Академии.' }
     $token = [Guid]::NewGuid().ToString('N')
     $out = Join-Path $run "$Operation-$token.out"
     $err = Join-Path $run "$Operation-$token.err"
     $record = @{operation=$Operation; segment=$Segment; out=$out; error=$err; token=$token; pending=$true}
     if ($script:releaseSelection) { $record.releaseSelection = $script:releaseSelection }
+    if ($Family) { $record.family = $Family }
     Write-Json $operationFile $record
     $commandLine = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $options = @{FilePath=$Exe; ArgumentList=$commandLine; WorkingDirectory=(Plain $WorkingDirectory); WindowStyle='Hidden';
@@ -1332,6 +1358,147 @@ function Resolve-ReleaseExecution($Prepared, [string]$Segment, $Pins, [switch]$F
     $execution
 }
 
+function Get-FamilyRuntime($Prepared, $Execution) {
+    $spec = $Execution.familySchedule
+    if (!$spec) { return $null }
+    $familyTask = 'PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072'
+    $owner = Plain (Join-Path (Join-Path (Split-Path -Parent $scratch) $familyTask) $spec.owner)
+    Confirm-Owner $owner $familyTask $spec.owner @{}
+    $game = Plain (Join-Path $owner 'game')
+    $geo = Plain (Join-Path $owner 'geo')
+    $plan = Plain (Join-Path $owner $spec.planDir)
+    $agenda = Plain (Join-Path $owner $spec.agendaDir)
+    $engine = Plain (Join-Path $run "versions/$($spec.engine)/GameServer.jar")
+    $trainer = Trainer-Path (Release-Verifier $Prepared $spec.trainer)
+    if ((Sha $engine) -cne $spec.engine -or (Sha (Join-Path $plan 'summary.tsv')) -cne $spec.plan -or
+        (Sha (Join-Path $agenda 'summary.tsv')) -cne $spec.agenda -or (Sha (Join-Path $agenda 'initial-orders.tsv')) -cne $spec.orders) {
+        throw 'Входы семейной очереди разошлись с допуском релиза.'
+    }
+    $paths = @($trainer, $engine)
+    foreach ($name in $Prepared.dependencies.Keys) { $paths += Join-Path $run "academy-deps/$name" }
+    @{spec=$spec; owner=$owner; game=$game; geo=$geo; plan=$plan; agenda=$agenda; selection=$Execution.selection;
+        cursor=Join-Path $program "family-cursor-$($Execution.selection).json";
+        terminal=Join-Path $program "family-terminal-$($Execution.selection).tsv";
+        jvm=@('-Xmx2g','-XX:-UsePerfData',"-Djava.io.tmpdir=$run\child-temp",'-Dphantom.academy.standalone=true',
+            '-Dphantom.academy.basicAudit=true','-Dphantom.academy.componentTrace=true','-Dphantom.academy.transientInventory=true',
+            '-cp',($paths -join [IO.Path]::PathSeparator))}
+}
+
+function Family-SlicePath($Family, [string]$Slice) {
+    if ($Slice -cnotmatch '^family-[a-f0-9]{32}$') { throw 'Некорректное имя выдачи семейной очереди.' }
+    Plain (Join-Path $Family.owner $Slice) -MayCreate
+}
+
+function Read-FamilyBoundary($Family, [string]$Slice) {
+    $path = Join-Path (Family-SlicePath $Family $Slice) 'summary.tsv'
+    $sealed = Read-Sealed071 $path 1024
+    $h = $sealed.header
+    $spec = $Family.spec
+    if ($h.Count -ne 12 -or $h[0] -cne 'ACADEMY_INITIAL_FAMILY_BOUNDARY/1' -or $h[1] -cne $spec.plan -or
+        $h[2] -cne $spec.index -or $h[3] -cne $spec.trainer -or $h[4] -cne $spec.orders -or $h[5] -cne [string]$spec.page -or
+        $h[6] -cnotin 'FIT','QUALIFICATION','BLIND','INDEPENDENT','COMPLETE' -or
+        $h[7] -cnotmatch '^(0|[1-9][0-9]{0,8})$' -or $h[8] -cnotmatch '^(0|[1-9][0-9]{0,17})$' -or
+        $h[9] -cnotmatch '^(0|[1-9][0-9]{0,4})$' -or $h[11] -cne 'NO_COURSE_CREDIT' -or
+        $h[10] -cnotin 'PHYSICAL_ARM_BUDGET','STOP_AT_PAGE_BOUNDARY','PAUSED_RESOURCES','PAUSED_MEMORY','PAUSED_STORAGE',
+            'ACCEPTED_INDEX_MOVED','FAMILY_RESERVATIONS_TRAVERSED_OPEN_GATES_RETAINED') {
+        throw 'Граница семейной очереди расходится с допуском или форматом доказательств.'
+    }
+    $complete = $h[6] -ceq 'COMPLETE'
+    if ($complete -ne ($h[10] -ceq 'FAMILY_RESERVATIONS_TRAVERSED_OPEN_GATES_RETAINED') -or
+        ($complete -and $h[7] -cne '0') -or [int]$h[9] -gt $spec.budget -or
+        ($h[10] -ceq 'PHYSICAL_ARM_BUDGET' -and [int]$h[9] -ne $spec.budget)) {
+        throw 'Граница семейной очереди содержит несовместимый бюджет или фазу.'
+    }
+    @{slice=$Slice; pin=$sealed.pin; phase=$h[6]; cursor=[int]$h[7]; attempts=[long]$h[8]; used=[int]$h[9]; reason=$h[10]; complete=$complete; path=$path}
+}
+
+function Read-FamilyCursor($Family) {
+    $saved = Read-Document $Family.cursor
+    if (!$saved) { return @{pin='-'; path='-'; phase='FIT'; cursor=0; attempts=0L; reason=''; complete=$false} }
+    if ($saved.selection -cne $Family.selection) { throw 'Курсор семейной очереди принадлежит другому релизу.' }
+    $boundary = Read-FamilyBoundary $Family $saved.slice
+    if ($boundary.pin -cne $saved.pin) { throw 'Закреплённый курсор семейной очереди изменился.' }
+    $boundary
+}
+
+function Seal-FamilyTerminal($Family, $Boundary) {
+    if (!$Boundary.complete) { return }
+    $fields = @('ACADEMY_RELEASE_FAMILY_TERMINAL/1',$Family.selection,$Boundary.slice,$Boundary.pin)
+    $body = ($fields -join [char]9) + [char]10
+    $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($body))).ToLowerInvariant()
+    $sealed = $body + (@('sha256',$pin) -join [char]9) + [char]10
+    if ([IO.File]::Exists($Family.terminal)) {
+        if ((Read-Text $Family.terminal 1024) -cne $sealed) { throw 'Закреплённый терминал семейной очереди изменился.' }
+    } else { Write-Atomic $Family.terminal $sealed }
+}
+
+function Accept-FamilySlice($Family, $Operation) {
+    if (!$Family -or !$Operation.family -or $Operation.operation -cne 'family072' -or $Operation.releaseSelection -cne $Family.selection -or
+        $Operation.family.previous -cnotmatch '^(?:-|[a-f0-9]{64})$') { throw 'Семейная выдача принадлежит другому выбору версии.' }
+    $after = Read-FamilyBoundary $Family $Operation.family.slice
+    $before = Read-FamilyCursor $Family
+    if ($after.pin -ceq $before.pin) { Seal-FamilyTerminal $Family $after; return $after }
+    $phases = @('FIT','QUALIFICATION','BLIND','INDEPENDENT','COMPLETE')
+    if ($before.complete -or $before.pin -cne $Operation.family.previous -or
+        $after.attempts -ne ($before.attempts + $after.used) -or
+        [array]::IndexOf($phases, $after.phase) -lt [array]::IndexOf($phases, $before.phase)) {
+        throw 'Семейная выдача расходится с предыдущей долговечной границей.'
+    }
+    Seal-FamilyTerminal $Family $after
+    Write-Json $Family.cursor @{selection=$Family.selection; slice=$after.slice; pin=$after.pin}
+    $after
+}
+
+function Request-FamilyStop($Family, $Operation) {
+    if (!$Family -or !$Operation.family -or $Operation.operation -cne 'family072' -or $Operation.releaseSelection -cne $Family.selection) {
+        throw 'Остановка семейной выдачи требует её точного владельца.'
+    }
+    $output = Family-SlicePath $Family $Operation.family.slice
+    if ([IO.Directory]::Exists($output)) {
+        $stop = Join-Path $output 'STOP'
+        if (![IO.File]::Exists($stop)) { Write-Atomic $stop ('STOP' + [char]10) }
+    }
+}
+
+function Start-FamilySlice([string]$Java, $Family, $Cursor) {
+    $spec = $Family.spec
+    if ($Cursor.complete -or (Sha (Join-Path $program 'index.tsv')) -cne $spec.index -or
+        (Sha (Join-Path $program 'executor-selection.tsv')) -cne $Family.selection -or
+        (Has-Lock (Join-Path $Family.owner 'initial-fit.lock'))) { throw 'Потеряна точная граница или исключительное владение семейной очередью.' }
+    $slice = 'family-' + [Guid]::NewGuid().ToString('N')
+    $arguments = $Family.jvm + @("$package.AcademyInitialCurriculumFit072",'--advance-initial-batch',$Family.owner,$Family.plan,$spec.plan,
+        $program,$Family.geo,$spec.trainer,'AUTO','0',[string]$spec.page,$slice,
+        '--reduced-agenda',$Family.agenda,$spec.agenda,'--warm-family-curriculum',[string]$spec.budget,$Cursor.path,$Cursor.pin)
+    Start-Child $Java $arguments $Family.game 'family072' 'families' @{slice=$slice; previous=$Cursor.pin}
+}
+
+function Test-FamilyBoundary([string]$Stage) {
+    $familyTask = 'PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072'
+    $fixture = Plain $Stage
+    $parent = Join-Path (Split-Path -Parent $scratch) $familyTask
+    if ((Split-Path -Parent $fixture) -cne $parent) { throw 'Проверка семейной границы требует собственного изолята 072.' }
+    Confirm-Owner $fixture $familyTask (Split-Path -Leaf $fixture) @{}
+    $spec = Read-FamilySchedule ((Read-Text (Join-Path $fixture 'family-schedule.tsv') 1024).TrimEnd([char]10))
+    $test = @{owner=$fixture; spec=$spec; cursor=Join-Path $fixture 'cursor.json'; terminal=Join-Path $fixture 'terminal.tsv'; selection=('e' * 64)}
+    $first = @{operation='family072'; releaseSelection=$test.selection; family=@{slice=('family-' + 'a' * 32); previous='-'}}
+    $second = @{operation='family072'; releaseSelection=$test.selection; family=@{slice=('family-' + 'b' * 32); previous='-'}}
+    $rejected = $false
+    try { $null = Accept-FamilySlice $test $second }
+    catch { $rejected = $_.Exception.Message -ceq 'Семейная выдача расходится с предыдущей долговечной границей.' }
+    if (!$rejected -or [IO.File]::Exists($test.cursor)) { throw 'Проверка пропуска предыдущей границы не прошла.' }
+    $a = Accept-FamilySlice $test $first
+    $repeated = Accept-FamilySlice $test $first
+    if ($a.pin -cne $repeated.pin -or $a.attempts -ne 1) { throw 'Повтор принятой семейной выдачи изменил счётчик.' }
+    $second.family.previous = $a.pin
+    $b = Accept-FamilySlice $test $second
+    Request-FamilyStop $test $second
+    if ($b.attempts -ne 2 -or $b.cursor -ne 2 -or $b.complete -or [IO.File]::Exists($test.terminal) -or (Read-FamilyCursor $test).pin -cne $b.pin -or
+        ![IO.File]::Exists((Join-Path (Family-SlicePath $test $second.family.slice) 'STOP'))) {
+        throw 'Проверка возобновления и адресного STOP семейной выдачи не прошла.'
+    }
+    'ACADEMY_072_FAMILY_SUPERVISOR_CHECK_OK attempts=2 skippedBoundaryRejected=true repeatIdempotent=true externalStop=true partialDoesNotAuthorizeNative=true'
+}
+
 function Prepared-ReleaseEvaluator($Prepared, [string]$Segment, $Pins) {
     $execution = Resolve-ReleaseExecution $Prepared $Segment $Pins
     $pin = $execution.evaluator
@@ -1518,6 +1685,7 @@ $script:progressReason = 'Сверка входов и владельцев пр
 $script:releaseSelection = $null
 $script:releaseLabel = '—'
 $script:releasePlan = $null
+$script:familyProgress = $null
 
 function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount) {
     $script:progressState = $State
@@ -1587,6 +1755,11 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     $checkpoint = Display-Text $Status['checkpoint']
     $oldHint = if ($old) { 'Показаны счётчики действующего 069. Накопительный разбор начнётся после проверки его терминального журнала.' } else { '' }
     $modelPlan = Render-ReleaseModelPlan $script:releasePlan
+    if ($script:familyProgress) {
+        $familyPhase = Display-Text $script:familyProgress.phase
+        $modelPlan += "<p>Семейная очередь $familyPhase · выполнено физических попыток $($script:familyProgress.attempts).</p>"
+        $eta = "Ориентир на принятой границе плана $($script:releasePlan.etaLow)–$($script:releasePlan.etaHigh) ч. Текущий сквозной темп требует измерений."
+    }
     $axes = @('class/','level/','pveTeam/','pvpTeam/','domain/','loadout/' | ForEach-Object {
         $prefix = $_
         @($Status.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) }).Count
@@ -1662,6 +1835,7 @@ function Run-Supervisor($Launch) {
         Confirm-NoReleaseIntent (@([IO.Directory]::EnumerateFileSystemEntries($program,'executor-pending.tsv')).Count -gt 0)
         Set-ResourceLimits
         $prepared = Confirm-Prepared
+        $family = $null
         if ($ready.release) {
             if ($ready.operation -cne 'ResumeProgram' -or (Read-Document $handoffFile).phase -cne 'done') {
                 throw 'Универсальный запуск требует принятого исходного курса и ResumeProgram.'
@@ -1677,11 +1851,14 @@ function Run-Supervisor($Launch) {
             $script:releaseSelection = $execution.selection
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"
             $script:releasePlan = $execution.modelPlan
+            $family = Get-FamilyRuntime $prepared $execution
         } else {
             $prepared = Confirm-SelectedExecutor071 $prepared
             $version = if ($prepared.persistent071) { '071' } else { '070' }
             $script:releaseLabel = "$version · $($prepared.trainer)"
         }
+        $script:familyProgress = if ($family) { Read-FamilyCursor $family } else { $null }
+        if ($family) { Seal-FamilyTerminal $family $script:familyProgress }
         $java = Get-Java
         $pwsh = Join-Path $PSHOME 'pwsh.exe'
         $jvm = Java-Arguments $prepared
@@ -1717,6 +1894,12 @@ function Run-Supervisor($Launch) {
                 }
                 $null = $priorChild.Handle
                 $child = @{process=$priorChild; record=$previousOp}
+            } elseif ($previousOp.operation -ceq 'family072') {
+                if (!$family -or (Has-Lock (Join-Path $family.owner 'initial-fit.lock'))) { throw 'Живой или неизвестный владелец семейной очереди.' }
+                $script:familyProgress = Accept-FamilySlice $family $previousOp
+                $previousOp.finished = $true
+                $previousOp.exit = 0
+                Write-Json $operationFile $previousOp
             } elseif (!$manual) { throw 'Незавершённая операция требует явного ResumeProgram.' }
         }
 
@@ -1752,6 +1935,10 @@ function Run-Supervisor($Launch) {
                     $finished = $child.record
                     $finished.finished = $true
                     $finished.exit = $child.process.ExitCode
+                    if ($finished.exit -eq 0 -and $finished.operation -ceq 'family072') {
+                        $script:familyProgress = Accept-FamilySlice $family $finished
+                        $low = 0
+                    }
                     Write-Json $operationFile $finished
                     if ($finished.exit -ne 0) {
                         $details = (Get-Content -Encoding UTF8 -LiteralPath (Plain $finished.error) -Tail 3) -join ' '
@@ -1785,6 +1972,7 @@ function Run-Supervisor($Launch) {
             if ($stopped) {
                 $drain = (Read-Document $stopFile).action -ceq 'DrainProgram'
                 if (!$waiting -and $control) { Request-Stop $control -Drain:$drain }
+                if ($child -and $child.record.operation -ceq 'family072') { Request-FamilyStop $family $child.record }
                 if (Can-StopSupervisor $waiting ($null -ne $child) ($null -ne $coordinator) $writerLive) {
                     Write-Progress 'STOPPED' 'Программа остановлена оператором. Возобновление доступно по ResumeProgram.' $segment $status $index $coordinator $cpu $pauseCount
                     return
@@ -1796,6 +1984,36 @@ function Run-Supervisor($Launch) {
 
             if (!$waiting -and $active -and [long]$index['lastSegment'] -ge $active.number -and !$child -and !$writerLive) {
                 $active = $null
+                continue
+            }
+            if ($child -and $child.record.operation -ceq 'family072') {
+                Write-Progress 'FAMILY_RUNNING' 'Семейная выдача работает под общим lock программы.' 'families' $status $index $child.process $cpu $pauseCount
+                Start-Sleep -Seconds $interval
+                continue
+            }
+            if (!$waiting -and !$active -and !$child -and $family -and !$script:familyProgress.complete) {
+                $reason = $script:familyProgress.reason
+                if ($reason -ceq 'ACCEPTED_INDEX_MOVED') { throw 'Принятый индекс изменился во время семейного прохода.' }
+                if (!$manual -and $reason -cin 'PAUSED_MEMORY','PAUSED_STORAGE') {
+                    Write-Progress $reason 'Семейный курс сохранил границу при исчерпании ресурсов.' 'families' $status $index $null $cpu $pauseCount
+                    return
+                }
+                if (!$manual -and $reason -ceq 'PAUSED_RESOURCES') {
+                    $cpu = Read-Cpu
+                    $low = Count-Low $low $cpu
+                    if ($low -lt 4) {
+                        Write-Progress $reason "Замеров CPU ниже 80% подряд $low из 4." 'families' $status $index $null $cpu $pauseCount
+                        Start-Sleep -Seconds $interval
+                        continue
+                    }
+                }
+                $gate = Open-Lock $commandLock
+                try {
+                    if ([IO.File]::Exists($stopFile)) { continue }
+                    if ([IO.DriveInfo]::new('D').AvailableFreeSpace -lt 20GB) { throw 'Достигнут резерв диска 20 ГиБ.' }
+                    $child = Start-FamilySlice $java $family $script:familyProgress
+                    $manual = $false
+                } finally { $gate.Dispose() }
                 continue
             }
             if ($waiting) {
@@ -1916,6 +2134,7 @@ function Run-Supervisor($Launch) {
 }
 
 if ($Action -eq 'Prepare') { Prepare-Run; return }
+if ($Action -ceq 'CheckFamilyBoundary') { Test-FamilyBoundary $CandidateStage; return }
 
 Confirm-Owner $program $task $programName @{worker_root=$run}
 $launchPath = Join-Path $program 'launch.json'

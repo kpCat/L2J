@@ -36,6 +36,22 @@
     "newCourseReceipts": 0
   },
   "status": "CONDITIONAL_RESERVATIONS_NOT_RELEASE_ADMISSION",
+  "supervisorIntegration": {
+    "selectedReleaseActivated": false,
+    "familyAndRetainedShareSupervisorLease": true,
+    "nativeStartRequiresCompletedFamilyTraversal": true,
+    "familyTraversalAwardsCourseCredit": false,
+    "familyCursorTest": {
+      "replayedRealFitBoundaries": 2,
+      "lastCursor": 2,
+      "skippedPriorBoundaryRejected": true,
+      "repeatIdempotent": true,
+      "stopTargetsExactSlice": true,
+      "incompleteBoundaryCannotAuthorizeNativeStart": true
+    },
+    "fullSupervisorCampaignMeasured": false,
+    "remainingSeparateStockRollApplicationArms": 52
+  },
   "nativeLaneIntegration": {
     "acceptedIndex": "93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f",
     "routeSource": "shared-family-curriculum-course",
@@ -247,6 +263,7 @@
     "qualifiedFullCourseEta": null
   },
   "pins": {
+    "build/AcademyFamilySupervisorTrainer.jar": "a198c5bce97eadfd18489cac4f4e1ed3271bb37627b986f8ead53ee578917cc3",
     "initial-native-lane-stock/summary.tsv": "4ec1339cb26eab87fec8f4d062fa741390acb2978c5d3a05ba97028535f4df9c",
     "initial-native-lane-stock/native-lanes.tsv": "817f1b940ccb548f7d4ffba912782a799268c6be637e8c72e697dbcb5813cb33",
     "initial-native-lane-stock/shards.tsv": "2ee96027c59883ac5f323e1846150d8efb6ec3d38b0c3e429d283826209a1dea",

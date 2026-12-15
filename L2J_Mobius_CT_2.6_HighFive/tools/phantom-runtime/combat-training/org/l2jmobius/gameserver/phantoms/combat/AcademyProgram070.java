@@ -1433,13 +1433,13 @@ final class AcademyProgram070
 		if (!release.programme().equals(NAME) || !release.preparation().equals(AcademyCourseStorage.preparedPin(root))
 			|| !release.inputs().equals(new AcademyReleaseLineage.NativeInputs(ENGINE, STOCK, geo, dependencies, retained.source())))
 		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_INPUTS"); }
-		final AcademyReleaseModelPlan model;
+		final AcademyReleaseAdmission.Admitted admitted;
 		if (training)
 		{
 			if (!segment.equals("-")) { throw new IOException("ACADEMY_RELEASE_TRAINING_SELECTION"); }
-			model = AcademyReleaseAdmission.require(program, release, versions);
+			admitted = AcademyReleaseAdmission.inspect(program, release, versions);
 		}
-		else { model = null; }
+		else { admitted = null; }
 		final Path courses = AcademyCampaign.plain(academy(root).resolve("courses"));
 		final long rotations = AcademyIndexLineage.verify(program, history.selection().index(), retained,
 			edge -> verifyReleaseRollover(program, courses, edge));
@@ -1458,10 +1458,11 @@ final class AcademyProgram070
 		System.out.println(String.join("\t", "ACADEMY_RELEASE_EXECUTION/3", Long.toString(history.selection().revision()),
 			release.pin(), release.trainer(), evaluator, history.selection().index(), expectedIndex, segment, Long.toString(rotations),
 			digest(history.selection().encode()), Long.toString(release.ordinal())));
-		if (model != null) { System.out.println(model.record()); }
+		if (admitted != null && admitted.model() != null) { System.out.println(admitted.model().record()); }
+		if (admitted != null && admitted.family() != null) { System.out.println(admitted.family()); }
 	}
 
-	record ReleaseExecution(AcademyReleaseLineage.History history, Path versions)
+	record ReleaseExecution(AcademyReleaseLineage.History history, Path versions, String family)
 	{
 		void requireSelectedTrainer() throws IOException
 		{
@@ -1487,8 +1488,8 @@ final class AcademyProgram070
 		final var history = AcademyReleaseAuthority.pinned(program.resolve("authorities"), authority).inspect(program, versions);
 		if (!history.release().programme().equals(NAME) || !digest(history.selection().encode()).equals(selection))
 		{ throw new IOException("ACADEMY_RELEASE_EXECUTION_SELECTION"); }
-		if (training) { AcademyReleaseAdmission.require(program, history.release(), versions); }
-		return new ReleaseExecution(history, versions);
+		final String family = training ? AcademyReleaseAdmission.inspect(program, history.release(), versions).family() : null;
+		return new ReleaseExecution(history, versions, family);
 	}
 
 	static void verifyReleaseRollover(Path program, Path courses, AcademyIndexLineage.Edge edge) throws IOException
@@ -1864,6 +1865,8 @@ final class AcademyProgram070
 		final var selectedRelease = release == null ? null : release.history().release();
 		final var initial = selectedRelease == null ? null
 			: AcademyInitialNativeLane072.approved(program, selectedRelease.plan(), selectedRelease.boundary().index());
+		if (initial != null)
+		{ AcademyReleaseAdmission.requireFamilyComplete(root, program, digest(release.history().selection().encode()), release.family()); }
 		if (number(course.getFileName().toString().substring(4)) != index.last() + 1 || initial == null && index.next() < 0)
 		{ throw new IOException("ACADEMY_070_SEGMENT_LINEAGE"); }
 		requireIndexedPredecessor(program, course.getParent(), index, root.resolve("versions"));

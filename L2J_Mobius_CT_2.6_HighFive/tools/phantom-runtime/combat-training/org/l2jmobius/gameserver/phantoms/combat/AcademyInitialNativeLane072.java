@@ -46,13 +46,15 @@ public final class AcademyInitialNativeLane072
 	private final String index;
 	private final String initial;
 	private final String environment;
+	private final String compiler;
 	private final Map<String, Member> members;
 
-	private AcademyInitialNativeLane072(String index, String initial, String environment, Map<String, Member> members)
+	private AcademyInitialNativeLane072(String index, String initial, String environment, String compiler, Map<String, Member> members)
 	{
 		this.index = index;
 		this.initial = initial;
 		this.environment = environment;
+		this.compiler = compiler;
 		this.members = members;
 	}
 
@@ -60,9 +62,10 @@ public final class AcademyInitialNativeLane072
 	{
 		final var source = manifest(initial, initialPin, AcademyInitialCurriculum072.SCHEMA);
 		final String environment = field(source, "environment");
+		final String compiler = field(source, "compiler");
 		require(acceptedIndex.equals(field(source, "index"))
 			&& field(source, "scope").equals(AcademyProgram070.DRIVER_COUNT + "\t310397\t8711")
-			&& field(source, "verifiedRows").equals("0") && environment.matches("[a-f0-9]{64}(\\t[a-f0-9]{64}){2}"),
+			&& field(source, "verifiedRows").equals("0") && pin(compiler) && environment.matches("[a-f0-9]{64}(\\t[a-f0-9]{64}){2}"),
 			"initial work on the exact accepted boundary and environment");
 		final var units = new HashSet<String>();
 		try (var in = reader(table(initial, source, "initial-units.tsv")))
@@ -93,7 +96,7 @@ public final class AcademyInitialNativeLane072
 			}
 		}
 		require(members.size() == AcademyProgram070.DRIVER_COUNT, "complete initial native and family partition");
-		return new AcademyInitialNativeLane072(acceptedIndex, initialPin, environment, Map.copyOf(members));
+		return new AcademyInitialNativeLane072(acceptedIndex, initialPin, environment, compiler, Map.copyOf(members));
 	}
 
 	private static boolean pin(String value) { return value.matches("[a-f0-9]{64}"); }
@@ -237,8 +240,18 @@ public final class AcademyInitialNativeLane072
 
 	boolean originalHoldout(String id) throws IOException { return member(id).route() == Route.ORIGINAL_BLIND; }
 
+	boolean matchesFamilyInputs(String plan, String acceptedIndex, String engine, String trainer)
+	{
+		return initial.equals(plan) && index.equals(acceptedIndex) && environment.startsWith(engine + "\t") && compiler.equals(trainer);
+	}
+
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 6 && args[0].equals("--inspect-family-admission"))
+		{
+			inspectFamilyAdmission(args);
+			return;
+		}
 		if (args.length == 6 && args[0].equals("--inspect-admission"))
 		{
 			inspectAdmission(args);
@@ -258,6 +271,30 @@ public final class AcademyInitialNativeLane072
 			StockCombatTrainingCapture.requireDatabaseFree();
 		}
 		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void inspectFamilyAdmission(String[] args) throws IOException
+	{
+		require(Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"),
+			"standalone family admission inspection");
+		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+		final var staged = AcademyCampaign.plain(Path.of(args[2]));
+		final var versions = AcademyCampaign.plain(Path.of(args[5]));
+		require(staged.startsWith(root) && !staged.equals(root) && versions.startsWith(staged) && !versions.equals(staged),
+			"owned family admission fixture and versions");
+		final var prepared = approved(staged, args[3], args[4]);
+		final Path bank = AcademyCampaign.plain(staged.resolve("admissions"));
+		final String summary = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(bank.resolve(args[3] + ".plan.tsv")), 64 * 1024);
+		final String family = AcademyReleaseAdmission.family(bank.resolve(args[3]), summary, prepared, versions);
+		require(prepared != null && family != null, "paired family and active native schedule");
+		try
+		{
+			AcademyReleaseAdmission.requireFamilyComplete(staged, staged, args[3], family);
+			throw new AssertionError("an incomplete family fixture admitted native continuation");
+		}
+		catch (IOException refused) { require(refused.getMessage().equals("ACADEMY_RELEASE_FAMILY_TERMINAL_REQUIRED"), "missing family barrier"); }
+		System.out.println(family);
+		System.out.println("ACADEMY_RELEASE_FAMILY_ADMISSION_CHECK_OK nativeStartRequiresTerminal=true");
 	}
 
 	private static void inspectAdmission(String[] args) throws Exception
