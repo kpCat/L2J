@@ -5,6 +5,24 @@
     "segment": "seg000003",
     "courseState": "COURSE_NATIVE_QUARANTINE_LIMIT",
     "ownerDecision": "OWNER_UNPROVEN",
+    "quarantinedTerminal": {
+      "sha256": "e1d008c5e37924e5447bd336418a630bdeb561e6e4f9d5c213b18874dd9a16d9",
+      "completedEventsInSegment": 3069,
+      "inFlight": 0
+    },
+    "acceptedHistoricalAudit": {
+      "index": "93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f",
+      "engine": "98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce",
+      "continuation": "4ff47a82d2d4f6b2aa1e514933a683aee6ce3671e4561df7f485bbfa9c423d1c",
+      "acceptedHistoricalJobs": 11507,
+      "selectedBaselineRows": 424,
+      "withheldConflicts": 14,
+      "openAcceptedPhases": {
+        "FIT": 87,
+        "QUALIFICATION": 1,
+        "BLIND_EFFECT": 10
+      }
+    },
     "qualifiedFullCourseEta": null,
     "approvedScheduleInSelectedSupervisor": false
   },
@@ -18,6 +36,28 @@
     "newCourseReceipts": 0
   },
   "status": "CONDITIONAL_RESERVATIONS_NOT_RELEASE_ADMISSION",
+  "familyCurriculumExecutor": {
+    "mainClass": "org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculumFit072",
+    "mode": "--advance-initial-batch",
+    "schedule": "--warm-family-curriculum",
+    "primitiveFamilies": 586,
+    "independentlyScheduledFamilies": 32,
+    "phaseOrder": ["FIT", "QUALIFICATION", "BLIND", "INDEPENDENT"],
+    "previousScopeVersionNativeReservationsPreserved": 19881,
+    "physicalMainArms": 22511,
+    "physicalMainArmsInAutomaticBatch": 22459,
+    "issuedFixturesReservedToOriginalPhases": 1076,
+    "previouslyIssuedIndependentFixturesExcludedFromNewOrders": 430,
+    "maximumSharedPostFitAttemptsAvoidedInPlan": 3433,
+    "nativePilot": {
+      "phase": "FIT",
+      "cursorSequence": [0, 1, 2],
+      "freshAttempts": 2,
+      "closedFamilies": 0,
+      "changedBoundaryPinRejectedBeforeNativeIssue": true
+    },
+    "cutoverEligible": false
+  },
   "scope": {
     "catalogueIds": 319108,
     "discoveryModelInputs": 310397,
@@ -88,7 +128,7 @@
     "configuredMainSceneSecondsByPhase": {
       "FIT": 101591,
       "QUALIFICATION": 102841,
-      "BLIND": 102022
+      "BLIND": 102006
     },
     "mainPhysicalArms": 22511,
     "stockDisplacements": 1551,
@@ -157,11 +197,11 @@
   },
   "budget": {
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
-      30190,
+      30189,
       45455
     ],
     "ifNativeLawScopesRunSeparately": [
-      33623,
+      33622,
       48888
     ],
     "phaseSweepExtra": 490,
@@ -173,21 +213,28 @@
     "capacity14CalendarDays": 55372,
     "rateBeforeUtilizationToFit14DaysWithSharedPhases": 169.10342261904762,
     "conditionalCalendarDays": [
-      7.632989482200647,
+      7.632736650485437,
       11.492465614886731
     ],
     "separateScopeConditionalCalendarDays": [
-      8.500960760517799,
+      8.500707928802589,
       12.360436893203882
     ],
     "compressionVsOneNativeArmPerOpenId": [
       7.0194258057419425,
-      10.568665120900961
+      10.569015204213455
     ],
     "conditionalHeadroom14Days": 9917,
     "qualifiedFullCourseEta": null
   },
   "pins": {
+    "shared-family-curriculum-course/summary.tsv": "c9f0236bbf7f09e523b001322bf81e159d33f28b56293232a480cf58a77ab973",
+    "shared-family-curriculum-course-cost/summary.tsv": "104d55de2848fcab1bededf30ac167db489c49fa44cedd1b6955537738665847",
+    "shared-family-curriculum-agenda/summary.tsv": "9d82d8e098be20f8fece00efa7151d7e56953c16f031453e2b47ec408a6e6849",
+    "shared-family-curriculum-agenda/initial-orders.tsv": "3631d8c1d74c361260235f23df9553e2111ff32b7b01bbb11bc8a3ae4cb19898",
+    "build/AcademySharedFamilyCurriculumTrainer.jar": "c1263672ba3c0ea040e40bb75d0ea9daad68bd33531832f8a78b584510bb21c2",
+    "shared-family-curriculum-pilot-a/summary.tsv": "848db2585d1641ddb86d051c5623e24616d0cba81157374088fc74a7f7ae6683",
+    "shared-family-curriculum-pilot-b/summary.tsv": "2656623f9b09b3031c792659f47b427fc0af4b9d804e4276c8fdbf9727fcbf19",
     "damage-domain-proof-course/summary.tsv": "b97eac117a8fc9998dfbae2ae6d13a6057ca08b05f051eaaa696c4f2df51b3b3",
     "damage-domain-proof-course/initial-members.tsv.gz": "9390b539ac9a26c8ff94f518914a61444338d3470717d361e0e261c4bc667494",
     "damage-domain-proof-course/initial-units.tsv": "2f3f72648aaa76bd5c8a8bd48a3e43907f464ce99c8be023ce7dc9f8b007ae2a",

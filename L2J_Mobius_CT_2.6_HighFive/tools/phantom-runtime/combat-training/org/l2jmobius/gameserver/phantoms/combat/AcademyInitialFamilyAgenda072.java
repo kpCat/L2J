@@ -27,7 +27,7 @@ final class AcademyInitialFamilyAgenda072
 	static final String SCHEMA = "ACADEMY_INITIAL_FAMILY_AGENDA/5";
 	static final int MAX_FAMILIES = 16;
 
-	enum Selection { ALL, OBSERVED_LAW, PRIMITIVE }
+	enum Selection { ALL, OBSERVED_LAW, PRIMITIVE, NON_PRIMITIVE }
 
 	enum Route
 	{
@@ -47,6 +47,11 @@ final class AcademyInitialFamilyAgenda072
 		boolean primitiveCohort()
 		{
 			return this == ADMISSION || this == COMPOSITION || this == PRIVATE_EXECUTOR;
+		}
+
+		boolean sharesPrimitivePhase()
+		{
+			return primitiveCohort() || this == OBSERVED_LAW;
 		}
 	}
 
@@ -349,9 +354,13 @@ final class AcademyInitialFamilyAgenda072
 
 	Page page(int cursor, int limit, Selection selection) throws IOException
 	{
-		final var scheduled = selection == Selection.ALL ? executable : entries.stream()
-			.filter(entry -> entry.route() == Route.OBSERVED_LAW || selection == Selection.PRIMITIVE && entry.route().primitiveCohort())
-			.map(entry -> entry.family().id).toList();
+		final var scheduled = selection == Selection.ALL ? executable : entries.stream().filter(entry -> switch (selection)
+		{
+			case OBSERVED_LAW -> entry.route() == Route.OBSERVED_LAW;
+			case PRIMITIVE -> entry.route().sharesPrimitivePhase();
+			case NON_PRIMITIVE -> entry.route().batched() && !entry.route().sharesPrimitivePhase();
+			case ALL -> throw new AssertionError(selection);
+		}).map(entry -> entry.family().id).toList();
 		require(cursor >= 0 && (scheduled.isEmpty() ? cursor == 0 : cursor < scheduled.size()), "cursor in exact family agenda");
 		final int count = limit == 0 ? MAX_FAMILIES : Math.min(MAX_FAMILIES, limit / 2);
 		final int end = Math.min(scheduled.size(), cursor + count);

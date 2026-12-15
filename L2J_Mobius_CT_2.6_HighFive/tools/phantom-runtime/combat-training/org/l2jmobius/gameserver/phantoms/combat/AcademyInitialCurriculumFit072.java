@@ -136,8 +136,10 @@ public final class AcademyInitialCurriculumFit072
 
 	private static void run(String[] inputArgs, boolean nativeRun) throws Exception
 	{
-		final int warmOffset = inputArgs.length - 2;
-		final boolean sweep = warmOffset > 0 && inputArgs[warmOffset].equals("--warm-sweep");
+		final int curriculumOffset = inputArgs.length - 4;
+		final boolean curriculum = curriculumOffset > 0 && inputArgs[curriculumOffset].equals("--warm-family-curriculum");
+		final int warmOffset = curriculum ? curriculumOffset : inputArgs.length - 2;
+		final boolean sweep = curriculum || warmOffset > 0 && inputArgs[warmOffset].equals("--warm-sweep");
 		final boolean warm = sweep || warmOffset > 0 && inputArgs[warmOffset].equals("--warm-pages");
 		final int warmPages = sweep ? Integer.MAX_VALUE : warm ? Integer.parseInt(inputArgs[warmOffset + 1]) : 1;
 		final int sweepBudget = sweep ? Integer.parseInt(inputArgs[warmOffset + 1]) : 0;
@@ -165,6 +167,8 @@ public final class AcademyInitialCurriculumFit072
 			"warm pages require automatic native advancement with an explicit positive page count");
 		require(!sweep || phaseAgenda && sweepBudget > 0,
 			"a warm sweep needs a pinned reduced agenda and a positive physical-arm budget");
+		require(!curriculum || !observedSweep && Boolean.getBoolean("phantom.academy.basicAudit"),
+			"family curriculum controls the phase order and requires native basic observation");
 		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
 		final boolean thresholdBridge = mode.equals(ADVANCE_THRESHOLD_BRIDGE) || mode.equals(READ_THRESHOLD_BRIDGE);
 		final boolean jointApplication = mode.equals(ADVANCE_CONTINUOUS_APPLICATION) || mode.equals(READ_CONTINUOUS_APPLICATION);
@@ -229,12 +233,14 @@ public final class AcademyInitialCurriculumFit072
 				+ " [<reduced agenda> <agenda SHA> for reduced FIT]"
 				+ " [--reduced-agenda <agenda> <agenda SHA> for frozen phases]"
 				+ " [--observed-law-phase <FIT|QUALIFICATION|BLIND>] [--warm-pages <count> | --warm-sweep <physical arms>]"
+				+ " [--warm-family-curriculum <physical arms> <previous boundary or -> <SHA or ->]"
 				+ " [--retained-first <continuation cost> <cost SHA> for the retained policy cohort]");
 		final String kernelReader = externalKernelReader ? args[11] : "";
 		require(!rollBridge || thresholdBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
 		require(!rollFrontier || thresholdFrontier || kernelReader.matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}"), "exact issued kernel evaluators");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
 		require(!retainedFirst || offset == 0, "retained policy work resumes from sealed observations");
+		require(!curriculum || offset == 0, "family curriculum resumes from the sealed boundary instead of a manual cursor");
 		require(initialBatch ? (automatic ? offset >= 0 : offset == 0)
 			&& (nativeRun ? limit >= (automatic ? 2 : 1) && limit <= POLICY_BLOCKS : limit == 0)
 			: offset >= 0 && limit >= 1 && (assessment
@@ -359,7 +365,7 @@ public final class AcademyInitialCurriculumFit072
 			: lawOnlySweep ? AcademyInitialFamilyAgenda072.Selection.OBSERVED_LAW : AcademyInitialFamilyAgenda072.Selection.ALL;
 		final var pages = automatic && !retainedFirst ? initialPages(agenda, sweep ? 0 : offset, limit, selection, warmPages)
 			: List.<AcademyInitialFamilyAgenda072.Page>of();
-		final int sweepStart = sweep ? java.util.stream.IntStream.range(0, pages.size())
+		final int sweepStart = sweep && !curriculum ? java.util.stream.IntStream.range(0, pages.size())
 			.filter(i -> pages.get(i).cursor() == offset).findFirst().orElse(-1) : 0;
 		require(sweepStart >= 0, "resume at a page boundary of this exact phase agenda and page size");
 		final var page = pages.isEmpty() ? null : pages.getFirst();
@@ -368,9 +374,11 @@ public final class AcademyInitialCurriculumFit072
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary),
-			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep);
+			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum);
 		final Path initialReserves = initialBatch && summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 			? table(plan, summary, reserveTable) : null;
+		final var curriculumStart = curriculum ? readCurriculumBoundary(proofInput, limit,
+			inputArgs[warmOffset + 2], inputArgs[warmOffset + 3]) : null;
 		final var initialFamilies = initialBatch && !sweep ? initialFamilies(proofInput, units, initialReserves, selected) : List.<InitialFamily>of();
 		require(!lawOnlySweep || initialFamilies.stream().allMatch(InitialFamily::observedLaw), "observed-law families only during this phase sweep");
 		require(!primitiveSweep || initialFamilies.stream().allMatch(InitialFamily::primitiveCohort), "admission and law families only during a primitive phase sweep");
@@ -483,9 +491,14 @@ public final class AcademyInitialCurriculumFit072
 			{
 				final var idle = AcademyActors.idleBaseline();
 				if (retainedFirst) { retainedPolicyBatch(proofInput, initialFamilies, retainedTrials, inputArgs[suffix + 2], output, limit, idle); }
+				else if (curriculum)
+				{
+					warmFamilyCurriculum(proofInput, units, initialReserves, output, limit, idle, agenda, curriculumStart, sweepBudget);
+				}
 				else if (sweep)
 				{
-					warmInitialSweep(proofInput, units, initialReserves, output, limit, idle, agenda, pages, observedPhase, sweepStart, sweepBudget);
+					warmInitialSweep(proofInput, units, initialReserves, output, output.resolve("STOP"), limit, idle, agenda,
+						pages, observedPhase, sweepStart, sweepBudget);
 				}
 				else if (warm) { warmInitialBatch(proofInput, initialFamilies, output, limit, idle, start, startCpu, agenda, pages, observedPhase); }
 				else { initialBatch(proofInput, initialFamilies, output, limit, idle, start, startCpu, agenda, page, observedPhase); }
@@ -946,7 +959,87 @@ public final class AcademyInitialCurriculumFit072
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), report.toString(), 512 * 1024);
 	}
 
-	private static void warmInitialSweep(ProofInput input, Path units, Path reserves, Path output, int limit,
+	enum FamilyPass
+	{
+		FIT(Stage.FIT), QUALIFICATION(Stage.QUALIFICATION), BLIND(Stage.BLIND), INDEPENDENT(null), COMPLETE(null);
+
+		final Stage stage;
+
+		FamilyPass(Stage stage) { this.stage = stage; }
+	}
+
+	private static final String FAMILY_BOUNDARY = "ACADEMY_INITIAL_FAMILY_BOUNDARY/1";
+	private static final String EXHAUSTED = "NO_ELIGIBLE_ARM_ON_SWEEP";
+
+	record CurriculumProgress(FamilyPass pass, int cursor, long attempts)
+	{
+		CurriculumProgress next(int nextCursor, int used, String boundary)
+		{
+			final long total = Math.addExact(attempts, used);
+			if (boundary.equals(EXHAUSTED))
+			{
+				return new CurriculumProgress(FamilyPass.values()[pass.ordinal() + 1], 0, total);
+			}
+			return new CurriculumProgress(pass, nextCursor, total);
+		}
+	}
+
+	private record SweepProgress(String boundary, int cursor, int attempts) { }
+
+	private static String curriculumIdentity(ProofInput input, int limit) throws IOException
+	{
+		return String.join("\t", FAMILY_BOUNDARY, input.plan(), input.index(), input.reader(), digest(input.orderTable()),
+			Integer.toString(limit));
+	}
+
+	private static CurriculumProgress readCurriculumBoundary(ProofInput input, int limit, String previous, String wanted) throws IOException
+	{
+		if (previous.equals("-") && wanted.equals("-")) { return new CurriculumProgress(FamilyPass.FIT, 0, 0); }
+		final var path = phaseProof(input.root(), previous, wanted);
+		final var fields = CombatTrainingCourseLedger.checked(Files.readString(path)).split("\t", -1);
+		require(fields.length == 12 && String.join("\t", Arrays.copyOf(fields, 6)).equals(curriculumIdentity(input, limit))
+			&& fields[7].matches("0|[1-9][0-9]{0,8}") && fields[8].matches("0|[1-9][0-9]{0,17}")
+			&& fields[9].matches("0|[1-9][0-9]{0,8}") && fields[11].equals("NO_COURSE_CREDIT\n"),
+			"resume an exact family curriculum boundary with unchanged inputs and page size");
+		final var pass = FamilyPass.valueOf(fields[6]);
+		require(pass != FamilyPass.COMPLETE, "the family curriculum reservations were already traversed");
+		return new CurriculumProgress(pass, Integer.parseInt(fields[7]), Long.parseLong(fields[8]));
+	}
+
+	private static void warmFamilyCurriculum(ProofInput input, Path units, Path reserves, Path output, int limit,
+		AcademyActors.WorldBaseline idle, AcademyInitialFamilyAgenda072 agenda, CurriculumProgress start, int budget) throws Exception
+	{
+		Files.createDirectory(output);
+		final Path stop = output.resolve("STOP");
+		final String identity = curriculumIdentity(input, limit);
+		var progress = start;
+		int used = 0;
+		String boundary = "STOP_AT_PAGE_BOUNDARY";
+		while (progress.pass() != FamilyPass.COMPLETE && used < budget && Files.notExists(stop, NOFOLLOW_LINKS))
+		{
+			final var pass = progress.pass();
+			final var selection = pass.stage == null ? AcademyInitialFamilyAgenda072.Selection.NON_PRIMITIVE
+				: AcademyInitialFamilyAgenda072.Selection.PRIMITIVE;
+			final var pages = initialPages(agenda, 0, limit, selection, Integer.MAX_VALUE);
+			final int cursor = progress.cursor();
+			final int startPage = java.util.stream.IntStream.range(0, pages.size())
+				.filter(i -> pages.get(i).cursor() == cursor).findFirst().orElse(-1);
+			require(startPage >= 0, "saved cursor is on an exact family phase page boundary");
+			final var result = warmInitialSweep(input, units, reserves, output.resolve(pass.name()), stop, limit, idle, agenda,
+				pages, pass.stage, startPage, budget - used);
+			used += result.attempts();
+			boundary = result.boundary();
+			progress = progress.next(result.cursor(), result.attempts(), boundary);
+			if (!boundary.equals(EXHAUSTED)) { break; }
+		}
+		if (progress.pass() == FamilyPass.COMPLETE) { boundary = "FAMILY_RESERVATIONS_TRAVERSED_OPEN_GATES_RETAINED"; }
+		else if (Files.exists(stop, NOFOLLOW_LINKS)) { boundary = "STOP_AT_PAGE_BOUNDARY"; }
+		final var result = String.join("\t", identity, progress.pass().name(), Integer.toString(progress.cursor()),
+			Long.toString(progress.attempts()), Integer.toString(used), boundary, "NO_COURSE_CREDIT") + "\n";
+		AcademyCourseStorage.seal(output.resolve("summary.tsv"), CombatTrainingCourseLedger.seal(result), 1024);
+	}
+
+	private static SweepProgress warmInitialSweep(ProofInput input, Path units, Path reserves, Path output, Path stop, int limit,
 		AcademyActors.WorldBaseline idle, AcademyInitialFamilyAgenda072 agenda, List<AcademyInitialFamilyAgenda072.Page> pages,
 		Stage phase, int start, int budget) throws Exception
 	{
@@ -965,7 +1058,7 @@ public final class AcademyInitialCurriculumFit072
 		long completed = 0;
 		String blocked = "";
 		final long heapMiB = Math.ceilDiv(Runtime.getRuntime().maxMemory(), 1024L * 1024L);
-		while (remaining > 0 && pagesSinceArm < pages.size() && Files.notExists(output.resolve("STOP"), NOFOLLOW_LINKS))
+		while (remaining > 0 && pagesSinceArm < pages.size() && Files.notExists(stop, NOFOLLOW_LINKS))
 		{
 			if (!digest(AcademyCampaign.plain(input.program().resolve("index.tsv"))).equals(input.index()))
 			{
@@ -1007,12 +1100,13 @@ public final class AcademyInitialCurriculumFit072
 			AcademyCourseStorage.seal(child.resolve("position.tsv"), position, 1024);
 			completed++;
 		}
-		final String boundary = Files.exists(output.resolve("STOP"), NOFOLLOW_LINKS) ? "STOP_AT_PAGE_BOUNDARY"
-			: !blocked.isEmpty() ? blocked : remaining == 0 ? "PHYSICAL_ARM_BUDGET" : "NO_ELIGIBLE_ARM_ON_SWEEP";
+		final String boundary = Files.exists(stop, NOFOLLOW_LINKS) ? "STOP_AT_PAGE_BOUNDARY"
+			: !blocked.isEmpty() ? blocked : remaining == 0 ? "PHYSICAL_ARM_BUDGET" : EXHAUSTED;
 		final var record = String.join("\t", "ACADEMY_INITIAL_SWEEP_BOUNDARY/1", input.plan(), input.index(), input.reader(), agendaPin, phaseName,
 			boundary, Long.toString(completed), Integer.toString(budget - remaining), Integer.toString(pages.get(current).cursor()),
 			"NO_COURSE_CREDIT") + "\n";
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), record, 1024);
+		return new SweepProgress(boundary, pages.get(current).cursor(), budget - remaining);
 	}
 
 	private static int initialBatch(ProofInput input, List<InitialFamily> families, Path output, int limit,

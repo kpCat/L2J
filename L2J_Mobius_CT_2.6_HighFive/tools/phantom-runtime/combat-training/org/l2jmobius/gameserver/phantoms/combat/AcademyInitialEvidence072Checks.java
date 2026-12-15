@@ -20,6 +20,8 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Prob
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Unit;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculumFit072.CurriculumProgress;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculumFit072.FamilyPass;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Evidence contracts and bounded checks of native phase boundaries. */
@@ -27,6 +29,25 @@ public final class AcademyInitialEvidence072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 1 && args[0].equals("--family-curriculum"))
+		{
+			var progress = new CurriculumProgress(FamilyPass.FIT, 0, 0);
+			for (var phase : List.of(FamilyPass.FIT, FamilyPass.QUALIFICATION, FamilyPass.BLIND, FamilyPass.INDEPENDENT))
+			{
+				final long prior = progress.attempts();
+				require(progress.pass() == phase && progress.cursor() == 0, "each phase begins at the first reserved family");
+				progress = progress.next(4, 2, "PHYSICAL_ARM_BUDGET");
+				require(progress.equals(new CurriculumProgress(phase, 4, prior + 2)), "the budget boundary keeps the active phase");
+				progress = progress.next(5, 1, "STOP_AT_PAGE_BOUNDARY");
+				require(progress.equals(new CurriculumProgress(phase, 5, prior + 3)), "drain keeps the durable page boundary");
+				progress = progress.next(5, 0, "PAUSED_RESOURCES");
+				require(progress.equals(new CurriculumProgress(phase, 5, prior + 3)), "a resource pause cannot advance the phase");
+				progress = progress.next(5, 0, "NO_ELIGIBLE_ARM_ON_SWEEP");
+			}
+			require(progress.equals(new CurriculumProgress(FamilyPass.COMPLETE, 0, 12)), "completion of traversal does not add attempts");
+			System.out.println("ACADEMY_FAMILY_CURRICULUM_PHASES_OK");
+			return;
+		}
 		final boolean intrinsicReplay = args.length == 6 && args[0].equals("--intrinsic-replay");
 		final boolean privateReplay = args.length == 4 && args[0].equals("--private-replay");
 		final boolean basicReplay = args.length == 6 && args[0].equals("--basic-residual-replay");
