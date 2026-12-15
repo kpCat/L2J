@@ -31,6 +31,7 @@ public final class AcademyTacticalCurriculum072Checks
 		try
 		{
 			if (args.length > 0 && args[0].equals("--role-equivalence")) { roleEquivalence(args); }
+			else if (args.length == 1 && args[0].equals("--projected-policy-direction")) { projectedPolicyDirection(); }
 			else { run(args); }
 			exit = 0;
 		}
@@ -40,6 +41,46 @@ public final class AcademyTacticalCurriculum072Checks
 			ThreadPool.shutdown();
 			System.exit(exit);
 		}
+	}
+
+	private static void projectedPolicyDirection() throws Exception
+	{
+		final int sample = AcademyAdaptivePlanner.eligibleJobsPerStage(Product.CHOICE) / 2;
+		final int fitWitnesses = AcademyAdaptivePlanner.STOCK_POLICY_FIT_WITNESSES;
+		final int blindWitnesses = AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES;
+		final var directionalFit = java.util.stream.IntStream.range(0, sample)
+			.mapToObj(i -> i < fitWitnesses ? -.10d : 0d).toList();
+		final var oneShort = java.util.stream.IntStream.range(0, sample)
+			.mapToObj(i -> i < fitWitnesses - 1 ? -.10d : 0d).toList();
+		require(AcademyAdaptivePlanner.stockPolicyFitDirection(directionalFit) == -1
+			&& AcademyAdaptivePlanner.stockPolicyFitDirection(directionalFit.stream().map(v -> -v).toList()) == 1
+			&& AcademyAdaptivePlanner.stockPolicyFitDirection(oneShort) == 0, "two-sided FIT spends the fixed false-selection budget");
+		final var stockWins = java.util.stream.IntStream.range(0, sample)
+			.mapToObj(i -> -AcademyInitialCurriculumFit072.projectedRetentionMargin(-.10d, i < blindWitnesses)).toList();
+		final var mainlyEqualOpenings = java.util.stream.IntStream.range(0, sample)
+			.mapToObj(i -> -AcademyInitialCurriculumFit072.projectedRetentionMargin(-.10d, i < blindWitnesses - 1)).toList();
+		require(AcademyAdaptivePlanner.preference(stockWins) == 1d
+			&& AcademyAdaptivePlanner.preference(mainlyEqualOpenings) != 1d
+			&& AcademyAdaptivePlanner.policyBlindAccepts(mainlyEqualOpenings), "stock retention requires real changed-opening superiority");
+		final String sign = "projectedPolicyDirection\t" + AcademyInitialCurriculum072.PROJECTED_POLICY_DIRECTION + "\t-1";
+		final String candidate = "referenceArmPreference\t-1.0\tfrozenDirectionPreference\t1.0\tcandidate\tRETAIN_NATIVE_OPENING";
+		final String stage = "stage\tBLIND\tevaluatedBlocks\t" + sample + "\tnativePairs\t" + sample + "\tcompleteProjectedPairs\t" + sample;
+		final String gate = "projectedBlindRetentionGate\tNATIVE_STOCK_SUPERIORITY_WITH_CHANGED_OPENINGS";
+		require(AcademyInitialCurriculumFit072.projectedDirection(List.of(sign, candidate, stage, gate)) == -1,
+			"independent proof preserves the fixed stock direction");
+		require(AcademyInitialCurriculumFit072.projectedDirection(List.of(sign.replace("\t-1", "\t1"),
+			candidate.replace("RETAIN_NATIVE_OPENING", "FOLLOW_CURRENT_STOCK_PROJECTION"), stage)) == 1,
+			"the projection remains available as the alternative frozen policy");
+		try
+		{
+			AcademyInitialCurriculumFit072.projectedDirection(List.of(sign, candidate, stage));
+			throw new AssertionError("retention proof without a superiority gate was accepted");
+		}
+		catch (java.io.IOException expected)
+		{
+			require(expected.getMessage().contains("independent superiority"), "missing native retention gate refused");
+		}
+		System.out.println("ACADEMY_PROJECTED_POLICY_DIRECTION/1 TWO_SIDED_FIT NATIVE_RETENTION CHANGED_OPENING_BLIND");
 	}
 
 	private static void roleEquivalence(String[] args) throws Exception

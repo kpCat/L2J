@@ -294,7 +294,80 @@
     "separateScopeHeadroom14Days": 8145,
     "qualifiedFullCourseEta": null
   },
-  "currentPlanEvidence": "policyRosterStrata",
+  "currentPlanEvidence": "projectedPolicyDisposition",
+  "projectedPolicyDisposition": {
+    "contract": "ACADEMY_PROJECTED_POLICY_DIRECTION/1",
+    "coveredFamilies": 20,
+    "linkedOriginalTacticalInputs": 7703,
+    "projectedPrimaryArmsByPhase": {
+      "FIT": 962,
+      "QUALIFICATION": 964,
+      "BLIND": 966
+    },
+    "fixedPairsPerPhase": 24,
+    "fit": {
+      "directionSelection": "TWO_SIDED",
+      "minimumMeaningfulWins": 19,
+      "meaningfulUtilityMargin": 0.025,
+      "nullProbabilityAtSelectionBoundary": 0.006610751152038574
+    },
+    "qualification": {
+      "minimumMeaningfulWins": 18,
+      "direction": "FROZEN_FIT_DIRECTION"
+    },
+    "blind": {
+      "minimumWinsForRetention": 18,
+      "retentionRequiresChangedOpeningAndMeaningfulNativeSuperiority": true,
+      "positiveDirectionUsesExistingNonInferiorityGate": true
+    },
+    "frozenDispositions": [
+      "FOLLOW_CURRENT_STOCK_PROJECTION",
+      "RETAIN_NATIVE_OPENING"
+    ],
+    "pilot": {
+      "stage": "FIT",
+      "workSlots": 6,
+      "preparations": 4,
+      "preparationAlternativeRefusals": 2,
+      "nativeArms": 2,
+      "admissiblePairs": 1,
+      "projectedOrientedUtilityDelta": -0.0013505530737228932,
+      "representativeWitnesses": 9,
+      "pendingWitnesses": 8,
+      "frozenDirection": 0,
+      "replayByteIdentical": true,
+      "freshReplayWork": 0,
+      "unfinishedFitRefusedAtQualification": true,
+      "wallSeconds": 90.868,
+      "replayWallSeconds": 11.107,
+      "qualificationRefusalWallSeconds": 11.249
+    },
+    "catalogueByteIdentical": true,
+    "physicalReservationsByteIdentical": true,
+    "acceptedNewNativePolicyPhases": 0,
+    "newCourseReceipts": 0,
+    "newVerifiedRows": 0,
+    "primaryNativeArms": 21049,
+    "discoveryModelInputs": 310397,
+    "budgetCreditForNewDisposition": 0,
+    "qualifiedFullCourseEta": null,
+    "compileWallSeconds": 204.252,
+    "compileCpuSeconds": 190.391,
+    "contractWallSeconds": 0.448,
+    "fullReaderWallSeconds": 24.378,
+    "pins": {
+      "build/AcademyProjectedPolicyDirectionTrainer.jar": "328833e692c8c7424439481f2610ae61a31f1b049124781967db22c43767af8b",
+      "projected-policy-direction-course/summary.tsv": "233d12edd936eb8c0020a90549e761051087368d83cb812e8b8bb73dd1a1af3f",
+      "projected-policy-direction-cost/summary.tsv": "251d50e79e9cfc9d0f688e7a03b23250aef1c969513598a045c92d8dad413be7",
+      "projected-policy-direction-agenda/summary.tsv": "bbf0e941d99564568c40a3c2d9cb651b242a4e701cc876e09b95d1f36b991e9f",
+      "projected-policy-direction-agenda/initial-orders.tsv": "a1698e4f8f21baad1df7ad18572daef81e92e696de6632cfaeb9ff07defe0d98",
+      "projected-policy-direction-reader/family-agenda.tsv": "81a6b168158898e1c5e515f7848e494adca312a92e66f5f3cedbb7ca332a7cb1",
+      "projected-policy-direction-pvp-fit": "1d27df3767e721033d1c262df75d887d181089bafc5af96d2e1e4135a1c011cf",
+      "projected-policy-direction-pvp-replay": "1d27df3767e721033d1c262df75d887d181089bafc5af96d2e1e4135a1c011cf",
+      "projected-policy-direction-contract.log": "399eaf452209e48b5c535db86d8dbd0a1f2ac98abd16ca07002f3d23bc989957",
+      "projected-policy-direction-qual-gate.err": "1155abedbb919a3d12d350681265f46002add4ef8d1cb49e5d1b02de84b60fb4"
+    }
+  },
   "policyRosterStrata": {
     "contract": "ACADEMY_POLICY_ROSTER_STRATA/1",
     "evidence": "PRESPECIFIED_REPRESENTATIVE_PHASE_RESERVATIONS",

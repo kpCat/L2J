@@ -83,6 +83,8 @@ public final class AcademyInitialCurriculum072
 	static final String POLICY_FRAME_SCREEN = "ACADEMY_POLICY_FRAME_SCREEN/1";
 	private static final String POLICY_FRAME_SCREEN_ROW = "policyFrameScreen\t" + POLICY_FRAME_SCREEN + "\tBEFORE_NATIVE_OPENING_NO_NATIVE_CREDIT";
 	private static final String POLICY_ROSTER_STRATA = "ACADEMY_POLICY_ROSTER_STRATA/1";
+	static final String PROJECTED_POLICY_DIRECTION = "ACADEMY_PROJECTED_POLICY_DIRECTION/1";
+	private static final String PROJECTED_POLICY_DIRECTION_ROW = "projectedPolicyDirection\t" + PROJECTED_POLICY_DIRECTION;
 	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
 	private static final String LEGACY_POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
 	static final String PROJECTED_ABSTENTION_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/2";
@@ -1047,6 +1049,7 @@ public final class AcademyInitialCurriculum072
 			}
 			row(summary, "policyContract", "NATIVE_PAIRED_UTILITY_AND_INDEPENDENT_FROZEN_POLICY_REQUIRED");
 			row(summary, POLICY_AGENDA_FIELD, POLICY_AGENDA);
+			row(summary, "projectedPolicyDirection", PROJECTED_POLICY_DIRECTION);
 			row(summary, "independentOriginalBlind", originalBlind.size());
 			row(summary, "historicalDriverStatesRetained", historicalDrivers.size());
 			row(summary, "historicalCandidatesExcludedFromResampling", nativeHistoryCandidates);
@@ -2697,6 +2700,11 @@ public final class AcademyInitialCurriculum072
 	static boolean policyFrameScreen(List<String> manifest)
 	{
 		return manifest.contains(POLICY_FRAME_SCREEN_ROW);
+	}
+
+	static boolean directionalProjection(List<String> manifest)
+	{
+		return manifest.contains(PROJECTED_POLICY_DIRECTION_ROW);
 	}
 
 	static <T> Comparator<T> policyOrder(ToIntFunction<T> replicate, Function<T, String> fixture, Set<String> witnesses)

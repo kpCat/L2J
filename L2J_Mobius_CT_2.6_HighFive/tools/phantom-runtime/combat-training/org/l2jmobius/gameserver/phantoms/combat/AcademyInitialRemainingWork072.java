@@ -43,7 +43,7 @@ final class AcademyInitialRemainingWork072
 	private static final String NO_CREDIT = "NO_COURSE_CREDIT";
 
 	private record Input(Path root, String plan, String index, String trainer, String orders,
-		Map<String, AcademyInitialEvidence072.Issue> issued, boolean directionalPolicy) { }
+		Map<String, AcademyInitialEvidence072.Issue> issued, boolean directionalPolicy, boolean directionalProjection) { }
 	private record Phase(String unit, Stage stage) implements Comparable<Phase>
 	{
 		@Override
@@ -85,7 +85,8 @@ final class AcademyInitialRemainingWork072
 			"same immutable initial programme and reduction");
 		final Path orders = table(reduction, reduced, ORDERS);
 		final var input = new Input(root, args[3], index, field(initial, "compiler"), digest(orders), AcademyInitialEvidence072.issued(root),
-			AcademyInitialCurriculum072.POLICY_AGENDA.equals(AcademyInitialCurriculum072.policyAgenda(initial)));
+			AcademyInitialCurriculum072.POLICY_AGENDA.equals(AcademyInitialCurriculum072.policyAgenda(initial)),
+			AcademyInitialCurriculum072.directionalProjection(initial));
 		final var units = units(table(plan, initial, "initial-units.tsv"));
 		final var accepted = new TreeMap<Phase, String>();
 		final var replays = new HashSet<String>();
@@ -205,10 +206,11 @@ final class AcademyInitialRemainingWork072
 			require(link.matches("initial-(mechanical|policy|observed-law|effect-outcome)-proofs/[a-f0-9]{64}\\.tsv"),
 				"native phase proof from the owned bank");
 			final var proof = exact(input.root().resolve(link), pin, 128 * 1024);
-			if (policy && input.directionalPolicy() && work.contract().startsWith("STOCK_POLICY/"))
+			final boolean stock = work.contract().startsWith("STOCK_POLICY/");
+			if (policy && (stock ? input.directionalPolicy() : input.directionalProjection()))
 			{
-				final int proven = AcademyInitialCurriculumFit072.stockDirection(proof);
-				require(stage == Stage.FIT || proven == direction, "QUAL and BLIND keep the frozen FIT stock direction");
+				final int proven = stock ? AcademyInitialCurriculumFit072.stockDirection(proof) : AcademyInitialCurriculumFit072.projectedDirection(proof);
+				require(stage == Stage.FIT || proven == direction, "QUAL and BLIND keep the frozen FIT direction");
 				direction = proven;
 			}
 			phase(input, work, unit, stage, fit, qual, expected, link, proof, policy, law, direction);
