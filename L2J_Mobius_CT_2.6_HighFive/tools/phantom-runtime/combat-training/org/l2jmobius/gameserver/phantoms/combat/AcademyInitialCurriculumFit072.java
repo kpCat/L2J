@@ -136,13 +136,17 @@ public final class AcademyInitialCurriculumFit072
 
 	private static void run(String[] inputArgs, boolean nativeRun) throws Exception
 	{
-		final int phaseOffset = inputArgs.length - 2;
+		final int warmOffset = inputArgs.length - 2;
+		final boolean warm = warmOffset > 0 && inputArgs[warmOffset].equals("--warm-pages");
+		final int warmPages = warm ? Integer.parseInt(inputArgs[warmOffset + 1]) : 1;
+		final int phaseEnd = warm ? warmOffset : inputArgs.length;
+		final int phaseOffset = phaseEnd - 2;
 		final boolean observedSweep = phaseOffset > 0 && inputArgs[phaseOffset].equals("--observed-law-phase");
 		final Stage observedPhase = observedSweep ? Stage.valueOf(inputArgs[phaseOffset + 1]) : null;
-		final int argumentEnd = observedSweep ? phaseOffset : inputArgs.length;
+		final int argumentEnd = observedSweep ? phaseOffset : phaseEnd;
 		final int suffix = argumentEnd - 3;
 		final boolean phaseAgenda = suffix > 0 && inputArgs[suffix].equals("--reduced-agenda");
-		final String[] args = phaseAgenda || observedSweep ? Arrays.copyOf(inputArgs, phaseAgenda ? suffix : argumentEnd) : inputArgs;
+		final String[] args = phaseAgenda || observedSweep || warm ? Arrays.copyOf(inputArgs, phaseAgenda ? suffix : argumentEnd) : inputArgs;
 		final String mode = args.length == 0 ? "" : args[0];
 		final boolean benchmark = mode.equals(MIX_BENCHMARK);
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
@@ -150,6 +154,8 @@ public final class AcademyInitialCurriculumFit072
 		final boolean initialBatch = mode.equals(ADVANCE_INITIAL_BATCH) || mode.equals(READ_INITIAL_BATCH);
 		require(!observedSweep || initialBatch, "phase sweep requires the initial family batch");
 		final boolean automatic = initialBatch && args.length > 7 && args[7].equals("AUTO");
+		require(!warm || automatic && nativeRun && mode.equals(ADVANCE_INITIAL_BATCH) && warmPages > 0,
+			"warm pages require automatic native advancement with an explicit positive page count");
 		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
 		final boolean thresholdBridge = mode.equals(ADVANCE_THRESHOLD_BRIDGE) || mode.equals(READ_THRESHOLD_BRIDGE);
 		final boolean jointApplication = mode.equals(ADVANCE_CONTINUOUS_APPLICATION) || mode.equals(READ_CONTINUOUS_APPLICATION);
@@ -213,7 +219,7 @@ public final class AcademyInitialCurriculumFit072
 				+ " [<legacy application replay> <SHA> ... for joint continuous application]"
 				+ " [<reduced agenda> <agenda SHA> for reduced FIT]"
 				+ " [--reduced-agenda <agenda> <agenda SHA> for frozen phases]"
-				+ " [--observed-law-phase <FIT|QUALIFICATION|BLIND>]");
+				+ " [--observed-law-phase <FIT|QUALIFICATION|BLIND>] [--warm-pages <count> for automatic native batches]");
 		final String kernelReader = externalKernelReader ? args[11] : "";
 		require(!rollBridge || thresholdBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
 		require(!rollFrontier || thresholdFrontier || kernelReader.matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}"), "exact issued kernel evaluators");
@@ -332,8 +338,10 @@ public final class AcademyInitialCurriculumFit072
 		final String qualPin = qualified == null ? "-" : args[14];
 		final var units = initialBatch ? table(plan, summary, "initial-units.tsv") : null;
 		final var agenda = automatic ? AcademyInitialFamilyAgenda072.read(units, orderTable, strata) : null;
-		final var page = automatic ? agenda.page(offset, limit, observedSweep) : null;
-		final var selected = automatic ? page.units() : initialBatch ? List.of(args[7].split(",")) : List.<String>of();
+		final var pages = automatic ? initialPages(agenda, offset, limit, observedSweep, warmPages) : List.<AcademyInitialFamilyAgenda072.Page>of();
+		final var page = automatic ? pages.getFirst() : null;
+		final var selected = automatic ? pages.stream().flatMap(item -> item.units().stream()).toList()
+			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary),
 			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains);
@@ -447,7 +455,9 @@ public final class AcademyInitialCurriculumFit072
 			AcademyActors.bootstrap(game, geo);
 			if (initialBatch)
 			{
-				initialBatch(proofInput, initialFamilies, output, limit, AcademyActors.idleBaseline(), start, startCpu, agenda, page, observedPhase);
+				final var idle = AcademyActors.idleBaseline();
+				if (warm) { warmInitialBatch(proofInput, initialFamilies, output, limit, idle, start, startCpu, agenda, pages, observedPhase); }
+				else { initialBatch(proofInput, initialFamilies, output, limit, idle, start, startCpu, agenda, page, observedPhase); }
 				return;
 			}
 			if (jointApplication)
@@ -850,7 +860,58 @@ public final class AcademyInitialCurriculumFit072
 		return List.copyOf(families);
 	}
 
-	private static void initialBatch(ProofInput input, List<InitialFamily> families, Path output, int limit,
+	private static List<AcademyInitialFamilyAgenda072.Page> initialPages(AcademyInitialFamilyAgenda072 agenda, int cursor,
+		int limit, boolean observedOnly, int count) throws IOException
+	{
+		final var pages = new ArrayList<AcademyInitialFamilyAgenda072.Page>();
+		for (int i = 0; i < count; i++)
+		{
+			final var page = agenda.page(cursor, limit, observedOnly);
+			pages.add(page);
+			cursor = page.next();
+			if (cursor == 0) { break; }
+		}
+		return List.copyOf(pages);
+	}
+
+	private static void warmInitialBatch(ProofInput input, List<InitialFamily> families, Path output, int limit,
+		AcademyActors.WorldBaseline idle, long start, long startCpu, AcademyInitialFamilyAgenda072 agenda,
+		List<AcademyInitialFamilyAgenda072.Page> pages, Stage observedPhase) throws Exception
+	{
+		final String agendaPin = digest(input.orderTable());
+		Files.createDirectory(output);
+		final var report = new StringWriter();
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, "ACADEMY_INITIAL_WARM_BATCH/1", input.plan(), input.index(), input.reader(), agendaPin, "NO_COURSE_CREDIT");
+			row(out, "startup", elapsedMillis(start), cpuSince(startCpu));
+			row(out, "plannedPages", pages.size(), "maximumFreshArms", (long) pages.size() * limit);
+			row(out, "cursor", "next", "families", "freshArms", "proof", "proofSha256", "wallMs", "cpuMs");
+			int next = pages.getFirst().cursor();
+			int familyOffset = 0, executed = 0, consumed = 0;
+			for (var page : pages)
+			{
+				if (Files.exists(output.resolve("STOP"), NOFOLLOW_LINKS)) { break; }
+				final long pageStart = System.nanoTime(), pageCpu = cpuMillis();
+				final Path result = output.resolve("page-" + page.cursor());
+				final int end = familyOffset + page.units().size();
+				final int fresh = initialBatch(input, families.subList(familyOffset, end), result, limit,
+					idle, pageStart, pageCpu, agenda, page, observedPhase);
+				consumed += fresh;
+				executed++;
+				familyOffset = end;
+				next = page.next();
+				row(out, page.cursor(), next, page.units().size(), fresh, result.getFileName(), digest(result.resolve("summary.tsv")),
+					elapsedMillis(pageStart), cpuSince(pageCpu));
+			}
+			row(out, "totals", executed, consumed, next, elapsedMillis(start), cpuSince(startCpu));
+			row(out, "boundary", executed < pages.size() ? "STOP_AT_PAGE_BOUNDARY" : next == 0 ? "END_OF_AGENDA" : "PAGE_LIMIT");
+			if (observedPhase != null) { row(out, "observedLawSweep", observedPhase, "EARLIER_PHASES_REPLAY_ONLY"); }
+		}
+		AcademyCourseStorage.seal(output.resolve("summary.tsv"), report.toString(), 512 * 1024);
+	}
+
+	private static int initialBatch(ProofInput input, List<InitialFamily> families, Path output, int limit,
 		AcademyActors.WorldBaseline idle, long start, long startCpu, AcademyInitialFamilyAgenda072 agenda,
 		AcademyInitialFamilyAgenda072.Page page, Stage observedPhase) throws Exception
 	{
@@ -890,6 +951,7 @@ public final class AcademyInitialCurriculumFit072
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), report.toString(), 64 * 1024);
+		return consumed;
 	}
 
 	private static int advanceMechanical(ProofInput input, MechanicalAdmission guard, Path bank, Path output,
