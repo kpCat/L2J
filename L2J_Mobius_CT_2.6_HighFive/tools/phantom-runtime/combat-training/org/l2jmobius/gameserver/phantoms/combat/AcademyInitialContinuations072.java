@@ -36,6 +36,49 @@ public final class AcademyInitialContinuations072
 	static final String SCENES = "initial-retained-scenes.tsv";
 	static final String ROUTING = "initial-retained-routing.tsv";
 	private static final String VERSION = "ACADEMY_INITIAL_RETAINED_CONTINUATIONS/1";
+	private static final String ROUTING_VERSION = "ACADEMY_RETAINED_INITIAL_ROUTING/1";
+	private static final String[] ROUTING_COLUMNS = { "driver", "trial", "acceptedProof", "phase", "initialRoute",
+		"pairedPolicyObligations", "exactSuccessfulJobs", "exactAttemptCap" };
+	private static final String POLICY_FIRST = "PAIRED_POLICY_FIRST_EXACT_FALLBACK";
+
+	record PolicyTrial(String driver, String trial, String proof, List<String> families, long successfulJobs, long attemptCap) { }
+
+	static List<PolicyTrial> readPolicyFirst(Path directory, String pin, String plan, List<String> initial,
+		String fitScope, Set<String> pairedPolicies) throws IOException
+	{
+		final var source = manifest(directory, pin, VERSION);
+		final var index = field(initial, "index");
+		require(field(source, "nativePlan").equals(String.join("\t", plan, field(initial, "compiler"), fitScope))
+			&& field(source, "index").equals(index) && field(source, "sourceWave").equals(field(initial, "sourceWave"))
+			&& field(source, "verifiedRows").equals("0"), "exact continuation provenance for this initial work");
+		final var result = new ArrayList<PolicyTrial>();
+		final var trials = new HashSet<String>();
+		long successful = 0, cap = 0;
+		try (var in = reader(table(directory, source, ROUTING)))
+		{
+			header(in, ROUTING_VERSION, index, "NO_COURSE_CREDIT");
+			header(in, ROUTING_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var fields = line.split("\t", -1);
+				require(fields.length == ROUTING_COLUMNS.length && trials.add(fields[1]), "unique retained trial route");
+				if (!POLICY_FIRST.equals(fields[4])) { continue; }
+				final var objective = AcademyObjectivePlan.decode(fields[1]);
+				final var families = List.of(fields[5].split(",", -1));
+				final long lower = Long.parseLong(fields[6]), upper = Long.parseLong(fields[7]);
+				require(fields[0].equals(AcademyProgram070.driver(fields[1])) && fields[2].matches("[a-f0-9]{64}")
+					&& fields[3].equals(Phase.FIT.name()) && !objective.component() && objective.blindFixturePin().isEmpty()
+					&& pairedPolicies.containsAll(families) && Set.copyOf(families).size() == families.size()
+					&& lower > 0 && upper >= lower, "retained FIT comparison with a complete independent family route");
+				result.add(new PolicyTrial(fields[0], fields[1], fields[2], families, lower, upper));
+				successful += lower;
+				cap += upper;
+			}
+		}
+		require(field(source, "historyPolicyFirstFallback").equals(String.join("\t", Integer.toString(result.size()),
+			Long.toString(successful), Long.toString(cap), "ORIGINAL_FIT_RETAINED_UNDER_OLD_EVALUATOR")), "complete policy fallback reserve");
+		return List.copyOf(result);
+	}
 
 	record Work(int historicalTrials, int active, int openWithoutState, int firstOrders, long successfulJobs,
 		long cappedJobsToTerminal, int impossibleCurrentMinima, int terminal, long sharedAttemptCapReduction,
@@ -353,8 +396,8 @@ public final class AcademyInitialContinuations072
 			row(out, "driver", "trial", "legacyState", "acceptedProof", "phase", "baseline", "binding", "attemptsInPhase",
 				"eligibleForCurrentFeature", "minimumReachableByCount", "unsharedSuccessfulJobs", "unsharedJobCapToTerminal",
 				"sourceWaveFirstOrders", "originalEvaluatorRoute");
-			row(routing, "ACADEMY_RETAINED_INITIAL_ROUTING/1", index, "NO_COURSE_CREDIT");
-			row(routing, "driver", "trial", "acceptedProof", "phase", "initialRoute", "pairedPolicyObligations", "exactSuccessfulJobs", "exactAttemptCap");
+			row(routing, ROUTING_VERSION, index, "NO_COURSE_CREDIT");
+			row(routing, (Object[]) ROUTING_COLUMNS);
 			for (var entry : trials.entrySet())
 			{
 				final String id = entry.getKey(), driver = AcademyProgram070.driver(id);
@@ -394,7 +437,7 @@ public final class AcademyInitialContinuations072
 				row(out, driver, id, trial.state(), trial.proof(), demand.phase(), state.baseline(), state.binding(), demand.attempts(),
 					demand.eligibleForCurrentFeature(), demand.currentMinimumReachable(), demand.successfulJobs(), demand.cappedJobsToTerminal(),
 					first, "EXACT_ACCEPTED_CONTINUATION");
-				row(routing, driver, id, trial.proof(), demand.phase(), familyFirst ? "PAIRED_POLICY_FIRST_EXACT_FALLBACK" : "EXACT_CONTINUATION",
+				row(routing, driver, id, trial.proof(), demand.phase(), familyFirst ? POLICY_FIRST : "EXACT_CONTINUATION",
 					familyFirst ? String.join(",", policies) : "-", demand.successfulJobs(), demand.cappedJobsToTerminal());
 			}
 		}

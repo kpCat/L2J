@@ -148,7 +148,9 @@ public final class AcademyInitialCurriculumFit072
 		final int argumentEnd = observedSweep ? phaseOffset : phaseEnd;
 		final int suffix = argumentEnd - 3;
 		final boolean phaseAgenda = suffix > 0 && inputArgs[suffix].equals("--reduced-agenda");
-		final String[] args = phaseAgenda || observedSweep || warm ? Arrays.copyOf(inputArgs, phaseAgenda ? suffix : argumentEnd) : inputArgs;
+		final boolean retainedFirst = suffix > 0 && inputArgs[suffix].equals("--retained-first");
+		final String[] args = phaseAgenda || retainedFirst || observedSweep || warm
+			? Arrays.copyOf(inputArgs, phaseAgenda || retainedFirst ? suffix : argumentEnd) : inputArgs;
 		final String mode = args.length == 0 ? "" : args[0];
 		final boolean benchmark = mode.equals(MIX_BENCHMARK);
 		final boolean advanceMechanical = mode.equals(ADVANCE_MECHANICAL);
@@ -156,6 +158,7 @@ public final class AcademyInitialCurriculumFit072
 		final boolean initialBatch = mode.equals(ADVANCE_INITIAL_BATCH) || mode.equals(READ_INITIAL_BATCH);
 		require(!observedSweep || initialBatch, "phase sweep requires the initial family batch");
 		final boolean automatic = initialBatch && args.length > 7 && args[7].equals("AUTO");
+		require(!retainedFirst || automatic && !observedSweep && !warm, "retained policy work uses the original independent policy panels");
 		require(!warm || automatic && nativeRun && mode.equals(ADVANCE_INITIAL_BATCH) && warmPages > 0,
 			"warm pages require automatic native advancement with an explicit positive page count");
 		final boolean rollKernel = mode.equals(ADVANCE_ROLL_KERNEL) || mode.equals(READ_ROLL_KERNEL);
@@ -221,11 +224,13 @@ public final class AcademyInitialCurriculumFit072
 				+ " [<legacy application replay> <SHA> ... for joint continuous application]"
 				+ " [<reduced agenda> <agenda SHA> for reduced FIT]"
 				+ " [--reduced-agenda <agenda> <agenda SHA> for frozen phases]"
-				+ " [--observed-law-phase <FIT|QUALIFICATION|BLIND>] [--warm-pages <count> for automatic native batches]");
+				+ " [--observed-law-phase <FIT|QUALIFICATION|BLIND>] [--warm-pages <count> for automatic native batches]"
+				+ " [--retained-first <continuation cost> <cost SHA> for the retained policy cohort]");
 		final String kernelReader = externalKernelReader ? args[11] : "";
 		require(!rollBridge || thresholdBridge || kernelReader.matches("[a-f0-9]{64}"), "exact prior kernel evaluator");
 		require(!rollFrontier || thresholdFrontier || kernelReader.matches("[a-f0-9]{64}(?:,[a-f0-9]{64}){0,15}"), "exact issued kernel evaluators");
 		final int offset = Integer.parseInt(args[8]), limit = Integer.parseInt(args[9]);
+		require(!retainedFirst || offset == 0, "retained policy work resumes from sealed observations");
 		require(initialBatch ? (automatic ? offset >= 0 : offset == 0)
 			&& (nativeRun ? limit >= (automatic ? 2 : 1) && limit <= POLICY_BLOCKS : limit == 0)
 			: offset >= 0 && limit >= 1 && (assessment
@@ -342,11 +347,16 @@ public final class AcademyInitialCurriculumFit072
 		final boolean lawWitnessesFirst = AcademyInitialObservedLaw072.witnessesFirst(summary);
 		final var agenda = automatic ? AcademyInitialFamilyAgenda072.read(units, orderTable, strata,
 			lawWitnessesFirst ? lawDomains : Map.of()) : null;
+		final var retainedCost = retainedFirst ? AcademyCampaign.plain(Path.of(inputArgs[suffix + 1])) : null;
+		require(!retainedFirst || retainedCost.startsWith(root) && !retainedCost.equals(root), "owned retained continuation cost");
+		final var retainedTrials = retainedFirst ? AcademyInitialContinuations072.readPolicyFirst(retainedCost, inputArgs[suffix + 2],
+			args[3], summary, fitScope, agenda.pairedPolicyUnits()) : List.<AcademyInitialContinuations072.PolicyTrial>of();
 		final var selection = primitiveSweep ? AcademyInitialFamilyAgenda072.Selection.PRIMITIVE
 			: lawOnlySweep ? AcademyInitialFamilyAgenda072.Selection.OBSERVED_LAW : AcademyInitialFamilyAgenda072.Selection.ALL;
-		final var pages = automatic ? initialPages(agenda, offset, limit, selection, warmPages) : List.<AcademyInitialFamilyAgenda072.Page>of();
-		final var page = automatic ? pages.getFirst() : null;
-		final var selected = automatic ? pages.stream().flatMap(item -> item.units().stream()).toList()
+		final var pages = automatic && !retainedFirst ? initialPages(agenda, offset, limit, selection, warmPages) : List.<AcademyInitialFamilyAgenda072.Page>of();
+		final var page = pages.isEmpty() ? null : pages.getFirst();
+		final var selected = retainedFirst ? retainedTrials.stream().flatMap(trial -> trial.families().stream()).distinct().sorted().toList()
+			: automatic ? pages.stream().flatMap(item -> item.units().stream()).toList()
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary),
@@ -375,7 +385,8 @@ public final class AcademyInitialCurriculumFit072
 				try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 					var lease = AcademyReleaseLineage.exclusive(channel))
 				{
-					initialBatch(proofInput, initialFamilies, output, 0, null, start, startCpu, agenda, page, observedPhase);
+					if (retainedFirst) { retainedPolicyBatch(proofInput, initialFamilies, retainedTrials, inputArgs[suffix + 2], output, 0, null); }
+					else { initialBatch(proofInput, initialFamilies, output, 0, null, start, startCpu, agenda, page, observedPhase); }
 				}
 				return;
 			}
@@ -463,7 +474,8 @@ public final class AcademyInitialCurriculumFit072
 			if (initialBatch)
 			{
 				final var idle = AcademyActors.idleBaseline();
-				if (warm) { warmInitialBatch(proofInput, initialFamilies, output, limit, idle, start, startCpu, agenda, pages, observedPhase); }
+				if (retainedFirst) { retainedPolicyBatch(proofInput, initialFamilies, retainedTrials, inputArgs[suffix + 2], output, limit, idle); }
+				else if (warm) { warmInitialBatch(proofInput, initialFamilies, output, limit, idle, start, startCpu, agenda, pages, observedPhase); }
 				else { initialBatch(proofInput, initialFamilies, output, limit, idle, start, startCpu, agenda, page, observedPhase); }
 				return;
 			}
@@ -942,7 +954,7 @@ public final class AcademyInitialCurriculumFit072
 				final boolean single = item.singleEffect();
 				final int fresh = item.observedLaw() ? advanceObservedLaw(family, guard, bank, result, allowance, idle, observedPhase)
 					: item.swingPanel() ? advanceEffectOutcome(family, guard, bank, result, allowance, idle)
-					: guard == null ? advancePolicyFamily(family, result, allowance, idle)
+					: guard == null ? advancePolicyFamily(family, result, allowance, idle).attempts()
 						: advanceMechanical(family, guard, bank, result, allowance, idle, observedPhase);
 				require(fresh >= 0 && fresh <= allowance, "the batch shares one physical-arm limit");
 				consumed += fresh;
@@ -2923,7 +2935,50 @@ public final class AcademyInitialCurriculumFit072
 		return new PolicyAdvance(progress, boundary, observed, recoveryArms);
 	}
 
-	private static int advancePolicyFamily(ProofInput input, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
+	private enum PolicyFamilyState { OBSERVATIONS_PENDING, NATIVE_GATE_FAILED, INDEPENDENT_PHASES_PASSED }
+
+	private record PolicyFamilyRun(int attempts, PolicyFamilyState state, String blindProof) { }
+
+	private static void retainedPolicyBatch(ProofInput input, List<InitialFamily> families,
+		List<AcademyInitialContinuations072.PolicyTrial> trials, String cost, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
+	{
+		require(families.stream().allMatch(family -> family.guard() == null && !family.singleEffect()), "retained comparisons have paired controls");
+		Files.createDirectory(output);
+		final var completed = new TreeMap<String, PolicyFamilyRun>();
+		int issued = 0;
+		for (int i = 0; i < families.size(); i++)
+		{
+			final var family = families.get(i).input();
+			final int allowance = Math.ceilDiv(limit - issued, families.size() - i);
+			final var result = advancePolicyFamily(family, output.resolve(family.unit() + ".tsv"), allowance, idle);
+			require(result.attempts() >= 0 && result.attempts() <= allowance, "one shared arm allowance for the retained cohort");
+			issued += result.attempts();
+			completed.put(family.unit(), result);
+		}
+		final var report = new StringWriter();
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, "ACADEMY_RETAINED_POLICY_FIRST/1", input.plan(), input.index(), input.reader(), cost, "NO_COURSE_CREDIT");
+			row(out, "nativeArmsIssued", issued, "batchAllowance", limit);
+			for (var item : completed.entrySet())
+			{
+				final var result = item.getValue();
+				row(out, "family", item.getKey(), result.state(), result.attempts(), result.blindProof(), digest(output.resolve(item.getKey() + ".tsv")));
+			}
+			row(out, "driver", "trial", "acceptedProof", "initialRoute", "families", "heldExactSuccessfulJobs", "heldExactAttemptCap");
+			for (var trial : trials)
+			{
+				final var states = trial.families().stream().map(id -> completed.get(id).state()).toList();
+				final String route = states.contains(PolicyFamilyState.NATIVE_GATE_FAILED) ? "EXACT_FIT_FALLBACK"
+					: states.contains(PolicyFamilyState.OBSERVATIONS_PENDING) ? "ADVANCE_INDEPENDENT_PAIRED_POLICIES" : "FAMILY_EVIDENCE_READY_FOR_ADMISSION";
+				row(out, trial.driver(), trial.trial(), trial.proof(), route, String.join(",", trial.families()),
+					trial.successfulJobs(), trial.attemptCap());
+			}
+		}
+		AcademyCourseStorage.seal(output.resolve("summary.tsv"), report.toString(), 512 * 1024);
+	}
+
+	private static PolicyFamilyRun advancePolicyFamily(ProofInput input, Path output, int limit, AcademyActors.WorldBaseline idle) throws Exception
 	{
 		final var agenda = new ArrayList<Order>();
 		final var assigned = new HashMap<String, Stage>();
@@ -2953,8 +3008,9 @@ public final class AcademyInitialCurriculumFit072
 		final var proofs = input.root().resolve("initial-policy-proofs");
 		if (Files.notExists(proofs, NOFOLLOW_LINKS)) { Files.createDirectory(proofs); }
 		AcademyCampaign.plain(proofs);
-		String fitPin = "-", qualPin = "-";
+		String fitPin = "-", qualPin = "-", blindPin = "-";
 		int attempts = 0;
+		PolicyFamilyState state = PolicyFamilyState.INDEPENDENT_PHASES_PASSED;
 		final var report = new StringWriter();
 		try (var out = new BufferedWriter(report))
 		{
@@ -2971,6 +3027,8 @@ public final class AcademyInitialCurriculumFit072
 				if (!progress.assessment().accepted())
 				{
 					require(Files.notExists(proof, NOFOLLOW_LINKS), "published policy proof lost its evidence");
+					state = progress.next() != null && progress.boundary().equals(current.boundary())
+						? PolicyFamilyState.OBSERVATIONS_PENDING : PolicyFamilyState.NATIVE_GATE_FAILED;
 					row(out, stage, current.boundary(), current.attempts(), current.recoveryArms(), progress.pairs(), "-", "-");
 					break;
 				}
@@ -2979,10 +3037,11 @@ public final class AcademyInitialCurriculumFit072
 				row(out, stage, "ACCEPTED", current.attempts(), current.recoveryArms(), progress.pairs(), input.root().relativize(proof), pin);
 				if (stage == Stage.FIT) { fitPin = pin; }
 				if (stage == Stage.QUALIFICATION) { qualPin = pin; }
+				if (stage == Stage.BLIND) { blindPin = pin; }
 			}
 		}
 		AcademyCourseStorage.seal(output, report.toString(), 4096);
-		return attempts;
+		return new PolicyFamilyRun(attempts, state, blindPin);
 	}
 
 	private static PolicyProgress policyProgress(ProofInput input, Stage stage, String fitPin, String qualPin, WorkBlocks work) throws IOException
