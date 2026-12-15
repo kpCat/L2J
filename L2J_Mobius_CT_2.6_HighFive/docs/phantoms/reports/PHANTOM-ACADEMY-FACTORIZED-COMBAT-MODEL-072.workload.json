@@ -293,6 +293,61 @@
     "separateScopeHeadroom14Days": 6989,
     "qualifiedFullCourseEta": null
   },
+  "pooledStockWitnessRecovery": {
+    "contract": "ACADEMY_POLICY_RECOVERY/2",
+    "familyPhases": 18,
+    "maxRecoveryPairsPerFamilyPhase": 24,
+    "stockWitnessAssignments": 612,
+    "stockWitnessAssignmentsLackingRecoveryBefore": 349,
+    "stockWitnessAssignmentsLackingRecoveryAfter": 0,
+    "otherPairedFamilies": {
+      "families": 20,
+      "witnesses": 1196,
+      "noRecovery": 357,
+      "missingPrimary": 0,
+      "phases": {
+        "FIT": 112,
+        "QUALIFICATION": 125,
+        "BLIND": 120
+      }
+    },
+    "allPairedPolicyWitnessesLackingRecoveryBefore": 706,
+    "allPairedPolicyWitnessesLackingRecoveryAfter": 357,
+    "policyRecoveryArms": 3744,
+    "maximumConfiguredRecoverySceneSeconds": 44948,
+    "previousMaximumConfiguredRecoverySceneSeconds": 44528,
+    "protectedOriginalBlindByteIdentical": true,
+    "retainedNativeFitByteIdentical": true,
+    "catalogueMapByteIdentical": true,
+    "fitFixtureReplacement": {
+      "previous": "00fc1b00657d441c21b34dd3483b625df14716a73cfce22873df3fe82adb9fe1",
+      "current": "05d00c390efdae952a7c85446029e0f5e397a267ea3e74e12b080ea04b2c2e05"
+    },
+    "nativePilot": {
+      "initialNewArms": 4,
+      "resumedNewArms": 8,
+      "matchedPairs": 6,
+      "nativelyExercisedRecoveryArms": 0,
+      "openNamedWitnesses": 66,
+      "qualificationOrBlindArms": 0,
+      "replayNewArms": 0,
+      "replayByteIdentical": true,
+      "newCourseCredit": 0
+    },
+    "pins": {
+      "build/AcademyPooledWitnessRecoveryTrainer.jar": "b9bdcb5428b8a44e17b2ea8191d639230927ece907af44d3a6bddcfac2f852a7",
+      "pooled-witness-recovery-course/summary.tsv": "8061075466efc374f477be364c7e8453ac82325cfea55bba0b3e24d5a61d20f0",
+      "pooled-witness-recovery-course/initial-policy-witness-retries.tsv": "4a525d55d000630cab0ae9d87b62b68a96c01b00e38e05591a4d20cb1299835f",
+      "pooled-witness-recovery-cost/summary.tsv": "eca57ebba637ff1034600517867c8bac12ff57f7ed74d63071cf58af7901bff9",
+      "pooled-witness-recovery-agenda/summary.tsv": "b1a817af973e9f9358d106992a4762ed45439f12ba0437a31fb0e982691584b4",
+      "pooled-witness-recovery-agenda/initial-orders.tsv": "43e598b1fd7f3726652bb362e41703ebfddbe0e11582341cc2c88bde3f3ff12d",
+      "pooled-witness-recovery-reader/family-agenda.tsv": "47e9cf9b2e266e1073325afdc5dd18dc8024488ff0fa10a075d1af8589ebb7ef",
+      "pooled-witness-recovery-pve-party-fit": "4655a30306674821bca7e5821839230500d2f3eecee1bc0f4963f0d3681a5611",
+      "pooled-witness-recovery-party-resume": "de943de4aeb7dcc37383889cfd04c9b395822984169485b925ef9d33c379e702",
+      "pooled-witness-recovery-party-replay": "de943de4aeb7dcc37383889cfd04c9b395822984169485b925ef9d33c379e702",
+      "pooled-witness-recovery-resume.log": "f15fba338d453d0cc2eef882356e2d3043be68090d04b920349bddbdb2a0a484"
+    }
+  },
   "frozenStockPolicyDirection": {
     "contract": "ACADEMY_POLICY_WITNESSES_FIRST/3",
     "fixedPanelPairs": 24,

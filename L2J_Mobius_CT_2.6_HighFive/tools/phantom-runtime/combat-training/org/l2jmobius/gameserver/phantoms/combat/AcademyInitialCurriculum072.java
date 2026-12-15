@@ -77,6 +77,8 @@ public final class AcademyInitialCurriculum072
 	private static final String EXECUTOR_DEPENDENCIES = "initial-executor-dependencies.tsv";
 	private static final String PVP_FIT_RESERVES = "initial-pvp-fit-reserves.tsv";
 	static final String POLICY_RECOVERY = "initial-policy-recovery.tsv";
+	static final String POLICY_WITNESS_RETRIES = "initial-policy-witness-retries.tsv";
+	static final String POLICY_SHARED_RECOVERY = "ACADEMY_POLICY_RECOVERY/2";
 	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
 	private static final String LEGACY_POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
 	static final String PROJECTED_ABSTENTION_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/2";
@@ -91,7 +93,7 @@ public final class AcademyInitialCurriculum072
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
 		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, LIFECYCLE_PROGRAMS, ATTACK_PROGRAMS,
 		AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
-		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION, ROLL_CANDIDATES, EXECUTOR_DEPENDENCIES,
+		POLICY_RECOVERY, POLICY_WITNESS_RETRIES, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION, ROLL_CANDIDATES, EXECUTOR_DEPENDENCIES,
 		AcademyInitialObservedLaw072.DOMAINS);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
@@ -1184,7 +1186,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "independentSeedReplicateJobsWithinSinglePhase", budget.repeats());
 			row(summary, "missingPhaseMinimumJobs", budget.missing());
 			row(summary, "missingNamedStratumWitnessSlots", budget.strata());
-			row(summary, "policyRecoveryContract", "ACADEMY_POLICY_RECOVERY/1", "PREDECLARED_ALTERNATIVES_WITH_IDENTICAL_NAMED_CONDITIONS",
+			row(summary, "policyRecoveryContract", POLICY_SHARED_RECOVERY, "FAILED_STOCK_WITNESS_RETRIES_SHARE_THE_EXISTING_PHASE_ALLOWANCE",
 				"FIXED_SAMPLE_AND_PHASE_GATES");
 			row(summary, "policyRecoveryArmsAndSceneSeconds", budget.policyRecovery().arms(), budget.policyRecovery().seconds());
 			row(summary, "successfulPolicyArmsAndSceneSecondsAvoided", budget.successfulPolicySavings().arms(), budget.successfulPolicySavings().seconds());
@@ -2606,6 +2608,11 @@ public final class AcademyInitialCurriculum072
 		return agenda;
 	}
 
+	static boolean sharedPolicyRecovery(List<String> manifest)
+	{
+		return manifest.stream().anyMatch(line -> line.startsWith("policyRecoveryContract\t" + POLICY_SHARED_RECOVERY + "\t"));
+	}
+
 	static <T> Comparator<T> policyOrder(ToIntFunction<T> replicate, Function<T, String> fixture, Set<String> witnesses)
 	{
 		return Comparator.comparingInt(replicate).thenComparing(order -> !witnesses.contains(fixture.apply(order)));
@@ -2653,9 +2660,10 @@ public final class AcademyInitialCurriculum072
 	private PolicyRecoveryBudget writePolicyRecovery(List<PolicyPanel> panels, Set<OrderKey> used, Set<Long> seeds) throws IOException
 	{
 		long arms = 0, seconds = 0;
-		try (var out = writer(this.out.resolve(POLICY_RECOVERY)))
+		try (var out = writer(this.out.resolve(POLICY_RECOVERY)); var retries = writer(this.out.resolve(POLICY_WITNESS_RETRIES)))
 		{
 			row(out, (Object[]) POLICY_RECOVERY_COLUMNS);
+			row(retries, (Object[]) POLICY_RECOVERY_COLUMNS);
 			for (var panel : panels)
 			{
 				final int limit = AcademyAdaptivePlanner.discoveryAttemptLimit() - panel.unit().minimum;
@@ -2690,26 +2698,49 @@ public final class AcademyInitialCurriculum072
 					// A new seed at an existing fixture can recover an unsettled pair without changing the independent fixture.
 					options.add(new PolicyOption(panel.primary().get(i % panel.primary().size()), List.of()));
 				}
+				final var durations = new ArrayList<Integer>();
 				for (var option : options)
 				{
-					final var probe = option.probe();
-					for (int replicate = 0; replicate < AcademyAdaptivePlanner.discoveryAttemptLimit(); replicate++)
+					durations.add(writePolicyReserve(out, panel, option, used, seeds));
+				}
+				if (panel.unit().contract.startsWith("STOCK_POLICY/") && !options.isEmpty())
+				{
+					for (var probe : panel.primary())
 					{
-						final var key = new OrderKey(panel.stage(), probe.execution(), probe.fixture(), probe.id(), replicate);
-						if (!used.add(key)) { continue; }
-						final long seed = orderSeed(index, panel.stage(), probe.execution(), probe.fixture(), probe.id(), replicate);
-						require(seeds.add(seed), "independent policy recovery seed");
-						final int duration = secondsByFixture.get(probe.fixture());
-						row(out, panel.unit().id, panel.stage(), probe.execution(), probe.id(), probe.fixture(), replicate,
-							seed, duration, String.join(",", option.witnesses()));
-						arms += probe.arms();
-						seconds += (long) probe.arms() * duration;
-						break;
+						if (witnesses.containsKey(probe.fixture()))
+						{
+							durations.add(writePolicyReserve(retries, panel, new PolicyOption(probe, List.of(probe.fixture())), used, seeds));
+						}
 					}
 				}
+				arms += 2L * options.size();
+				seconds += policyReserveSeconds(options.size(), durations);
 			}
 		}
 		return new PolicyRecoveryBudget(arms, seconds);
+	}
+
+	private int writePolicyReserve(BufferedWriter out, PolicyPanel panel, PolicyOption option, Set<OrderKey> used, Set<Long> seeds)
+		throws IOException
+	{
+		final var probe = option.probe();
+		for (int replicate = 0; replicate < AcademyAdaptivePlanner.discoveryAttemptLimit(); replicate++)
+		{
+			final var key = new OrderKey(panel.stage(), probe.execution(), probe.fixture(), probe.id(), replicate);
+			if (!used.add(key)) { continue; }
+			final long seed = orderSeed(index, panel.stage(), probe.execution(), probe.fixture(), probe.id(), replicate);
+			require(seeds.add(seed), "independent policy recovery seed");
+			final int duration = secondsByFixture.get(probe.fixture());
+			row(out, panel.unit().id, panel.stage(), probe.execution(), probe.id(), probe.fixture(), replicate,
+				seed, duration, String.join(",", option.witnesses()));
+			return duration;
+		}
+		throw new IOException("ACADEMY_DISCOVERY_PLAN policy recovery seed capacity exhausted");
+	}
+
+	static long policyReserveSeconds(int pairs, List<Integer> possibleDurations)
+	{
+		return possibleDurations.stream().sorted(Comparator.reverseOrder()).limit(pairs).mapToLong(seconds -> 2L * seconds).sum();
 	}
 
 	private static boolean policySourceForStage(Probe probe, Stage stage)

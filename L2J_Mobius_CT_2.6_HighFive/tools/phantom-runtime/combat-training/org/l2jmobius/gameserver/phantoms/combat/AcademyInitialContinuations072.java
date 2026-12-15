@@ -318,8 +318,24 @@ public final class AcademyInitialContinuations072
 		final String file = AcademyInitialCurriculum072.POLICY_RECOVERY;
 		if (manifest.stream().noneMatch(line -> line.startsWith("fileSha256\t" + file + "\t"))) { return new long[2]; }
 		final var totals = pair(manifest, "policyRecoveryArmsAndSceneSeconds", 2);
-		long arms = 0, seconds = 0;
-		try (var in = reader(table(plan, manifest, file)))
+		final var durations = new HashMap<String, List<Integer>>();
+		readPolicyReserveDurations(table(plan, manifest, file), durations, false);
+		final var caps = new HashMap<String, Integer>();
+		durations.forEach((panel, values) -> caps.put(panel, values.size()));
+		if (AcademyInitialCurriculum072.sharedPolicyRecovery(manifest))
+		{
+			readPolicyReserveDurations(table(plan, manifest, AcademyInitialCurriculum072.POLICY_WITNESS_RETRIES), durations, true);
+		}
+		final long arms = 2L * caps.values().stream().mapToLong(Integer::intValue).sum();
+		final long seconds = caps.entrySet().stream().mapToLong(panel ->
+			AcademyInitialCurriculum072.policyReserveSeconds(panel.getValue(), durations.get(panel.getKey()))).sum();
+		require(arms == totals[0] && seconds == totals[1], "policy recovery cost reproduces the sealed work");
+		return totals;
+	}
+
+	private static void readPolicyReserveDurations(Path file, Map<String, List<Integer>> durations, boolean retry) throws IOException
+	{
+		try (var in = reader(file))
 		{
 			header(in, AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS);
 			for (String row; (row = in.readLine()) != null;)
@@ -328,12 +344,12 @@ public final class AcademyInitialContinuations072
 				require(fields.length == AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS.length, "costed policy recovery reservation");
 				final int duration = Integer.parseInt(fields[7]);
 				require(duration > 0 && duration <= 600, "bounded recovery scene duration");
-				arms += 2;
-				seconds += 2L * duration;
+				final var key = fields[0] + "\t" + fields[1];
+				require(!retry || durations.containsKey(key) && fields[2].equals("POLICY_EPISODE") && fields[4].equals(fields[8]),
+					"a stock witness retry draws on an existing phase budget");
+				durations.computeIfAbsent(key, unused -> new ArrayList<>()).add(duration);
 			}
 		}
-		require(arms == totals[0] && seconds == totals[1], "policy recovery cost reproduces the sealed work");
-		return totals;
 	}
 
 	private static Map<String, List<String>> historyDrivers(Path members, Set<String> pairedPolicies) throws IOException
