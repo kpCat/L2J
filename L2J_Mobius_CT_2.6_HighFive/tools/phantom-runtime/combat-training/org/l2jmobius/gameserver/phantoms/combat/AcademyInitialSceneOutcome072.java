@@ -85,6 +85,10 @@ enum AcademyInitialSceneOutcome072 implements AcademyInitialEventLaw072.NativeOu
 	@Override
 	public String shape() { return shape; }
 
+	// This fixture has one parent dispatch, delegated to the measured native
+	// episode. The contract does not assert a sequence of its internal actions.
+	String parentDelegation() { return "ACADEMY_NATIVE_SCENE_DELEGATION/1/" + name() + "/" + shape; }
+
 	@Override
 	public boolean matches(Objective objective, Recipe recipe)
 	{

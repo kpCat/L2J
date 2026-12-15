@@ -1388,6 +1388,7 @@ public final class AcademyInitialCurriculum072
 			if (scene.executor().equals("SUPPORT_GRANT")) { lawFeatures.add("launchPreparation=SUPPORT_GRANT"); }
 		}
 		final var lawProbe = probe.within(List.copyOf(lawFeatures));
+		AcademyInitialSceneOutcome072 delegatedScene = null;
 		for (String operation : operations)
 		{
 			if (operation.startsWith("BASIC_OR_SCENE/"))
@@ -1434,6 +1435,8 @@ public final class AcademyInitialCurriculum072
 				if (nativeScene != null)
 				{
 					add(Work.MECHANICAL_LAW, nativeScene.contract, lawProbe, minimum, proof);
+					if (bindings.isEmpty() && operations.size() == 1 && program.route().equals("BASIC_OR_SCENE"))
+					{ delegatedScene = nativeScene; }
 					if (nativeScene == AcademyInitialSceneOutcome072.RAID_RECOVERY)
 					{
 						add(Work.STOCK_NUMERIC_STATE, AcademyInitialSceneOutcome072.RECOVERY_STATE, probe.within(List.of()), 0, proof);
@@ -1633,10 +1636,16 @@ public final class AcademyInitialCurriculum072
 			stockProgramDrivers++;
 			add(Work.STOCK_EFFECT_PROGRAM, program.effectProgram().contract(), probe.within(List.of()), 0, proof);
 		}
-		else if (route == null && unavailable.isEmpty() && !program.declaredOrder().isEmpty() && objective.selector().isEmpty())
+		else if (unavailable.isEmpty() && objective.selector().isEmpty() && !program.declaredOrder().isEmpty()
+			&& (route == null || program.declaredOrder().startsWith(AcademyInitialComposition072.LIFECYCLE_ORDER + "/")))
 		{
 			add(Work.STOCK_COMPOSITION, program.declaredOrder(), probe.within(List.of()), 0, proof);
 			counts.merge("stockDeclaredParentOrder", 1, Integer::sum);
+		}
+		else if (delegatedScene != null)
+		{
+			add(Work.STOCK_COMPOSITION, delegatedScene.parentDelegation(), probe.within(List.of()), 0, proof);
+			counts.merge("nativeSceneParentDelegation", 1, Integer::sum);
 		}
 		else if (route == null || program.bindings().stream().anyMatch(b -> !b.handler().equals(route.binding)
 			&& !b.handler().equals(route.inactiveBinding) && !b.handler().equals("EffectPoint")))

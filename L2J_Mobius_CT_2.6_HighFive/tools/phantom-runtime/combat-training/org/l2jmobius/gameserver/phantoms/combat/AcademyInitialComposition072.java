@@ -22,11 +22,11 @@ final class AcademyInitialComposition072
 	static final String VERSION = "ORDERED_NATIVE_CALLBACK_WITNESSES/1";
 	static final String STOCK_PROGRAM = "ACADEMY_STOCK_EFFECT_PROGRAM/2";
 	static final String DECLARED_ORDER = "ACADEMY_STOCK_DECLARED_ORDER/1";
-	static final String LIFECYCLE_ORDER = "ACADEMY_STOCK_LIFECYCLE_ORDER/1";
+	static final String LIFECYCLE_ORDER = "ACADEMY_STOCK_LIFECYCLE_ORDER/2";
 	static final String MATCHED = "NATIVE_CALLBACK_ORDER_MATCHED";
 	private static final Set<String> VENUES = Set.of("PVP", "PVE", "red", "blue", "RAID_WITH_GUARDS", "RAID_UNGUARDED");
 	private static final Set<EffectScope> SCOPES = Set.of(EffectScope.GENERAL, EffectScope.PVE, EffectScope.PVP, EffectScope.SELF);
-	private static final Set<String> LIFECYCLE_EVENTS = Set.of("EffectPoint", "Toggle", "SkillFly", "ChannelSkill", "ChannelUpkeep");
+	private static final Set<String> LIFECYCLE_EVENTS = Set.of("EffectPoint", "Toggle", "SkillFly", "ChannelSkill", "ChannelUpkeep", "AbnormalState");
 
 	private record Step(int ordinal, EffectScope scope, String handler, boolean instant) { }
 
@@ -119,20 +119,18 @@ final class AcademyInitialComposition072
 	static String lifecycleOrder(Skill skill, List<AcademyMechanics.Binding> bindings)
 	{
 		if (skill == null || skill.isGMSkill() || bindings.isEmpty()
-			|| bindings.stream().anyMatch(binding -> !binding.researchable())) { return ""; }
+			|| bindings.stream().anyMatch(binding -> binding.scope() == null && !binding.researchable())) { return ""; }
 		if (bindings.size() == 1 && bindings.getFirst().scope() == null)
 		{
 			// An intrinsic with no sibling has no inter-operator order to learn.
 			return LIFECYCLE_ORDER + "/SINGLE_INTRINSIC/" + AcademyInitialCurriculum072.bindingKey(bindings.getFirst());
 		}
-		if ((!skill.isActive() && !skill.isToggle()) || skill.isPassive()) { return ""; }
 		final var intrinsic = bindings.stream().filter(binding -> binding.scope() == null).toList();
 		// These are event boundaries outside the effect list. Their invocation,
 		// attribution and state changes remain separate native obligations.
 		if (intrinsic.stream().anyMatch(binding -> !LIFECYCLE_EVENTS.contains(binding.handler()))) { return ""; }
 		final var declared = declaration(skill, java.util.EnumSet.allOf(EffectScope.class));
-		if (declared.isEmpty() || declared.stream().anyMatch(step -> step.scope() == EffectScope.PASSIVE)
-			|| declared.size() + intrinsic.size() != bindings.size()) { return ""; }
+		if (declared.size() + intrinsic.size() != bindings.size()) { return ""; }
 		for (int i = 0; i < declared.size(); i++)
 		{
 			final var step = declared.get(i);
@@ -140,6 +138,16 @@ final class AcademyInitialComposition072
 			if (step.ordinal() != i || binding.ordinal() != i || binding.scope() != step.scope() || !binding.handler().equals(step.handler()))
 			{ return ""; }
 		}
+		if (skill.isPassive())
+		{
+			if (!intrinsic.isEmpty() || declared.isEmpty() || declared.stream().anyMatch(step -> step.scope() != EffectScope.PASSIVE)) { return ""; }
+			// Skill.applyEffects enters PASSIVE with instant callbacks disabled.
+			final var attachments = declared.stream().filter(step -> !step.instant()).toList();
+			return LIFECYCLE_ORDER + "/PASSIVE_ATTACH_CANDIDATES=" + StockProgram.encode(attachments);
+		}
+		if ((!skill.isActive() && !skill.isToggle()) || declared.stream().anyMatch(step -> step.scope() == EffectScope.PASSIVE)) { return ""; }
+		// A private operator still occupies its loaded position in the parent.
+		// Its execution, child order and native state writes are separate obligations.
 		final var launchScopes = skill.channelingEffectsOnlyOnTick() ? List.<EffectScope>of() : List.of(EffectScope.CHANNELING);
 		return String.join("/", LIFECYCLE_ORDER,
 			"CAST_START=" + visits(declared, false, List.of(EffectScope.START)),
