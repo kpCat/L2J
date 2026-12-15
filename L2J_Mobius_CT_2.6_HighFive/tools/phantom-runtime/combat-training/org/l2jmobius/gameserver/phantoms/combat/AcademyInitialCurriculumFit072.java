@@ -378,7 +378,7 @@ public final class AcademyInitialCurriculumFit072
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.policyAgenda(summary),
-			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum);
+			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum, frozen);
 		final Path initialReserves = initialBatch && summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 			? table(plan, summary, reserveTable) : null;
 		final var curriculumStart = curriculum ? readCurriculumBoundary(proofInput, limit,
@@ -2177,7 +2177,7 @@ public final class AcademyInitialCurriculumFit072
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
 		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, String policyAgenda,
 		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains,
-		boolean lawWitnessesFirst, boolean primitiveSweep)
+		boolean lawWitnessesFirst, boolean primitiveSweep, Path suppliedFit)
 	{
 		ProofInput withReader(String pin)
 		{
@@ -2188,7 +2188,7 @@ public final class AcademyInitialCurriculumFit072
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope,
 				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, policyAgenda, batchOrders, lawDomains, lawWitnessesFirst,
-				primitiveSweep);
+				primitiveSweep, suppliedFit);
 		}
 
 		boolean witnessesFirst() { return !policyAgenda.isEmpty(); }
@@ -3416,7 +3416,11 @@ public final class AcademyInitialCurriculumFit072
 		final boolean stockVariant = blocks.getFirst().order().execution() == Execution.POLICY_EPISODE;
 		final boolean projectedBlind = stage == Stage.BLIND && !stockVariant;
 		final boolean allowGuaranteedPrefix = input.witnessesFirst() && stockVariant;
-		final boolean filterAbstentions = !stockVariant && input.policyAgenda().equals(AcademyInitialCurriculum072.POLICY_AGENDA);
+		final boolean currentAgenda = input.policyAgenda().equals(AcademyInitialCurriculum072.POLICY_AGENDA);
+		final boolean directionalStock = stockVariant && currentAgenda;
+		final boolean chooseStockDirection = directionalStock && stage == Stage.FIT;
+		final int frozenDirection = directionalStock && !chooseStockDirection ? readFrozenStockDirection(input, fitPin) : 1;
+		final boolean filterAbstentions = !stockVariant && (currentAgenda || input.policyAgenda().equals(AcademyInitialCurriculum072.PROJECTED_ABSTENTION_AGENDA));
 		require(blocks.stream().allMatch(block -> (block.order().execution() == Execution.POLICY_EPISODE) == stockVariant),
 			"one meaning of the intervention for the entire policy family");
 		final var bank = input.root().resolve("initial-fit-observations");
@@ -3515,28 +3519,34 @@ public final class AcademyInitialCurriculumFit072
 			}
 			evidence.add(new String[] { objective.id(), block.order().fixture(), Long.toString(block.order().seed()),
 				first.pin(), second.pin(), gate.isEmpty() ? "MATCHED" : gate, raw, oriented });
-			final boolean reachable = stage == Stage.BLIND ? AcademyAdaptivePlanner.policyBlindReachable(orientation)
-				: AcademyAdaptivePlanner.preferenceReachable(1, orientation);
+			final boolean reachable = chooseStockDirection ? AcademyAdaptivePlanner.stockPolicyFitReachable(orientation)
+				: stage == Stage.BLIND ? AcademyAdaptivePlanner.policyBlindReachable(orientedMargins(frozenDirection, orientation))
+					: AcademyAdaptivePlanner.preferenceReachable(frozenDirection, orientation);
 			if (margins.size() != orientation.size() || !reachable
 				|| projectedBlind && margins.size() == POLICY_BLOCKS && differentOpenings == 0)
 			{
 				boundary = "FIXED_SAMPLE_CANNOT_PASS";
 				break;
 			}
-			guaranteed = allowGuaranteedPrefix && AcademyAdaptivePlanner.stockPolicyGuaranteed(stage == Stage.BLIND, orientation);
+			guaranteed = chooseStockDirection ? AcademyAdaptivePlanner.stockPolicyFitDirection(orientation) != 0
+				: allowGuaranteedPrefix && AcademyAdaptivePlanner.stockPolicyGuaranteed(stage == Stage.BLIND, orientedMargins(frozenDirection, orientation));
 			if ((margins.size() == POLICY_BLOCKS || guaranteed) && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0)
 			{
 				boundary = margins.size() == POLICY_BLOCKS ? "FIXED_SAMPLE_AND_STRATA_COMPLETE" : "FIXED_GATE_GUARANTEED_AND_STRATA_COMPLETE";
 				break;
 			}
 		}
+		final int stockDirection = chooseStockDirection ? AcademyAdaptivePlanner.stockPolicyFitDirection(orientation) : frozenDirection;
+		final var oriented = orientedMargins(stockDirection, orientation);
 		final double nativePreference = margins.size() == POLICY_BLOCKS ? AcademyAdaptivePlanner.preference(margins) : Double.NaN;
-		final double stockPreference = orientation.size() == POLICY_BLOCKS ? AcademyAdaptivePlanner.preference(orientation) : Double.NaN;
-		final boolean statisticalGate = guaranteed
-			|| (stage == Stage.BLIND ? AcademyAdaptivePlanner.policyBlindAccepts(orientation) : stockPreference == 1d);
+		final double stockPreference = oriented.size() == POLICY_BLOCKS ? AcademyAdaptivePlanner.preference(oriented) : Double.NaN;
+		final boolean statisticalGate = chooseStockDirection ? stockDirection != 0 : guaranteed
+			|| (stage == Stage.BLIND ? AcademyAdaptivePlanner.policyBlindAccepts(oriented) : stockPreference == 1d);
 		final boolean accepted = statisticalGate && pendingWitnesses.isEmpty() && witnessPlan.withoutFixture() == 0
 			&& (!projectedBlind || differentOpenings > 0);
-		final String candidate = !accepted ? "UNFIT_FALLBACK" : stockVariant ? "STOCK_ROLE_VARIANT" : "FOLLOW_CURRENT_STOCK_PROJECTION";
+		final String candidate = !accepted ? "UNFIT_FALLBACK" : stockVariant ? stockCandidate(stockDirection) : "FOLLOW_CURRENT_STOCK_PROJECTION";
+		final int requiredPairs = chooseStockDirection ? AcademyAdaptivePlanner.STOCK_POLICY_FIT_WITNESSES
+			: allowGuaranteedPrefix ? AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES : POLICY_BLOCKS;
 		final var buffer = new StringWriter();
 		try (var out = new BufferedWriter(buffer))
 		{
@@ -3545,9 +3555,10 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "stage", stage, "evaluatedBlocks", evidence.size(), "nativePairs", margins.size(), "completeProjectedPairs", orientation.size());
 			if (allowGuaranteedPrefix)
 			{
-				row(out, "fixedPanelGate", POLICY_BLOCKS, "positiveWitnessesRequired", AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES,
+				row(out, "fixedPanelGate", POLICY_BLOCKS, "positiveWitnessesRequired", requiredPairs,
 					"allUnseenPairsCountAgainstIntervention", "true", "guaranteed", guaranteed);
 			}
+			if (directionalStock) { row(out, "stockDirection", stockDirection); }
 			row(out, "representativeFixtures", requiredWitnesses, "pending", pendingWitnesses.size(), "strataWithoutFixture", witnessPlan.withoutFixture());
 			row(out, "referenceArmPreference", Double.isNaN(nativePreference) ? "-" : nativePreference,
 				"projectionPreference", Double.isNaN(stockPreference) ? "-" : stockPreference, "candidate", candidate);
@@ -3560,11 +3571,44 @@ public final class AcademyInitialCurriculumFit072
 			};
 			row(out, "boundary", boundary, "requiredNext", requiredNext, "nativeCourseCredit", "NONE");
 			row(out, "driver", "fixture", "seed", "firstPhysical", "secondPhysical", "admission", "rawNativeDelta", "projectedChoiceNativeDelta");
-			for (var sample : evidence) { row(out, (Object[]) sample); }
+			for (var sample : evidence)
+			{
+				if (stockDirection == -1 && !sample[7].equals("-")) { sample[7] = Double.toHexString(-Double.parseDouble(sample[7])); }
+				row(out, (Object[]) sample);
+			}
 		}
 		return new PolicyProgress(new Assessment(buffer.toString(), accepted), boundary, next, margins.size(),
-			Set.copyOf(pendingWitnesses), witnessPlan.withoutFixture(), consumedReservations,
-			allowGuaranteedPrefix ? AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES : POLICY_BLOCKS);
+			Set.copyOf(pendingWitnesses), witnessPlan.withoutFixture(), consumedReservations, requiredPairs);
+	}
+
+	private static List<Double> orientedMargins(int direction, List<Double> margins)
+	{
+		return direction == -1 ? margins.stream().map(value -> -value).toList() : margins;
+	}
+
+	private static String stockCandidate(int direction)
+	{
+		return direction == -1 ? "RETAIN_STOCK_CONTROL" : "STOCK_ROLE_VARIANT";
+	}
+
+	private static int readFrozenStockDirection(ProofInput input, String fitPin) throws IOException
+	{
+		final var path = input.suppliedFit() == null ? proofPath(input, input.root().resolve("initial-policy-proofs"), Stage.FIT) : input.suppliedFit();
+		final var rows = Files.readAllLines(phaseProof(input.root(), path.toString(), fitPin));
+		require(!rows.isEmpty() && rows.getFirst().equals(String.join("\t", POLICY, input.plan(), input.index(), input.producer(), input.reader(),
+			input.unit(), "-", "-")) && rows.stream().anyMatch(row -> row.startsWith("stage\tFIT\t")), "same frozen stock policy FIT");
+		return stockDirection(rows);
+	}
+
+	static int stockDirection(List<String> proof) throws IOException
+	{
+		final var rows = proof.stream().filter(row -> row.startsWith("stockDirection\t")).toList();
+		require(rows.size() == 1 && (rows.getFirst().equals("stockDirection\t1") || rows.getFirst().equals("stockDirection\t-1"))
+			&& proof.contains("policyAgenda\t" + AcademyInitialCurriculum072.POLICY_AGENDA), "one frozen stock policy direction");
+		final int sign = rows.getFirst().endsWith("-1") ? -1 : 1;
+		require(proof.stream().anyMatch(row -> row.startsWith("referenceArmPreference\t") && row.endsWith("\tcandidate\t" + stockCandidate(sign))),
+			"stock policy disposition agrees with the frozen direction");
+		return sign;
 	}
 
 	private record WitnessPlan(Set<String> fixtures, Set<String> strata, int withoutFixture) { }

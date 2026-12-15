@@ -79,7 +79,8 @@ public final class AcademyInitialCurriculum072
 	static final String POLICY_RECOVERY = "initial-policy-recovery.tsv";
 	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
 	private static final String LEGACY_POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
-	static final String POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/2";
+	static final String PROJECTED_ABSTENTION_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/2";
+	static final String POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/3";
 	static final String[] POLICY_RECOVERY_COLUMNS = { "unit", "stage", "execution", "driver", "fixture", "replicate", "seed",
 		"recipeSeconds", "witnesses" };
 	private static final String[] DRIVER_COLUMNS = { "driver", "fixture", "levelMin", "levelMax", "distance", "source",
@@ -2601,7 +2602,7 @@ public final class AcademyInitialCurriculum072
 		if (rows.isEmpty()) { return ""; }
 		require(rows.size() == 1, "one frozen policy agenda");
 		final String agenda = rows.getFirst().substring(POLICY_AGENDA_FIELD.length() + 1);
-		require(agenda.equals(LEGACY_POLICY_AGENDA) || agenda.equals(POLICY_AGENDA), "known frozen policy agenda");
+		require(Set.of(LEGACY_POLICY_AGENDA, PROJECTED_ABSTENTION_AGENDA, POLICY_AGENDA).contains(agenda), "known frozen policy agenda");
 		return agenda;
 	}
 
@@ -2624,7 +2625,8 @@ public final class AcademyInitialCurriculum072
 				&& entry.getValue().units().contains(unit.id)).map(Map.Entry::getKey)
 				.sorted(policyOrder(OrderKey::replicate, OrderKey::fixture, pending)).toList();
 			final int enough = sorted.stream().allMatch(order -> order.execution() == Execution.POLICY_EPISODE)
-				? AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES : unit.minimum;
+				? panel.stage() == Stage.FIT ? AcademyAdaptivePlanner.STOCK_POLICY_FIT_WITNESSES : AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES
+				: unit.minimum;
 			int pairs = 0;
 			for (var order : sorted)
 			{

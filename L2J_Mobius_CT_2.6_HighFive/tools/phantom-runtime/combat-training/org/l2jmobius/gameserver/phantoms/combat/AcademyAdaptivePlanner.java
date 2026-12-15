@@ -24,6 +24,9 @@ final class AcademyAdaptivePlanner
 	private static final int SAMPLE = 24, ATTEMPTS = 48;
 	static final int STOCK_POLICY_POSITIVE_WITNESSES = java.util.stream.IntStream.rangeClosed(1, SAMPLE)
 		.filter(AcademyAdaptivePlanner::exactMajority).findFirst().orElseThrow();
+	// Selecting either sign in FIT must spend no more null-tail probability than the old single direction.
+	static final int STOCK_POLICY_FIT_WITNESSES = java.util.stream.IntStream.rangeClosed(STOCK_POLICY_POSITIVE_WITNESSES, SAMPLE)
+		.filter(count -> 2 * majorityTail(count) <= majorityTail(STOCK_POLICY_POSITIVE_WITNESSES)).findFirst().orElseThrow();
 	private static final double MARGIN = .025;
 	private static final String QUALIFICATION_FUTILE = "QUALIFICATION_FUTILE";
 	private static final String FIT_UNATTAINABLE = "FIT_UNATTAINABLE";
@@ -1069,6 +1072,23 @@ final class AcademyAdaptivePlanner
 			>= STOCK_POLICY_POSITIVE_WITNESSES;
 	}
 
+	static int stockPolicyFitDirection(List<Double> margins)
+	{
+		if (stockPolicyFitWitnesses(1, margins) >= STOCK_POLICY_FIT_WITNESSES) { return 1; }
+		return stockPolicyFitWitnesses(-1, margins) >= STOCK_POLICY_FIT_WITNESSES ? -1 : 0;
+	}
+
+	static boolean stockPolicyFitReachable(List<Double> margins)
+	{
+		return Math.max(stockPolicyFitWitnesses(1, margins), stockPolicyFitWitnesses(-1, margins)) + SAMPLE - margins.size()
+			>= STOCK_POLICY_FIT_WITNESSES;
+	}
+
+	private static long stockPolicyFitWitnesses(int direction, List<Double> margins)
+	{
+		return margins.stream().filter(value -> direction * value > MARGIN).count();
+	}
+
 	private static boolean equivalent(List<Double> values, double center, double tolerance)
 	{
 		// Zero outside the equivalence margin in 24 independent trials bounds the out-of-margin rate below 12% at 95%.
@@ -1077,13 +1097,18 @@ final class AcademyAdaptivePlanner
 
 	private static boolean exactMajority(int successes)
 	{
+		return 2d * majorityTail(successes) / (1L << SAMPLE) <= .05;
+	}
+
+	private static long majorityTail(int successes)
+	{
 		long term = 1, tail = 0;
 		for (int i = 0; i <= SAMPLE; i++)
 		{
 			if (i >= successes) { tail += term; }
 			term = term * (SAMPLE - i) / (i + 1);
 		}
-		return 2d * tail / (1L << SAMPLE) <= .05;
+		return tail;
 	}
 
 	Set<String> verifiedObjectives()

@@ -5,7 +5,7 @@ import java.util.List;
 /** Private fixed-input validation of partitioning and decisions. These checks never publish a generation. */
 public final class AcademyAdaptiveChecks
 {
-	public static void main(String[] args)
+	public static void main(String[] args) throws java.io.IOException
 	{
 		checkAdaptiveProducts();
 		checkAdaptiveComponent();
@@ -17,7 +17,39 @@ public final class AcademyAdaptiveChecks
 		checkQualificationFutility();
 		checkStageBounds();
 		checkGuaranteedStockPolicyPrefix();
+		checkDirectionalStockPolicy();
 		checkFirstArmScreen();
+	}
+
+	private static void checkDirectionalStockPolicy() throws java.io.IOException
+	{
+		final int fit = AcademyAdaptivePlanner.STOCK_POLICY_FIT_WITNESSES;
+		if (fit != 19 || AcademyAdaptivePlanner.stockPolicyFitReachable(java.util.Collections.nCopies(6, 0d)))
+		{ throw new AssertionError("A two-direction FIT must be stricter and count non-supporting pairs"); }
+		for (int direction : List.of(-1, 1))
+		{
+			final var thin = java.util.Collections.nCopies(fit - 1, direction * .1);
+			final var frozen = java.util.Collections.nCopies(fit, direction * .1);
+			if (AcademyAdaptivePlanner.stockPolicyFitDirection(thin) != 0 || !AcademyAdaptivePlanner.stockPolicyFitReachable(thin)
+				|| AcademyAdaptivePlanner.stockPolicyFitDirection(frozen) != direction
+				|| !AcademyAdaptivePlanner.stockPolicyGuaranteed(false, frozen.stream().map(value -> value * direction).toList())
+				|| AcademyAdaptivePlanner.stockPolicyGuaranteed(true, frozen.stream().map(value -> -value * direction).toList()))
+			{ throw new AssertionError("Insufficient FIT or a reversed held-out direction gained authority"); }
+		}
+		final String agenda = "policyAgenda\t" + AcademyInitialCurriculum072.POLICY_AGENDA;
+		final String retain = "referenceArmPreference\t-\tprojectionPreference\t-\tcandidate\tRETAIN_STOCK_CONTROL";
+		if (AcademyInitialCurriculumFit072.stockDirection(List.of(agenda, "stockDirection\t-1", retain)) != -1)
+		{ throw new AssertionError("The stock control proof was not read as the frozen choice"); }
+		try
+		{
+			AcademyInitialCurriculumFit072.stockDirection(List.of(agenda, "stockDirection\t1", retain));
+			throw new AssertionError("A contradictory direction and outcome gained authority");
+		}
+		catch (java.io.IOException expected)
+		{
+			if (!expected.getMessage().contains("disposition")) { throw expected; }
+		}
+		System.out.println("ACADEMY_STOCK_DIRECTIONAL_POLICY_OK fitWitnesses=19 qualificationBlindWitnesses=18 fixtureOnly=true");
 	}
 
 	private static void checkGuaranteedStockPolicyPrefix()

@@ -43,7 +43,7 @@ final class AcademyInitialRemainingWork072
 	private static final String NO_CREDIT = "NO_COURSE_CREDIT";
 
 	private record Input(Path root, String plan, String index, String trainer, String orders,
-		Map<String, AcademyInitialEvidence072.Issue> issued) { }
+		Map<String, AcademyInitialEvidence072.Issue> issued, boolean directionalPolicy) { }
 	private record Phase(String unit, Stage stage) implements Comparable<Phase>
 	{
 		@Override
@@ -84,7 +84,8 @@ final class AcademyInitialRemainingWork072
 			&& field(initial, "verifiedRows").equals("0") && field(reduced, "newCourseReceipts").equals("0"),
 			"same immutable initial programme and reduction");
 		final Path orders = table(reduction, reduced, ORDERS);
-		final var input = new Input(root, args[3], index, field(initial, "compiler"), digest(orders), AcademyInitialEvidence072.issued(root));
+		final var input = new Input(root, args[3], index, field(initial, "compiler"), digest(orders), AcademyInitialEvidence072.issued(root),
+			AcademyInitialCurriculum072.POLICY_AGENDA.equals(AcademyInitialCurriculum072.policyAgenda(initial)));
 		final var units = units(table(plan, initial, "initial-units.tsv"));
 		final var accepted = new TreeMap<Phase, String>();
 		final var replays = new HashSet<String>();
@@ -184,6 +185,7 @@ final class AcademyInitialRemainingWork072
 			&& lines.get(1).equals(policy ? "stage\tboundary\tfreshArms\trecoveryArms\tpairedBlocks\tproof\tproofSha256\tfreshFitPreparations"
 				: "stage\tboundary\tfreshAttempts\tproof\tproofSha256"), "same native family and phase codec");
 		String fit = "-", qual = "-";
+		int direction = 0;
 		for (int n = 2; n < lines.size(); n++)
 		{
 			final var stage = Stage.values()[n - 2];
@@ -200,7 +202,14 @@ final class AcademyInitialRemainingWork072
 			final String link = f[policy ? 5 : 3].replace('\\', '/');
 			require(link.matches("initial-(mechanical|policy|observed-law|effect-outcome)-proofs/[a-f0-9]{64}\\.tsv"),
 				"native phase proof from the owned bank");
-			phase(input, work, unit, stage, fit, qual, expected, link, exact(input.root().resolve(link), pin, 128 * 1024), policy, law);
+			final var proof = exact(input.root().resolve(link), pin, 128 * 1024);
+			if (policy && input.directionalPolicy() && work.contract().startsWith("STOCK_POLICY/"))
+			{
+				final int proven = AcademyInitialCurriculumFit072.stockDirection(proof);
+				require(stage == Stage.FIT || proven == direction, "QUAL and BLIND keep the frozen FIT stock direction");
+				direction = proven;
+			}
+			phase(input, work, unit, stage, fit, qual, expected, link, proof, policy, law, direction);
 			final var previous = accepted.putIfAbsent(new Phase(unit, stage), pin);
 			require(previous == null || previous.equals(pin), "conflicting native phase proofs");
 			if (stage == Stage.FIT) { fit = pin; }
@@ -209,7 +218,7 @@ final class AcademyInitialRemainingWork072
 	}
 
 	private static void phase(Input in, Unit work, String unit, Stage stage, String fit, String qual, String boundary, String link,
-		List<String> content, boolean policy, boolean law) throws IOException
+		List<String> content, boolean policy, boolean law, int direction) throws IOException
 	{
 		require(content.size() >= 5, "replayed native observation proof");
 		final String codec = content.getFirst().split("\t", -1)[0];
@@ -244,8 +253,8 @@ final class AcademyInitialRemainingWork072
 				&& codec.equals("ACADEMY_INITIAL_POLICY_FIT/2")
 				&& content.stream().anyMatch(line -> line.startsWith("representativeFixtures\t")
 					&& line.endsWith("\tpending\t0\tstrataWithoutFixture\t0"))
-				&& content.stream().anyMatch(line -> line.startsWith("referenceArmPreference\t")
-					&& (line.endsWith("\tcandidate\tSTOCK_ROLE_VARIANT") || line.endsWith("\tcandidate\tFOLLOW_CURRENT_STOCK_PROJECTION"))),
+				&& (direction != 0 || content.stream().anyMatch(line -> line.startsWith("referenceArmPreference\t")
+					&& (line.endsWith("\tcandidate\tSTOCK_ROLE_VARIANT") || line.endsWith("\tcandidate\tFOLLOW_CURRENT_STOCK_PROJECTION")))),
 				"accepted independent policy gate");
 		}
 		else

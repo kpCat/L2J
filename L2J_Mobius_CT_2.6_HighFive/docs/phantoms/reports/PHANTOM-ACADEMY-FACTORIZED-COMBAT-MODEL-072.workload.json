@@ -258,14 +258,14 @@
     ],
     "historicalSamePhaseAttemptCapReduction": 1203,
     "successfulPathConditionalSharedLawArms": 4088,
-    "successfulPathConditionalPolicyArms": 122,
+    "successfulPathConditionalPolicyArms": 118,
     "upperPathPairedRecoveryArms": 3744,
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
-      29996,
+      30000,
       44951
     ],
     "ifNativeLawScopesRunSeparately": [
-      33428,
+      33432,
       48383
     ],
     "phaseSweepExtra": 490,
@@ -278,20 +278,151 @@
     "rateBeforeUtilizationToFit14DaysWithSharedPhases": 167.22842261904762,
     "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 179.99627976190476,
     "conditionalCalendarDays": [
-      7.583940129449838,
+      7.584951456310679,
       11.36503843042071
     ],
     "separateScopeConditionalCalendarDays": [
-      8.451658576051779,
+      8.452669902912621,
       12.232756877022652
     ],
     "compressionVsOneNativeArmPerOpenId": [
       7.098129073880448,
-      10.637018269102548
+      10.6356
     ],
     "conditionalHeadroom14Days": 10421,
     "separateScopeHeadroom14Days": 6989,
     "qualifiedFullCourseEta": null
+  },
+  "frozenStockPolicyDirection": {
+    "contract": "ACADEMY_POLICY_WITNESSES_FIRST/3",
+    "fixedPanelPairs": 24,
+    "fitWitnessesForEitherDirection": 19,
+    "frozenQualificationAndBlindWitnesses": 18,
+    "twoSidedFitNullTail": 0.006610751152038574,
+    "priorSingleDirectionNullTail": 0.011327922344207764,
+    "mainPhysicalArms": 22211,
+    "retainedNativeFitAndOriginalBlindByteIdentical": true,
+    "plannedStockPolicyFamilies": 6,
+    "nativePilot": {
+      "contract": "STOCK_POLICY/PVE/PARTY",
+      "layout": "8x9",
+      "memberLinks": 36256,
+      "nativeArms": 2,
+      "paired": 0,
+      "wallMs": 76876,
+      "cpuMs": 51078,
+      "admission": "UNMATCHED_POLICY_STATE",
+      "dispatchBoundary": "REQUIRED_FIXTURE_EXHAUSTED",
+      "qualOrBlindIssued": 0
+    },
+    "uncoveredRecoveryWitnesses": {
+      "totalWitnesses": 612,
+      "noRecovery": 349,
+      "families": {
+        "STOCK_POLICY/PVE/PARTY": {
+          "BLIND": {
+            "witnesses": 72,
+            "noRecovery": 48
+          },
+          "FIT": {
+            "witnesses": 72,
+            "noRecovery": 48
+          },
+          "QUALIFICATION": {
+            "witnesses": 72,
+            "noRecovery": 48
+          }
+        },
+        "STOCK_POLICY/RAID_UNGUARDED/PARTY": {
+          "BLIND": {
+            "witnesses": 9,
+            "noRecovery": 0
+          },
+          "FIT": {
+            "witnesses": 10,
+            "noRecovery": 0
+          },
+          "QUALIFICATION": {
+            "witnesses": 9,
+            "noRecovery": 1
+          }
+        },
+        "STOCK_POLICY/RAID_WITH_GUARDS/PARTY": {
+          "BLIND": {
+            "witnesses": 11,
+            "noRecovery": 0
+          },
+          "FIT": {
+            "witnesses": 11,
+            "noRecovery": 0
+          },
+          "QUALIFICATION": {
+            "witnesses": 11,
+            "noRecovery": 0
+          }
+        },
+        "STOCK_POLICY/PVP/SOLO": {
+          "BLIND": {
+            "witnesses": 20,
+            "noRecovery": 11
+          },
+          "FIT": {
+            "witnesses": 20,
+            "noRecovery": 12
+          },
+          "QUALIFICATION": {
+            "witnesses": 19,
+            "noRecovery": 10
+          }
+        },
+        "STOCK_POLICY/PVP/PARTY": {
+          "BLIND": {
+            "witnesses": 72,
+            "noRecovery": 48
+          },
+          "FIT": {
+            "witnesses": 72,
+            "noRecovery": 48
+          },
+          "QUALIFICATION": {
+            "witnesses": 72,
+            "noRecovery": 48
+          }
+        },
+        "STOCK_POLICY/PVE/SOLO": {
+          "BLIND": {
+            "witnesses": 20,
+            "noRecovery": 9
+          },
+          "FIT": {
+            "witnesses": 19,
+            "noRecovery": 10
+          },
+          "QUALIFICATION": {
+            "witnesses": 21,
+            "noRecovery": 8
+          }
+        }
+      }
+    },
+    "previousReplay": {
+      "replayedPhases": 3,
+      "byteIdentical": true,
+      "newNativeArms": 0,
+      "summarySha256": "099d65142c7d4909cf42d57b6a6d584c5e9c8ca967efb55f7c86a133e3207073"
+    },
+    "newCourseCredit": 0,
+    "pins": {
+      "build/AcademyFrozenStockChoiceTrainer.jar": "50ac819b34d5effd34539697cef1a8fb33ef913054ef2075ba41e6a9d88ed428",
+      "frozen-stock-choice-course/summary.tsv": "261773f1c6cf8db96b1788e76168944ab46c8bd22201a114cc65ea4c2ed3b253",
+      "frozen-stock-choice-agenda/summary.tsv": "b834fd057f3c858b502a1a631af6908307b5c2d8d9861e2519fc9b3bae80bcc4",
+      "frozen-stock-choice-agenda/initial-orders.tsv": "e1505614932006873cdfd7b3f81bdda823848d0edac00b81bef2127cb0bc7c8c",
+      "frozen-stock-choice-cost/summary.tsv": "1a57ed4658a880942193384f39f58b090c72d6579837ed2043d7f589fcc97ef0",
+      "frozen-stock-choice-reader/family-agenda.tsv": "8a480907a14d9c4ce326f854cfae7ca84646cbecec50ee7c2c968dfd6b88ec7d",
+      "frozen-stock-choice-checks.log": "4956cbb835678fa527e543b6dc7b26727a9726d73cd20a7283bd79f18100227f",
+      "frozen-stock-choice-pve-party-fit": "40f99d8cf280c72dd7fa5a6f569543d9ad6cf7e36502e7e3ac1665a8b5c047d5",
+      "frozen-stock-choice-party-pilot.log": "a08ffa6c4ed96e87571bae00bbd0b6cfe947a827f7f37032f6f5e1834ad15184"
+    }
   },
   "stockRoleEquivalence": {
     "contract": "ACADEMY_STOCK_ROLE_EQUIVALENCE/1/SAME_KNOWLEDGE/SINGLETON_ROSTER",
