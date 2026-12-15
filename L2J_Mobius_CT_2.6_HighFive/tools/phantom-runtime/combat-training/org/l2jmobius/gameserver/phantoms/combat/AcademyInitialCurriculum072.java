@@ -78,7 +78,8 @@ public final class AcademyInitialCurriculum072
 	private static final String PVP_FIT_RESERVES = "initial-pvp-fit-reserves.tsv";
 	static final String POLICY_RECOVERY = "initial-policy-recovery.tsv";
 	static final String POLICY_WITNESS_RETRIES = "initial-policy-witness-retries.tsv";
-	static final String POLICY_SHARED_RECOVERY = "ACADEMY_POLICY_RECOVERY/2";
+	private static final String STOCK_SHARED_POLICY_RECOVERY = "ACADEMY_POLICY_RECOVERY/2";
+	private static final String POLICY_SHARED_RECOVERY = "ACADEMY_POLICY_RECOVERY/3";
 	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
 	private static final String LEGACY_POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
 	static final String PROJECTED_ABSTENTION_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/2";
@@ -202,7 +203,7 @@ public final class AcademyInitialCurriculum072
 	private record Membership(Unit unit, Probe probe) { }
 	record PhaseRepair(int before, int afterSingleMoves, int exchanges, List<Need> residual) { }
 	private record NativeFit(String source, String driver, String fixture, String first, String second) { }
-	private record PvpPanel(int original, int retiredFit, int additionalFit) { }
+	private record PvpPanel(int original, int retiredFit, int additionalFit, int conditionalRecovery) { }
 	private record Budget(long separate, long joint, long repeats, long missing, long strata, long originalBlind, long historyReserve,
 		Map<Execution, Long> scheduledByRoute, Map<Execution, Long> recipeSecondsByRoute,
 		Map<Stage, Long> executablePolicy, Map<Stage, Long> openPolicy, Map<Stage, Long> executableEffect, Map<Stage, Long> policyInputDeferred,
@@ -314,6 +315,7 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, Lane> lanes;
 	private final Map<String, RankProgram> programs = new TreeMap<>();
 	private final Map<String, Scene> scenes = new HashMap<>();
+	private final Map<String, Probe> pvpRecoveryByWitness = new HashMap<>();
 	private final Map<String, Short> secondsByFixture = new HashMap<>();
 	private final List<String[]> feedback = new ArrayList<>();
 	private final List<NativeFit> nativeFit = new ArrayList<>();
@@ -1062,6 +1064,7 @@ public final class AcademyInitialCurriculum072
 			for (var reason : deficitReasons.entrySet()) { row(summary, "remainingPhaseDeficit", reason.getKey(), reason.getValue()); }
 			row(summary, "pvpDecisionFrames", pvpFrames.original());
 			row(summary, "pvpRetiredFitFramesAndAdditionalReservations", pvpFrames.retiredFit(), pvpFrames.additionalFit());
+			row(summary, "pvpConditionalRecoveryFrames", pvpFrames.conditionalRecovery(), "NO_ADDITIONAL_PRIMARY_ARMS");
 			row(summary, "hypothesizedProofUnits", units.size());
 			row(summary, "stockCompositionContract", AcademyMechanisticModel.DIRECT_COMPOSITION_SCHEMA);
 			row(summary, "stockBasicLaunchCompositionContract", AcademyInitialEffectOutcome072.LAUNCH_COMPOSITION);
@@ -1186,7 +1189,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "independentSeedReplicateJobsWithinSinglePhase", budget.repeats());
 			row(summary, "missingPhaseMinimumJobs", budget.missing());
 			row(summary, "missingNamedStratumWitnessSlots", budget.strata());
-			row(summary, "policyRecoveryContract", POLICY_SHARED_RECOVERY, "FAILED_STOCK_WITNESS_RETRIES_SHARE_THE_EXISTING_PHASE_ALLOWANCE",
+			row(summary, "policyRecoveryContract", POLICY_SHARED_RECOVERY, "FAILED_WITNESSES_DRAW_FROM_THE_EXISTING_PHASE_ALLOWANCE",
 				"FIXED_SAMPLE_AND_PHASE_GATES");
 			row(summary, "policyRecoveryArmsAndSceneSeconds", budget.policyRecovery().arms(), budget.policyRecovery().seconds());
 			row(summary, "successfulPolicyArmsAndSceneSecondsAvoided", budget.successfulPolicySavings().arms(), budget.successfulPolicySavings().seconds());
@@ -1817,6 +1820,7 @@ public final class AcademyInitialCurriculum072
 		final var distinctFrames = new HashSet<String>();
 		final var compositions = new HashMap<String, Stage>();
 		final var retired = new ArrayList<AcademyPvpDecisionPlan.Trial>();
+		final var primary = new ArrayList<AcademyPvpDecisionPlan.Trial>();
 		try (var in = reader(source); var out = writer(this.out.resolve("pvp-frames.tsv"));
 			var reserveLog = writer(this.out.resolve(PVP_FIT_RESERVES)))
 		{
@@ -1836,11 +1840,14 @@ public final class AcademyInitialCurriculum072
 				final var previous = compositions.putIfAbsent(fields[5], stage);
 				require(previous == null || previous == stage, "opponent roster never reused across phases");
 				final var probe = bindPvp(fields[1], objective, stage, recipe);
+				final var partition = stage == Stage.BLIND ? AcademyPvpDecisionPlan.Stage.BLIND_RESERVED : AcademyPvpDecisionPlan.Stage.valueOf(stage.name());
+				final var trial = new AcademyPvpDecisionPlan.Trial(fields[1], partition,
+					fields[3], fields[4], fields[5], objective, recipe);
 				if (stage == Stage.FIT && !units.get(pvpUnit(objective)).pool.containsKey(probe.fixture()))
 				{
-					retired.add(new AcademyPvpDecisionPlan.Trial(fields[1], AcademyPvpDecisionPlan.Stage.FIT,
-						fields[3], fields[4], fields[5], objective, recipe));
+					retired.add(trial);
 				}
+				else { primary.add(trial); }
 				row(out, objective.id(), probe.fixture(), stage, fields[3], fields[4], fields[5], fields[9]);
 				frames++;
 			}
@@ -1864,30 +1871,71 @@ public final class AcademyInitialCurriculum072
 				}
 				final var probe = bindPvp(replacement.layout(), replacement.objective(), Stage.FIT, replacement.fixture());
 				require(units.get(pvpUnit(replacement.objective())).pool.containsKey(probe.fixture()), "new FIT fixture is eligible");
+				require(compositions.putIfAbsent(replacement.composition(), Stage.FIT) == null, "the replacement uses a new opponent composition");
+				primary.add(replacement);
 				row(out, probe.id(), probe.fixture(), Stage.FIT, replacement.actorSource(), replacement.opponentSource(), replacement.composition(),
 					new Job(0, 0, 0, false, replacement.fixture()).encode());
 				row(reserveLog, replacement.layout(), original.objective().id(), probe.id(), replacement.opponentSource(),
 					replacement.composition(), "RESERVED_NO_CREDIT");
 			}
-			return new PvpPanel(frames, retired.size(), reserves.size());
+			final var recovery = AcademyPvpDecisionPlan.phaseReserves(programme, index, primary, compositions.keySet(), this::matchesPvpRecovery);
+			for (var original : primary)
+			{
+				final var replacement = recovery.get(original.objective().fixturePin());
+				if (replacement == null) { continue; }
+				final Stage stage = pvpStage(replacement.stage());
+				final var profile = scene(replacement.fixture());
+				final var probe = pvpProbe(replacement.layout(), replacement.objective(), stage, profile);
+				require(scenes.putIfAbsent(probe.fixture(), profile) == null && fixedPhaseFixtures.add(probe.fixture())
+					&& pvpRecoveryByWitness.putIfAbsent(original.objective().fixturePin(), probe) == null
+					&& policyCombatStates.add(AcademyInitialPolicyFixtures072.statePin(replacement.fixture())),
+					"conditional recovery preserves the sealed PvP phase");
+				secondsByFixture.put(probe.fixture(), (short) replacement.fixture().durationSeconds());
+				row(out, probe.id(), probe.fixture(), stage, replacement.actorSource(), replacement.opponentSource(), replacement.composition(),
+					new Job(0, 0, 0, false, replacement.fixture()).encode());
+			}
+			return new PvpPanel(frames, retired.size(), reserves.size(), recovery.size());
 		}
+	}
+
+	private boolean matchesPvpRecovery(AcademyPvpDecisionPlan.Trial original, AcademyPvpDecisionPlan.Trial candidate)
+	{
+		final var fixture = candidate.objective().fixturePin();
+		final var donor = AcademyObjectivePlan.decode(candidate.opponentSource()).fixturePin();
+		final var anchor = units.get(pvpUnit(original.objective())).pool.get(original.objective().fixturePin());
+		if (anchor == null || protectedFixtures.contains(fixture) || protectedFixtures.contains(donor)
+			|| fixedPhaseFixtures.contains(fixture) || issuedFixtures.containsKey(fixture) || scenes.containsKey(fixture)
+			|| policyCombatStates.contains(AcademyInitialPolicyFixtures072.statePin(candidate.fixture())))
+		{ return false; }
+		final var probe = pvpProbe(candidate.layout(), candidate.objective(), pvpStage(candidate.stage()), scene(candidate.fixture()));
+		return probe.strata().containsAll(anchor.strata()) && policySourceForStage(probe, probe.stage());
+	}
+
+	private static Stage pvpStage(AcademyPvpDecisionPlan.Stage stage)
+	{
+		return stage == AcademyPvpDecisionPlan.Stage.BLIND_RESERVED ? Stage.BLIND : Stage.valueOf(stage.name());
 	}
 
 	private Probe bindPvp(String layout, Objective objective, Stage stage, Recipe recipe) throws IOException
 	{
-		final var features = new ArrayList<>(strata(objective));
 		final var profile = scene(recipe);
 		scenes.putIfAbsent(objective.fixturePin(), profile);
 		if (AcademyInitialPolicyFixtures072.supports(recipe))
 		{ policyCombatStates.add(AcademyInitialPolicyFixtures072.statePin(recipe)); }
-		features.addAll(profile.strata());
-		features.add("layout=" + layout);
-		final var probe = new Probe(objective.id(), objective.fixturePin(), stage, Execution.PVP_COMPARISON, List.copyOf(features));
+		final var probe = pvpProbe(layout, objective, stage, profile);
 		require(fixedPhaseFixtures.add(probe.fixture()) || issuedFixtures.containsKey(probe.fixture()), "distinct PvP fixture");
 		secondsByFixture.putIfAbsent(probe.fixture(), (short) recipe.durationSeconds());
 		final int minimum = AcademyAdaptivePlanner.eligibleJobsPerStage(objective.product()) / probe.arms();
 		add(Work.POLICY, "p/" + objective.product() + "/DIRECT_OPENING", probe, minimum, new ArrayList<>());
 		return probe;
+	}
+
+	private Probe pvpProbe(String layout, Objective objective, Stage stage, Scene profile)
+	{
+		final var features = new ArrayList<>(strata(objective));
+		features.addAll(profile.strata());
+		features.add("layout=" + layout);
+		return new Probe(objective.id(), objective.fixturePin(), stage, Execution.PVP_COMPARISON, List.copyOf(features));
 	}
 
 	private static String pvpUnit(Objective objective)
@@ -2610,6 +2658,12 @@ public final class AcademyInitialCurriculum072
 
 	static boolean sharedPolicyRecovery(List<String> manifest)
 	{
+		return projectedPolicyRecovery(manifest)
+			|| manifest.stream().anyMatch(line -> line.startsWith("policyRecoveryContract\t" + STOCK_SHARED_POLICY_RECOVERY + "\t"));
+	}
+
+	static boolean projectedPolicyRecovery(List<String> manifest)
+	{
 		return manifest.stream().anyMatch(line -> line.startsWith("policyRecoveryContract\t" + POLICY_SHARED_RECOVERY + "\t"));
 	}
 
@@ -2703,14 +2757,18 @@ public final class AcademyInitialCurriculum072
 				{
 					durations.add(writePolicyReserve(out, panel, option, used, seeds));
 				}
-				if (panel.unit().contract.startsWith("STOCK_POLICY/") && !options.isEmpty())
+				if (!options.isEmpty())
 				{
 					for (var probe : panel.primary())
 					{
-						if (witnesses.containsKey(probe.fixture()))
-						{
-							durations.add(writePolicyReserve(retries, panel, new PolicyOption(probe, List.of(probe.fixture())), used, seeds));
-						}
+						if (!witnesses.containsKey(probe.fixture())) { continue; }
+						final var pvpReserve = pvpRecoveryByWitness.get(probe.fixture());
+						final var spare = pvpReserve != null || probe.execution() == Execution.POLICY_EPISODE ? null : candidates.stream()
+							.filter(option -> option.probe().execution() == probe.execution() && option.witnesses().contains(probe.fixture()))
+							.findFirst().orElse(null);
+						if (spare != null) { candidates.remove(spare); }
+						final var recovery = new PolicyOption(pvpReserve != null ? pvpReserve : spare == null ? probe : spare.probe(), List.of(probe.fixture()));
+						durations.add(writePolicyReserve(retries, panel, recovery, used, seeds));
 					}
 				}
 				arms += 2L * options.size();

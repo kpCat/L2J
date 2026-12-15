@@ -200,39 +200,49 @@ final class AcademyPvpDecisionPlan
 	static Map<String, Trial> fitReserves(Path programme, String index, List<Trial> retired, Set<String> reservedCompositions,
 		BiPredicate<Trial, Trial> admissible) throws IOException
 	{
-		if (retired.isEmpty()) { return Map.of(); }
-		final var used = new HashSet<>(reservedCompositions);
-		final var pools = new HashMap<Pool, List<Opponents>>();
 		for (Trial trial : retired)
 		{
 			if (trial.stage() != Stage.FIT) { throw new IOException("ACADEMY_PVP_RESERVE_OUTSIDE_FIT"); }
-			pools.computeIfAbsent(new Pool(trial.fixture().arena(), trial.objective().rightSize(), Stage.FIT), unused -> new ArrayList<>());
+		}
+		return phaseReserves(programme, index, retired, reservedCompositions, admissible);
+	}
+
+	/** Reserve another stock opponent composition from the same independent partition. */
+	static Map<String, Trial> phaseReserves(Path programme, String index, List<Trial> originals, Set<String> reservedCompositions,
+		BiPredicate<Trial, Trial> admissible) throws IOException
+	{
+		if (originals.isEmpty()) { return Map.of(); }
+		final var used = new HashSet<>(reservedCompositions);
+		final var pools = new HashMap<Pool, List<Opponents>>();
+		for (Trial trial : originals)
+		{
+			pools.computeIfAbsent(new Pool(trial.fixture().arena(), trial.objective().rightSize(), trial.stage()), unused -> new ArrayList<>());
 		}
 		final var baseline = AcademyProgram070.visitDriverRecipes(programme, AcademyPvpDecisionPlan::source, (objective, recipe) ->
 		{
 			if (!ordinary(recipe) || !objective.matchesFixture(recipe)) { return; }
-			final var pool = pools.get(new Pool(recipe.arena(), objective.rightSize(), Stage.FIT));
-			if (pool == null) { return; }
 			final String roster = composition(recipe);
-			if (used.contains(roster) || partition(roster) != Stage.FIT) { return; }
+			if (used.contains(roster)) { return; }
+			final var pool = pools.get(new Pool(recipe.arena(), objective.rightSize(), partition(roster)));
+			if (pool == null) { return; }
 			pool.add(new Opponents(new Scene(objective, recipe), recipe.setup().right().getFirst().level(),
 				roster, digest("OPPONENT_ORDER", roster, objective.id())));
 		});
 		if (!baseline.index().equals(index)) { throw new IOException("ACADEMY_PVP_RESERVE_INDEX"); }
 		final var replacements = new HashMap<String, Trial>();
-		for (Trial original : retired)
+		for (Trial original : originals)
 		{
-			final var pool = pools.get(new Pool(original.fixture().arena(), original.objective().rightSize(), Stage.FIT));
+			final var pool = pools.get(new Pool(original.fixture().arena(), original.objective().rightSize(), original.stage()));
 			pool.sort(Comparator.comparingInt((Opponents donor) -> Math.abs(donor.level() - original.fixture().level()))
 				.thenComparing(Opponents::order));
 			for (Opponents donor : pool)
 			{
 				if (used.contains(donor.composition())) { continue; }
 				final String opponent = donor.source().source().id();
-				final var fixture = fixture(original.fixture(), donor.source().recipe(), Stage.FIT, original.actorSource(), opponent);
+				final var fixture = fixture(original.fixture(), donor.source().recipe(), original.stage(), original.actorSource(), opponent);
 				final var prior = original.objective();
 				final var objective = AcademyObjectivePlan.decode(prior.id().substring(0, prior.id().indexOf('^') + 1) + Job.fixturePin(fixture));
-				final var candidate = checkedTrial(original.layout(), Stage.FIT, original.actorSource(), opponent, donor, objective, fixture);
+				final var candidate = checkedTrial(original.layout(), original.stage(), original.actorSource(), opponent, donor, objective, fixture);
 				if (!admissible.test(original, candidate)) { continue; }
 				used.add(donor.composition());
 				replacements.put(prior.fixturePin(), candidate);

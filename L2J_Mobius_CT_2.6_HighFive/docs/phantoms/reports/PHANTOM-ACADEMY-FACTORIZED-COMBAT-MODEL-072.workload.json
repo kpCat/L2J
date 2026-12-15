@@ -252,6 +252,7 @@
     "primaryPhysicalArms": 22211,
     "originalBlindFullCycleReserve": 3744,
     "nativePvpPreparations": 81,
+    "upperPathAdditionalPvpPreparations": 77,
     "historicalContinuationArmsBeforeSamePhaseSharing": [
       7608,
       15812
@@ -262,11 +263,11 @@
     "upperPathPairedRecoveryArms": 3744,
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
       30000,
-      44951
+      45028
     ],
     "ifNativeLawScopesRunSeparately": [
       33432,
-      48383
+      48460
     ],
     "phaseSweepExtra": 490,
     "separateScopeExtra": 3922,
@@ -275,23 +276,107 @@
     "historicalAttemptsPerHour": 206,
     "capacityUtilizationPercent": 80,
     "capacity14CalendarDays": 55372,
-    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 167.22842261904762,
-    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 179.99627976190476,
+    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 167.51488095238093,
+    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 180.28273809523807,
     "conditionalCalendarDays": [
       7.584951456310679,
-      11.36503843042071
+      11.384506472491909
     ],
     "separateScopeConditionalCalendarDays": [
       8.452669902912621,
-      12.232756877022652
+      12.25222491909385
     ],
     "compressionVsOneNativeArmPerOpenId": [
-      7.098129073880448,
+      7.085990938971307,
       10.6356
     ],
-    "conditionalHeadroom14Days": 10421,
-    "separateScopeHeadroom14Days": 6989,
+    "conditionalHeadroom14Days": 10344,
+    "separateScopeHeadroom14Days": 6912,
     "qualifiedFullCourseEta": null
+  },
+  "projectedWitnessRecovery": {
+    "contract": "ACADEMY_POLICY_RECOVERY/3",
+    "pairedFamilies": 26,
+    "availableWitnessOptions": 1808,
+    "reservationArms": 3744,
+    "upperConfiguredRecoverySceneSeconds": 44948,
+    "projected": {
+      "witnesses": 1196,
+      "sameRecipeOptions": 612,
+      "newRepresentativeOptions": 584,
+      "hasDistinctIncludingFixed": 635,
+      "noRecovery": 0,
+      "distinctPhaseSlots": {
+        "QUALIFICATION": 190,
+        "FIT": 204,
+        "BLIND": 190
+      }
+    },
+    "projectedWithoutDistinctRepresentative": 561,
+    "groupPvp": {
+      "witnesses": 216,
+      "sameRecipeOptions": 14,
+      "newRepresentativeOptions": 202,
+      "hasDistinctIncludingFixed": 202,
+      "noRecovery": 0,
+      "distinctPhaseSlots": {
+        "FIT": 68,
+        "QUALIFICATION": 66,
+        "BLIND": 68
+      }
+    },
+    "pvpReserveRosterFrames": {
+      "boundReserveFrames": 229,
+      "scheduledReserveByPhase": {
+        "FIT": 77,
+        "QUALIFICATION": 75,
+        "BLIND": 77
+      },
+      "pvpFramesPooledWithOtherPhases": 0
+    },
+    "initialFailure": {
+      "admission": "PREPARATION_CONTEXT",
+      "layout": "p26"
+    },
+    "nativePilot": {
+      "preparations": 4,
+      "nativeArms": 5,
+      "nativeRecoveryArms": 1,
+      "admissiblePairs": 1,
+      "openWitnesses": 71,
+      "recovery": {
+        "target": "16a5dd7977b1e6b81d23ac3bc70df072bf14e7f6913ad805b2f731eda2818bc6",
+        "replacement": "2edde6261b79baf4f4678f083b67bc5c2b0fbdf1d02ab54f35fcd5523057a582",
+        "originalAdmission": "INCOMPLETE_TRAJECTORY",
+        "admission": "INCOMPLETE_TRAJECTORY",
+        "layout": "p73",
+        "distinct": true
+      },
+      "qualifiedPhases": 0,
+      "originalAndResumeReplayByteIdentical": true,
+      "replayNewArms": 0,
+      "newCourseCredit": 0
+    },
+    "pins": {
+      "build/AcademyPhaseRosterRecoveryTrainer.jar": "e93597535798acdad650e6b7c98615636ba8c10aa19c8739ace6e7d9326ea07e",
+      "phase-roster-recovery-course/summary.tsv": "31aef9ed52917b57ce1d57b42847a27f14ca5681639ad9aa0b815cbf2bf8389b",
+      "phase-roster-recovery-course/pvp-frames.tsv": "fb87b594eca09afc39a6bf65cb23c64ee5a0d2460deb3a0db64d1646b071fd1f",
+      "phase-roster-recovery-course/initial-policy-witness-retries.tsv": "f79f716a3865e36a55d20938d72ca3f9b7fa58fb2538add9e693ec2fc2416348",
+      "phase-roster-recovery-cost/summary.tsv": "a9a3788646d6ba8b7621d36a1f186120b04f26ec7ca0398139be02b78ea23d80",
+      "phase-roster-recovery-agenda/summary.tsv": "4ca6d0a0f6858753c0d9acbd89f8d524bc9f1fb0085cf68c809453df316379c9",
+      "phase-roster-recovery-agenda/initial-orders.tsv": "1c571db4f8dab33e82f8daf2484cc108639c0ca9df565724c2947c2e83208204",
+      "phase-roster-recovery-reader/family-agenda.tsv": "1d6f1485274c4a21abdab06b27523fbde00f444b85840fa33623abc998ce5e48",
+      "phase-roster-recovery-pvp-fit": "43b40d2b5e319a655e7f5d73ca9e44b0f458321a5df1e87f4fb3621df6ce80d7",
+      "phase-roster-recovery-pvp-replay": "43b40d2b5e319a655e7f5d73ca9e44b0f458321a5df1e87f4fb3621df6ce80d7",
+      "phase-roster-recovery-pvp-resume": "b8a520c591d659c1073a70059fbd244680de4c19c574827cb420e23665708dc2",
+      "phase-roster-recovery-pvp-resume-replay": "b8a520c591d659c1073a70059fbd244680de4c19c574827cb420e23665708dc2",
+      "phase-roster-recovery-pvp-resume-native.log": "228f78098c53aaad25c1f96555fbd6ac3b99ffb08d37b3a3489f2cb79cce6a2f",
+      "phase-roster-recovery-pvp-pilot.log": "1d685758bd6bc583173cf466b12bfbbd53a0623bf9e4c901ae8ccfce801a44c9",
+      "projected-witness-recovery-pvp-fit": "660de360260e506c9f4751c96fe87916685c41302922b2b216f252a8fee4ea4e",
+      "projected-witness-recovery-pvp-pilot.log": "7fd10f3a0065009ad53bfe3ef5b6998a67595069c1351f13340b5c465f18bc51",
+      "build/AcademyProjectedWitnessRecoveryTrainer.jar": "32e6efd685960960d73f484381f05b631b18f6258a6d8a277c82466e94f2e2c1",
+      "projected-witness-recovery-course/summary.tsv": "5f916f8c2417353ac4ecd7d2f0ae6bb7afe1833a7bdcd2cd8f8bd81f2f665cf7"
+    }
   },
   "pooledStockWitnessRecovery": {
     "contract": "ACADEMY_POLICY_RECOVERY/2",

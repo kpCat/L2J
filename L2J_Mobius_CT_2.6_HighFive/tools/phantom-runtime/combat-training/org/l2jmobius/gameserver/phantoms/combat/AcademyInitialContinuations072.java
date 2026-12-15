@@ -261,18 +261,27 @@ public final class AcademyInitialContinuations072
 		final String recovery = AcademyInitialCurriculum072.POLICY_RECOVERY;
 		if (initial.stream().anyMatch(line -> line.startsWith("fileSha256\t" + recovery + "\t")))
 		{
-			try (var in = reader(table(plan, initial, recovery)))
-			{
-				header(in, AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS);
-				for (String line; (line = in.readLine()) != null;)
-				{
-					final var f = line.split("\t", -1);
-					require(f.length == AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS.length, "sealed policy reserve");
-					if (f[1].equals("FIT") && f[2].equals("PVP_COMPARISON")) { frames.add(f[3] + "\n" + f[4]); }
-				}
-			}
+			addPvpPreparationFrames(table(plan, initial, recovery), frames);
+		}
+		if (AcademyInitialCurriculum072.projectedPolicyRecovery(initial))
+		{
+			addPvpPreparationFrames(table(plan, initial, AcademyInitialCurriculum072.POLICY_WITNESS_RETRIES), frames);
 		}
 		return new long[] { primary, frames.size() };
+	}
+
+	private static void addPvpPreparationFrames(Path file, Set<String> frames) throws IOException
+	{
+		try (var in = reader(file))
+		{
+			header(in, AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS.length, "sealed policy reserve");
+				if (f[1].equals("FIT") && f[2].equals("PVP_COMPARISON")) { frames.add(f[3] + "\n" + f[4]); }
+			}
+		}
 	}
 
 	private static Map<String, DeferredCost> deferredCost(Path plan, List<String> manifest) throws IOException
@@ -319,12 +328,13 @@ public final class AcademyInitialContinuations072
 		if (manifest.stream().noneMatch(line -> line.startsWith("fileSha256\t" + file + "\t"))) { return new long[2]; }
 		final var totals = pair(manifest, "policyRecoveryArmsAndSceneSeconds", 2);
 		final var durations = new HashMap<String, List<Integer>>();
-		readPolicyReserveDurations(table(plan, manifest, file), durations, false);
+		readPolicyReserveDurations(table(plan, manifest, file), durations, false, false);
 		final var caps = new HashMap<String, Integer>();
 		durations.forEach((panel, values) -> caps.put(panel, values.size()));
 		if (AcademyInitialCurriculum072.sharedPolicyRecovery(manifest))
 		{
-			readPolicyReserveDurations(table(plan, manifest, AcademyInitialCurriculum072.POLICY_WITNESS_RETRIES), durations, true);
+			readPolicyReserveDurations(table(plan, manifest, AcademyInitialCurriculum072.POLICY_WITNESS_RETRIES), durations, true,
+				AcademyInitialCurriculum072.projectedPolicyRecovery(manifest));
 		}
 		final long arms = 2L * caps.values().stream().mapToLong(Integer::intValue).sum();
 		final long seconds = caps.entrySet().stream().mapToLong(panel ->
@@ -333,7 +343,7 @@ public final class AcademyInitialContinuations072
 		return totals;
 	}
 
-	private static void readPolicyReserveDurations(Path file, Map<String, List<Integer>> durations, boolean retry) throws IOException
+	private static void readPolicyReserveDurations(Path file, Map<String, List<Integer>> durations, boolean retry, boolean projected) throws IOException
 	{
 		try (var in = reader(file))
 		{
@@ -345,8 +355,9 @@ public final class AcademyInitialContinuations072
 				final int duration = Integer.parseInt(fields[7]);
 				require(duration > 0 && duration <= 600, "bounded recovery scene duration");
 				final var key = fields[0] + "\t" + fields[1];
-				require(!retry || durations.containsKey(key) && fields[2].equals("POLICY_EPISODE") && fields[4].equals(fields[8]),
-					"a stock witness retry draws on an existing phase budget");
+				require(!retry || durations.containsKey(key) && (fields[2].equals("POLICY_EPISODE") && fields[4].equals(fields[8])
+					|| projected && (fields[2].equals("COMPARISON") || fields[2].equals("PVP_COMPARISON")) && fields[8].matches("[a-f0-9]{64}")),
+					"a witness recovery draws on an existing phase budget");
 				durations.computeIfAbsent(key, unused -> new ArrayList<>()).add(duration);
 			}
 		}

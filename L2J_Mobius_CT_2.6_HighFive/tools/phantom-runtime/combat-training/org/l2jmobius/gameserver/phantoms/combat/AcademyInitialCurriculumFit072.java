@@ -108,13 +108,13 @@ public final class AcademyInitialCurriculumFit072
 
 	private record Prepared(String original, Block block, String outcome, String pin) { }
 	private record WorkBlocks(List<Block> primary, Map<String, Block> reserve, int ordinaryCount, Map<String, Set<String>> alternatives,
-		Set<Long> witnessRetrySeeds, int recoveryLimit)
+		Map<Long, String> witnessRecovery, int recoveryLimit)
 	{
-		WorkBlocks(List<Block> primary, Map<String, Block> reserve) { this(primary, reserve, primary.size(), Map.of(), Set.of(), 0); }
+		WorkBlocks(List<Block> primary, Map<String, Block> reserve) { this(primary, reserve, primary.size(), Map.of(), Map.of(), 0); }
 
-		boolean isWitnessRetry(Block block) { return witnessRetrySeeds.contains(block.order().seed()); }
-		boolean isRecovery(int position) { return position >= ordinaryCount || isWitnessRetry(primary.get(position)); }
-		int reservedPairs() { return ordinaryCount - witnessRetrySeeds.size() + recoveryLimit; }
+		String requiredWitness(Block block) { return witnessRecovery.get(block.order().seed()); }
+		boolean isRecovery(int position) { return position >= ordinaryCount || requiredWitness(primary.get(position)) != null; }
+		int reservedPairs() { return ordinaryCount - witnessRecovery.size() + recoveryLimit; }
 	}
 	private record PolicyRecovery(List<Order> orders, Map<String, Set<String>> alternatives, Map<String, Order> witnessRetries) { }
 
@@ -349,6 +349,7 @@ public final class AcademyInitialCurriculumFit072
 			? table(plan, summary, recoveryFile) : null;
 		final var policyWitnessRetries = AcademyInitialCurriculum072.sharedPolicyRecovery(summary)
 			? table(plan, summary, AcademyInitialCurriculum072.POLICY_WITNESS_RETRIES) : null;
+		final boolean projectedRecovery = AcademyInitialCurriculum072.projectedPolicyRecovery(summary);
 		require(policyWitnessRetries == null || policyRecovery != null, "shared witness retries have an existing recovery allowance");
 		final var recipeBook = summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + RECIPES + "\t"))
 			? readRecipeBook(table(plan, summary, RECIPES)) : Map.<String, RecipeEntry>of();
@@ -386,7 +387,8 @@ public final class AcademyInitialCurriculumFit072
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, AcademyInitialCurriculum072.policyAgenda(summary),
-			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum, frozen);
+			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum, frozen,
+			projectedRecovery);
 		final Path initialReserves = initialBatch && summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 			? table(plan, summary, reserveTable) : null;
 		final var curriculumStart = curriculum ? readCurriculumBoundary(proofInput, limit,
@@ -2185,7 +2187,7 @@ public final class AcademyInitialCurriculumFit072
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
 		Path representatives, Path policyRepresentatives, Path policyRecovery, Path policyWitnessRetries, Map<String, RecipeEntry> recipeBook, String policyAgenda,
 		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains,
-		boolean lawWitnessesFirst, boolean primitiveSweep, Path suppliedFit)
+		boolean lawWitnessesFirst, boolean primitiveSweep, Path suppliedFit, boolean projectedRecovery)
 	{
 		ProofInput withReader(String pin)
 		{
@@ -2196,7 +2198,7 @@ public final class AcademyInitialCurriculumFit072
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope,
 				preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, policyAgenda, batchOrders, lawDomains, lawWitnessesFirst,
-				primitiveSweep, suppliedFit);
+				primitiveSweep, suppliedFit, projectedRecovery);
 		}
 
 		boolean witnessesFirst() { return !policyAgenda.isEmpty(); }
@@ -2222,11 +2224,12 @@ public final class AcademyInitialCurriculumFit072
 		{
 			final var primary = policyOrder(orders, stage);
 			if (policyRecovery == null) { return blocks(primary, null); }
-			final var recovery = recoveryOrders(policyRecovery, policyWitnessRetries, index, unit, stage, primary, witnesses(strata, unit, stage).fixtures());
+			final var recovery = recoveryOrders(policyRecovery, policyWitnessRetries, index, unit, stage, primary,
+				witnesses(strata, unit, stage).fixtures(), projectedRecovery);
 			final var last = new HashMap<String, Integer>();
 			for (int i = 0; i < primary.size(); i++) { last.put(primary.get(i).fixture(), i); }
 			final var combined = new ArrayList<Order>();
-			final var retrySeeds = new HashSet<Long>();
+			final var retryWitnesses = new HashMap<Long, String>();
 			for (int i = 0; i < primary.size(); i++)
 			{
 				final var order = primary.get(i);
@@ -2235,14 +2238,14 @@ public final class AcademyInitialCurriculumFit072
 				if (retry != null && last.get(order.fixture()) == i)
 				{
 					combined.add(retry);
-					retrySeeds.add(retry.seed());
+					retryWitnesses.put(retry.seed(), order.fixture());
 				}
 			}
 			final int prefix = combined.size();
 			combined.addAll(recovery.orders());
 			if (stage != Stage.FIT) { requireIndependentPolicyOrders(combined, stage); }
 			return new WorkBlocks(resolve(combined),
-				Map.of(), prefix, recovery.alternatives(), Set.copyOf(retrySeeds), recovery.orders().size());
+				Map.of(), prefix, recovery.alternatives(), Map.copyOf(retryWitnesses), recovery.orders().size());
 		}
 
 		List<Order> policyOrder(List<Order> orders, Stage stage) throws IOException
@@ -3252,7 +3255,7 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private record PolicyProgress(Assessment assessment, String boundary, PolicyArm next, int pairs, Set<String> pendingWitnesses,
-		int missingWitnesses, int consumedReservations, int minimumPairs, int recoveryUsed)
+		int missingWitnesses, int consumedReservations, int minimumPairs, int recoveryUsed, Set<String> nonRepeatable)
 	{
 		private int availableRecovery(WorkBlocks work)
 		{
@@ -3266,9 +3269,15 @@ public final class AcademyInitialCurriculumFit072
 			{
 				final var block = work.primary().get(position);
 				if (!work.isRecovery(position)) { ordinary++; }
-				else if (!work.isWitnessRetry(block) || pendingWitnesses.contains(block.order().fixture())) { alternatives++; }
+				else if (canRecover(work, block)) { alternatives++; }
 			}
 			return ordinary + Math.min(alternatives, availableRecovery(work));
+		}
+
+		private boolean canRecover(WorkBlocks work, Block block)
+		{
+			final String witness = work.requiredWitness(block);
+			return !nonRepeatable.contains(block.order().objective().id()) && (witness == null || pendingWitnesses.contains(witness));
 		}
 
 		String dispatchBoundary(WorkBlocks work)
@@ -3280,10 +3289,13 @@ public final class AcademyInitialCurriculumFit072
 			final int available = availableRecovery(work);
 			for (int position = consumedReservations; position < work.primary().size(); position++)
 			{
-				if (available == 0 && work.isRecovery(position)) { continue; }
-				final String fixture = work.primary().get(position).order().fixture();
+				final var block = work.primary().get(position);
+				if (work.isRecovery(position) && (available == 0 || !canRecover(work, block))) { continue; }
+				final String fixture = block.order().fixture();
 				remainingFixtures.add(fixture);
 				remainingFixtures.addAll(work.alternatives().getOrDefault(fixture, Set.of()));
+				final String witness = work.requiredWitness(block);
+				if (witness != null) { remainingFixtures.add(witness); }
 			}
 			return remainingFixtures.containsAll(pendingWitnesses) ? boundary : "REQUIRED_FIXTURE_EXHAUSTED";
 		}
@@ -3448,6 +3460,7 @@ public final class AcademyInitialCurriculumFit072
 		final boolean chooseStockDirection = directionalStock && stage == Stage.FIT;
 		final int frozenDirection = directionalStock && !chooseStockDirection ? readFrozenStockDirection(input, fitPin) : 1;
 		final boolean filterAbstentions = !stockVariant && (currentAgenda || input.policyAgenda().equals(AcademyInitialCurriculum072.PROJECTED_ABSTENTION_AGENDA));
+		final boolean screenRecovery = !stockVariant && input.projectedRecovery();
 		require(blocks.stream().allMatch(block -> (block.order().execution() == Execution.POLICY_EPISODE) == stockVariant),
 			"one meaning of the intervention for the entire policy family");
 		final var bank = input.root().resolve("initial-fit-observations");
@@ -3458,6 +3471,7 @@ public final class AcademyInitialCurriculumFit072
 		final var evidence = new ArrayList<String[]>();
 		final var witnessPlan = witnesses(input.strata(), input.unit(), stage);
 		final var pendingWitnesses = witnessPlan.fixtures();
+		final var nonRepeatable = new HashSet<String>();
 		final int requiredWitnesses = pendingWitnesses.size();
 		int differentOpenings = 0;
 		int consumedReservations = 0;
@@ -3468,9 +3482,12 @@ public final class AcademyInitialCurriculumFit072
 		for (var original : blocks)
 		{
 			final String fixture = original.order().fixture();
+			final String driver = original.order().objective().id();
+			final String witness = work.requiredWitness(original);
 			final var alternatives = work.alternatives().getOrDefault(fixture, Set.of());
 			final boolean recovery = work.isRecovery(consumedReservations);
-			if (work.isWitnessRetry(original) && (!pendingWitnesses.contains(fixture) || recoveryUsed == work.recoveryLimit()))
+			if (witness != null && (!pendingWitnesses.contains(witness) || recoveryUsed == work.recoveryLimit())
+				|| recovery && nonRepeatable.contains(driver))
 			{
 				consumedReservations++;
 				continue;
@@ -3497,6 +3514,7 @@ public final class AcademyInitialCurriculumFit072
 			}
 			if (staged != null && staged.block() == null)
 			{
+				if (screenRecovery) { nonRepeatable.add(driver); }
 				consumedReservations++;
 				evidence.add(new String[] { staged.original(), original.order().fixture(), Long.toString(original.order().seed()),
 					staged.pin(), "-", "PREPARATION_" + staged.outcome(), "-", "-" });
@@ -3516,6 +3534,7 @@ public final class AcademyInitialCurriculumFit072
 			final String firstGate = armRefusal(block, stockFirst, first);
 			if (!firstGate.isEmpty() || !matchesPreparedState(block, first))
 			{
+				if (screenRecovery && first.forecast().rejectsRepeatedFrame()) { nonRepeatable.add(driver); }
 				consumedReservations++;
 				evidence.add(new String[] { objective.id(), block.order().fixture(), Long.toString(block.order().seed()),
 					first.pin(), "-", firstGate.isEmpty() ? "PREPARED_STATE_DRIFT" : firstGate, "-", "-" });
@@ -3524,6 +3543,7 @@ public final class AcademyInitialCurriculumFit072
 			// Eligibility comes from the captured starting frame. An abstention cannot clear a witness or contribute a pair.
 			if (filterAbstentions && !first.forecast().admitsDirection())
 			{
+				if (screenRecovery && first.forecast().rejectsRepeatedFrame()) { nonRepeatable.add(driver); }
 				consumedReservations++;
 				evidence.add(new String[] { objective.id(), block.order().fixture(), Long.toString(block.order().seed()),
 					first.pin(), "-", "MODEL_ABSTAINED_" + first.forecast().status() + "_" + first.forecast().pressure(), "-", "-" });
@@ -3539,6 +3559,7 @@ public final class AcademyInitialCurriculumFit072
 			consumedReservations++;
 			String gate = pairGate(block, first, second);
 			if (gate.isEmpty() && !matchesPreparedState(block, second)) { gate = "PREPARED_STATE_DRIFT"; }
+			if (!gate.isEmpty() && screenRecovery && second.forecast().rejectsRepeatedFrame()) { nonRepeatable.add(driver); }
 			String raw = "-", oriented = "-";
 			if (gate.isEmpty())
 			{
@@ -3552,6 +3573,7 @@ public final class AcademyInitialCurriculumFit072
 				{
 					pendingWitnesses.remove(block.order().fixture());
 					pendingWitnesses.removeAll(alternatives);
+					if (witness != null) { pendingWitnesses.remove(witness); }
 					if (fixedSample && projectedBlind && first.result().opening().skillId() != second.result().opening().skillId())
 					{ differentOpenings++; }
 					final double prediction = stockVariant || projectedBlind ? 1d : Double.parseDouble(forecast.delta());
@@ -3602,7 +3624,8 @@ public final class AcademyInitialCurriculumFit072
 					"allUnseenPairsCountAgainstIntervention", "true", "guaranteed", guaranteed);
 			}
 			if (directionalStock) { row(out, "stockDirection", stockDirection); }
-			if (!work.witnessRetrySeeds().isEmpty()) { row(out, "sharedRecovery", "pairsAtCursor", recoveryUsed, "phaseLimit", work.recoveryLimit()); }
+			if (!work.witnessRecovery().isEmpty()) { row(out, "sharedRecovery", "pairsAtCursor", recoveryUsed, "phaseLimit", work.recoveryLimit()); }
+			if (screenRecovery) { row(out, "inapplicableRecoveryRecipes", nonRepeatable.size()); }
 			row(out, "representativeFixtures", requiredWitnesses, "pending", pendingWitnesses.size(), "strataWithoutFixture", witnessPlan.withoutFixture());
 			row(out, "referenceArmPreference", Double.isNaN(nativePreference) ? "-" : nativePreference,
 				"projectionPreference", Double.isNaN(stockPreference) ? "-" : stockPreference, "candidate", candidate);
@@ -3622,7 +3645,7 @@ public final class AcademyInitialCurriculumFit072
 			}
 		}
 		return new PolicyProgress(new Assessment(buffer.toString(), accepted), boundary, next, margins.size(),
-			Set.copyOf(pendingWitnesses), witnessPlan.withoutFixture(), consumedReservations, requiredPairs, recoveryUsed);
+			Set.copyOf(pendingWitnesses), witnessPlan.withoutFixture(), consumedReservations, requiredPairs, recoveryUsed, Set.copyOf(nonRepeatable));
 	}
 
 	private static List<Double> orientedMargins(int direction, List<Double> margins)
@@ -3920,7 +3943,7 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private static PolicyRecovery recoveryOrders(Path table, Path retries, String index, String unit, Stage stage, List<Order> primary,
-		Set<String> witnesses) throws IOException
+		Set<String> witnesses, boolean projectedRecovery) throws IOException
 	{
 		final var candidates = new ArrayList<Order>();
 		final var alternatives = new HashMap<String, Set<String>>();
@@ -3954,8 +3977,10 @@ public final class AcademyInitialCurriculumFit072
 		}
 		require(candidates.size() <= AcademyAdaptivePlanner.discoveryAttemptLimit() - POLICY_BLOCKS, "bounded policy recovery work");
 		final var witnessRetries = new HashMap<String, Order>();
-		if (retries != null && routes.equals(EnumSet.of(Execution.POLICY_EPISODE)) && !candidates.isEmpty())
+		if (retries != null && (projectedRecovery || routes.equals(EnumSet.of(Execution.POLICY_EPISODE))) && !candidates.isEmpty())
 		{
+			final var alternateFixtures = new HashSet<>(alternatives.keySet());
+			candidates.forEach(order -> alternateFixtures.add(order.fixture()));
 			try (var in = reader(retries))
 			{
 				header(in, AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS);
@@ -3965,13 +3990,18 @@ public final class AcademyInitialCurriculumFit072
 					require(f.length == AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS.length, "declared witness retry reservation");
 					if (!f[0].equals(unit) || !f[1].equals(stage.name())) { continue; }
 					final var order = policyReserveOrder(index, unit, stage, f, routes, seeds);
-					require(f[8].equals(order.fixture()) && witnesses.contains(order.fixture())
-						&& primary.stream().anyMatch(anchor -> anchor.objective().equals(order.objective()) && anchor.seconds() == order.seconds())
-						&& witnessRetries.putIfAbsent(order.fixture(), order) == null,
-						"one fresh seed for the exact previously reserved witness recipe");
+					final String witness = f[8];
+					final boolean same = witness.equals(order.fixture());
+					require(witnesses.contains(witness) && primary.stream().anyMatch(anchor -> anchor.fixture().equals(witness)
+						&& anchor.execution() == order.execution()
+						&& (!same || anchor.objective().equals(order.objective()) && anchor.seconds() == order.seconds())),
+						"witness recovery retains the independently reserved intervention route");
+					require((same || projectedRecovery && order.execution() != Execution.POLICY_EPISODE && !primaryFixtures.contains(order.fixture())
+						&& alternateFixtures.add(order.fixture())) && witnessRetries.putIfAbsent(witness, order) == null,
+						"one optional recovery per witness, with a fresh seed and a distinct alternative when declared");
 				}
 			}
-			require(witnessRetries.keySet().equals(witnesses), "every mandatory stock witness can draw from recovery");
+			require(witnessRetries.keySet().equals(witnesses), "every mandatory witness of this recovery contract can draw from recovery");
 		}
 		return new PolicyRecovery(List.copyOf(candidates), Map.copyOf(alternatives), Map.copyOf(witnessRetries));
 	}
@@ -4232,6 +4262,16 @@ public final class AcademyInitialCurriculumFit072
 		{
 			return status.equals("PROJECTED") && AcademyTacticalProjection.admitsDirection(Double.parseDouble(delta),
 				AcademyTacticalProjection.PressureStatus.valueOf(pressure));
+		}
+
+		boolean rejectsRepeatedFrame()
+		{
+			return switch (status)
+			{
+				case "NATIVE_ONLY", "TRUNCATED_THREAT", "INCOMPLETE_SEARCH" -> true;
+				case "PROJECTED" -> !admitsDirection();
+				default -> false;
+			};
 		}
 	}
 
