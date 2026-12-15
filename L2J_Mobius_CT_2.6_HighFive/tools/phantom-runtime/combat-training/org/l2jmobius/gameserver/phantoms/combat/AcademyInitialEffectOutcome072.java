@@ -28,6 +28,7 @@ final class AcademyInitialEffectOutcome072
 	static final String LAUNCH_COMPOSITION = "ACADEMY_STOCK_BASIC_LAUNCH_COMPOSITION/1";
 	static final String SOURCE_ORDER = "ACADEMY_STOCK_ATTACK_SOURCE_ORDER/1";
 	private static final String PREFIX = "stockSwing072_";
+	private static final String RESIDUAL = "ACADEMY_NATIVE_BASIC_RESIDUAL/1/";
 	private static final List<Double> QUANTILES = List.of(.25, .50, .75);
 
 	enum AttackSource
@@ -41,6 +42,64 @@ final class AcademyInitialEffectOutcome072
 			return (this == PLAYER ? source instanceof Player : source instanceof Summon)
 				? AcademyBasicAttackModel.launchShape(family, source.isPlayer())
 				: AcademyBasicAttackModel.Route.NATIVE_ONLY;
+		}
+	}
+
+	/** Stock launch forecasts and native residuals cover different outputs of the same opening. */
+	enum Residual implements AcademyInitialEventLaw072.NativeOutcome
+	{
+		PLAYER_OPENING, LINKED_OPENING, POLE_SECONDARY;
+
+		final String shape = PhantomCombatScenarioGenerator.digest(RESIDUAL + name());
+		final String contract = RESIDUAL + shape + "/" + name();
+
+		static Residual fromContract(String contract)
+		{
+			if (!contract.startsWith(RESIDUAL)) { return null; }
+			for (var residual : values()) { if (residual.contract.equals(contract)) { return residual; } }
+			return null;
+		}
+
+		static Residual select(AttackSource source, boolean secondary)
+		{
+			if (secondary) { return POLE_SECONDARY; }
+			return source == null ? null : source == AttackSource.PLAYER ? PLAYER_OPENING : LINKED_OPENING;
+		}
+
+		@Override
+		public String shape() { return shape; }
+
+		@Override
+		public boolean matches(Objective objective, Recipe recipe)
+		{
+			final var setup = recipe.setup();
+			if (!openingAttack(objective) || recipe.holdout() || setup == null || !objective.matchesFixture(recipe)) { return false; }
+			final var route = route(objective, recipe);
+			if (this == POLE_SECONDARY) { return route == AcademyBasicAttackModel.Route.POLE_PRIMARY && secondaryTargetsStillNative(setup); }
+			if (route != AcademyBasicAttackModel.Route.NATIVE_ONLY) { return false; }
+			final var executor = AcademyInitialCurriculum072.receiptExecutor(setup, AcademyInitialComposition072.ordinaryScene(setup));
+			return select(attackSource(objective, recipe, executor), false) == this;
+		}
+
+		@Override
+		public Map<String, Double> measure(Objective objective, Recipe recipe, Result result)
+		{
+			final var opening = result.opening();
+			if (!matches(objective, recipe) || !result.outcome().equals("MEASURED") || opening == null
+				|| opening.skillId() != 0 || opening.compared()) { return Map.of(); }
+			final var measured = new TreeMap<String, Double>();
+			for (var entry : AcademyAdaptivePlanner.componentValues(objective, result).entrySet())
+			{
+				final String suffix = entry.getKey().substring(entry.getKey().indexOf('!') + 1);
+				if (!suffix.startsWith("-1:INTRINSIC:BasicAttack:") || !Double.isFinite(entry.getValue())) { continue; }
+				final var fields = suffix.split(":", -1);
+				final String role = AcademyInitialObservedLaw072.effectRecipient(fields[5], result.metrics());
+				final boolean secondary = role.equals("SECONDARY_ENEMY");
+				if (!secondary && (this == POLE_SECONDARY || !role.equals("SELECTED_TARGET"))) { continue; }
+				final String output = shape + ":INTRINSIC:BasicAttack:" + fields[3] + ":" + fields[4] + ":" + role;
+				if (measured.putIfAbsent(output, entry.getValue()) != null) { return Map.of(); }
+			}
+			return Map.copyOf(measured);
 		}
 	}
 

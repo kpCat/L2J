@@ -213,7 +213,7 @@ final class AcademyInitialObservedLaw072
 
 	static boolean supports(String contract)
 	{
-		if (AcademyInitialEventLaw072.event(contract) != null) { return true; }
+		if (AcademyInitialEventLaw072.nativeOutcome(contract) != null) { return true; }
 		final var fields = contract.split("/", -1);
 		if (fields.length < 5 || AcademyNumericImpactGate072.supports(contract)) { return false; }
 		if (fields[fields.length - 1].equals("EXCLUDED") && privateBoundary(fields).isEmpty()) { return false; }
@@ -274,8 +274,8 @@ final class AcademyInitialObservedLaw072
 
 	static String boundShape(String contract)
 	{
-		final var event = AcademyInitialEventLaw072.event(contract);
-		if (event != null) { return event.shape; }
+		final var event = AcademyInitialEventLaw072.nativeOutcome(contract);
+		if (event != null) { return event.shape(); }
 		final int binding = bindingLength(contract);
 		return binding == 0 ? "" : contract.substring(binding, contract.indexOf('/', binding));
 	}
@@ -309,7 +309,7 @@ final class AcademyInitialObservedLaw072
 	static Map<Integer, Slot> slots(String contract, Skill rank, List<AcademyMechanics.Binding> bindings, boolean useStockCalculator,
 		Set<AcademyPassiveStats.Resource> provenResources)
 	{
-		if (rank == null || AcademyInitialEventLaw072.event(contract) != null || !supports(contract)) { return Map.of(); }
+		if (rank == null || AcademyInitialEventLaw072.nativeOutcome(contract) != null || !supports(contract)) { return Map.of(); }
 		final String key = operator(contract);
 		final var matches = bindings.stream().filter(b -> AcademyInitialCurriculum072.bindingKey(b).equals(key)).toList();
 		if (matches.isEmpty()) { return Map.of(); }

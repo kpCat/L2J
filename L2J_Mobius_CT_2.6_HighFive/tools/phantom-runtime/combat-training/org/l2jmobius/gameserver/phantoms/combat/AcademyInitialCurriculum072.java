@@ -1377,6 +1377,18 @@ public final class AcademyInitialCurriculum072
 		final var lawProbe = probe.within(List.copyOf(lawFeatures));
 		for (String operation : operations)
 		{
+			if (operation.startsWith("BASIC_OR_SCENE/"))
+			{
+				final var attack = stockAttackPrograms.get(objective.id());
+				final var residual = AcademyInitialEffectOutcome072.Residual.select(attack == null ? null : attack.source(),
+					stockBasicWithNativeSecondary.contains(objective.id()));
+				if (residual != null)
+				{
+					add(Work.MECHANICAL_LAW, residual.contract, lawProbe, minimum, proof);
+					counts.merge("nativeBasicResidual/" + residual, 1, Integer::sum);
+					continue;
+				}
+			}
 			if (inactive.contains(operation))
 			{
 				add(Work.STOCK_GUARD, AcademyInitialPrivateDispatch072.STOCK_GUARD + "/" + route.name() + "/" + operation,
@@ -2226,7 +2238,7 @@ public final class AcademyInitialCurriculum072
 				}
 				if (shape.isEmpty()) { continue; }
 				final String operator = AcademyInitialObservedLaw072.unbound(unit.contract);
-				final var event = AcademyInitialEventLaw072.event(unit.contract);
+				final var event = AcademyInitialEventLaw072.nativeOutcome(unit.contract);
 				final var arms = new long[Stage.values().length];
 				final var statArms = new TreeMap<String, long[]>();
 				for (String stat : unit.statDomains.keySet()) { statArms.put(stat, new long[Stage.values().length]); }

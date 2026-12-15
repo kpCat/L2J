@@ -29,7 +29,8 @@ public final class AcademyInitialEvidence072Checks
 	{
 		final boolean intrinsicReplay = args.length == 6 && args[0].equals("--intrinsic-replay");
 		final boolean privateReplay = args.length == 4 && args[0].equals("--private-replay");
-		if (intrinsicReplay || privateReplay)
+		final boolean basicReplay = args.length == 6 && args[0].equals("--basic-residual-replay");
+		if (intrinsicReplay || privateReplay || basicReplay)
 		{
 			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 			final Path stock = Path.of(".").toRealPath();
@@ -48,6 +49,17 @@ public final class AcademyInitialEvidence072Checks
 					require(replayObserved(root, args[2], args[3], prefix + "INSTANCE_KEY" + suffix).isEmpty(),
 						"the same handler and rank do not authorize a different private executor");
 					System.out.println("ACADEMY_INITIAL_PRIVATE_OUTPUT_REPLAY_OK");
+				}
+				else if (basicReplay)
+				{
+					final String contract = AcademyInitialEffectOutcome072.Residual.POLE_SECONDARY.contract;
+					final var outputs = replayObserved(root, args[2], args[3], contract);
+					require(outputs.size() == 1 && outputs.entrySet().stream().anyMatch(entry ->
+						entry.getKey().endsWith(":HIT:CP_LOSS:SECONDARY_ENEMY") && entry.getValue() == 381d),
+						"the native sweep retains only the two attributed secondary writes");
+					require(replayObserved(root, args[4], args[5], contract).isEmpty(),
+						"a single-recipient primary hit cannot substitute for a secondary result");
+					System.out.println("ACADEMY_INITIAL_BASIC_RESIDUAL_REPLAY_OK");
 				}
 				else
 				{
@@ -262,8 +274,11 @@ public final class AcademyInitialEvidence072Checks
 		final var job = AcademyCampaignPlan.Job.decode(fields[2]);
 		final var result = AcademyCampaignWorker.decode(sealed.substring(fields[0].length() + 1), fields[1], job);
 		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		require(result.outcome().equals("MEASURED"), "exact native opening");
+		final var nativeOutcome = AcademyInitialEventLaw072.nativeOutcome(contract);
+		if (nativeOutcome != null) { return nativeOutcome.measure(objective, job.recipe(), result); }
 		final var slots = AcademyInitialObservedLaw072.slots(contract, objective);
-		require(slots.size() == 1 && result.outcome().equals("MEASURED"), "exact callback and native opening");
+		require(slots.size() == 1, "exact native callback");
 		return AcademyInitialObservedLaw072.measure(slots, objective, job.recipe(), result, AcademyInitialObservedLaw072.privateBoundary(contract));
 	}
 

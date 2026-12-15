@@ -19,7 +19,14 @@ final class AcademyInitialEventLaw072
 	static final String RECOVERY = "ACADEMY_NATIVE_EVENT_PHASE_RECOVERY/1";
 	private static final String INTRINSIC_EVENT = "null/Intrinsic/NONE/NO_MEASURED_HANDLER/EXCLUDED";
 
-	enum Event
+	interface NativeOutcome
+	{
+		String shape();
+		boolean matches(Objective objective, Recipe recipe);
+		Map<String, Double> measure(Objective objective, Recipe recipe, Result result);
+	}
+
+	enum Event implements NativeOutcome
 	{
 		RAID_REINFORCEMENT("RaidReinforcement", "OBSERVE", "ADDS"),
 		RAID_PERIODIC_WAVE("EpidosRaidWave", "OBSERVE", "ADDS"),
@@ -52,13 +59,18 @@ final class AcademyInitialEventLaw072
 				&& (this != DRAGON_OPENING || AcademyPailakaDragon068.OPENING.equals(encounter));
 		}
 
-		boolean matches(Objective objective, Recipe recipe)
+		@Override
+		public String shape() { return shape; }
+
+		@Override
+		public boolean matches(Objective objective, Recipe recipe)
 		{
 			final Skill rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
 			return recipe.setup() != null && matches(AcademyInitialPrivateDispatch072.boundary(objective, recipe, rank), recipe.setup().encounter());
 		}
 
-		Map<String, Double> measure(Objective objective, Recipe recipe, Result result)
+		@Override
+		public Map<String, Double> measure(Objective objective, Recipe recipe, Result result)
 		{
 			final var boundary = AcademyInitialPrivateDispatch072.boundary(objective, recipe,
 				AcademyMechanisticModel.rank(objective.first(), objective.firstRank()));
@@ -103,6 +115,12 @@ final class AcademyInitialEventLaw072
 		.collect(java.util.stream.Collectors.toUnmodifiableMap(event -> event.contract, event -> event));
 
 	static Event event(String contract) { return BY_CONTRACT.get(contract); }
+
+	static NativeOutcome nativeOutcome(String contract)
+	{
+		final var event = event(contract);
+		return event == null ? AcademyInitialEffectOutcome072.Residual.fromContract(contract) : event;
+	}
 
 	/** One additional independent seed per admitted fixture, within the existing attempt cap. */
 	static int recovery(int nominalAttempts, int fixtures)

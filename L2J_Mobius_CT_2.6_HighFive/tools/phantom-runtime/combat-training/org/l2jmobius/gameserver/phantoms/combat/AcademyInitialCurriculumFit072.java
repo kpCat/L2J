@@ -2126,7 +2126,7 @@ public final class AcademyInitialCurriculumFit072
 
 	private record ObservedLawPanel(List<Block> blocks, Map<String, Map<Integer, AcademyInitialObservedLaw072.Slot>> slots,
 		AcademyInitialObservedLaw072.Domain domain, Map<String, AcademyInitialObservedLaw072.Domain> statDomains,
-		AcademyInitialEventLaw072.Event event, String privateBoundary)
+		AcademyInitialEventLaw072.NativeOutcome event, String privateBoundary)
 	{
 		AcademyInitialObservedLaw072.Domain domain(String channel)
 		{
@@ -2157,7 +2157,7 @@ public final class AcademyInitialCurriculumFit072
 		final var required = input.lawDomains().get(input.unit());
 		require(required != null && AcademyInitialObservedLaw072.boundShape(guard.contract()).equals(required.shape()),
 			"observed law needs its sealed catalogue domain");
-		final var event = AcademyInitialEventLaw072.event(guard.contract());
+		final var event = AcademyInitialEventLaw072.nativeOutcome(guard.contract());
 		require(event == null || required.statStrata().isEmpty(), "an intrinsic event has a declared observation channel");
 		final var blocks = input.blocks(input.orders(stage), null).primary();
 		final var slots = new HashMap<String, Map<Integer, AcademyInitialObservedLaw072.Slot>>();
