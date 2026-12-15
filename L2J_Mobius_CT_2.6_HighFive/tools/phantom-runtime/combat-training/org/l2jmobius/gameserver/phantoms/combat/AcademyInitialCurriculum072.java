@@ -297,6 +297,7 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> recipientStatusFixtures = new HashSet<>();
 	private final Set<String> traceableCompositionDrivers = new HashSet<>();
 	private final Map<String, AcademyBasicAttackModel.Route> stockBasic = new HashMap<>();
+	private final Set<String> stockBasicWithNativeSecondary = new HashSet<>();
 	private final Map<String, AttackProgram> stockAttackPrograms = new TreeMap<>();
 	private final Map<StockWearer, Integer> openingGearRefusals = new HashMap<>();
 	private final Map<Integer, Boolean> stockThreatTemplates = new HashMap<>();
@@ -583,7 +584,13 @@ public final class AcademyInitialCurriculum072
 			if (AcademyInitialEffectOutcome072.directObjective(objective))
 			{
 				final var route = AcademyInitialEffectOutcome072.route(objective, recipe);
-				if (route != AcademyBasicAttackModel.Route.NATIVE_ONLY) { stockBasic.put(objective.id(), route); }
+				if (route != AcademyBasicAttackModel.Route.NATIVE_ONLY)
+				{
+					stockBasic.put(objective.id(), route);
+					if (route == AcademyBasicAttackModel.Route.POLE_PRIMARY
+						&& AcademyInitialEffectOutcome072.secondaryTargetsStillNative(recipe.setup()))
+					{ stockBasicWithNativeSecondary.add(objective.id()); }
+				}
 			}
 			if (objective.component() && objective.first() > 0)
 			{
@@ -1231,6 +1238,11 @@ public final class AcademyInitialCurriculum072
 		{
 			operations.add(basic == null ? program.route() + "/" + fields[5] + "/" + scene.encounter()
 				: AcademyInitialEffectOutcome072.DIRECT_CONTRACT);
+			if (stockBasicWithNativeSecondary.contains(objective.id()))
+			{
+				operations.add(program.route() + "/" + fields[5] + "/" + scene.encounter());
+				counts.merge("stockBasicNativeSecondary", 1, Integer::sum);
+			}
 		}
 		final var unavailable = new HashSet<String>();
 		final var scoped = new HashSet<String>();
@@ -1247,7 +1259,11 @@ public final class AcademyInitialCurriculum072
 		final var lawFeatures = new ArrayList<>(actualInputs);
 		scene.strata().stream().filter(feature -> feature.startsWith("opponentLevel=") || feature.startsWith("paperdoll=")
 			|| feature.startsWith("status=") || feature.startsWith("shot=")).forEach(lawFeatures::add);
-		if (basic != null) { lawFeatures.add("launchRoute=" + basic.name()); }
+		if (basic != null)
+		{
+			lawFeatures.add("launchRoute=" + basic.name());
+			if (scene.executor().equals("SUPPORT_GRANT")) { lawFeatures.add("launchPreparation=SUPPORT_GRANT"); }
+		}
 		final var lawProbe = probe.within(List.copyOf(lawFeatures));
 		for (String operation : operations)
 		{

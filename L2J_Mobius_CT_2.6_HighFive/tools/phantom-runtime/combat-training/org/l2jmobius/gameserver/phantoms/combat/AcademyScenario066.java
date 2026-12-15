@@ -463,7 +463,7 @@ public final class AcademyScenario066
 			}
 			if (revival != null) { return AcademyRevival068.measure(scene, recipe, skill, itemId, knowledge, cancelled); }
 			awaitPreparedFormRank(scene.left().getFirst(), recipe, skill, cancelled);
-			if (npcSupport != null) { return AcademyNpcSupport068.measure(scene, recipe, skill, knowledge, cancelled); }
+			if (npcSupport != null) { return AcademyNpcSupport068.measure(scene, recipe, skill, knowledge, cancelled, capturePreparationRefusal); }
 			if (trapCast != null)
 			{
 				final var trap = prepareOpponentTrap(scene, recipe, trapCast, cancelled);
@@ -586,7 +586,7 @@ public final class AcademyScenario066
 		return measure(scene, recipe, skill, selector, itemId, pinnedLink, knowledge, cancelled, preparedTarget, passiveForecast, false);
 	}
 
-	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
+	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
 		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Creature preparedTarget,
 		AcademyPassiveExact072.Prediction passiveForecast, boolean initialCurriculum) throws InterruptedException
 	{
@@ -885,7 +885,7 @@ public final class AcademyScenario066
 				default -> selected.getFirst().asCreature();
 			};
 			final var swing = initialCurriculum && skill == null && linked == null && item == null
-				&& AcademyInitialComposition072.ordinaryScene(recipe.setup()) && Boolean.getBoolean("phantom.academy.basicAudit")
+				&& AcademyInitialEffectOutcome072.playerOpening(recipe.setup()) && Boolean.getBoolean("phantom.academy.basicAudit")
 				? AcademyInitialEffectOutcome072.prepare(actor, target) : null;
 			try (var audit = swing == null ? null : AcademyInitialEffectOutcome072.requestAudit();
 				var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), source, primary, skill, roster,

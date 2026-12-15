@@ -77,12 +77,32 @@ final class AcademyInitialEffectOutcome072
 
 	static AcademyBasicAttackModel.Route route(Objective objective, Recipe recipe)
 	{
-		if (!directObjective(objective) || recipe.setup() == null || !AcademyInitialComposition072.ordinaryScene(recipe.setup()))
+		if (!directObjective(objective) || recipe.holdout() || !playerOpening(recipe.setup()))
 		{ return AcademyBasicAttackModel.Route.NATIVE_ONLY; }
-		final var work = AcademyBasicAttackModel.plan(objective, recipe);
-		return work.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL
-			&& (work.equipment().equals("EXACT_UNARMED") || work.family() == objective.weaponFamily())
-			? work.route() : AcademyBasicAttackModel.Route.NATIVE_ONLY;
+		final var work = AcademyBasicAttackModel.openingEquipment(objective, recipe);
+		if (work.equipment().equals("EXACT_UNARMED")) { return work.route(); }
+		return work.family() == objective.weaponFamily() ? AcademyBasicAttackModel.launchShape(work.family(), true)
+			: AcademyBasicAttackModel.Route.NATIVE_ONLY;
+	}
+
+	static boolean playerOpening(AcademyScenarioSpec setup)
+	{
+		if (setup == null) { return false; }
+		if (AcademyInitialComposition072.ordinaryScene(setup)) { return true; }
+		final var support = setup.supportGrant();
+		return support != null && support.servitor() == null
+			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses(),
+				null, null, null, null, support))
+			&& AcademyInitialComposition072.ordinaryScene(
+				new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
+	}
+
+	static boolean secondaryTargetsStillNative(AcademyScenarioSpec setup)
+	{
+		// The primary model never prices additional targets. Only a sealed ordinary
+		// 1x1 with no linked actors or extra provider body has a complete two-actor roster.
+		return setup.left().size() != 1 || setup.right().size() + setup.npcs().size() != 1
+			|| !setup.linkedActors().isEmpty() || setup.supportGrant() != null;
 	}
 
 	static boolean directObjective(Objective objective)
@@ -97,6 +117,7 @@ final class AcademyInitialEffectOutcome072
 		{
 			case SINGLE, RANGED -> AcademyBasicAttackModel.SCHEMA + "/" + route;
 			case DUAL -> AcademyBasicAttackModel.FIXED_SWING_SCHEMA + "/" + route;
+			case POLE_PRIMARY -> AcademyBasicAttackModel.PRIMARY_SCHEMA + "/" + route;
 			default -> throw new IllegalArgumentException("Unmodeled ordinary launch: " + route);
 		};
 	}
@@ -140,8 +161,11 @@ final class AcademyInitialEffectOutcome072
 	static Swing prepare(Player actor, Creature target)
 	{
 		final boolean shot = actor.isChargedShot(ShotType.SOULSHOTS);
-		final var day = AcademyBasicAttackModel.launch(actor, target, shot, false, true);
-		final var night = AcademyBasicAttackModel.launch(actor, target, shot, true, true);
+		final boolean primary = actor.getAttackType() == WeaponType.POLE || actor.getAttackType() == WeaponType.ETC;
+		final var day = primary ? AcademyBasicAttackModel.primaryLaunch(actor, target, shot, false)
+			: AcademyBasicAttackModel.launch(actor, target, shot, false, true);
+		final var night = primary ? AcademyBasicAttackModel.primaryLaunch(actor, target, shot, true)
+			: AcademyBasicAttackModel.launch(actor, target, shot, true, true);
 		return day.isEmpty() || night.isEmpty() ? null : new Swing(new Location(actor), new Location(target),
 			target.getCurrentHp(), target.getCurrentCp(), day.get(), night.get(), shot);
 	}

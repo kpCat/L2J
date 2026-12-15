@@ -105,6 +105,13 @@ final class AcademyBasicAttackModel
 			|| setup.pairedRaid() || setup.pairedRaidRecovery() || setup.fieldPull() != null || setup.groundHerb() != 0
 			|| setup.maguenPlasma() != null || setup.groundMount() || !List.of("ordinary", "red", "blue", "raid:stock").contains(setup.encounter()))
 		{ return open(Scope.SPECIAL_SETUP, setup.encounter()); }
+		return openingEquipment(objective, recipe);
+	}
+
+	/** The same weapon declaration can be resolved after a separately admitted preparation. */
+	static Work openingEquipment(Objective objective, AcademyCampaign.Recipe recipe)
+	{
+		final var setup = recipe.setup();
 		final var gear = setup.left().getFirst().gear();
 		final WeaponType family;
 		if (gear == null) { family = objective.weaponFamily(); }

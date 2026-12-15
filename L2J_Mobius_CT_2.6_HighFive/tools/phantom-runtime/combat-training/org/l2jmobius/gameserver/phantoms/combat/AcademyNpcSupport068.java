@@ -24,7 +24,7 @@ final class AcademyNpcSupport068
 	static final int ADVENTURERS_GUIDE = 32327;
 
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill action,
-		AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
+		AcademyKnowledge knowledge, BooleanSupplier cancelled, boolean initialCurriculum) throws InterruptedException
 	{
 		final var grant = recipe.setup().supportGrant();
 		final var owner = scene.left().getFirst();
@@ -106,7 +106,7 @@ final class AcademyNpcSupport068
 				profile.put("npcSupportRank" + NpcSupportMagic.LIFE_CUBIC, 1.0);
 			}
 			final var measured = AcademyScenario066.measure(scene, recipe, action, AcademyScenario066.target(action),
-				0, link != null, knowledge, cancelled);
+				0, link != null, knowledge, cancelled, null, null, initialCurriculum && action == null && link == null);
 			if (!measured.outcome().equals("MEASURED")) { return measured; }
 			final var metrics = new TreeMap<>(measured.metrics());
 			metrics.putAll(profile);
