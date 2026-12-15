@@ -14,6 +14,7 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.m
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.lang.invoke.MethodHandles;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
@@ -26,11 +27,16 @@ import java.util.TreeSet;
 import java.util.function.Supplier;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.item.type.ArmorType;
+import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -38,16 +44,20 @@ import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyConditionalEffects072.CalculatorCallback;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Independent parity of a stock calculator query and real BuffInfo installation on private actors. */
 public final class AcademyInitialCalculatorWork072
 {
 	private static final String SCHEMA = "ACADEMY_INITIAL_CALCULATOR_PAYLOAD_PARITY/1";
+	private static final String RESOURCE_SCHEMA = "ACADEMY_INITIAL_RESOURCE_CALCULATOR_PARITY/1";
 	private static final String FILE = "calculator-parity.tsv";
 	private static final Set<String> FAMILIES = Set.of("Buff/PASSIVE", "Buff/ACTIVE", "Debuff/ACTIVE");
 	private static final String[] COLUMNS = { "family", "stage", "driver", "fixture", "rank", "receiver", "input", "projected", "attached",
 		"removed", "refusedExistingOwner", "result" };
+	private static final String[] RESOURCE_COLUMNS = { "family", "stage", "driver", "fixture", "rank", "resource", "current", "maximum",
+		"input", "projected", "attached", "removed", "effect", "refusedExistingOwner", "result" };
 
 	private record Witness(Objective objective, Skill rank, CalculatorCallback callback)
 	{
@@ -55,14 +65,36 @@ public final class AcademyInitialCalculatorWork072
 		String rankKey() { return objective.first() + ":" + objective.firstRank(); }
 	}
 	private record Parity(boolean matches, boolean changed) { }
+	private record ResourceState(double current, double maximum) { }
+	private record ResourceParity(ResourceState resource, Map<String, Double> input, Map<String, Double> projected,
+		Map<String, Double> attached, Map<String, Double> removed, boolean refusedInstalled)
+	{
+		Map<String, Double> effect()
+		{
+			final var changes = new TreeMap<>(attached);
+			changes.replaceAll((stat, value) -> value - input.get(stat));
+			return changes;
+		}
+
+		boolean matches()
+		{
+			return refusedInstalled && input.equals(removed) && projected.equals(attached)
+				&& attached.values().stream().allMatch(Double::isFinite);
+		}
+	}
 
 	public static void main(String[] args) throws Exception
 	{
-		try { run(args); }
+		try
+		{
+			if ((args.length == 5 || args.length == 8) && args[4].equals("--current-resources"))
+			{ run(java.util.Arrays.copyOf(args, 4), true, java.util.Arrays.copyOfRange(args, 5, args.length)); }
+			else { run(args, false, new String[0]); }
+		}
 		finally { ThreadPool.shutdown(); }
 	}
 
-	private static void run(String[] args) throws Exception
+	private static void run(String[] args, boolean resources, String[] continuation) throws Exception
 	{
 		require(args.length == 4 && args[3].matches("[a-z][a-z0-9-]{0,39}")
 			&& Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"),
@@ -95,9 +127,32 @@ public final class AcademyInitialCalculatorWork072
 		for (var entry : originalRefs.entrySet())
 		{ originalBlind.append(entry.getKey()).append('\t').append(AcademyObjectivePlan.decode(entry.getKey()).fixturePin())
 			.append('\t').append(entry.getValue()).append('\n'); }
+		final String originalBlindPin = PhantomCombatScenarioGenerator.digest(originalBlind.toString());
 		final var contracts = AcademyInitialNativeReduction072.units(plan, initial, "MECHANICAL_LAW");
 		final var recipes = AcademyInitialCurriculumFit072.readRecipeBook(table(plan, initial, AcademyInitialCurriculumFit072.RECIPES));
 		final var cohorts = new TreeMap<String, Map<Stage, Map<String, Witness>>>();
+		final var sourceRecipes = new java.util.HashMap<String, AcademyCampaign.Recipe>();
+		final var retained = new java.util.ArrayList<String>();
+		final var qualified = new TreeSet<String>();
+		if (continuation.length != 0)
+		{
+			final var previous = AcademyCampaign.plain(Path.of(continuation[1]));
+			require(previous.startsWith(root) && !previous.equals(root), "owned prior stock calculator proof");
+			qualified.addAll(readResources(previous, continuation[2], field(initial, "index"), field(initial, "catalogue"),
+				field(initial, "environment"), originalBlindPin));
+			final var prior = manifest(previous, continuation[2], RESOURCE_SCHEMA);
+			require(field(prior, "sourcePlan").equals(args[2]), "retained calculator cases use the original phase assignments");
+			try (var in = reader(table(previous, prior, FILE)))
+			{
+				header(in, RESOURCE_COLUMNS);
+				for (String line; (line = in.readLine()) != null;)
+				{
+					if (qualified.contains(line.split("\t", 2)[0])) { retained.add(line); }
+				}
+			}
+			resourceCandidates(root, plan, initial, Path.of(continuation[0]), originals, qualified, cohorts, sourceRecipes);
+		}
+		else
 		try (var in = reader(table(plan, initial, "initial-orders.tsv")))
 		{
 			require(AcademyInitialCurriculum072.ORDERS.equals(in.readLine()), "sealed physical orders");
@@ -107,9 +162,26 @@ public final class AcademyInitialCalculatorWork072
 				require(f.length == 9 && !originals.contains(f[3]), "reserve is disjoint from original holdouts");
 				if (!f[1].equals("PRIMITIVE") || !f[4].equals("0")) { continue; }
 				final var objective = AcademyObjectivePlan.decode(f[2]);
-				if (!AcademyInitialComposition072.ordinarySource(objective) || !objective.fixturePin().equals(f[3])) { continue; }
+				if ((!resources && !AcademyInitialComposition072.ordinarySource(objective)) || !objective.fixturePin().equals(f[3])) { continue; }
 				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
 				if (rank == null) { continue; }
+				if (resources)
+				{
+					if (!rank.hasEffects(EffectScope.PASSIVE)) { continue; }
+					// Any exact, already partitioned opening can exercise a declarative input.
+					// Do not select a new observation panel for each value the calculator reads.
+					final var effects = rank.getEffects(EffectScope.PASSIVE);
+					for (int i = 0; i < effects.size(); i++)
+					{
+						final var callback = AcademyConditionalEffects072.calculatorCallback(rank, EffectScope.PASSIVE, i, true).orElse(null);
+						if (callback == null || callback.resources().size() != 1 || !callback.handler().equals("Buff")) { continue; }
+						final var witness = new Witness(objective, rank, callback);
+						final var stage = cohorts.computeIfAbsent(resourceFamily(witness), unused -> new EnumMap<>(Stage.class))
+							.computeIfAbsent(Stage.valueOf(f[0]), unused -> new TreeMap<>());
+						stage.putIfAbsent(witness.rankKey() + "/" + objective.fixturePin(), witness);
+					}
+					continue;
+				}
 				for (String id : f[8].split(",", -1))
 				{
 					final String contract = contracts.getOrDefault(id, "");
@@ -128,11 +200,16 @@ public final class AcademyInitialCalculatorWork072
 		}
 		Files.createDirectory(output);
 		final var file = output.resolve(FILE);
-		final var qualified = new TreeSet<String>();
 		try (var out = writer(file))
 		{
-			row(out, (Object[]) COLUMNS);
+			row(out, (Object[]) (resources ? RESOURCE_COLUMNS : COLUMNS));
 			final var used = new HashSet<String>();
+			for (String line : retained)
+			{
+				used.add(line.split("\t", 5)[3]);
+				out.write(line);
+				out.newLine();
+			}
 			for (var family : cohorts.entrySet())
 			{
 				boolean valid = true;
@@ -140,6 +217,24 @@ public final class AcademyInitialCalculatorWork072
 				{
 					final var choices = family.getValue().getOrDefault(stage, Map.of()).values().stream()
 						.filter(w -> !used.contains(w.objective().fixturePin())).toList();
+					if (resources)
+					{
+						final var checked = new HashSet<String>();
+						for (var candidate : choices)
+						{
+							if (checked.contains(candidate.rankKey()) || used.contains(candidate.objective().fixturePin())) { continue; }
+							final String id = candidate.objective().id();
+							final var setup = continuation.length == 0 ? recipes.get(id).originalRecipe() : sourceRecipes.get(id);
+							if (resourceSample(out, stage, candidate, setup))
+							{
+								used.add(candidate.objective().fixturePin());
+								checked.add(candidate.rankKey());
+							}
+							if (checked.size() == 2) { break; }
+						}
+						valid &= checked.size() == 2;
+						continue;
+					}
 					if (choices.size() < 2) { valid = false; continue; }
 					final var first = choices.getFirst();
 					var second = choices.getLast();
@@ -172,17 +267,228 @@ public final class AcademyInitialCalculatorWork072
 		final var summary = new StringWriter();
 		try (var out = new BufferedWriter(summary))
 		{
-			row(out, SCHEMA);
+			row(out, resources ? RESOURCE_SCHEMA : SCHEMA);
 			for (String key : List.of("index", "catalogue", "environment")) { row(out, key, field(initial, key)); }
 			row(out, "sourcePlan", args[2]);
 			row(out, "reader", AcademyCampaign.trainerPin());
-			row(out, "scope", AcademyConditionalEffects072.CALCULATOR_PAYLOAD, "ADMITTED_SLOT_ONLY", "NO_COURSE_CREDIT");
-			row(out, "originalBlind", PhantomCombatScenarioGenerator.digest(originalBlind.toString()));
+			row(out, "scope", resources ? AcademyConditionalEffects072.RESOURCE_CALCULATOR_PAYLOAD : AcademyConditionalEffects072.CALCULATOR_PAYLOAD,
+				"ADMITTED_SLOT_ONLY", "NO_COURSE_CREDIT");
+			row(out, "originalBlind", originalBlindPin);
+			if (continuation.length != 0) { row(out, "retainedCalculatorProof", continuation[2]); }
 			row(out, "qualified", String.join(",", qualified));
 			row(out, "fileSha256", FILE, digest(file));
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), summary.toString(), 16 * 1024);
+	}
+
+	private static String resourceFamily(Witness witness)
+	{
+		return witness.family() + "/" + witness.callback().resources().iterator().next();
+	}
+
+	private static void resourceCandidates(Path root, Path plan, List<String> initial, Path programme, Set<String> originals, Set<String> qualified,
+		Map<String, Map<Stage, Map<String, Witness>>> cohorts, Map<String, AcademyCampaign.Recipe> recipes) throws IOException
+	{
+		final var phaseAssignments = new TreeMap<String, Stage>();
+		try (var in = reader(table(plan, initial, "phase-assignments.tsv")))
+		{
+			header(in, "fixture", "originalStage", "reservedStage");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				require(f.length == 3 && phaseAssignments.putIfAbsent(f[0], Stage.valueOf(f[2])) == null, "unique sealed phase assignment");
+			}
+		}
+		final var issued = AcademyInitialEvidence072.issued(root);
+		final var byRank = new java.util.HashMap<String, List<CalculatorCallback>>();
+		final var baseline = AcademyProgram070.visitDriverRecipes(programme, objective ->
+		{
+			if (!objective.component() || !objective.single() || originals.contains(objective.fixturePin())
+				|| issued.containsKey(objective.fixturePin()) || !objective.blindFixturePin().isEmpty()) { return false; }
+			return !byRank.computeIfAbsent(objective.first() + ":" + objective.firstRank(), unused ->
+			{
+				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+				if (rank == null || !rank.hasEffects(EffectScope.PASSIVE)) { return List.of(); }
+				final var callbacks = new java.util.ArrayList<CalculatorCallback>();
+				for (int i = 0; i < rank.getEffects(EffectScope.PASSIVE).size(); i++)
+				{
+					final var callback = AcademyConditionalEffects072.calculatorCallback(rank, EffectScope.PASSIVE, i, true).orElse(null);
+					if (callback == null || callback.resources().size() != 1 || !callback.handler().equals("Buff")) { continue; }
+					if (!qualified.contains(resourceFamily(new Witness(objective, rank, callback)))) { callbacks.add(callback); }
+				}
+				return List.copyOf(callbacks);
+			}).isEmpty();
+		}, (objective, recipe) ->
+		{
+			if (recipe == null || recipe.setup() == null || !objective.matchesFixture(recipe)
+				|| !AcademyInitialComposition072.ordinaryScene(recipe.setup())) { return; }
+			final String fixture = objective.fixturePin();
+			final Stage stage = phaseAssignments.getOrDefault(fixture, AcademyInitialCurriculum072.stage(fixture));
+			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+			for (var callback : byRank.get(objective.first() + ":" + objective.firstRank()))
+			{
+				final var witness = new Witness(objective, rank, callback);
+				cohorts.computeIfAbsent(resourceFamily(witness), unused -> new EnumMap<>(Stage.class))
+					.computeIfAbsent(stage, unused -> new TreeMap<>()).putIfAbsent(witness.rankKey() + "/" + fixture, witness);
+			}
+			recipes.put(objective.id(), recipe);
+		});
+		require(baseline.index().equals(field(initial, "index")), "additional calculator inputs use the accepted index");
+	}
+
+	private static boolean resourceSample(BufferedWriter out, Stage stage, Witness witness, AcademyCampaign.Recipe recipe) throws Exception
+	{
+		final var objective = witness.objective();
+		final List<ResourceParity> paired;
+		try
+		{
+			paired = AcademyActors.readDetachedPassiveOwner(recipe, objective.distance(), objective.weaponFamily(), null, actor ->
+				StockCombatTrainingCapture.auditBook058(objective.professions().getFirst(), objective.level(),
+					target -> resourceParity(witness, actor, target)));
+		}
+		catch (AcademyActors.Unsupported unavailable)
+		{
+			if (unavailable.getSuppressed().length != 0) { throw unavailable; }
+			return false;
+		}
+		if (paired.isEmpty()) { return false; }
+		require(paired.stream().allMatch(ResourceParity::matches), "counterexample to stock resource calculator " + witness.rankKey());
+		final var low = paired.getFirst().resource();
+		final var high = paired.getLast().resource();
+		if (low.maximum() <= 0 || low.maximum() != high.maximum() || low.current() / low.maximum() >= 0.1
+			|| high.current() / high.maximum() <= 0.9 || paired.getFirst().effect().equals(paired.getLast().effect())) { return false; }
+		final String family = resourceFamily(witness);
+		for (var sample : paired)
+		{
+			row(out, family, stage, objective.id(), objective.fixturePin(), witness.rankKey(), witness.callback().resources().iterator().next(),
+				Double.toHexString(sample.resource().current()), Double.toHexString(sample.resource().maximum()),
+				pin(sample.input()), pin(sample.projected()), pin(sample.attached()), pin(sample.removed()), pin(sample.effect()),
+				sample.refusedInstalled(), "MATCHED");
+		}
+		return true;
+	}
+
+	private static List<ResourceParity> resourceParity(Witness witness, Player actor, Player target) throws ReflectiveOperationException
+	{
+		final var paired = new java.util.ArrayList<ResourceParity>();
+		final var rank = witness.rank();
+		final var callback = witness.callback();
+		final var resource = callback.resources().iterator().next();
+		final var effect = rank.getEffects(callback.scope()).get(callback.index());
+		final Supplier<Map<String, Double>> read = () -> AcademyPassiveStats.programSnapshot(actor, effect.getFuncTemplates(), target);
+		final var move = resource == AcademyPassiveStats.Resource.LOCOMOTION
+			? MethodHandles.privateLookupIn(Creature.class, MethodHandles.lookup()).findVarHandle(Creature.class, "_move", Creature.MoveData.class)
+			: null;
+		PlayerNativeWork.run(actor, RESOURCE_SCHEMA, () ->
+		{
+			if (actor.getKnownSkill(rank.getId()) != rank) { return; }
+			actor.removeSkill(rank, false, true);
+			final var saved = resource(actor, target, resource);
+			try
+			{
+				final var inventory = actor.getInventory();
+				final var chest = inventory.getPaperdollItem(Inventory.PAPERDOLL_CHEST);
+				final var legs = inventory.getPaperdollItem(Inventory.PAPERDOLL_LEGS);
+				final var robe = resource == AcademyPassiveStats.Resource.NEGATED_GEAR ? resourceRobe(actor) : null;
+				target.setXYZ(actor.getX() + witness.objective().distance(), actor.getY(), actor.getZ());
+				for (double fraction : List.of(0.05, 0.95))
+				{
+					if (move != null) { move.set(actor, fraction > 0.5 ? new Creature.MoveData() : null); }
+					switch (resource)
+					{
+						case HP, MP, CP -> setResource(actor, resource, saved.maximum() * fraction);
+						case RESTING -> actor.setSitting(fraction > 0.5);
+						case LOCOMOTION -> { if (fraction > 0.5) { actor.setRunning(); } else { actor.setWalking(); } }
+						case FACING -> target.setHeading((actor.calculateHeadingTo(target) + (fraction > 0.5 ? 0 : 32768)) & 0xffff);
+						case NEGATED_GEAR ->
+						{
+							if (fraction > 0.5) { inventory.equipItem(robe); }
+							else
+							{
+								inventory.unEquipItemInSlot(Inventory.PAPERDOLL_CHEST);
+								inventory.unEquipItemInSlot(Inventory.PAPERDOLL_LEGS);
+							}
+						}
+					}
+					final var state = resource(actor, target, resource);
+					final var before = read.get();
+					final var candidate = AcademyMechanisticModel.admittedCalculator(actor, actor, rank, callback, read).orElseThrow();
+					if (!effect.canStart(actor, actor, rank)) { paired.clear(); return; }
+					final var info = new BuffInfo(actor, actor, rank);
+					info.addEffect(effect);
+					info.setInUse(true);
+					final Map<String, Double> attached;
+					final boolean refusedInstalled;
+					try
+					{
+						info.initializeEffects();
+						attached = read.get();
+						refusedInstalled = AcademyMechanisticModel.admittedCalculator(actor, actor, rank, callback, read).isEmpty();
+					}
+					finally { info.stopAllEffects(SkillFinishType.SILENT, false); }
+					if (!state.equals(resource(actor, target, resource))) { paired.clear(); return; }
+					paired.add(new ResourceParity(state, before, candidate, attached, read.get(), refusedInstalled));
+				}
+				if (robe != null)
+				{
+					inventory.unEquipItemInSlot(Inventory.PAPERDOLL_CHEST);
+					if (chest != null) { inventory.equipItem(chest); }
+					if (legs != null) { inventory.equipItem(legs); }
+				}
+			}
+			finally
+			{
+				if (move != null) { move.set(actor, null); actor.setWalking(); }
+				if (resource == AcademyPassiveStats.Resource.RESTING) { actor.setSitting(saved.current() != 0); }
+				if (saved.maximum() > 1) { setResource(actor, resource, saved.current()); }
+				actor.addSkill(rank, false);
+			}
+		});
+		return List.copyOf(paired);
+	}
+
+	private static Item resourceRobe(Player actor)
+	{
+		// A real one-piece cloth item furnishes the second paperdoll in this calculator contrast.
+		final int cottonRobe = 427;
+		if (ItemData.getInstance().getTemplate(cottonRobe).getItemType() != ArmorType.MAGIC)
+		{ throw new IllegalStateException("unexpected stock cloth fixture"); }
+		final var robe = new Item(cottonRobe) { @Override public void updateDatabase(boolean force) { } };
+		robe.setCount(1);
+		if (actor.getInventory().addItem(ItemProcessType.REWARD, robe, actor, null) != robe)
+		{ throw new IllegalStateException("private calculator paperdoll rejected cloth fixture"); }
+		return robe;
+	}
+
+	private static ResourceState resource(Player actor, Player target, AcademyPassiveStats.Resource resource)
+	{
+		return switch (resource)
+		{
+			case HP -> new ResourceState(actor.getCurrentHp(), actor.getMaxHp());
+			case MP -> new ResourceState(actor.getCurrentMp(), actor.getMaxMp());
+			case CP -> new ResourceState(actor.getCurrentCp(), actor.getMaxCp());
+			case RESTING -> new ResourceState(actor.isSitting() ? 1 : 0, 1);
+			case LOCOMOTION -> new ResourceState(actor.isMoving() && actor.isRunning() ? 1 : 0, 1);
+			case FACING -> new ResourceState(actor.isBehind(target) ? 1 : 0, 1);
+			case NEGATED_GEAR ->
+			{
+				final var armor = actor.getInventory().getPaperdollItem(Inventory.PAPERDOLL_CHEST);
+				yield new ResourceState(armor != null && armor.getTemplate().getItemType() == ArmorType.MAGIC ? 1 : 0, 1);
+			}
+		};
+	}
+
+	private static void setResource(Player actor, AcademyPassiveStats.Resource resource, double amount)
+	{
+		switch (resource)
+		{
+			case HP -> actor.setCurrentHp(amount);
+			case MP -> actor.setCurrentMp(amount);
+			case CP -> actor.setCurrentCp(amount);
+			default -> throw new IllegalArgumentException("not a resource " + resource);
+		}
+		actor.getStatus().stopHpMpRegeneration();
 	}
 
 	private static Parity sample(BufferedWriter out, Stage stage, Witness witness, int npc) throws Exception
@@ -292,6 +598,56 @@ public final class AcademyInitialCalculatorWork072
 			&& changed.getOrDefault(family, Set.of()).equals(Set.of(Stage.values())))
 			&& (!qualified.contains("Debuff/ACTIVE") || npc.equals(Set.of(Stage.values()))), "independent ranks and phases for each certified family");
 		return qualified;
+	}
+
+	static Set<String> readResources(Path path, String sha, String index, String catalogue, String environment, String originalBlind)
+		throws IOException
+	{
+		final var proof = manifest(path, sha, RESOURCE_SCHEMA);
+		require(field(proof, "index").equals(index) && field(proof, "catalogue").equals(catalogue)
+			&& field(proof, "environment").equals(environment) && field(proof, "originalBlind").equals(originalBlind)
+			&& field(proof, "scope").equals(AcademyConditionalEffects072.RESOURCE_CALCULATOR_PAYLOAD + "\tADMITTED_SLOT_ONLY\tNO_COURSE_CREDIT"),
+			"exact independent resource calculator evidence");
+		final String declared = field(proof, "qualified");
+		final var qualified = declared.isEmpty() ? Set.<String>of() : Set.of(declared.split(",", -1));
+		final var phases = new TreeMap<String, Map<Stage, Set<String>>>();
+		final var fixtures = new HashSet<String>();
+		try (var in = reader(table(path, proof, FILE)))
+		{
+			header(in, RESOURCE_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var low = resourceRow(line);
+				final var high = resourceRow(in.readLine());
+				final var objective = AcademyObjectivePlan.decode(low[2]);
+				final var stage = Stage.valueOf(low[1]);
+				require(java.util.Arrays.equals(low, 0, 6, high, 0, 6) && low[0].equals("Buff/PASSIVE/" + low[5])
+					&& AcademyPassiveStats.Resource.valueOf(low[5]).name().equals(low[5])
+					&& objective.blindFixturePin().isEmpty() && objective.fixturePin().equals(low[3])
+					&& low[4].equals(objective.first() + ":" + objective.firstRank()) && fixtures.add(low[3])
+					&& low[7].equals(high[7]) && Double.valueOf(low[6]) / Double.valueOf(low[7]) < 0.1
+					&& Double.valueOf(high[6]) / Double.valueOf(high[7]) > 0.9 && !low[12].equals(high[12]),
+					"two real resource states of one independent rank and fixture");
+				require(phases.computeIfAbsent(low[0], unused -> new EnumMap<>(Stage.class))
+					.computeIfAbsent(stage, unused -> new HashSet<>()).add(low[4]), "distinct ranks within each calculator phase");
+			}
+		}
+		require(qualified.stream().allMatch(family -> phases.containsKey(family) && phases.get(family).keySet().equals(Set.of(Stage.values()))
+			&& phases.get(family).values().stream().allMatch(skills -> skills.size() == 2)),
+			"all qualified resource families have independent native phase contrasts");
+		return qualified;
+	}
+
+	private static String[] resourceRow(String line) throws IOException
+	{
+		require(line != null, "paired native resource evidence");
+		final var f = line.split("\t", -1);
+		require(f.length == RESOURCE_COLUMNS.length && f[6].matches("0x[01]\\.[0-9a-f]+p-?[0-9]+")
+			&& f[7].matches("0x1\\.[0-9a-f]+p-?[0-9]+") && Double.valueOf(f[7]) > 0 && Double.isFinite(Double.valueOf(f[7]))
+			&& Double.isFinite(Double.valueOf(f[6])) && f[8].equals(f[11]) && f[9].equals(f[10])
+			&& java.util.Arrays.stream(f, 8, 13).allMatch(pin -> pin.matches("[a-f0-9]{64}")) && f[13].equals("true")
+			&& f[14].equals("MATCHED"), "native calculator attachment, projection and reversal agree");
+		return f;
 	}
 
 	private static String pin(Map<String, Double> state) { return PhantomCombatScenarioGenerator.digest(new TreeMap<>(state).toString()); }

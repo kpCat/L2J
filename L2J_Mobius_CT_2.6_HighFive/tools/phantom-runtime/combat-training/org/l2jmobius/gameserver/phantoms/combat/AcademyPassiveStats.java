@@ -23,7 +23,13 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
 import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
+import org.l2jmobius.gameserver.model.conditions.ConditionLogicNot;
 import org.l2jmobius.gameserver.model.conditions.ConditionLogicOr;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerCp;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerHp;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerMp;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerState;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerState;
 import org.l2jmobius.gameserver.model.conditions.ConditionUsingItemType;
 import org.l2jmobius.gameserver.model.conditions.ConditionUsingSlotType;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -191,9 +197,14 @@ final class AcademyPassiveStats
 
 	static Map<String, Double> programSnapshot(Creature actor, List<FuncTemplate> functions)
 	{
+		return programSnapshot(actor, functions, null);
+	}
+
+	static Map<String, Double> programSnapshot(Creature actor, List<FuncTemplate> functions, Creature target)
+	{
 		final var result = new TreeMap<String, Double>();
-		programValues(actor, functions, 0, null, null).forEach((stat, value) -> result.put("CALC0_" + stat.name(), value));
-		programValues(actor, functions, 1, null, null).forEach((stat, value) -> result.put("CALC1_" + stat.name(), value));
+		programValues(actor, functions, 0, target, null).forEach((stat, value) -> result.put("CALC0_" + stat.name(), value));
+		programValues(actor, functions, 1, target, null).forEach((stat, value) -> result.put("CALC1_" + stat.name(), value));
 		return result;
 	}
 
@@ -243,9 +254,82 @@ final class AcademyPassiveStats
 
 	private static boolean numeric(FuncTemplate func, boolean legacyStats)
 	{
-		return (!legacyStats || STATS.contains(func.getStat())) && FUNCTIONS.contains(func.getFunctionName()) && Double.isFinite(func.getValue())
-			&& modelCondition(func.getAttachCondition(), false) && modelCondition(func.getApplyCondition(), true)
+		return (!legacyStats || STATS.contains(func.getStat())) && finiteArithmetic(func)
+			&& modelCondition(func.getAttachCondition(), false) && modelCondition(func.getApplyCondition(), true);
+	}
+
+	private static boolean finiteArithmetic(FuncTemplate func)
+	{
+		return FUNCTIONS.contains(func.getFunctionName()) && Double.isFinite(func.getValue())
 			&& (!func.getFunctionName().equals("FuncDiv") || func.getValue() != 0);
+	}
+
+	enum Resource { HP, MP, CP, RESTING, LOCOMOTION, FACING, NEGATED_GEAR }
+
+	/** Read the pinned stock AST's dependencies. Evaluation always goes through the native functions. */
+	private static final class ConditionOperands
+	{
+		static final java.lang.invoke.VarHandle STATE = field(ConditionPlayerState.class, "_check", PlayerState.class);
+		static final java.lang.invoke.VarHandle NEGATED = field(ConditionLogicNot.class, "_condition", Condition.class);
+
+		private static java.lang.invoke.VarHandle field(Class<?> owner, String name, Class<?> type)
+		{
+			try
+			{
+				return java.lang.invoke.MethodHandles.privateLookupIn(owner, java.lang.invoke.MethodHandles.lookup()).findVarHandle(owner, name, type);
+			}
+			catch (ReflectiveOperationException | RuntimeException incompatible) { return null; }
+		}
+	}
+
+	/** Attachment keeps its original contract. Only query-time conditions may use current resources. */
+	static Set<Resource> resourceFunctionPayload(AbstractEffect effect)
+	{
+		final var functions = effect.getFuncTemplates();
+		if (functions == null || functions.isEmpty()) { return Set.of(); }
+		final var found = EnumSet.noneOf(Resource.class);
+		for (var func : functions)
+		{
+			if (!finiteArithmetic(func) || !modelCondition(func.getAttachCondition(), false)
+				|| !queryCondition(func.getApplyCondition(), found)) { return Set.of(); }
+		}
+		// Resource percentage reads may query these calculators recursively.
+		if (functions.stream().map(FuncTemplate::getStat).anyMatch(stat -> stat == Stat.MAX_HP || stat == Stat.MAX_MP || stat == Stat.MAX_CP))
+		{ return Set.of(); }
+		return Set.copyOf(found);
+	}
+
+	private static boolean queryCondition(Condition condition, Set<Resource> resources)
+	{
+		if (modelCondition(condition, true)) { return true; }
+		final var type = condition.getClass();
+		if (type == ConditionPlayerHp.class) { resources.add(Resource.HP); return true; }
+		if (type == ConditionPlayerMp.class) { resources.add(Resource.MP); return true; }
+		if (type == ConditionPlayerCp.class) { resources.add(Resource.CP); return true; }
+		if (type == ConditionPlayerState.class && ConditionOperands.STATE != null)
+		{
+			final var state = switch ((PlayerState) ConditionOperands.STATE.get(condition))
+			{
+				case RESTING -> Resource.RESTING;
+				case RUNNING, MOVING, STANDING -> Resource.LOCOMOTION;
+				case BEHIND -> Resource.FACING;
+				default -> null;
+			};
+			if (state == null) { return false; }
+			resources.add(state);
+			return true;
+		}
+		if (type == ConditionLogicNot.class && ConditionOperands.NEGATED != null
+			&& ConditionOperands.NEGATED.get(condition) instanceof ConditionUsingItemType item && item.getClass() == ConditionUsingItemType.class)
+		{
+			resources.add(Resource.NEGATED_GEAR);
+			return true;
+		}
+		if (type == ConditionLogicAnd.class)
+		{ return Arrays.stream(((ConditionLogicAnd) condition).conditions).allMatch(child -> queryCondition(child, resources)); }
+		if (type == ConditionLogicOr.class)
+		{ return Arrays.stream(((ConditionLogicOr) condition).conditions).allMatch(child -> queryCondition(child, resources)); }
+		return false;
 	}
 
 	static boolean stockFunctionPayload(AbstractEffect effect)

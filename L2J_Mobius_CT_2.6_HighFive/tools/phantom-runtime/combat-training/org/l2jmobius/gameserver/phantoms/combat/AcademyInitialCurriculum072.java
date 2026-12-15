@@ -318,6 +318,7 @@ public final class AcademyInitialCurriculum072
 	private final NumericStateProof traitStateProof;
 	private final NumericStateProof traitCalculatorProof;
 	private final NumericStateProof calculatorPayloadProof;
+	private final NumericStateProof resourceCalculatorProof;
 	private final String threatProof;
 	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
 	private final Path out;
@@ -354,7 +355,9 @@ public final class AcademyInitialCurriculum072
 		final boolean traitCalculator = args.length > traitCalculatorOffset && args[traitCalculatorOffset].equals("--stock-trait-calculator-proof");
 		final int calculatorOffset = traitCalculatorOffset + (traitCalculator ? 3 : 0);
 		final boolean calculatorPayload = args.length > calculatorOffset && args[calculatorOffset].equals("--stock-calculator-payload-proof");
-		final int threatOffset = calculatorOffset + (calculatorPayload ? 3 : 0);
+		final int resourceOffset = calculatorOffset + (calculatorPayload ? 3 : 0);
+		final boolean resourceCalculator = args.length > resourceOffset && args[resourceOffset].equals("--stock-resource-calculator-proof");
+		final int threatOffset = resourceOffset + (resourceCalculator ? 3 : 0);
 		final boolean stockThreat = args.length > threatOffset && args[threatOffset].equals("--stock-threat-proof");
 		final int firstFit = threatOffset + (stockThreat ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
@@ -367,6 +370,7 @@ public final class AcademyInitialCurriculum072
 				+ " [--stock-trait-proof <qualified stock trait parity> <SHA>]"
 				+ " [--stock-trait-calculator-proof <qualified combined stock parity> <SHA>]"
 				+ " [--stock-calculator-payload-proof <qualified declarative calculator parity> <SHA>]"
+				+ " [--stock-resource-calculator-proof <qualified resource calculator parity> <SHA>]"
 				+ " [--stock-threat-proof <qualified native EffectPoint parity> <SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -405,7 +409,7 @@ public final class AcademyInitialCurriculum072
 				field(source, "index"), execution.environment()));
 		}
 		else { numeric = new NumericStateProof("", Set.of()); }
-		final String originalBlind = traitProof || traitCalculator || calculatorPayload
+		final String originalBlind = traitProof || traitCalculator || calculatorPayload || resourceCalculator
 			? AcademyInitialTraitWork072.originalBlind(table(catalogue, original, "holdout-references.tsv")) : "";
 		final String index = field(source, "index");
 		final var traits = traitProof ? traitProof(root, args, traitOffset, index, execution.environment(), originalBlind, false)
@@ -421,6 +425,16 @@ public final class AcademyInitialCurriculum072
 			payload = new NumericStateProof(pin, AcademyInitialCalculatorWork072.read(parity, pin, index, args[2], execution.environment(), originalBlind));
 		}
 		else { payload = new NumericStateProof("", Set.of()); }
+		final NumericStateProof resource;
+		if (resourceCalculator)
+		{
+			final var parity = AcademyCampaign.plain(Path.of(args[resourceOffset + 1]));
+			final var pin = args[resourceOffset + 2];
+			require(parity.startsWith(root) && !parity.equals(root), "owned resource calculator parity");
+			resource = new NumericStateProof(pin, AcademyInitialCalculatorWork072.readResources(parity, pin, index, args[2],
+				execution.environment(), originalBlind));
+		}
+		else { resource = new NumericStateProof("", Set.of()); }
 		final String threat;
 		if (stockThreat)
 		{
@@ -438,7 +452,7 @@ public final class AcademyInitialCurriculum072
 				? eligibleDispatch(AcademyCampaign.plain(Path.of(inputArgs[factorOffset + 1])), root, dispatchControl, field(source, "index"),
 					execution.environment(), args[2], args[4], args[8], rankSource) : Set.of();
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
-				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, threat, dispatchControl,
+				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, resource, threat, dispatchControl,
 				factoredDispatchCandidates);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
@@ -708,7 +722,8 @@ public final class AcademyInitialCurriculum072
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
 		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
 		AcademyInitialExecution072 execution, NumericStateProof numericStateProof, NumericStateProof traitStateProof,
-		NumericStateProof traitCalculatorProof, NumericStateProof calculatorPayloadProof, String threatProof, String dispatchControl,
+		NumericStateProof traitCalculatorProof, NumericStateProof calculatorPayloadProof, NumericStateProof resourceCalculatorProof,
+		String threatProof, String dispatchControl,
 		Set<String> factoredDispatchCandidates)
 		throws IOException
 	{
@@ -719,6 +734,7 @@ public final class AcademyInitialCurriculum072
 		this.traitStateProof = traitStateProof;
 		this.traitCalculatorProof = traitCalculatorProof;
 		this.calculatorPayloadProof = calculatorPayloadProof;
+		this.resourceCalculatorProof = resourceCalculatorProof;
 		this.threatProof = threatProof;
 		this.dispatchControl = dispatchControl;
 		this.factoredDispatchCandidates = factoredDispatchCandidates;
@@ -927,6 +943,11 @@ public final class AcademyInitialCurriculum072
 			{
 				row(summary, "stockCalculatorPayloadProof", AcademyConditionalEffects072.CALCULATOR_PAYLOAD, calculatorPayloadProof.pin(),
 					String.join(",", new TreeSet<>(calculatorPayloadProof.handlers())), "STOCK_STAT_OUTPUT_ONLY_AFTER_NATIVE_ADMISSION");
+			}
+			if (!resourceCalculatorProof.pin().isEmpty())
+			{
+				row(summary, "stockResourceCalculatorProof", AcademyConditionalEffects072.RESOURCE_CALCULATOR_PAYLOAD, resourceCalculatorProof.pin(),
+					String.join(",", new TreeSet<>(resourceCalculatorProof.handlers())), "STAT_PAYLOAD_AT_ACTUAL_RESOURCE_AFTER_NATIVE_ADMISSION");
 			}
 			if (!threatProof.isEmpty())
 			{
@@ -1218,11 +1239,19 @@ public final class AcademyInitialCurriculum072
 			if (!blocked && !unavailableNativeDrivers.containsKey(objective.id()) && AcademyInitialObservedLaw072.supports(contract))
 			{
 				final var operator = contract.split("/", -1);
-				final boolean useStockCalculator = calculatorPayloadProof.handlers().contains(AcademyConditionalEffects072.calculatorFamily(
-					EffectScope.valueOf(operator[operator.length - 5]), operator[operator.length - 4]));
+				final String calculatorFamily = AcademyConditionalEffects072.calculatorFamily(
+					EffectScope.valueOf(operator[operator.length - 5]), operator[operator.length - 4]);
+				final boolean useStockCalculator = calculatorPayloadProof.handlers().contains(calculatorFamily);
 				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
 				final var shapes = observedShapes.computeIfAbsent(fields[6], unused -> new HashMap<>()).computeIfAbsent(contract, unused ->
-					AcademyInitialObservedLaw072.slots(contract, rank, program.bindings(), useStockCalculator));
+				{
+					final var resources = java.util.EnumSet.noneOf(AcademyPassiveStats.Resource.class);
+					for (var resource : AcademyPassiveStats.Resource.values())
+					{
+						if (resourceCalculatorProof.handlers().contains(calculatorFamily + "/" + resource)) { resources.add(resource); }
+					}
+					return AcademyInitialObservedLaw072.slots(contract, rank, program.bindings(), useStockCalculator, resources);
+				});
 				if (shapes.isEmpty()) { throw new IllegalStateException("stock shape for " + fields[6] + " " + contract); }
 				for (var slot : shapes.values().stream().sorted(Comparator.comparing(AcademyInitialObservedLaw072.Slot::shape)).toList())
 				{
@@ -1263,7 +1292,9 @@ public final class AcademyInitialCurriculum072
 							continue;
 						}
 					}
-					final String shaped = useStockCalculator ? AcademyInitialObservedLaw072.bindCalculatorResidual(contract, slot.shape())
+					final boolean resource = slot.stockCalculator() != null && !slot.stockCalculator().resources().isEmpty();
+					final String shaped = resource ? AcademyInitialObservedLaw072.bindResourceCalculatorResidual(contract, slot.shape())
+						: useStockCalculator ? AcademyInitialObservedLaw072.bindCalculatorResidual(contract, slot.shape())
 						: AcademyInitialObservedLaw072.bind(contract, slot.shape());
 					add(Work.MECHANICAL_LAW, shaped, lawProbe, minimum, proof);
 					final var stats = units.get(Work.MECHANICAL_LAW + "\n" + shaped).statDomains;
@@ -2798,7 +2829,7 @@ public final class AcademyInitialCurriculum072
 		};
 	}
 
-	private static Stage stage(String fixture)
+	static Stage stage(String fixture)
 	{
 		return Stage.values()[Integer.parseInt(fixture.substring(0, 4), 16) % Stage.values().length];
 	}

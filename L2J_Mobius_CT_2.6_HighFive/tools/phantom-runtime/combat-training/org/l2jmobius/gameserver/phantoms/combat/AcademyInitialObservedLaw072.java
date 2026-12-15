@@ -25,6 +25,7 @@ final class AcademyInitialObservedLaw072
 	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/4";
 	private static final String SHAPE_CONTRACT = "ACADEMY_OBSERVED_STOCK_SHAPE/1/";
 	private static final String CALCULATOR_RESIDUAL = "ACADEMY_OBSERVED_AFTER_STOCK_CALCULATOR/1/";
+	private static final String RESOURCE_CALCULATOR_RESIDUAL = "ACADEMY_OBSERVED_AFTER_STOCK_RESOURCE_CALCULATOR/1/";
 	static final String DOMAINS = "initial-observed-law-domains.tsv";
 	static final String AGENDA_FIELD = "observedLawAgenda";
 	static final String WITNESSES_FIRST = "ACADEMY_OBSERVED_LAW_WITNESSES_FIRST/1";
@@ -199,6 +200,11 @@ final class AcademyInitialObservedLaw072
 
 	static String bindCalculatorResidual(String contract, String shape) { return CALCULATOR_RESIDUAL + shape + "/" + contract; }
 
+	static String bindResourceCalculatorResidual(String contract, String shape)
+	{
+		return RESOURCE_CALCULATOR_RESIDUAL + shape + "/" + contract;
+	}
+
 	static String boundShape(String contract)
 	{
 		final var event = AcademyInitialEventLaw072.event(contract);
@@ -216,6 +222,7 @@ final class AcademyInitialObservedLaw072
 	private static int bindingLength(String contract)
 	{
 		if (contract.startsWith(SHAPE_CONTRACT)) { return SHAPE_CONTRACT.length(); }
+		if (contract.startsWith(RESOURCE_CALCULATOR_RESIDUAL)) { return RESOURCE_CALCULATOR_RESIDUAL.length(); }
 		return contract.startsWith(CALCULATOR_RESIDUAL) ? CALCULATOR_RESIDUAL.length() : 0;
 	}
 
@@ -226,10 +233,13 @@ final class AcademyInitialObservedLaw072
 	 */
 	static Map<Integer, Slot> slots(String contract, Skill rank, List<AcademyMechanics.Binding> bindings)
 	{
-		return slots(contract, rank, bindings, contract.startsWith(CALCULATOR_RESIDUAL));
+		final var resources = contract.startsWith(RESOURCE_CALCULATOR_RESIDUAL)
+			? Set.of(AcademyPassiveStats.Resource.values()) : Set.<AcademyPassiveStats.Resource>of();
+		return slots(contract, rank, bindings, contract.startsWith(CALCULATOR_RESIDUAL), resources);
 	}
 
-	static Map<Integer, Slot> slots(String contract, Skill rank, List<AcademyMechanics.Binding> bindings, boolean useStockCalculator)
+	static Map<Integer, Slot> slots(String contract, Skill rank, List<AcademyMechanics.Binding> bindings, boolean useStockCalculator,
+		Set<AcademyPassiveStats.Resource> provenResources)
 	{
 		if (rank == null || AcademyInitialEventLaw072.event(contract) != null || !supports(contract)) { return Map.of(); }
 		final String key = operator(contract);
@@ -264,8 +274,13 @@ final class AcademyInitialObservedLaw072
 					? AcademyConditionalEffects072.deterministicSelfCallback(rank, scope, i)
 						.map(AcademyConditionalEffects072::selfContract).orElse("")
 					: "";
-				final var calculator = useStockCalculator
+				final var resource = !provenResources.isEmpty() && scope == EffectScope.PASSIVE
+					? AcademyConditionalEffects072.calculatorCallback(rank, scope, i, true)
+						.filter(callback -> callback.resources().size() == 1 && provenResources.containsAll(callback.resources())).orElse(null)
+					: null;
+				final var calculator = resource != null ? resource : useStockCalculator
 					? AcademyConditionalEffects072.calculatorCallback(rank, scope, i).orElse(null) : null;
+				if (contract.startsWith(RESOURCE_CALCULATOR_RESIDUAL) && resource == null) { continue; }
 				slots.put(ordinal, new Slot(shape, scope, binding.handler(), i,
 					calculator == null ? stats : Set.of(), selfTransition, calculator));
 			}

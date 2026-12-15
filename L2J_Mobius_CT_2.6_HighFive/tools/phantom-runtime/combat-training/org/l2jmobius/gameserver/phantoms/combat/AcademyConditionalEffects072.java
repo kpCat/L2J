@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -32,6 +33,7 @@ final class AcademyConditionalEffects072
 	static final String TRAIT_STATE = "ACADEMY_STOCK_CONDITIONAL_TRAIT_STATE/1";
 	static final String TRAIT_CALCULATOR_STATE = "ACADEMY_STOCK_CONDITIONAL_TRAIT_CALCULATOR_STATE/1";
 	static final String CALCULATOR_PAYLOAD = "ACADEMY_STOCK_ADMITTED_CALCULATOR_PAYLOAD/1";
+	static final String RESOURCE_CALCULATOR_PAYLOAD = "ACADEMY_STOCK_ADMITTED_RESOURCE_CALCULATOR_PAYLOAD/1";
 
 	enum Field { HP, MP, CP, CHARGES, SOULS }
 
@@ -57,9 +59,10 @@ final class AcademyConditionalEffects072
 
 	record Projection(Field field, double before, double after) { }
 	record Callback(EffectScope scope, int index, String handler, Field field) { }
-	record CalculatorCallback(EffectScope scope, int index, String handler)
+	record CalculatorCallback(EffectScope scope, int index, String handler, Set<AcademyPassiveStats.Resource> resources)
 	{
-		String contract() { return CALCULATOR_PAYLOAD + "/" + scope + "/" + handler; }
+		String schema() { return resources.isEmpty() ? CALCULATOR_PAYLOAD : RESOURCE_CALCULATOR_PAYLOAD; }
+		String contract() { return schema() + "/" + scope + "/" + handler; }
 	}
 
 	static String calculatorFamily(EffectScope scope, String handler)
@@ -178,15 +181,23 @@ final class AcademyConditionalEffects072
 	/** Numeric payload of the stock declarative effect, conditional on native admission. */
 	static Optional<CalculatorCallback> calculatorCallback(Skill rank, EffectScope scope, int index)
 	{
+		return calculatorCallback(rank, scope, index, false);
+	}
+
+	static Optional<CalculatorCallback> calculatorCallback(Skill rank, EffectScope scope, int index, boolean currentResources)
+	{
 		if (rank == null || scope == null || index < 0 || rank.isGMSkill() || !rank.hasEffects(scope)
 			|| index >= rank.getEffects(scope).size()) { return Optional.empty(); }
 		final var effect = rank.getEffects(scope).get(index);
 		final var handler = effect.getName();
-		return (handler.equals("Buff") || handler.equals("Debuff"))
+		final boolean supported = (handler.equals("Buff") || handler.equals("Debuff"))
 			&& effect.getClass() == EffectHandler.getInstance().getHandler(handler)
-			&& !effect.isInstant() && effect.getTicks() == 0 && effect.getEffectFlags() == EffectFlag.NONE.getMask()
-			&& AcademyPassiveStats.stockFunctionPayload(effect)
-			? Optional.of(new CalculatorCallback(scope, index, handler)) : Optional.empty();
+			&& !effect.isInstant() && effect.getTicks() == 0 && effect.getEffectFlags() == EffectFlag.NONE.getMask();
+		if (!supported) { return Optional.empty(); }
+		if (AcademyPassiveStats.stockFunctionPayload(effect))
+		{ return Optional.of(new CalculatorCallback(scope, index, handler, Set.of())); }
+		final var resources = currentResources ? AcademyPassiveStats.resourceFunctionPayload(effect) : Set.<AcademyPassiveStats.Resource>of();
+		return resources.isEmpty() ? Optional.empty() : Optional.of(new CalculatorCallback(scope, index, handler, resources));
 	}
 
 	/** Run the caller's normal stat query in the private calculator with one additional admitted slot. */
@@ -195,8 +206,9 @@ final class AcademyConditionalEffects072
 		if (callback == null || rank == null || !Boolean.getBoolean("phantom.academy.standalone") || Boolean.getBoolean("phantom.academy.live")
 			|| !DatabaseFactory.isDisabledForProcess() || !detachedCalculatorActor(source) || !detachedCalculatorActor(recipient)
 			|| source.getInstanceId() != recipient.getInstanceId() || source != recipient && callback.scope() == EffectScope.SELF
+			|| !callback.resources().isEmpty() && !(recipient instanceof Player)
 			|| AcademyMechanisticModel.rank(rank.getId(), rank.getLevel()) != rank
-			|| calculatorCallback(rank, callback.scope(), callback.index()).filter(callback::equals).isEmpty())
+			|| calculatorCallback(rank, callback.scope(), callback.index(), !callback.resources().isEmpty()).filter(callback::equals).isEmpty())
 		{ return Optional.empty(); }
 		final var effect = rank.getEffects(callback.scope()).get(callback.index());
 		if (!(recipient instanceof Player player))
@@ -216,7 +228,7 @@ final class AcademyConditionalEffects072
 			}
 		}
 		final var result = new AtomicReference<T>();
-		PlayerNativeWork.run(player, CALCULATOR_PAYLOAD, () ->
+		PlayerNativeWork.run(player, callback.schema(), () ->
 		{
 			if (installedCalculatorOwner(recipient, effect)) { return; }
 			final var functions = effect.getStatFuncs(source, recipient, rank);
