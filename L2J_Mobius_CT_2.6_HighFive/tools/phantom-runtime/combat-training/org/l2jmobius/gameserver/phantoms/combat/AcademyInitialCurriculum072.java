@@ -66,6 +66,7 @@ public final class AcademyInitialCurriculum072
 	static final String PREPARED_RANKS = "initial-prepared-ranks.tsv";
 	static final String[] PREPARED_RANK_COLUMNS = { "driver", "fixture", "acquisitionInputs", "orderedLaws", "leastRankSuccessPerOriginalStart" };
 	private static final String PHASE_DEFICITS = "initial-phase-deficits.tsv";
+	private static final String EXECUTOR_DEPENDENCIES = "initial-executor-dependencies.tsv";
 	private static final String PVP_FIT_RESERVES = "initial-pvp-fit-reserves.tsv";
 	static final String POLICY_RECOVERY = "initial-policy-recovery.tsv";
 	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
@@ -79,7 +80,7 @@ public final class AcademyInitialCurriculum072
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
 		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
-		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION, ROLL_CANDIDATES);
+		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION, ROLL_CANDIDATES, EXECUTOR_DEPENDENCIES);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 	private static final int OPPONENT_TEMPLATE_LIMIT = 8;
@@ -89,11 +90,20 @@ public final class AcademyInitialCurriculum072
 	enum Work
 	{
 		MECHANICAL_LAW, COMPOSITION, APPLICABILITY, POLICY, STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_ROLL,
-		PRIVATE_EXECUTOR, STOCK_GUARD, UNAVAILABLE_EXECUTOR;
+		PRIVATE_EXECUTOR, STOCK_GUARD, UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR;
 
 		boolean needsNativeOrders()
 		{
-			return this != STOCK_COMPOSITION && this != STOCK_EFFECT_PROGRAM && this != STOCK_GUARD && this != UNAVAILABLE_EXECUTOR;
+			return switch (this)
+			{
+				case STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_GUARD, UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR -> false;
+				default -> true;
+			};
+		}
+
+		boolean awaitsExecutor()
+		{
+			return this == UNAVAILABLE_EXECUTOR || this == DEFERRED_BY_EXECUTOR;
 		}
 	}
 	enum Execution
@@ -110,6 +120,7 @@ public final class AcademyInitialCurriculum072
 	}
 
 	private record Lane(String fixture, String work) { }
+	private record ExecutorDependency(Probe probe, Work work, String contract, int minimum, String deferredUnit) { }
 	record Probe(String id, String fixture, Stage stage, Execution execution, List<String> strata)
 	{
 		int arms() { return execution.arms(); }
@@ -261,7 +272,8 @@ public final class AcademyInitialCurriculum072
 	private final Set<String> fixedPhaseFixtures = new HashSet<>();
 	private final Set<String> policyCombatStates = new HashSet<>();
 	private final Map<Unit, List<Probe>> withheldOpponentTemplates = new HashMap<>();
-	private final Set<String> unavailableNativeDrivers = new HashSet<>();
+	private final Map<String, Set<String>> unavailableNativeDrivers = new TreeMap<>();
+	private final List<ExecutorDependency> executorDependencies = new ArrayList<>();
 	private final Map<String, String> rollByDriver = new HashMap<>();
 	private final Map<String, String> dispatchByDriver = new HashMap<>();
 	private final String dispatchControl;
@@ -636,6 +648,7 @@ public final class AcademyInitialCurriculum072
 			&& originalBlind.size() == AcademyProgram070.HOLDOUT_COUNT && modelOnly == Long.parseLong(field(source, "modelStartsRemoved")),
 			"original scope and prior stock decisions unchanged");
 		final var pvpFrames = pvp(table(catalogue, original, "pvp-decision-plan.tsv"), programme);
+		writeExecutorDependencies();
 		final var coverage = repairCoverage(units.values(), fixedPhaseFixtures, repairedPhases);
 		final var afterMechanical = reserveRepresentatives(programme, coverage.residual());
 		final var uncovered = reserveOpponentRepresentatives(programme, afterMechanical);
@@ -716,7 +729,7 @@ public final class AcademyInitialCurriculum072
 			if (!dispatchControl.isEmpty())
 			{
 				row(summary, "sharedStockDispatch", AcademyStockDispatch072.CONTRACT, dispatchControl, "TARGET_SIGNATURE_AND_TOPOLOGY_WITNESS_EACH_PHASE",
-					units.values().stream().filter(u -> AcademyStockDispatch072.covers(u.contract)).count());
+					units.values().stream().filter(u -> u.work == Work.APPLICABILITY && AcademyStockDispatch072.covers(u.contract)).count());
 			}
 			row(summary, "policyContract", "NATIVE_PAIRED_UTILITY_AND_INDEPENDENT_FROZEN_POLICY_REQUIRED");
 			row(summary, POLICY_AGENDA_FIELD, POLICY_AGENDA);
@@ -769,6 +782,8 @@ public final class AcademyInitialCurriculum072
 			row(summary, "unavailableExecutorDriverReferences", units.values().stream().filter(u -> u.work == Work.UNAVAILABLE_EXECUTOR)
 				.mapToLong(u -> u.members).sum());
 			row(summary, "driversWithUnavailableExecutors", unavailableNativeDrivers.size());
+			row(summary, "nativeDependenciesAwaitingExecutor", executorDependencies.size(),
+				units.values().stream().filter(unit -> unit.work == Work.DEFERRED_BY_EXECUTOR).count(), "UNPRICED_UNQUALIFIED");
 			row(summary, "plannedEligibleUnitsIfEachOrderSucceeds", budget.joint());
 			row(summary, "plannedEligibleWithSeparateOrders", budget.separate());
 			row(summary, "independentSeedReplicateJobsWithinSinglePhase", budget.repeats());
@@ -953,7 +968,7 @@ public final class AcademyInitialCurriculum072
 			else if (!binding.researchable()) { unavailable.add(bindings.get(i)); }
 		}
 		if (program.route().equals("EXACT_STOCK_RANK_UNAVAILABLE")) { unavailable.addAll(operations); }
-		if (!unavailable.isEmpty()) { unavailableNativeDrivers.add(objective.id()); }
+		if (!unavailable.isEmpty()) { unavailableNativeDrivers.put(objective.id(), new TreeSet<>()); }
 		final var lawFeatures = new ArrayList<>(actualInputs);
 		scene.strata().stream().filter(feature -> feature.startsWith("opponentLevel=") || feature.startsWith("paperdoll=")
 			|| feature.startsWith("status=") || feature.startsWith("shot=")).forEach(lawFeatures::add);
@@ -982,8 +997,8 @@ public final class AcademyInitialCurriculum072
 			&& objective.itemId() == 0 && objective.linkedSource().isEmpty())
 		{
 			final String family = AcademyInitialRoll072.family(objective, program.rollRank());
-			add(Work.STOCK_ROLL, family, lawProbe, AcademyInitialRoll072.PANEL, proof);
-			rollByDriver.put(objective.id(), units.get(Work.STOCK_ROLL + "\n" + family).id);
+			final String roll = add(Work.STOCK_ROLL, family, lawProbe, AcademyInitialRoll072.PANEL, proof);
+			if (!unavailableNativeDrivers.containsKey(objective.id())) { rollByDriver.put(objective.id(), roll); }
 		}
 		// The admitted dispatch composes ordered handlers. Setup, targeting and legality are separate proof inputs.
 		final String target = program.route();
@@ -1081,17 +1096,46 @@ public final class AcademyInitialCurriculum072
 	private String add(Work work, String contract, Probe probe, int minimum, List<String> proof)
 	{
 		final boolean nativeOrders = work.needsNativeOrders();
+		final var unavailable = unavailableNativeDrivers.get(probe.id());
+		if (nativeOrders && unavailable != null)
+		{
+			// A missing executor holds these obligations open without reserving a phase on an impossible input.
+			final Work deferred = Work.DEFERRED_BY_EXECUTOR;
+			final String requested = work + "/" + contract;
+			final var unit = units.computeIfAbsent(deferred + "\n" + requested, unused -> new Unit(deferred, requested, 0, 0));
+			unit.include(probe, true);
+			executorDependencies.add(new ExecutorDependency(probe, work, contract, minimum, unit.id));
+			proof.add(unit.id);
+			return unit.id;
+		}
 		final var unit = units.computeIfAbsent(work + "\n" + contract, unused -> new Unit(work, contract, minimum, nativeOrders ? probe.arms() : 0));
-		final boolean blocked = unavailableNativeDrivers.contains(probe.id());
 		final boolean withheld = protectedFixtures.contains(probe.fixture()) || historicalDrivers.contains(probe.id())
 			|| issuedFixtures.containsKey(probe.fixture()) && !reusableFixture(probe);
-		unit.include(probe, !nativeOrders || blocked || withheld);
-		if (opponentRepresentativeWork(work) && withheld && !blocked)
+		unit.include(probe, !nativeOrders || withheld);
+		if (work == Work.UNAVAILABLE_EXECUTOR) { unavailable.add(unit.id); }
+		if (opponentRepresentativeWork(work) && withheld)
 		{
 			withheldOpponentTemplates.computeIfAbsent(unit, unused -> new ArrayList<>()).add(probe);
 		}
 		proof.add(unit.id);
 		return unit.id;
+	}
+
+	private void writeExecutorDependencies() throws IOException
+	{
+		try (var out = writer(this.out.resolve(EXECUTOR_DEPENDENCIES)))
+		{
+			row(out, "driver", "fixture", "originalStage", "deferredUnit", "work", "contract", "minimumPerPhase", "armsPerScene",
+				"strata", "requiresExecutorUnits");
+			for (var edge : executorDependencies)
+			{
+				final var probe = edge.probe();
+				final var roots = unavailableNativeDrivers.get(probe.id());
+				require(roots != null && !roots.isEmpty(), "a deferred obligation retains its exact unavailable executor");
+				row(out, probe.id(), probe.fixture(), probe.stage(), edge.deferredUnit(), edge.work(), edge.contract(), edge.minimum(), probe.arms(),
+					String.join(",", probe.strata()), String.join(",", roots));
+			}
+		}
 	}
 
 	private PvpPanel pvp(Path source, Path programme) throws IOException
@@ -1509,7 +1553,7 @@ public final class AcademyInitialCurriculum072
 				{
 					if (!unit.work.needsNativeOrders())
 					{
-						final String status = unit.work == Work.UNAVAILABLE_EXECUTOR ? "UNQUALIFIED" : "STOCK_CONDITIONAL";
+						final String status = unit.work.awaitsExecutor() ? "UNQUALIFIED" : "STOCK_CONDITIONAL";
 						row(work, unit.id, unit.work, unit.contract, unit.members, 0, 0, stage, 0, 0, 0, unit.scope.size(), status,
 							admission(unit.work));
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, "-"); }
@@ -1576,7 +1620,7 @@ public final class AcademyInitialCurriculum072
 				if (compositionPanels == Stage.values().length) { reservedCompositionUnits.add(unit.id); }
 				if (privatePanels == Stage.values().length) { reservedPrivateUnits.add(unit.id); }
 			}
-			require(units.values().stream().filter(unit -> AcademyStockDispatch072.covers(unit.contract))
+			require(units.values().stream().filter(unit -> unit.work == Work.APPLICABILITY && AcademyStockDispatch072.covers(unit.contract))
 				.allMatch(unit -> reservedGuardUnits.contains(unit.id)),
 				"every shared dispatch panel must keep all independent target and topology witnesses");
 			rollBudget = shareRollOrders(work, strata, orders, reservedRollUnits);
@@ -2265,6 +2309,7 @@ public final class AcademyInitialCurriculum072
 			case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.VERSION;
 			case STOCK_GUARD -> AcademyInitialPrivateDispatch072.STOCK_GUARD;
 			case UNAVAILABLE_EXECUTOR -> "NO_ISOLATED_NATIVE_EXECUTOR";
+			case DEFERRED_BY_EXECUTOR -> "REQUIRES_UNAVAILABLE_NATIVE_EXECUTOR";
 		};
 	}
 
