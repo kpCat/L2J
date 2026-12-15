@@ -27,6 +27,8 @@ final class AcademyInitialFamilyAgenda072
 	static final String SCHEMA = "ACADEMY_INITIAL_FAMILY_AGENDA/4";
 	static final int MAX_FAMILIES = 16;
 
+	enum Selection { ALL, OBSERVED_LAW, PRIMITIVE }
+
 	enum Route
 	{
 		ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME, OBSERVED_LAW, BASIC_DISTRIBUTION,
@@ -40,6 +42,11 @@ final class AcademyInitialFamilyAgenda072
 				case ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME, OBSERVED_LAW, BASIC_DISTRIBUTION -> true;
 				default -> false;
 			};
+		}
+
+		boolean primitiveCohort()
+		{
+			return this == ADMISSION || this == COMPOSITION || this == PRIVATE_EXECUTOR;
 		}
 	}
 
@@ -133,19 +140,21 @@ final class AcademyInitialFamilyAgenda072
 	private final long batchReachableArms;
 	private final long extraObservedLawArms;
 	private final long observedLawShareableArms;
+	private final long guardAndLawShareableArms;
 	private final long extraBasicArms;
 	private final Map<Stage, LawSchedule> lawSchedule;
 
 	record LawSchedule(long reserved, long oldPrefix, long newPrefix, long reservedSceneSeconds, long oldSceneSeconds, long newSceneSeconds) { }
 
 	private AcademyInitialFamilyAgenda072(List<Entry> entries, long physicalArms, long batchReachableArms, long extraObservedLawArms,
-		long observedLawShareableArms, long extraBasicArms, Map<Stage, LawSchedule> lawSchedule)
+		long observedLawShareableArms, long guardAndLawShareableArms, long extraBasicArms, Map<Stage, LawSchedule> lawSchedule)
 	{
 		this.entries = entries;
 		this.physicalArms = physicalArms;
 		this.batchReachableArms = batchReachableArms;
 		this.extraObservedLawArms = extraObservedLawArms;
 		this.observedLawShareableArms = observedLawShareableArms;
+		this.guardAndLawShareableArms = guardAndLawShareableArms;
 		this.extraBasicArms = extraBasicArms;
 		this.lawSchedule = lawSchedule;
 		executable = entries.stream().filter(e -> e.route().batched()).map(e -> e.family().id).toList();
@@ -236,17 +245,20 @@ final class AcademyInitialFamilyAgenda072
 		final var entries = families.values().stream().map(f -> new Entry(f, f.route())).toList();
 		final var batchIds = new HashSet<String>();
 		final var observedIds = new HashSet<String>();
+		final var guardIds = new HashSet<String>();
 		final var basicIds = new HashSet<String>();
 		for (var entry : entries)
 		{
 			if (entry.route().batched()) { batchIds.add(entry.family().id); }
 			if (entry.route() == Route.OBSERVED_LAW) { observedIds.add(entry.family().id); }
+			if (entry.route().primitiveCohort()) { guardIds.add(entry.family().id); }
 			if (entry.route() == Route.BASIC_DISTRIBUTION) { basicIds.add(entry.family().id); }
 		}
 		final long batchArms = physicalOrders.stream().filter(order -> order.units().stream().anyMatch(batchIds::contains))
 			.mapToLong(PhysicalOrder::arms).sum();
 		long extraObservedArms = 0;
 		long shareableArms = 0;
+		long guardAndLaw = 0;
 		long extraBasicArms = 0;
 		for (var order : physicalOrders)
 		{
@@ -258,9 +270,10 @@ final class AcademyInitialFamilyAgenda072
 			{
 				extraObservedArms += (observed - (observed == order.units().size() ? 1 : 0)) * order.arms();
 				shareableArms += (observed - 1) * order.arms();
+				if (order.units().stream().anyMatch(guardIds::contains)) { guardAndLaw += order.arms(); }
 			}
 		}
-		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms, extraObservedArms, shareableArms, extraBasicArms,
+		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms, extraObservedArms, shareableArms, guardAndLaw, extraBasicArms,
 			domains.isEmpty() ? Map.of() : lawSchedule(entries, domains, physicalOrders));
 	}
 
@@ -318,9 +331,14 @@ final class AcademyInitialFamilyAgenda072
 
 	Page page(int cursor, int limit, boolean observedOnly) throws IOException
 	{
-		final var scheduled = observedOnly
-			? entries.stream().filter(entry -> entry.route() == Route.OBSERVED_LAW).map(entry -> entry.family().id).toList()
-			: executable;
+		return page(cursor, limit, observedOnly ? Selection.OBSERVED_LAW : Selection.ALL);
+	}
+
+	Page page(int cursor, int limit, Selection selection) throws IOException
+	{
+		final var scheduled = selection == Selection.ALL ? executable : entries.stream()
+			.filter(entry -> entry.route() == Route.OBSERVED_LAW || selection == Selection.PRIMITIVE && entry.route().primitiveCohort())
+			.map(entry -> entry.family().id).toList();
 		require(cursor >= 0 && (scheduled.isEmpty() ? cursor == 0 : cursor < scheduled.size()), "cursor in exact family agenda");
 		final int count = limit == 0 ? MAX_FAMILIES : Math.min(MAX_FAMILIES, limit / 2);
 		final int end = Math.min(scheduled.size(), cursor + count);
@@ -337,6 +355,9 @@ final class AcademyInitialFamilyAgenda072
 			row(out, "shareablePostFitLawArms", observedLawShareableArms, "ONLY_IF_ALL_PREDECESSORS_FREEZE_BEFORE_NATIVE_ISSUE");
 			row(out, "additionalPostFitArmsWithObservedLawPhaseSweeps", extraObservedLawArms - observedLawShareableArms,
 				"--observed-law-phase", "FIT,QUALIFICATION,BLIND", "ALL_ORDER_COHORTS_ADMITTED");
+			row(out, "shareableGuardAndLawArms", guardAndLawShareableArms, "ONLY_IF_BOTH_PREDECESSORS_FREEZE_BEFORE_NATIVE_ISSUE");
+			row(out, "additionalPostFitArmsWithPrimitivePhaseSweeps", extraObservedLawArms - observedLawShareableArms - guardAndLawShareableArms,
+				"--primitive-phase", "FIT,QUALIFICATION,BLIND", "ALL_ORDER_COHORTS_ADMITTED");
 			row(out, "additionalBasicDistributionArmsForSeparateScopes", extraBasicArms, "ALL_DECLARED_ORDERS_WORST_CASE");
 			for (var stage : Stage.values())
 			{

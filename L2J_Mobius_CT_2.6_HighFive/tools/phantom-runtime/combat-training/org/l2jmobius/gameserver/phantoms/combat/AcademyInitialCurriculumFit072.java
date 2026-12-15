@@ -141,7 +141,9 @@ public final class AcademyInitialCurriculumFit072
 		final int warmPages = warm ? Integer.parseInt(inputArgs[warmOffset + 1]) : 1;
 		final int phaseEnd = warm ? warmOffset : inputArgs.length;
 		final int phaseOffset = phaseEnd - 2;
-		final boolean observedSweep = phaseOffset > 0 && inputArgs[phaseOffset].equals("--observed-law-phase");
+		final boolean lawOnlySweep = phaseOffset > 0 && inputArgs[phaseOffset].equals("--observed-law-phase");
+		final boolean primitiveSweep = phaseOffset > 0 && inputArgs[phaseOffset].equals("--primitive-phase");
+		final boolean observedSweep = lawOnlySweep || primitiveSweep;
 		final Stage observedPhase = observedSweep ? Stage.valueOf(inputArgs[phaseOffset + 1]) : null;
 		final int argumentEnd = observedSweep ? phaseOffset : phaseEnd;
 		final int suffix = argumentEnd - 3;
@@ -267,7 +269,7 @@ public final class AcademyInitialCurriculumFit072
 		if (phaseAgenda)
 		{
 			System.out.printf("ACADEMY_REDUCED_PHASE_AGENDA/1\t%s\t%s\t%s\t%s%n",
-				args[3], inputArgs[suffix + 2], mode, stage);
+				args[3], inputArgs[suffix + 2], mode, observedPhase == null ? stage : observedPhase);
 		}
 		final var rollCandidates = stockRoll ? table(plan, summary, AcademyInitialCurriculum072.ROLL_CANDIDATES) : null;
 		require(!reducedFit || args[7].equals("ALL"), "read the reduced physical FIT agenda across families");
@@ -340,17 +342,20 @@ public final class AcademyInitialCurriculumFit072
 		final boolean lawWitnessesFirst = AcademyInitialObservedLaw072.witnessesFirst(summary);
 		final var agenda = automatic ? AcademyInitialFamilyAgenda072.read(units, orderTable, strata,
 			lawWitnessesFirst ? lawDomains : Map.of()) : null;
-		final var pages = automatic ? initialPages(agenda, offset, limit, observedSweep, warmPages) : List.<AcademyInitialFamilyAgenda072.Page>of();
+		final var selection = primitiveSweep ? AcademyInitialFamilyAgenda072.Selection.PRIMITIVE
+			: lawOnlySweep ? AcademyInitialFamilyAgenda072.Selection.OBSERVED_LAW : AcademyInitialFamilyAgenda072.Selection.ALL;
+		final var pages = automatic ? initialPages(agenda, offset, limit, selection, warmPages) : List.<AcademyInitialFamilyAgenda072.Page>of();
 		final var page = automatic ? pages.getFirst() : null;
 		final var selected = automatic ? pages.stream().flatMap(item -> item.units().stream()).toList()
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary),
-			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst);
+			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep);
 		final var initialFamilies = initialBatch ? initialFamilies(proofInput, units,
 			summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t")) ? table(plan, summary, reserveTable) : null,
 			selected) : List.<InitialFamily>of();
-		require(!observedSweep || initialFamilies.stream().allMatch(InitialFamily::observedLaw), "observed-law families only during a phase sweep");
+		require(!lawOnlySweep || initialFamilies.stream().allMatch(InitialFamily::observedLaw), "observed-law families only during this phase sweep");
+		require(!primitiveSweep || initialFamilies.stream().allMatch(InitialFamily::primitiveCohort), "admission and law families only during a primitive phase sweep");
 		final var retainedKernel = retainKernelFit
 			? kernelSource(proofInput, plan, summary, Path.of(args[priorOffset]), args[priorOffset + 1]) : null;
 		final var frontierUnits = rollFrontier ? table(plan, summary, "initial-units.tsv") : null;
@@ -771,6 +776,8 @@ public final class AcademyInitialCurriculumFit072
 		boolean singleEffect() { return guard != null && guard.contract().equals(AcademyInitialEffectOutcome072.BASIC_CONTRACT); }
 		boolean swingPanel() { return singleEffect() || guard != null && guard.basicDistribution(); }
 		boolean observedLaw() { return guard != null && guard.work() == Work.MECHANICAL_LAW && !guard.basicDistribution(); }
+		boolean primitiveCohort()
+		{ return guard != null && (observedLaw() || guard.work() == Work.APPLICABILITY || guard.work() == Work.COMPOSITION || guard.work() == Work.PRIVATE_EXECUTOR); }
 	}
 
 	private static List<InitialFamily> initialFamilies(ProofInput input, Path units, Path reserves, List<String> selected) throws IOException
@@ -863,12 +870,12 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private static List<AcademyInitialFamilyAgenda072.Page> initialPages(AcademyInitialFamilyAgenda072 agenda, int cursor,
-		int limit, boolean observedOnly, int count) throws IOException
+		int limit, AcademyInitialFamilyAgenda072.Selection selection, int count) throws IOException
 	{
 		final var pages = new ArrayList<AcademyInitialFamilyAgenda072.Page>();
 		for (int i = 0; i < count; i++)
 		{
-			final var page = agenda.page(cursor, limit, observedOnly);
+			final var page = agenda.page(cursor, limit, selection);
 			pages.add(page);
 			cursor = page.next();
 			if (cursor == 0) { break; }
@@ -908,7 +915,7 @@ public final class AcademyInitialCurriculumFit072
 			}
 			row(out, "totals", executed, consumed, next, elapsedMillis(start), cpuSince(startCpu));
 			row(out, "boundary", executed < pages.size() ? "STOP_AT_PAGE_BOUNDARY" : next == 0 ? "END_OF_AGENDA" : "PAGE_LIMIT");
-			if (observedPhase != null) { row(out, "observedLawSweep", observedPhase, "EARLIER_PHASES_REPLAY_ONLY"); }
+			if (observedPhase != null) { row(out, input.primitiveSweep() ? "primitivePhaseSweep" : "observedLawSweep", observedPhase, "EARLIER_PHASES_REPLAY_ONLY"); }
 		}
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), report.toString(), 512 * 1024);
 	}
@@ -936,14 +943,14 @@ public final class AcademyInitialCurriculumFit072
 				final int fresh = item.observedLaw() ? advanceObservedLaw(family, guard, bank, result, allowance, idle, observedPhase)
 					: item.swingPanel() ? advanceEffectOutcome(family, guard, bank, result, allowance, idle)
 					: guard == null ? advancePolicyFamily(family, result, allowance, idle)
-						: advanceMechanical(family, guard, bank, result, allowance, idle);
+						: advanceMechanical(family, guard, bank, result, allowance, idle, observedPhase);
 				require(fresh >= 0 && fresh <= allowance, "the batch shares one physical-arm limit");
 				consumed += fresh;
 				row(out, family.unit(), single ? Execution.EFFECT_OBSERVATION : guard == null ? Work.POLICY : guard.work(),
 					fresh, result.getFileName(), digest(result));
 			}
 			row(out, "totals", consumed, limit, families.size(), elapsedMillis(start), cpuSince(startCpu));
-			if (observedPhase != null) { row(out, "observedLawSweep", observedPhase, "EARLIER_PHASES_REPLAY_ONLY"); }
+			if (observedPhase != null) { row(out, input.primitiveSweep() ? "primitivePhaseSweep" : "observedLawSweep", observedPhase, "EARLIER_PHASES_REPLAY_ONLY"); }
 			if (page != null)
 			{
 				final var pin = digest(input.orderTable());
@@ -958,6 +965,12 @@ public final class AcademyInitialCurriculumFit072
 
 	private static int advanceMechanical(ProofInput input, MechanicalAdmission guard, Path bank, Path output,
 		int limit, AcademyActors.WorldBaseline idle) throws Exception
+	{
+		return advanceMechanical(input, guard, bank, output, limit, idle, null);
+	}
+
+	private static int advanceMechanical(ProofInput input, MechanicalAdmission guard, Path bank, Path output,
+		int limit, AcademyActors.WorldBaseline idle, Stage selectedPhase) throws Exception
 	{
 		final var agenda = new ArrayList<Order>();
 		for (Stage stage : Stage.values())
@@ -979,24 +992,26 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "stage", "boundary", "freshAttempts", "proof", "proofSha256");
 			for (Stage stage : Stage.values())
 			{
+				if (selectedPhase != null && stage.ordinal() > selectedPhase.ordinal()) { break; }
 				final String scope = stage == Stage.FIT ? input.fitScope() : mechanicalScope(input.plan(), stage);
 				final var current = new WorkBlocks(all.primary().stream().filter(block -> block.order().stage() == stage).toList(), all.reserve());
 				final int before = consumed;
 				boolean pending = false;
 				for (var block : current.primary())
 				{
-					var observation = readObservation(bank, scope, block, block.stockFirst());
+					var observation = readMechanicalObservation(input, bank, scope, block, fitPin, qualPin);
 					if (observation == null)
 					{
-						if (consumed == limit) { pending = true; break; }
-						AcademyInitialEvidence072.issue(input.root(), block.order().fixture(), stage, input.plan(), scope);
-						observation = observe(bank, scope, block, block.stockFirst(), idle);
+						if (consumed == limit || selectedPhase != null && selectedPhase != stage) { pending = true; break; }
+						final String authorizedScope = input.primitiveSweep() ? primitiveObservationScope(input, block, scope, fitPin, qualPin) : scope;
+						AcademyInitialEvidence072.issue(input.root(), block.order().fixture(), stage, input.plan(), authorizedScope);
+						observation = observe(bank, authorizedScope, block, block.stockFirst(), idle);
 						consumed++;
 					}
 					final var reserve = current.reserve().get(block.order().fixture());
 					if (reserve == null || !guard.mayUseReserve(observation.result())
 						|| readObservation(bank, scope, reserve, reserve.stockFirst()) != null) { continue; }
-					if (consumed == limit) { pending = true; break; }
+					if (consumed == limit || selectedPhase != null && selectedPhase != stage) { pending = true; break; }
 					AcademyInitialEvidence072.issue(input.root(), reserve.order().fixture(), stage, input.plan(), scope);
 					observe(bank, scope, reserve, reserve.stockFirst(), idle);
 					consumed++;
@@ -1815,7 +1830,7 @@ public final class AcademyInitialCurriculumFit072
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
 		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, boolean witnessesFirst,
 		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains,
-		boolean lawWitnessesFirst)
+		boolean lawWitnessesFirst, boolean primitiveSweep)
 	{
 		ProofInput withReader(String pin)
 		{
@@ -1825,7 +1840,8 @@ public final class AcademyInitialCurriculumFit072
 		ProofInput withUnit(String id, String pin)
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope,
-				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst, batchOrders, lawDomains, lawWitnessesFirst);
+				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst, batchOrders, lawDomains, lawWitnessesFirst,
+				primitiveSweep);
 		}
 
 		List<Order> orders(Stage stage) throws IOException
@@ -2170,7 +2186,7 @@ public final class AcademyInitialCurriculumFit072
 				{
 					require(idle != null, "exclusive native observed law panel");
 					final var block = progress.next();
-					final String nativeScope = observedLawScope(input, proofs, block, scope, fitPin, qualPin);
+					final String nativeScope = primitiveObservationScope(input, block, scope, fitPin, qualPin);
 					AcademyInitialEvidence072.issue(input.root(), block.order().fixture(), stage, input.plan(), nativeScope);
 					observe(bank, nativeScope, block, block.stockFirst(), idle);
 					consumed++;
@@ -2198,7 +2214,7 @@ public final class AcademyInitialCurriculumFit072
 		return consumed;
 	}
 
-	private static String observedLawScope(ProofInput input, Path proofs, Block block, String solo, String fitPin, String qualPin)
+	private static String primitiveObservationScope(ProofInput input, Block block, String solo, String fitPin, String qualPin)
 		throws IOException
 	{
 		final var order = block.order();
@@ -2208,22 +2224,88 @@ public final class AcademyInitialCurriculumFit072
 		final var prior = new AcademyInitialEvidence072.FrozenLaw(fitPin, qualPin);
 		if (shared == null)
 		{
+			final var proofs = input.root().resolve("initial-observed-law-proofs");
 			final var admitted = new TreeMap<String, AcademyInitialEvidence072.FrozenLaw>();
+			boolean includesLaw = false;
 			for (String unit : order.units().split(",", -1))
 			{
 				final var sibling = input.withUnit(unit, input.reader());
-				final String siblingFit = frozenObservedLaw(sibling, proofs, Stage.FIT, "-");
+				final String observedFit = frozenObservedLaw(sibling, proofs, Stage.FIT, "-");
+				final boolean mechanical = observedFit.isEmpty() && input.primitiveSweep();
+				final String siblingFit = mechanical ? frozenMechanicalAdmission(sibling, Stage.FIT, "-") : observedFit;
 				if (siblingFit.isEmpty()) { continue; }
-				final String siblingQual = order.stage() == Stage.BLIND
-					? frozenObservedLaw(sibling, proofs, Stage.QUALIFICATION, siblingFit) : "-";
+				String siblingQual = "-";
+				if (order.stage() == Stage.BLIND)
+				{
+					siblingQual = mechanical ? frozenMechanicalAdmission(sibling, Stage.QUALIFICATION, siblingFit)
+						: frozenObservedLaw(sibling, proofs, Stage.QUALIFICATION, siblingFit);
+				}
 				if (!siblingQual.isEmpty())
-				{ admitted.put(unit, new AcademyInitialEvidence072.FrozenLaw(siblingFit, siblingQual)); }
+				{
+					admitted.put(unit, new AcademyInitialEvidence072.FrozenLaw(siblingFit, siblingQual));
+					includesLaw |= !mechanical;
+				}
 			}
 			require(prior.equals(admitted.get(input.unit())), "the observing family has a replayed predecessor");
-			if (admitted.size() < 2) { return solo; }
+			// Admission readers already share their ordinary mechanical scope.
+			if (!includesLaw || admitted.size() < 2) { return solo; }
 			shared = AcademyInitialEvidence072.authorizeSharedLaw(input.root(), key, order.stage(), admitted);
 		}
 		return shared.permits(input.unit(), prior) ? shared.scope() : solo;
+	}
+
+	private static String frozenMechanicalAdmission(ProofInput input, Stage stage, String fitPin) throws IOException
+	{
+		final var directory = input.root().resolve("initial-mechanical-proofs");
+		final var path = proofPath(input, directory, stage);
+		if (Files.notExists(path, NOFOLLOW_LINKS)) { return ""; }
+		final var proof = AcademyCampaign.plain(path);
+		require(Files.size(proof) <= 128 * 1024, "bounded mechanical phase proof");
+		try (var in = reader(proof))
+		{
+			final String first = in.readLine();
+			require(first != null, "mechanical proof header");
+			final var identity = first.split("\t", -1);
+			final Work work = switch (identity[0])
+			{
+				case MECHANICAL_ADMISSION -> Work.APPLICABILITY;
+				case PRIVATE_DISPATCH -> Work.PRIVATE_EXECUTOR;
+				case CALLBACK_ORDER -> Work.COMPOSITION;
+				default -> null;
+			};
+			if (work == null) { return ""; }
+			require(first.equals(String.join("\t", identity[0], input.plan(), input.index(), input.reader(), input.unit(), fitPin, "-")),
+				"same mechanical family, plan, reader and predecessor");
+			final String phase = in.readLine();
+			require(phase != null, "mechanical phase header");
+			final var fields = phase.split("\t", -1);
+			final String scope = stage == Stage.FIT ? input.fitScope() : mechanicalScope(input.plan(), stage);
+			require(fields.length == 6 && fields[0].equals("stage") && fields[1].equals(stage.name())
+				&& fields[2].equals("contract") && input.unit().equals(PhantomCombatScenarioGenerator.digest(work + "\n" + fields[3]))
+				&& fields[4].equals("scope") && fields[5].equals(scope),
+				"same independent mechanical evidence scope");
+			final String expected = switch (work)
+			{
+				case APPLICABILITY -> "ADMISSION_WITNESSED";
+				case PRIVATE_EXECUTOR -> "PRIVATE_DISPATCH_WITNESSED";
+				default -> "CALLBACK_ORDER_WITNESSED";
+			};
+			require(in.readLine() != null && ("conclusion\t" + expected + "\tnativeCourseCredit\tNONE").equals(in.readLine()),
+				"published mechanical predecessor");
+		}
+		return digest(proof);
+	}
+
+	private static Observation readMechanicalObservation(ProofInput input, Path bank, String solo, Block block, String fitPin, String qualPin)
+		throws IOException
+	{
+		final var observation = readObservation(bank, solo, block, block.stockFirst());
+		final var stage = block.order().stage();
+		if (observation != null || stage == Stage.FIT) { return observation; }
+		final String key = observationKey(input.plan(), block, block.job(block.stockFirst()));
+		final var shared = AcademyInitialEvidence072.sharedLaw(input.root(), key, stage);
+		return shared != null && shared.permits(input.unit(), new AcademyInitialEvidence072.FrozenLaw(fitPin, qualPin))
+			? readObservation(bank, shared.scope(), block, block.stockFirst()) : null;
 	}
 
 	private static String frozenObservedLaw(ProofInput input, Path directory, Stage stage, String fitPin) throws IOException
@@ -2634,7 +2716,7 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "driver", "fixture", "seed", "nativeEvidence", "admission", "reservation");
 			for (var block : blocks.primary())
 			{
-				final var observation = readObservation(bank, scope, block, block.stockFirst());
+				final var observation = readMechanicalObservation(input, bank, scope, block, fitPin, qualPin);
 				final var order = block.order();
 				String status = writeAdmission(out, guard, block, observation, "PRIMARY");
 				final var reserve = blocks.reserve().get(order.fixture());
