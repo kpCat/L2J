@@ -21,6 +21,7 @@ final class AcademyInitialComposition072
 {
 	static final String VERSION = "ORDERED_NATIVE_CALLBACK_WITNESSES/1";
 	static final String STOCK_PROGRAM = "ACADEMY_STOCK_EFFECT_PROGRAM/2";
+	static final String DECLARED_ORDER = "ACADEMY_STOCK_DECLARED_ORDER/1";
 	static final String MATCHED = "NATIVE_CALLBACK_ORDER_MATCHED";
 	private static final Set<String> VENUES = Set.of("PVP", "PVE", "red", "blue", "RAID_WITH_GUARDS", "RAID_UNGUARDED");
 	private static final Set<EffectScope> SCOPES = Set.of(EffectScope.GENERAL, EffectScope.PVE, EffectScope.PVP, EffectScope.SELF);
@@ -82,12 +83,43 @@ final class AcademyInitialComposition072
 		return Optional.of(new StockProgram(skill.getTargetType(), declared));
 	}
 
+	/** Parent visitation order after admission. State changes and child callbacks keep their own laws. */
+	static String declaredOrder(Skill skill, List<AcademyMechanics.Binding> bindings)
+	{
+		if (bindings.isEmpty() || skill.isGMSkill()) { return ""; }
+		if (skill.isPassive())
+		{
+			if (bindings.stream().anyMatch(binding -> binding.scope() != EffectScope.PASSIVE
+				|| binding.execution() != AcademyMechanics.Execution.ACQUIRED_PASSIVE)) { return ""; }
+			final var steps = declaration(skill, Set.of(EffectScope.PASSIVE));
+			// Skill.applyEffects visits PASSIVE once and BuffInfo retains the admitted attachment order.
+			if (steps.size() != bindings.size() || steps.stream().anyMatch(step -> step.instant() || step.ordinal() < 0)) { return ""; }
+			return DECLARED_ORDER + "/ACQUIRED_PASSIVE/" + StockProgram.encode(steps);
+		}
+		if (bindings.size() != 1 || !skill.isActive() || skill.isChanneling() || skill.isToggle() || skill.isTriggeredSkill()
+			|| skill.isTransformation() || skill.isSimultaneousCast() || skill.isSuicideAttack()) { return ""; }
+		final var binding = bindings.getFirst();
+		if (binding.scope() == null || !SCOPES.contains(binding.scope()) || !binding.researchable()
+			|| binding.mechanism() == AcademyMechanics.Mechanism.TRIGGER_CAST) { return ""; }
+		final var effects = skill.getEffects(binding.scope());
+		if (effects == null || effects.size() != 1 || !effects.getFirst().getReferencedSkills().isEmpty()) { return ""; }
+		// Repeated targets and a refused activation do not introduce a second parent operator.
+		final var steps = declaration(skill, Set.of(binding.scope()));
+		return steps.size() == 1 && steps.getFirst().ordinal() == binding.ordinal() && binding.ordinal() >= 0
+			? DECLARED_ORDER + "/SINGLE_PARENT_VISIT/" + StockProgram.encode(steps) : "";
+	}
+
 	private static List<Step> declaration(Skill skill)
+	{
+		return declaration(skill, SCOPES);
+	}
+
+	private static List<Step> declaration(Skill skill, Set<EffectScope> scopes)
 	{
 		final var steps = new ArrayList<Step>();
 		for (EffectScope scope : EffectScope.values())
 		{
-			if (!SCOPES.contains(scope) || !skill.hasEffects(scope)) { continue; }
+			if (!scopes.contains(scope) || !skill.hasEffects(scope)) { continue; }
 			for (var effect : skill.getEffects(scope))
 			{
 				steps.add(new Step(AcademyMechanics.ordinalOf(skill, scope, effect), scope, effect.getClass().getSimpleName(), effect.isInstant()));

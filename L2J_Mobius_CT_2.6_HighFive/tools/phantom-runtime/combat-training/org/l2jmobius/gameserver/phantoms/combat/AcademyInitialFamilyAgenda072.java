@@ -246,6 +246,12 @@ final class AcademyInitialFamilyAgenda072
 
 	private record PhysicalOrder(List<String> units, Stage stage, int arms) { }
 
+	Set<String> pairedPolicyUnits()
+	{
+		return entries.stream().filter(entry -> entry.route() == Route.PAIRED_POLICY).map(entry -> entry.family().id)
+			.collect(java.util.stream.Collectors.toUnmodifiableSet());
+	}
+
 	Page page(int cursor, int limit) throws IOException
 	{
 		require(cursor >= 0 && (executable.isEmpty() ? cursor == 0 : cursor < executable.size()), "cursor in exact family agenda");

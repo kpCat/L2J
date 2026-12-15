@@ -260,6 +260,15 @@ public final class AcademyInitialProofReuse072
 			row(out, "independentOriginalBlind", AcademyProgram070.HOLDOUT_COUNT, blind);
 			row(out, "wholeNativeJobsBeforeDisplacedAfter", physical, reused, physical - reused);
 			row(out, "conditionalRemainingIncludingRetainedHistory", Long.parseLong(range[0]) - reused, Long.parseLong(range[1]) - reused);
+			if (cost.rows().stream().anyMatch(line -> line.startsWith("policyFirstConditionalInitialJobs\t")))
+			{
+				final var initial = cost.value("policyFirstConditionalInitialJobs").split("\t", -1);
+				require(initial.length == 2 && Long.parseLong(initial[0]) >= reused && Long.parseLong(initial[1]) >= Long.parseLong(initial[0])
+					&& Long.parseLong(initial[0]) <= Long.parseLong(range[0]) && Long.parseLong(initial[1]) <= Long.parseLong(range[1]),
+					"family-first budget postpones only exact history");
+				row(out, "conditionalRemainingPolicyFirst", Long.parseLong(initial[0]) - reused, Long.parseLong(initial[1]) - reused,
+					digest(cost.file(AcademyInitialContinuations072.ROUTING)), "EXACT_FIT_FALLBACK_RETAINED");
+			}
 			for (var credit : counts.entrySet()) { row(out, "reusedPhysicalArms", credit.getKey(), credit.getValue()); }
 			row(out, "reductionReader", AcademyCampaign.trainerPin());
 			row(out, "newCourseReceipts", 0);

@@ -315,7 +315,7 @@ public final class AcademyInitialCurriculum072
 	private record StockWearer(int profession, AcademyScenarioSpec.Gear gear) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
 		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill rollRank, boolean nativeComposition,
-		AcademyInitialComposition072.StockProgram effectProgram) { }
+		AcademyInitialComposition072.StockProgram effectProgram, String declaredOrder) { }
 
 	public static void main(String[] inputArgs) throws Exception
 	{
@@ -793,6 +793,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());
 			row(summary, "stockEffectProgramContract", AcademyInitialComposition072.STOCK_PROGRAM);
+			row(summary, "stockDeclaredOrderContract", AcademyInitialComposition072.DECLARED_ORDER, "PARENT_VISIT_ONLY");
 			row(summary, "stockEffectProgramScope", "PRIMARY_UNREFLECTED_DECLARATION_AFTER_BOUND_RANK_ENTERS_STOCK_APPLY_EFFECTS",
 				"GENERAL_FOR_NONPLAYABLE_SOURCE_ELSE_NATIVE_RECIPIENT_SCOPE", "NATIVE_TARGET_SELECTION_REQUIRED",
 				"DISPATCH,ADMISSION,REFLECTION,EVASION,CONDITIONS,VALUES,REACTIONS_AND_TIMERS_REMAIN_SEPARATE");
@@ -957,7 +958,7 @@ public final class AcademyInitialCurriculum072
 		final var skill = AcademyMechanisticModel.rank(id, rank);
 		if (skill == null)
 		{
-			return new RankProgram(id == 0 ? "BASIC_OR_SCENE" : "EXACT_STOCK_RANK_UNAVAILABLE", List.of(), List.of(), List.of(), "-", null, false, null);
+			return new RankProgram(id == 0 ? "BASIC_OR_SCENE" : "EXACT_STOCK_RANK_UNAVAILABLE", List.of(), List.of(), List.of(), "-", null, false, null, "");
 		}
 		final var bindings = AcademyMechanics.bindings(skill);
 		final var operators = bindings.stream().map(AcademyInitialCurriculum072::bindingKey).toList();
@@ -966,7 +967,8 @@ public final class AcademyInitialCurriculum072
 		final String direct = AcademyMechanisticModel.directComposition(skill, bindings, rules)
 			.map(AcademyMechanisticModel.DirectComposition::contract).orElse("-");
 		return new RankProgram(target, operators, bindings, rules, direct, AcademyInitialRoll072.supports(skill) ? skill : null,
-			AcademyInitialComposition072.supports(skill, bindings), AcademyInitialComposition072.stockProgram(skill, bindings).orElse(null));
+			AcademyInitialComposition072.supports(skill, bindings), AcademyInitialComposition072.stockProgram(skill, bindings).orElse(null),
+			AcademyInitialComposition072.declaredOrder(skill, bindings));
 	}
 
 	private static String dispatchKey(Skill skill)
@@ -1074,6 +1076,11 @@ public final class AcademyInitialCurriculum072
 			// the stock scopes determine the conditional declaration and callback order.
 			stockProgramDrivers++;
 			add(Work.STOCK_EFFECT_PROGRAM, program.effectProgram().contract(), probe.within(List.of()), 0, proof);
+		}
+		else if (route == null && unavailable.isEmpty() && !program.declaredOrder().isEmpty() && objective.selector().isEmpty())
+		{
+			add(Work.STOCK_COMPOSITION, program.declaredOrder(), probe.within(List.of()), 0, proof);
+			counts.merge("stockDeclaredParentOrder", 1, Integer::sum);
 		}
 		else if (route == null || program.bindings().stream().anyMatch(b -> !b.handler().equals(route.binding)
 			&& !b.handler().equals(route.inactiveBinding) && !b.handler().equals("EffectPoint")))
@@ -1622,7 +1629,8 @@ public final class AcademyInitialCurriculum072
 					{
 						final String status = unit.work.awaitsExecutor() ? "UNQUALIFIED" : "STOCK_CONDITIONAL";
 						row(work, unit.id, unit.work, unit.contract, unit.members, 0, 0, stage, 0, 0, 0, unit.scope.size(), status,
-							admission(unit.work));
+							unit.contract.startsWith(AcademyInitialComposition072.DECLARED_ORDER + "/")
+								? "ORDER_FROM_STOCK_AFTER_ADMISSION" : admission(unit.work));
 						for (String feature : unit.scope) { row(strata, unit.id, stage, feature, "-"); }
 						continue;
 					}

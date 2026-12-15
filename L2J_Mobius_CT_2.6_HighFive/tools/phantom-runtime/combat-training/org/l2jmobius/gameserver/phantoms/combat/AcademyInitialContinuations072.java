@@ -34,10 +34,12 @@ public final class AcademyInitialContinuations072
 {
 	static final String FILE = "initial-retained-continuations.tsv";
 	static final String SCENES = "initial-retained-scenes.tsv";
+	static final String ROUTING = "initial-retained-routing.tsv";
 	private static final String VERSION = "ACADEMY_INITIAL_RETAINED_CONTINUATIONS/1";
 
 	record Work(int historicalTrials, int active, int openWithoutState, int firstOrders, long successfulJobs,
-		long cappedJobsToTerminal, int impossibleCurrentMinima, int terminal, long sharedAttemptCapReduction)
+		long cappedJobsToTerminal, int impossibleCurrentMinima, int terminal, long sharedAttemptCapReduction,
+		int policyFirstTrials, long policyFirstSuccess, long policyFirstCap)
 	{
 		void summarize(BufferedWriter out) throws IOException
 		{
@@ -50,6 +52,8 @@ public final class AcademyInitialContinuations072
 			row(out, "historySharedSceneContract", "ACADEMY_RETAINED_CURRENT_PHASE_SCENES/1",
 				"ALL_SEALED_COHORT_HEADS_RESTORED", "SAME_EXACT_COMPONENT_FIXTURE_AND_PHASE", "LATER_PHASES_PRICED_SEPARATELY");
 			row(out, "historyCurrentPhaseAttemptCapReduction", sharedAttemptCapReduction);
+			row(out, "historyPolicyFirstFallback", policyFirstTrials, policyFirstSuccess, policyFirstCap,
+				"ORIGINAL_FIT_RETAINED_UNDER_OLD_EVALUATOR");
 		}
 	}
 
@@ -88,7 +92,9 @@ public final class AcademyInitialContinuations072
 		require(field(initial, "sourceWave").equals(args[5]) && field(source, "index").equals(index)
 			&& sourceEnvironment.equals(field(source, "environment"))
 			&& field(initial, "verifiedRows").equals("0"), "same accepted curriculum, native orders and release inputs");
-		final var drivers = historyDrivers(table(plan, initial, "initial-members.tsv.gz"));
+		final var pairedPolicies = AcademyInitialFamilyAgenda072.read(table(plan, initial, "initial-units.tsv"),
+			table(plan, initial, "initial-orders.tsv"), table(plan, initial, "initial-strata.tsv")).pairedPolicyUnits();
+		final var drivers = historyDrivers(table(plan, initial, "initial-members.tsv.gz"), pairedPolicies);
 		require(drivers.size() == number(initial, "historicalDriverStatesRetained"), "same protected history as the initial plan");
 		final var rate = pair(initial, "rateAssumption", 3);
 		require(rate[0] > 0 && rate[1] > 0 && rate[1] <= 100, "valid rate and utilisation declared by the native plan");
@@ -140,6 +146,11 @@ public final class AcademyInitialContinuations072
 			require(sharedTerminal >= successful, "shared current phase cap does not consume successful-path or later phase reservations");
 			row(out, "sharedCurrentPhaseConditionalInitialJobs", successful, sharedTerminal);
 			row(out, "sharedCurrentPhaseConditionalDaysAtHistoricalRate", successful / jobsPerDay, sharedTerminal / jobsPerDay);
+			final long familyFirstSuccess = successful - history.policyFirstSuccess();
+			final long familyFirstTerminal = sharedTerminal - history.policyFirstCap();
+			require(familyFirstSuccess >= 0 && familyFirstTerminal >= familyFirstSuccess, "exact FIT fallback is included once");
+			row(out, "policyFirstConditionalInitialJobs", familyFirstSuccess, familyFirstTerminal);
+			row(out, "policyFirstConditionalDaysAtHistoricalRate", familyFirstSuccess / jobsPerDay, familyFirstTerminal / jobsPerDay);
 			if (!deferred.isEmpty())
 			{
 				var separate = new DeferredCost(0, 0, 0);
@@ -163,6 +174,7 @@ public final class AcademyInitialContinuations072
 			row(out, "verifiedRows", 0);
 			row(out, "fileSha256", FILE, digest(output.resolve(FILE)));
 			row(out, "fileSha256", SCENES, digest(output.resolve(SCENES)));
+			row(out, "fileSha256", ROUTING, digest(output.resolve(ROUTING)));
 		}
 		require(digest(programme.resolve("index.tsv")).equals(index) && digest(plan.resolve("summary.tsv")).equals(args[3]),
 			"same accepted boundary and native plan when publishing the workload estimate");
@@ -230,9 +242,9 @@ public final class AcademyInitialContinuations072
 		return totals;
 	}
 
-	private static Set<String> historyDrivers(Path members) throws IOException
+	private static Map<String, List<String>> historyDrivers(Path members, Set<String> pairedPolicies) throws IOException
 	{
-		final var drivers = new HashSet<String>();
+		final var drivers = new HashMap<String, List<String>>();
 		try (var in = reader(members))
 		{
 			header(in, "driver", "fixture", "legacyWork", "initialWork", "modelRules", "stockRanks", "proofUnits", "courseCredit");
@@ -243,7 +255,9 @@ public final class AcademyInitialContinuations072
 				require(entry.length == 8 && entry[7].equals("NONE"), "initial work is not verified evidence");
 				count++;
 				if (!entry[2].equals("PRESERVE_NATIVE_HISTORY")) { continue; }
-				require(drivers.add(entry[0]), "one protected history entry per original driver");
+				final var units = List.of(entry[6].split(",", -1));
+				final boolean policy = entry[3].equals("TACTICAL_POLICY") && pairedPolicies.containsAll(units);
+				require(drivers.putIfAbsent(entry[0], policy ? units : List.of()) == null, "one protected history entry per original driver");
 			}
 			require(count == AcademyProgram070.DRIVER_COUNT, "whole initial curriculum");
 		}
@@ -307,21 +321,23 @@ public final class AcademyInitialContinuations072
 			arms * (remaining + (reachable ? (later + optional) * attemptLimit : 0)), reachable);
 	}
 
-	static Work write(Path program, String index, Path wave, List<String> source, Set<String> drivers, Path output) throws IOException
+	static Work write(Path program, String index, Path wave, List<String> source, Map<String, List<String>> drivers, Path output) throws IOException
 	{
-		final var trials = new TreeMap<>(AcademyProgram070.historicalTrialsAt(program, index, drivers));
+		final var trials = new TreeMap<>(AcademyProgram070.historicalTrialsAt(program, index, drivers.keySet()));
 		final var enrolled = new HashSet<String>();
 		for (String trial : trials.keySet()) { enrolled.add(AcademyProgram070.driver(trial)); }
-		require(enrolled.equals(drivers), "every protected historical driver still has accepted provenance");
+		require(enrolled.equals(drivers.keySet()), "every protected historical driver still has accepted provenance");
 		final var enqueued = firstOrders(wave, source, trials);
 		final var componentHeads = new TreeMap<String, List<Retained>>();
-		int active = 0, missing = 0, terminal = 0, impossible = 0;
-		long successful = 0, capped = 0;
-		try (var out = writer(output.resolve(FILE)))
+		int active = 0, missing = 0, terminal = 0, impossible = 0, policyFirst = 0;
+		long successful = 0, capped = 0, policySuccess = 0, policyCap = 0;
+		try (var out = writer(output.resolve(FILE)); var routing = writer(output.resolve(ROUTING)))
 		{
 			row(out, "driver", "trial", "legacyState", "acceptedProof", "phase", "baseline", "binding", "attemptsInPhase",
 				"eligibleForCurrentFeature", "minimumReachableByCount", "unsharedSuccessfulJobs", "unsharedJobCapToTerminal",
 				"sourceWaveFirstOrders", "originalEvaluatorRoute");
+			row(routing, "ACADEMY_RETAINED_INITIAL_ROUTING/1", index, "NO_COURSE_CREDIT");
+			row(routing, "driver", "trial", "acceptedProof", "phase", "initialRoute", "pairedPolicyObligations", "exactSuccessfulJobs", "exactAttemptCap");
 			for (var entry : trials.entrySet())
 			{
 				final String id = entry.getKey(), driver = AcademyProgram070.driver(id);
@@ -333,12 +349,23 @@ public final class AcademyInitialContinuations072
 					else { terminal++; }
 					row(out, driver, id, trial.state(), trial.proof(), "-", "-", "-", "-", "-", "-", "-", "-", "-",
 						trial.open() ? "LEGACY_OPEN_WITHOUT_CHECKPOINT" : "RETAIN_TERMINAL_EVIDENCE");
+					row(routing, driver, id, trial.proof(), "-", trial.open() ? "LEGACY_OPEN_WITHOUT_CHECKPOINT" : "RETAIN_TERMINAL_EVIDENCE",
+						"-", 0, 0);
 					continue;
 				}
 				active++;
 				final var objective = AcademyObjectivePlan.decode(id);
 				require(objective.blindFixturePin().isEmpty(), "protected original BLIND is priced separately");
 				final var demand = demand(objective, state);
+				final int first = enqueued.getOrDefault(id, 0);
+				final var policies = drivers.get(driver);
+				final boolean familyFirst = !objective.component() && demand.phase() == Phase.FIT && first == 0 && !policies.isEmpty();
+				if (familyFirst)
+				{
+					policyFirst++;
+					policySuccess += demand.successfulJobs();
+					policyCap += demand.cappedJobsToTerminal();
+				}
 				if (!demand.currentMinimumReachable()) { impossible++; }
 				successful += demand.successfulJobs();
 				capped += demand.cappedJobsToTerminal();
@@ -349,13 +376,16 @@ public final class AcademyInitialContinuations072
 				}
 				row(out, driver, id, trial.state(), trial.proof(), demand.phase(), state.baseline(), state.binding(), demand.attempts(),
 					demand.eligibleForCurrentFeature(), demand.currentMinimumReachable(), demand.successfulJobs(), demand.cappedJobsToTerminal(),
-					enqueued.getOrDefault(id, 0), "EXACT_ACCEPTED_CONTINUATION");
+					first, "EXACT_ACCEPTED_CONTINUATION");
+				row(routing, driver, id, trial.proof(), demand.phase(), familyFirst ? "PAIRED_POLICY_FIRST_EXACT_FALLBACK" : "EXACT_CONTINUATION",
+					familyFirst ? String.join(",", policies) : "-", demand.successfulJobs(), demand.cappedJobsToTerminal());
 			}
 		}
 		// Original independent holdouts own their records and cannot be absorbed by this work inventory.
 		require(active <= Integer.parseInt(field(source, "retainedPartial")), "accepted continuation count within the source wave");
 		return new Work(trials.size(), active, missing, enqueued.values().stream().mapToInt(Integer::intValue).sum(),
-			successful, capped, impossible, terminal, sharedAttemptCap(program, index, componentHeads, output.resolve(SCENES)));
+			successful, capped, impossible, terminal, sharedAttemptCap(program, index, componentHeads, output.resolve(SCENES)),
+			policyFirst, policySuccess, policyCap);
 	}
 
 	private static long sharedAttemptCap(Path program, String index, Map<String, List<Retained>> components, Path output)
