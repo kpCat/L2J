@@ -27,7 +27,9 @@ public final class AcademyInitialEvidence072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
-		if (args.length == 6 && args[0].equals("--intrinsic-replay"))
+		final boolean intrinsicReplay = args.length == 6 && args[0].equals("--intrinsic-replay");
+		final boolean privateReplay = args.length == 4 && args[0].equals("--private-replay");
+		if (intrinsicReplay || privateReplay)
 		{
 			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 			final Path stock = Path.of(".").toRealPath();
@@ -36,14 +38,28 @@ public final class AcademyInitialEvidence072Checks
 			try
 			{
 				AcademyCampaign.loadCatalogueStock(stock, true);
-				final var status = replayIntrinsic(root, args[2], args[3], "null/AbnormalState/NONE/BUFF/PRIVATE_SCENE_REQUIRED");
-				require(status.keySet().stream().anyMatch(key -> key.endsWith(":STATUS:STATUS_INSTALLED:EFFECT_SOURCE"))
-					&& status.keySet().stream().anyMatch(key -> key.endsWith(":TRIAL:RESIST:EFFECT_SOURCE")),
-					"existing native frames retain installed status and the actual trial");
-				require(replayIntrinsic(root, args[4], args[5], "null/EffectPoint/NONE/THREAT/CAST").isEmpty(),
-					"an opening without the attributed threat write contributes no sample");
+				if (privateReplay)
+				{
+					final String suffix = "/GENERAL/OpenDoor/NONE/EXTERNAL_WORLD/EXCLUDED";
+					final String prefix = AcademyInitialPrivateDispatch072.VERSION + "/";
+					final var lock = replayObserved(root, args[2], args[3], prefix + "LOCKPICK" + suffix);
+					require(lock.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":TRIAL:DOOR_UNLOCK:SELECTED_TARGET")
+						&& entry.getValue() == 1d), "the actual native door roll belongs to its lockpick scene");
+					require(replayObserved(root, args[2], args[3], prefix + "INSTANCE_KEY" + suffix).isEmpty(),
+						"the same handler and rank do not authorize a different private executor");
+					System.out.println("ACADEMY_INITIAL_PRIVATE_OUTPUT_REPLAY_OK");
+				}
+				else
+				{
+					final var status = replayObserved(root, args[2], args[3], "null/AbnormalState/NONE/BUFF/PRIVATE_SCENE_REQUIRED");
+					require(status.keySet().stream().anyMatch(key -> key.endsWith(":STATUS:STATUS_INSTALLED:EFFECT_SOURCE"))
+						&& status.keySet().stream().anyMatch(key -> key.endsWith(":TRIAL:RESIST:EFFECT_SOURCE")),
+						"existing native frames retain installed status and the actual trial");
+					require(replayObserved(root, args[4], args[5], "null/EffectPoint/NONE/THREAT/CAST").isEmpty(),
+						"an opening without the attributed threat write contributes no sample");
+					System.out.println("ACADEMY_INITIAL_INTRINSIC_REPLAY_OK " + status.keySet());
+				}
 				StockCombatTrainingCapture.requireDatabaseFree();
-				System.out.println("ACADEMY_INITIAL_INTRINSIC_REPLAY_OK " + status.keySet());
 			}
 			finally { ThreadPool.shutdown(); }
 			return;
@@ -233,7 +249,7 @@ public final class AcademyInitialEvidence072Checks
 		System.out.println("ACADEMY_INITIAL_EVIDENCE_OK");
 	}
 
-	private static Map<String, Double> replayIntrinsic(Path root, String opaqueId, String sha, String contract) throws IOException
+	private static Map<String, Double> replayObserved(Path root, String opaqueId, String sha, String contract) throws IOException
 	{
 		require(opaqueId.matches("[a-f0-9]{64}") && sha.matches("[a-f0-9]{64}"), "exact native observation reference");
 		final Path file = AcademyCampaign.plain(root.resolve("initial-fit-observations").resolve(opaqueId + ".tsv"));
@@ -247,8 +263,8 @@ public final class AcademyInitialEvidence072Checks
 		final var result = AcademyCampaignWorker.decode(sealed.substring(fields[0].length() + 1), fields[1], job);
 		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
 		final var slots = AcademyInitialObservedLaw072.slots(contract, objective);
-		require(slots.keySet().equals(Set.of(-1)) && result.outcome().equals("MEASURED"), "exact intrinsic callback and opening");
-		return AcademyInitialObservedLaw072.measure(slots, objective, result);
+		require(slots.size() == 1 && result.outcome().equals("MEASURED"), "exact callback and native opening");
+		return AcademyInitialObservedLaw072.measure(slots, objective, job.recipe(), result, AcademyInitialObservedLaw072.privateBoundary(contract));
 	}
 
 	private static void checkLifecycleOrder(int profession, int level, int skillId) throws Exception

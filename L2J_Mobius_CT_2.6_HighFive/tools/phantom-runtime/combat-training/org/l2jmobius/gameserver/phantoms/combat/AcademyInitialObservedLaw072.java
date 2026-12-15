@@ -16,6 +16,7 @@ import java.util.function.Function;
 
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 
@@ -215,7 +216,7 @@ final class AcademyInitialObservedLaw072
 		if (AcademyInitialEventLaw072.event(contract) != null) { return true; }
 		final var fields = contract.split("/", -1);
 		if (fields.length < 5 || AcademyNumericImpactGate072.supports(contract)) { return false; }
-		if (fields[fields.length - 1].equals("EXCLUDED") && !inventorySettlement(fields)) { return false; }
+		if (fields[fields.length - 1].equals("EXCLUDED") && privateBoundary(fields).isEmpty()) { return false; }
 		final String scope = fields[fields.length - 5], handler = fields[fields.length - 4];
 		if (!handler.matches("[A-Za-z0-9]+")) { return false; }
 		if (scope.equals("null"))
@@ -230,14 +231,28 @@ final class AcademyInitialObservedLaw072
 		return false;
 	}
 
-	private static boolean inventorySettlement(String[] fields)
+	static String privateBoundary(String contract)
 	{
-		if (fields.length < 8) { return false; }
-		final int boundary = fields.length - 6;
-		if (!fields[boundary - 1].equals("1") || !fields[boundary - 2].equals("ACADEMY_PRIVATE_DISPATCH")
-			|| !fields[boundary + 1].equals("GENERAL")) { return false; }
-		return fields[boundary].equals("STOCK_CORPSE_CLAIM") && fields[boundary + 2].equals("Sweeper")
-			|| fields[boundary].equals("STOCK_WEAPON_CONVERSION") && fields[boundary + 2].equals("ConvertItem");
+		return privateBoundary(unbound(contract).split("/", -1));
+	}
+
+	/** A sealed private executor supplies the scene boundary for its otherwise excluded callback. */
+	private static String privateBoundary(String[] fields)
+	{
+		final int index = fields.length - 6;
+		if (index < 2 || !fields[index - 1].equals("1") || !fields[index - 2].equals("ACADEMY_PRIVATE_DISPATCH")
+			|| !fields[index + 1].equals("GENERAL") || !fields[index + 5].equals("EXCLUDED")) { return ""; }
+		final String handler = switch (fields[index])
+		{
+			case "STOCK_WEAPON_CONVERSION" -> "ConvertItem";
+			case "STOCK_CORPSE_CLAIM" -> "Sweeper";
+			case "LOCKPICK", "INSTANCE_KEY" -> "OpenDoor";
+			case "CHEST" -> "OpenChest";
+			case "STOCK_SPOIL" -> "Spoil";
+			default -> "";
+		};
+		return !handler.isEmpty() && handler.equals(fields[index + 2])
+			? AcademyInitialPrivateDispatch072.VERSION + "/" + fields[index] : "";
 	}
 
 	private static String operator(String contract)
@@ -382,6 +397,13 @@ final class AcademyInitialObservedLaw072
 			}
 		}
 		return Map.copyOf(outputs);
+	}
+
+	static Map<String, Double> measure(Map<Integer, Slot> slots, Objective objective, Recipe recipe, Result result, String boundary)
+	{
+		if (!boundary.isEmpty() && !AcademyInitialPrivateDispatch072.MATCHED.equals(
+			AcademyInitialPrivateDispatch072.assess(objective, recipe, boundary, result))) { return Map.of(); }
+		return measure(slots, objective, result);
 	}
 
 	private static boolean observedOutput(Skill rank, Slot slot, String[] output)

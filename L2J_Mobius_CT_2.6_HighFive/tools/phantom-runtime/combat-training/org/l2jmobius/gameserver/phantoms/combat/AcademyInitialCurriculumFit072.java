@@ -2126,7 +2126,7 @@ public final class AcademyInitialCurriculumFit072
 
 	private record ObservedLawPanel(List<Block> blocks, Map<String, Map<Integer, AcademyInitialObservedLaw072.Slot>> slots,
 		AcademyInitialObservedLaw072.Domain domain, Map<String, AcademyInitialObservedLaw072.Domain> statDomains,
-		AcademyInitialEventLaw072.Event event)
+		AcademyInitialEventLaw072.Event event, String privateBoundary)
 	{
 		AcademyInitialObservedLaw072.Domain domain(String channel)
 		{
@@ -2147,7 +2147,7 @@ public final class AcademyInitialCurriculumFit072
 		Map<String, Double> measure(Block block, Result result)
 		{
 			final var objective = block.order().objective();
-			return event == null ? AcademyInitialObservedLaw072.measure(slots.get(objective.id()), objective, result)
+			return event == null ? AcademyInitialObservedLaw072.measure(slots.get(objective.id()), objective, block.recipe(), result, privateBoundary)
 				: event.measure(objective, block.recipe(), result);
 		}
 	}
@@ -2204,7 +2204,8 @@ public final class AcademyInitialCurriculumFit072
 		final var domain = new AcademyInitialObservedLaw072.Domain(required.strata(), witnesses, blocks.size(), reserved.size());
 		final var ordered = input.lawWitnessesFirst() && required.singleWitnessDomain()
 			? AcademyInitialObservedLaw072.order(blocks, block -> block.order().fixture(), domain, true).orders() : blocks;
-		return new ObservedLawPanel(ordered, slots, domain, statDomains, event);
+		return new ObservedLawPanel(ordered, slots, domain, statDomains, event,
+			AcademyInitialObservedLaw072.privateBoundary(guard.contract()));
 	}
 
 	private static int advanceObservedLaw(ProofInput input, MechanicalAdmission guard, Path bank, Path output, int limit,
