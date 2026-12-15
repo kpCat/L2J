@@ -24,12 +24,12 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work
 /** Select batches from sealed proof reservations without reading or promoting native results. */
 final class AcademyInitialFamilyAgenda072
 {
-	static final String SCHEMA = "ACADEMY_INITIAL_FAMILY_AGENDA/1";
+	static final String SCHEMA = "ACADEMY_INITIAL_FAMILY_AGENDA/2";
 	static final int MAX_FAMILIES = 16;
 
 	enum Route
 	{
-		ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME,
+		ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME, OBSERVED_LAW,
 		NUMERICAL_PANEL, STOCK_ROLL_PANEL, STOCK_CONDITIONAL,
 		INDEPENDENT_INPUTS_MISSING, EXECUTOR_REQUIRED, COLLECTOR_REQUIRED;
 
@@ -37,7 +37,7 @@ final class AcademyInitialFamilyAgenda072
 		{
 			return switch (this)
 			{
-				case ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME -> true;
+				case ADMISSION, COMPOSITION, PRIVATE_EXECUTOR, PAIRED_POLICY, EFFECT_OUTCOME, OBSERVED_LAW -> true;
 				default -> false;
 			};
 		}
@@ -86,7 +86,11 @@ final class AcademyInitialFamilyAgenda072
 			if (work == Work.STOCK_ROLL) { return Route.STOCK_ROLL_PANEL; }
 			if (work == Work.MECHANICAL_LAW)
 			{
-				return AcademyNumericImpactGate072.supports(contract) ? Route.NUMERICAL_PANEL : Route.COLLECTOR_REQUIRED;
+				if (AcademyNumericImpactGate072.supports(contract)) { return Route.NUMERICAL_PANEL; }
+				if (!AcademyInitialObservedLaw072.supports(contract)) { return Route.COLLECTOR_REQUIRED; }
+				return panels.values().stream().allMatch(panel -> panel.fixtures.size() >= AcademyInitialCurriculum072.PARITY_FIXTURES
+					&& panel.arms >= AcademyInitialObservedLaw072.SAMPLE && panel.executions.equals(EnumSet.of(Execution.PRIMITIVE)))
+					? Route.OBSERVED_LAW : Route.INDEPENDENT_INPUTS_MISSING;
 			}
 			if (work == Work.POLICY)
 			{
@@ -119,12 +123,14 @@ final class AcademyInitialFamilyAgenda072
 	private final List<String> executable;
 	private final long physicalArms;
 	private final long batchReachableArms;
+	private final long extraObservedLawArms;
 
-	private AcademyInitialFamilyAgenda072(List<Entry> entries, long physicalArms, long batchReachableArms)
+	private AcademyInitialFamilyAgenda072(List<Entry> entries, long physicalArms, long batchReachableArms, long extraObservedLawArms)
 	{
 		this.entries = entries;
 		this.physicalArms = physicalArms;
 		this.batchReachableArms = batchReachableArms;
+		this.extraObservedLawArms = extraObservedLawArms;
 		executable = entries.stream().filter(e -> e.route().batched()).map(e -> e.family().id).toList();
 	}
 
@@ -180,7 +186,7 @@ final class AcademyInitialFamilyAgenda072
 					family.repeatedWithinOrAcrossPhases |= !family.fixtures.add(f[3]);
 					panel.fixtures.add(f[3]);
 				}
-				physicalOrders.add(new PhysicalOrder(ids, arms));
+				physicalOrders.add(new PhysicalOrder(ids, stage, arms));
 				physical += arms;
 			}
 		}
@@ -199,16 +205,25 @@ final class AcademyInitialFamilyAgenda072
 		}
 		final var entries = families.values().stream().map(f -> new Entry(f, f.route())).toList();
 		final var batchIds = new HashSet<String>();
+		final var observedIds = new HashSet<String>();
 		for (var entry : entries)
 		{
 			if (entry.route().batched()) { batchIds.add(entry.family().id); }
+			if (entry.route() == Route.OBSERVED_LAW) { observedIds.add(entry.family().id); }
 		}
 		final long batchArms = physicalOrders.stream().filter(order -> order.units().stream().anyMatch(batchIds::contains))
 			.mapToLong(PhysicalOrder::arms).sum();
-		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms);
+		long extraObservedArms = 0;
+		for (var order : physicalOrders)
+		{
+			if (order.stage() == Stage.FIT) { continue; }
+			final long observed = order.units().stream().filter(observedIds::contains).count();
+			if (observed != 0) { extraObservedArms += (observed - (observed == order.units().size() ? 1 : 0)) * order.arms(); }
+		}
+		return new AcademyInitialFamilyAgenda072(entries, physical, batchArms, extraObservedArms);
 	}
 
-	private record PhysicalOrder(List<String> units, int arms) { }
+	private record PhysicalOrder(List<String> units, Stage stage, int arms) { }
 
 	Page page(int cursor, int limit) throws IOException
 	{
@@ -224,6 +239,7 @@ final class AcademyInitialFamilyAgenda072
 		{
 			row(out, SCHEMA, plan, index, agenda, "RESERVATIONS_ONLY", "NO_COURSE_CREDIT");
 			row(out, "physicalMainArms", physicalArms, "batchReachableMainArms", batchReachableArms, "autoFamilies", executable.size());
+			row(out, "additionalPostFitArmsForSeparateObservedLawScopes", extraObservedLawArms, "ALL_DECLARED_ORDERS_WORST_CASE");
 			row(out, "unit", "work", "route", "overlappingMemberLinks", "fitArms", "qualificationArms", "blindArms");
 			for (var entry : entries)
 			{

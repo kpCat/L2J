@@ -22,6 +22,22 @@ public final class AcademyInitialEvidence072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 1 && args[0].equals("--observed-law"))
+		{
+			final String trial = "0:GENERAL:SomeEffect:TRIAL:EFFECT_RESIST:TARGET";
+			final String amount = "0:GENERAL:SomeEffect:START:AMOUNT:TARGET";
+			final int size = AcademyInitialObservedLaw072.SAMPLE;
+			final var balanced = java.util.stream.IntStream.range(0, size).mapToObj(i -> (double) (i % 2)).toList();
+			final var values = java.util.Collections.nCopies(size, 10d);
+			final var fit = AcademyInitialObservedLaw072.fit(Map.of(trial, balanced, amount, values));
+			require(fit.size() == 2 && fit.stream().allMatch(estimate -> estimate.accepts(estimate.output().equals(trial) ? balanced : values)),
+				"fixed independent phase sample reproduces both native output estimates");
+			require(fit.stream().noneMatch(estimate -> estimate.accepts(java.util.Collections.nCopies(size, 0d)))
+				&& AcademyInitialObservedLaw072.fit(Map.of(trial, balanced.subList(0, size - 1))).isEmpty(),
+				"held-out change and undersized FIT stay open");
+			System.out.println("ACADEMY_INITIAL_OBSERVED_LAW_OK");
+			return;
+		}
 		if (args.length == 1 && args[0].equals("--stock-swing-outcome"))
 		{
 			final var mass = new AcademyInitialEffectOutcome072.Mass(new java.util.TreeMap<>(Map.of(0, .25, 2, .5, 5, .25)));

@@ -265,7 +265,7 @@ final class AcademyMechanisticModel
 		return skill.isStatic() ? DurationScope.NO_RESIST_STATIC : DurationScope.NO_RESIST_MASTERY;
 	}
 
-	private static boolean plainHeal(Skill skill)
+	static boolean plainHeal(Skill skill)
 	{
 		return ordinaryCast(skill) && AcademyTactics.directHandler(skill).equals("Heal")
 			&& switch (skill.getTargetType())
