@@ -1175,14 +1175,19 @@ public final class AcademyCampaign
 
 	private int availableSlots(Limits limits)
 	{
+		return availableSlots(limits.workers(), limits.heapMiB(), limits.curriculum(), rolling);
+	}
+
+	static int availableSlots(int workers, long heapMiB, boolean curriculum, boolean rolling)
+	{
 		final int cpu = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
 		if (java.lang.management.ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os)
 		{
-			final int memory = (int) Math.max(0, (os.getFreeMemorySize() - 2048L * 1024 * 1024) / ((limits.heapMiB() + 384L) * 1024 * 1024));
+			final int memory = (int) Math.max(0, (os.getFreeMemorySize() - 2048L * 1024 * 1024) / ((heapMiB + 384L) * 1024 * 1024));
 			if (rolling && (memory < 1 || os.getCpuLoad() < 0)) { return -2; }
-			if (limits.curriculum() && (memory < 1 || os.getCpuLoad() > .97)) { return 0; }
+			if (curriculum && (memory < 1 || os.getCpuLoad() > .97)) { return 0; }
 			if (os.getCpuLoad() > .85) { return 1; }
-			return Math.min(limits.workers(), Math.min(Math.max(1, memory), cpu));
+			return Math.min(workers, Math.min(Math.max(1, memory), cpu));
 		}
 		return 1;
 	}
