@@ -240,6 +240,7 @@ public final class AcademyInitialCurriculum072
 			return switch (work)
 			{
 				case APPLICABILITY, COMPOSITION, PRIVATE_EXECUTOR -> PARITY_FIXTURES;
+				case MECHANICAL_LAW -> AcademyInitialObservedLaw072.supports(contract) ? PARITY_FIXTURES : 1;
 				case STOCK_ROLL -> minimum;
 				default -> 1;
 			};
@@ -2415,7 +2416,7 @@ public final class AcademyInitialCurriculum072
 
 	private boolean startingHealthSource(Probe probe, Work work)
 	{
-		return probe.execution() == Execution.PRIMITIVE && (work == Work.APPLICABILITY || work == Work.COMPOSITION || work == Work.PRIVATE_EXECUTOR)
+		return probe.execution() == Execution.PRIMITIVE && representativeWork(work)
 			&& scenes.containsKey(probe.fixture()) && !qualifiedRanks.containsKey(probe.id());
 	}
 
