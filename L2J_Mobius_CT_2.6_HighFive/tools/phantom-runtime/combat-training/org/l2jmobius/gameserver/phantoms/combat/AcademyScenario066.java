@@ -1171,7 +1171,7 @@ public final class AcademyScenario066
 		if (!passiveMetric.isEmpty() && metrics.size() < 64) { metrics.put(passiveMetric, 1d); }
 		final String equipmentProof = AcademyStockEquipment072.settle(equipmentBefore, actor, recipe, skill, atoms);
 		if (!equipmentProof.isEmpty() && metrics.size() < 64) { metrics.put(equipmentProof, 1d); }
-		if (metrics.size() + buffStatForecasts.size() <= 64) { metrics.putAll(buffStatForecasts); }
+		AcademyActiveStat072.recordForecasts(metrics, buffStatForecasts);
 		if (stockRoll >= 0 && metrics.size() < 64) { metrics.put(AcademyInitialRoll072.PROBABILITY, stockRoll); }
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
 			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);

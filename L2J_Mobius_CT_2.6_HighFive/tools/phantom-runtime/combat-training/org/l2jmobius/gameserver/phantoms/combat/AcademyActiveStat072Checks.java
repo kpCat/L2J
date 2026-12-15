@@ -17,6 +17,7 @@ import java.util.TreeMap;
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
@@ -46,9 +47,10 @@ public final class AcademyActiveStat072Checks
 	private static void run(String[] args) throws Exception
 	{
 		final boolean continuous = args.length >= 9 && args[8].equals("--continuous-gate");
-		final int firstDriver = continuous ? 9 : 8;
+		final boolean signed = args.length >= 9 && args[8].equals("--signed-stat");
+		final int firstDriver = continuous || signed ? 9 : 8;
 		require(args.length >= firstDriver + (continuous ? 0 : 1) && args.length <= firstDriver + 4 && Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <geo> <programme> <catalogue> <catalogue SHA> <engine SHA> <stock SHA> <geo SHA> [--continuous-gate] <driver>...");
+			"<owned run> <geo> <programme> <catalogue> <catalogue SHA> <engine SHA> <stock SHA> <geo SHA> [--continuous-gate|--signed-stat] <driver>...");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[1]));
 		require(stock.startsWith(root) && geo.startsWith(root) && !stock.equals(root) && !geo.equals(root)
@@ -77,15 +79,16 @@ public final class AcademyActiveStat072Checks
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
 		final var world = AcademyActors.idleBaseline();
-		final Path report = root.resolve(continuous ? wanted.isEmpty() ? "continuous-gate-plan.tsv" : "continuous-gate-native.tsv" : "numeric-buff-work.tsv");
+		final Path report = root.resolve(signed ? "numeric-buff-signed.tsv"
+			: continuous ? wanted.isEmpty() ? "continuous-gate-plan.tsv" : "continuous-gate-native.tsv" : "numeric-buff-work.tsv");
 		try (var out = writer(report))
 		{
 			row(out, continuous ? AcademyContinuousGate072.VERSION : "ACADEMY_NUMERIC_BUFF_WORK/1");
 			row(out, "inputs", accepted.index(), args[4], args[5], args[6], args[7], AcademyCampaign.trainerPin());
-			if (wanted.isEmpty() || !continuous) { inventory(out, catalogue, manifest, continuous, root); }
+			if (!signed && (wanted.isEmpty() || !continuous)) { inventory(out, catalogue, manifest, continuous, root); }
 			for (String id : wanted)
 			{
-				compare(out, id, recipes.get(id), accepted.index(), continuous);
+				compare(out, id, recipes.get(id), accepted.index(), continuous, signed);
 				out.flush();
 				AcademyActors.requireIdle(world);
 			}
@@ -147,7 +150,7 @@ public final class AcademyActiveStat072Checks
 		}
 	}
 
-	private static void compare(BufferedWriter out, String id, Recipe recipe, String index, boolean continuous) throws Exception
+	private static void compare(BufferedWriter out, String id, Recipe recipe, String index, boolean continuous, boolean signed) throws Exception
 	{
 		final var objective = AcademyObjectivePlan.decode(id);
 		final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
@@ -166,10 +169,27 @@ public final class AcademyActiveStat072Checks
 		final long cpu = process.info().totalCpuDuration().orElse(Duration.ZERO).toNanos(), start = System.nanoTime();
 		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, AcademyKnowledge.empty(), () -> false);
 		final long elapsed = System.nanoTime() - start, used = process.info().totalCpuDuration().orElse(Duration.ZERO).toNanos() - cpu;
-		final String receipt = PhantomCombatScenarioGenerator.digest(AcademyCampaignWorker.encode(pin, job, result));
+		final String frame = AcademyCampaignWorker.encode(pin, job, result);
+		final String receipt = PhantomCombatScenarioGenerator.digest(frame);
 		row(out, "firstScene", id, job.recipe().seed(), result.outcome(), result.metrics().size(), elapsed, used, receipt);
 		out.flush();
 		require(result.outcome().equals("MEASURED"), "admitted native buff " + id + " " + result.outcome());
+		if (signed)
+		{
+			final var replay = AcademyCampaignWorker.decode(frame, pin, job);
+			final var negative = replay.atoms().stream().filter(atom -> atom.phase().equals("STAT") && atom.after() < atom.before())
+				.filter(atom -> {
+					final var value = AcademyActiveStat072.forecast(replay.metrics(), atom.targetId(), Stat.valueOf(atom.operation()));
+					return value != null && value == atom.after() - atom.before();
+				}).findFirst().orElseThrow(() -> new IOException("native signed stock stat after receipt replay"));
+			final Stat stat = Stat.valueOf(negative.operation());
+			final var conflicting = new HashMap<>(replay.metrics());
+			conflicting.put(AcademyEffectTrace.buffStatMetric(negative.targetId(), stat), 0d);
+			require(AcademyActiveStat072.forecast(conflicting, negative.targetId(), stat) == null,
+				"conflicting stock stat encodings must fail closed");
+			row(out, "signedForecast", stat, negative.before(), negative.after(), negative.after() - negative.before(), receipt, "NO_COURSE_CREDIT");
+			return;
+		}
 		control.accept(job, result, receipt);
 		model.accept(matching, result, receipt);
 		final var controlState = control.checkpoint();

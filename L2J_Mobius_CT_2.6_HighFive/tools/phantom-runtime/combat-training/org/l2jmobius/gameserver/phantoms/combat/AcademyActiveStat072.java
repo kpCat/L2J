@@ -1,5 +1,7 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.util.Map;
+
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
@@ -10,6 +12,7 @@ final class AcademyActiveStat072
 {
 	static final String VERSION = "ACADEMY_NUMERIC_BUFF_ATTACH/1";
 	private static final String PREFIX = "0:GENERAL:Buff:STAT:";
+	private static final String DECREASE = "_decrease";
 	private static final boolean AVAILABLE = engineSupportsForecast();
 
 	private static boolean engineSupportsForecast()
@@ -19,6 +22,25 @@ final class AcademyActiveStat072
 	}
 
 	static boolean available() { return AVAILABLE; }
+
+	static void recordForecasts(Map<String, Double> metrics, Map<String, Double> forecasts)
+	{
+		if (metrics.size() + forecasts.size() > 64) { return; }
+		forecasts.forEach((key, value) ->
+		{
+			if (value < 0) { metrics.put(key + DECREASE, -value); }
+			else { metrics.put(key, value); }
+		});
+	}
+
+	static Double forecast(Map<String, Double> metrics, int recipient, Stat stat)
+	{
+		final String key = AcademyEffectTrace.buffStatMetric(recipient, stat);
+		final Double direct = metrics.get(key);
+		final Double decrease = metrics.get(key + DECREASE);
+		if (decrease == null) { return direct; }
+		return direct == null && decrease > 0 ? -decrease : null;
+	}
 
 	static boolean ownerCast(Objective objective)
 	{
@@ -78,7 +100,7 @@ final class AcademyActiveStat072
 		for (var atom : matched)
 		{
 			final double delta = atom.after() - atom.before();
-			final Double forecast = metrics.get(AcademyEffectTrace.buffStatMetric(atom.targetId(), stat));
+			final Double forecast = forecast(metrics, atom.targetId(), stat);
 			if (forecast == null || forecast != delta) { return ""; }
 			total += delta;
 			evidence.append(atom).append('\t').append(Double.toHexString(forecast)).append('\n');

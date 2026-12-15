@@ -216,7 +216,7 @@ public final class AcademyInitialCurriculumFit072
 		};
 		final boolean postFit = stage != Stage.FIT;
 		require(!phaseAgenda || !numericImpact && !stockRoll && !reducedFit
-			&& (postFit || policyFrontier || mechanicalAssessment || policyAssessment || advanceMechanical || advancePolicy || initialBatch),
+			&& (benchmark || postFit || policyFrontier || mechanicalAssessment || policyAssessment || advanceMechanical || advancePolicy || initialBatch),
 			"only frozen phase routes may use a reduced agenda");
 		final boolean preparation = args.length > 0 && args[0].equals("--prepare-pvp-fit");
 		final boolean preparedRun = args.length > 0 && args[0].equals("--observe-prepared-fit");
@@ -557,6 +557,7 @@ public final class AcademyInitialCurriculumFit072
 			final var idle = AcademyActors.idleBaseline();
 			if (benchmark)
 			{
+				sealMixedSample(proofInput, batchOrders, root.resolve(args[10] + ".sample.tsv"));
 				System.out.printf("ACADEMY_MIX_BOOTSTRAP/1\t%s\t%s\t%d\t%d%n", args[3], args[6],
 					elapsedMillis(start), cpuSince(startCpu));
 			}
@@ -586,6 +587,16 @@ public final class AcademyInitialCurriculumFit072
 					"modeledDelta", "pressureStatus", "credit", "execution");
 				for (var original : blocks.primary())
 				{
+					if (benchmark)
+					{
+						final long heap = Math.ceilDiv(Runtime.getRuntime().maxMemory(), 1024L * 1024L);
+						final String blocked = warmPause(proofInput, root, heap);
+						if (!blocked.isEmpty())
+						{
+							System.out.printf("ACADEMY_MIX_STOP/1\t%s\t%s%n", original.order().fixture(), blocked);
+							break;
+						}
+					}
 					final Block block;
 					if (preparedRun)
 					{
@@ -767,6 +778,23 @@ public final class AcademyInitialCurriculumFit072
 	}
 
 	private record MixStratum(char domain, boolean party) { }
+
+	private static void sealMixedSample(ProofInput input, List<Order> orders, Path output) throws IOException
+	{
+		final var report = new StringWriter();
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, "ACADEMY_MIX_SAMPLE/1", input.plan(), input.index(), input.reader(), digest(input.orderTable()), "FIT_ONLY", "NO_COURSE_CREDIT");
+			row(out, "execution", "domain", "left", "right", "driver", "fixture", "seed", "plannedArms", "recipeSeconds");
+			for (var order : orders)
+			{
+				final var objective = order.objective();
+				row(out, order.execution(), objective.domain(), objective.leftSize(), objective.rightSize(), objective.id(),
+					order.fixture(), order.seed(), order.execution().arms(), order.seconds());
+			}
+		}
+		AcademyCourseStorage.seal(output, report.toString(), 32 * 1024);
+	}
 
 	private static List<Order> mixedFitOrders(List<Order> orders, Set<String> issued, int limit) throws IOException
 	{
