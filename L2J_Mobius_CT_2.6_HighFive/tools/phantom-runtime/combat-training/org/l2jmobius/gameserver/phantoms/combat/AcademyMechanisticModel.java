@@ -48,6 +48,10 @@ final class AcademyMechanisticModel
 			"exactRank,scope,recipientCalculator,recipientBook,currentResources",
 			"resource,before,after",
 			"one admitted deterministic callback on a private player; roster admission and timers stay native"),
+		EFFECT_POINT_LOCAL_WRITE(AcademyStockThreat072.SCHEMA,
+			"exactRank,nativePhase,actualSource,actualReceiver,activeTrap,entryBefore",
+			"entryAfter",
+			"conditional direct or visible observer hate write; selection, pursuit and later AI changes stay native"),
 		PARTY_HEAL("PhantomSupportEffectAuthority.partyHealUtility",
 			"rank,roster,resources,position,shots", "stockUtility", "AI estimate; does not certify target execution"),
 		PHYSICAL_HIT("PhysicalDamage+Formulas.calcTrainingPhysicalDamage",
@@ -186,6 +190,7 @@ final class AcademyMechanisticModel
 		if (AcademyPhysicalDamageLaw.supports(skill)) { result.add(Rule.PHYSICAL_DAMAGE_LAW); }
 		if (plainHeal(skill)) { result.add(Rule.DIRECT_HEAL); }
 		if (AcademyConditionalEffects072.supports(skill)) { result.add(Rule.INSTANT_NUMERIC_STATE); }
+		if (bindings.stream().anyMatch(binding -> binding.handler().equals("EffectPoint"))) { result.add(Rule.EFFECT_POINT_LOCAL_WRITE); }
 		if (skill.getTargetType() == TargetType.PARTY && bindings.stream().anyMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.HEAL))
 		{ result.add(Rule.PARTY_HEAL); }
 		final Rule damage = damageRule(skill);

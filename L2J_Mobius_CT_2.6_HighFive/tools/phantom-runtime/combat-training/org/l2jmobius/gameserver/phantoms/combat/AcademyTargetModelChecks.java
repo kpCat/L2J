@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.holders.creature.EffectList.AbnormalSlot;
 import org.l2jmobius.gameserver.model.effects.EffectType;
@@ -55,18 +56,20 @@ public final class AcademyTargetModelChecks
 	{
 		final String mode = args.length == 5 ? args[4] : "";
 		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
-			&& !mode.equals("--duration") && !mode.equals("--area") && !mode.equals("--direct-composition")
+			&& !mode.equals("--duration") && !mode.equals("--area") && !mode.equals("--direct-composition") && !mode.equals("--effect-point")
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition]"); }
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area|--direct-composition|--effect-point]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
 		if (!game.startsWith(root) || game.equals(root) || !geo.startsWith(root) || geo.equals(root)
 			|| !AcademyKnowledge.enginePin().equals(args[2]) || !AcademyKnowledge.stockPin(game, true).equals(args[3]))
 		{ throw new IllegalArgumentException("ACADEMY_072_TARGET_INPUT_PIN"); }
+		final var threatLaw = mode.equals("--effect-point") ? AcademyStockThreat072.load() : null;
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
 		final var baseline = new AcademyActors.WorldBaseline();
+		String threatProof = null;
 		if (mode.equals("--heal"))
 		{
 			checkHealing(PlayerClass.CLERIC, PlayerClass.WARRIOR, 39);
@@ -97,6 +100,13 @@ public final class AcademyTargetModelChecks
 			checkDirectComposition(false);
 			checkDirectComposition(true);
 		}
+		else if (mode.equals("--effect-point"))
+		{
+			threatProof = String.join("\n", AcademyStockThreat072.SCHEMA,
+				String.join("\t", args[2], args[3], AcademyOrdinaryGeometry.fingerprint(geo), threatLaw.sourcePin()),
+				checkEffectPoint(threatLaw, PlayerClass.CLERIC, 39, 803273L),
+				checkEffectPoint(threatLaw, PlayerClass.CARDINAL, 79, 803293L)) + "\n";
+		}
 		else
 		{
 			checkParty(2, false);
@@ -105,6 +115,50 @@ public final class AcademyTargetModelChecks
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (mode.equals("--area")) { writeAreaRanks(root, args[2], args[3]); }
+		if (threatProof != null) { AcademyCourseStorage.seal(root.resolve("stock-effect-point-parity.tsv"), threatProof, 4096); }
+	}
+
+	private static String checkEffectPoint(AcademyStockThreat072.Law law, PlayerClass profession, int level, long seed) throws Exception
+	{
+		try (var scene = AcademyActors.open("coliseum", new int[] { profession.getId(), PlayerClass.WARRIOR.getId() },
+			new int[0], level, 1, seed, "good", 0, 36, null, "ordinary", false))
+		{
+			final var caster = scene.left().getFirst();
+			final var ally = scene.left().get(1);
+			final var observer = scene.monsters().getFirst().asAttackable();
+			final var skills = AcademyTactics.trainingSkills(caster);
+			final var gain = skills.stream().filter(skill -> skill.getEffectPoint() > 0
+				&& skill.getTargetType() == TargetType.ONE && AcademyMechanisticModel.plainHeal(skill)).findFirst().orElseThrow();
+			final var provoke = skills.stream().filter(skill -> skill.getEffectPoint() < 0).findFirst().orElseThrow();
+			final String[] proof = new String[1];
+			PlayerNativeWork.run(caster, List.of(ally, observer), "ACADEMY_EFFECT_POINT_CHECK", () ->
+			{
+				final var expected = AcademyStockThreat072.direct(law, provoke, caster, observer).orElseThrow();
+				observer.addDamageHate(caster, 0, -provoke.getEffectPoint());
+				final var added = AcademyStockThreat072.current(caster, observer);
+				require(added.equals(expected) && added.present() && added.hate() > 0, "negative EffectPoint creates native hate");
+				final var reduced = AcademyStockThreat072.direct(law, gain, caster, observer).orElseThrow();
+				observer.reduceHate(caster, gain.getEffectPoint());
+				final var actual = AcademyStockThreat072.current(caster, observer);
+				require(actual.equals(reduced) && actual.hate() != added.hate(), "positive direct EffectPoint uses native existing entry");
+				observer.getAI().setIntention(org.l2jmobius.gameserver.ai.Intention.ATTACK, caster);
+				observer.setTarget(caster);
+				final var forecast = AcademyStockThreat072.seen(law, gain, caster, observer, List.of(caster), caster).orElseThrow();
+				require(forecast.hate() > actual.hate() && gain.checkCondition(caster, caster, false, false), "lawful visible heal with aggro");
+				final var unrelated = AcademyStockThreat072.seen(law, gain, caster, observer, List.of(ally), ally).orElseThrow();
+				caster.callSkill(gain, List.of(ally));
+				require(unrelated.equals(actual) && unrelated.equals(AcademyStockThreat072.current(caster, observer)),
+					"an unrelated native recipient does not credit an observer");
+				caster.callSkill(gain, List.of(caster));
+				final var observed = AcademyStockThreat072.current(caster, observer);
+				require(forecast.equals(observed), "the native Skill See write matches the stock projection");
+				proof[0] = String.join("\t", Integer.toString(level), Long.toString(seed),
+					provoke.getId() + ":" + provoke.getLevel(), gain.getId() + ":" + gain.getLevel(),
+					Long.toString(added.hate()), Long.toString(actual.hate()), Long.toString(forecast.hate()), Long.toString(observed.hate()));
+			});
+			System.out.println("ACADEMY_STOCK_EFFECT_POINT_PARITY\t" + proof[0]);
+			return proof[0];
+		}
 	}
 
 	private static void checkDirectComposition(boolean party) throws Exception

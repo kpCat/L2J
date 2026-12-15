@@ -148,7 +148,7 @@ public final class AcademyInitialCurriculum072
 	}
 	private record Order(Probe probe, Set<String> units) { }
 	private record PanelKey(String unit, Stage stage) { }
-	private record LawBatch(Stage stage, String dispatch, boolean repeated, boolean prepared) { }
+	private record LawBatch(Stage stage, String dispatch, boolean prepared) { }
 
 	private static final class LawPanel
 	{
@@ -296,6 +296,7 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, AcademyBasicAttackModel.Route> stockBasic = new HashMap<>();
 	private final Map<String, AttackProgram> stockAttackPrograms = new TreeMap<>();
 	private final Map<StockWearer, Integer> openingGearRefusals = new HashMap<>();
+	private final Map<Integer, Boolean> stockThreatTemplates = new HashMap<>();
 	private final Map<String, AcademyInitialPrivateDispatch072.Boundary> privateBoundaries = new HashMap<>();
 	private final Map<String, Stage> repairedPhases = new HashMap<>();
 	private final Map<Execution, Map<String, Integer>> reservationShares = new java.util.EnumMap<>(Execution.class);
@@ -317,6 +318,7 @@ public final class AcademyInitialCurriculum072
 	private final NumericStateProof traitStateProof;
 	private final NumericStateProof traitCalculatorProof;
 	private final NumericStateProof calculatorPayloadProof;
+	private final String threatProof;
 	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
 	private final Path out;
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
@@ -325,7 +327,7 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, Map<String, Map<Integer, AcademyInitialObservedLaw072.Slot>>> observedShapes = new HashMap<>();
 
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
-		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal) { }
+		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal, boolean admittedThreatDomain) { }
 	private record StockWearer(int profession, AcademyScenarioSpec.Gear gear) { }
 	private record AttackProgram(String fixture, AcademyInitialEffectOutcome072.AttackSource source) { }
 	private record NumericStateProof(String pin, Set<String> handlers) { }
@@ -352,7 +354,9 @@ public final class AcademyInitialCurriculum072
 		final boolean traitCalculator = args.length > traitCalculatorOffset && args[traitCalculatorOffset].equals("--stock-trait-calculator-proof");
 		final int calculatorOffset = traitCalculatorOffset + (traitCalculator ? 3 : 0);
 		final boolean calculatorPayload = args.length > calculatorOffset && args[calculatorOffset].equals("--stock-calculator-payload-proof");
-		final int firstFit = calculatorOffset + (calculatorPayload ? 3 : 0);
+		final int threatOffset = calculatorOffset + (calculatorPayload ? 3 : 0);
+		final boolean stockThreat = args.length > threatOffset && args[threatOffset].equals("--stock-threat-proof");
+		final int firstFit = threatOffset + (stockThreat ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
 			"<owned run> <catalogue> <catalogue SHA> <source wave> <wave SHA> <programme> <new output name>"
 				+ " <applicability feedback plan> <feedback plan SHA> [--private-servitor-engine <source engine JAR> <private exit proof>]"
@@ -363,6 +367,7 @@ public final class AcademyInitialCurriculum072
 				+ " [--stock-trait-proof <qualified stock trait parity> <SHA>]"
 				+ " [--stock-trait-calculator-proof <qualified combined stock parity> <SHA>]"
 				+ " [--stock-calculator-payload-proof <qualified declarative calculator parity> <SHA>]"
+				+ " [--stock-threat-proof <qualified native EffectPoint parity> <SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var catalogue = AcademyCampaign.plain(Path.of(args[1]));
@@ -416,6 +421,15 @@ public final class AcademyInitialCurriculum072
 			payload = new NumericStateProof(pin, AcademyInitialCalculatorWork072.read(parity, pin, index, args[2], execution.environment(), originalBlind));
 		}
 		else { payload = new NumericStateProof("", Set.of()); }
+		final String threat;
+		if (stockThreat)
+		{
+			final var parity = AcademyCampaign.plain(Path.of(args[threatOffset + 1]));
+			final String pin = args[threatOffset + 2];
+			require(parity.startsWith(root) && !parity.equals(root), "owned EffectPoint parity");
+			threat = pin + "\t" + AcademyStockThreat072.readParity(parity, pin, execution.environment());
+		}
+		else { threat = ""; }
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
@@ -424,7 +438,7 @@ public final class AcademyInitialCurriculum072
 				? eligibleDispatch(AcademyCampaign.plain(Path.of(inputArgs[factorOffset + 1])), root, dispatchControl, field(source, "index"),
 					execution.environment(), args[2], args[4], args[8], rankSource) : Set.of();
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
-				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, dispatchControl,
+				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, traits, calculators, payload, threat, dispatchControl,
 				factoredDispatchCandidates);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
@@ -577,10 +591,12 @@ public final class AcademyInitialCurriculum072
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
 		final boolean ordinaryCallbackTrace = AcademyInitialComposition072.ordinaryScene(setup);
 		final String gearRefusal = ordinaryCallbackTrace ? openingGearRefusal(recipe) : "";
+		final boolean admittedThreatDomain = !threatProof.isEmpty() && ordinaryCallbackTrace
+			&& setup.npcs().stream().allMatch(npc -> stockThreatTemplates.computeIfAbsent(npc.id(), AcademyStockThreat072::stockTemplate));
 		return new Scene(recipeInputFacts(recipe), setup.encounter(), policy, ordinaryCast, ordinaryCallbackTrace,
 			receiptExecutor(setup, ordinaryCallbackTrace), setup.statuses().size(),
 			!gearRefusal.isEmpty() ? gearRefusal
-				: ordinaryCallbackTrace && execution.stockPreparation() ? initialPreparationRefusal(setup) : "");
+				: ordinaryCallbackTrace && execution.stockPreparation() ? initialPreparationRefusal(setup) : "", admittedThreatDomain);
 	}
 
 	private String openingGearRefusal(Recipe recipe)
@@ -692,7 +708,8 @@ public final class AcademyInitialCurriculum072
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
 		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
 		AcademyInitialExecution072 execution, NumericStateProof numericStateProof, NumericStateProof traitStateProof,
-		NumericStateProof traitCalculatorProof, NumericStateProof calculatorPayloadProof, String dispatchControl, Set<String> factoredDispatchCandidates)
+		NumericStateProof traitCalculatorProof, NumericStateProof calculatorPayloadProof, String threatProof, String dispatchControl,
+		Set<String> factoredDispatchCandidates)
 		throws IOException
 	{
 		this.out = out;
@@ -702,6 +719,7 @@ public final class AcademyInitialCurriculum072
 		this.traitStateProof = traitStateProof;
 		this.traitCalculatorProof = traitCalculatorProof;
 		this.calculatorPayloadProof = calculatorPayloadProof;
+		this.threatProof = threatProof;
 		this.dispatchControl = dispatchControl;
 		this.factoredDispatchCandidates = factoredDispatchCandidates;
 		fitScope = AcademyInitialEvidence072.fitScope(index, execution.environment(), AcademyCampaign.trainerPin(), rankSource);
@@ -909,6 +927,10 @@ public final class AcademyInitialCurriculum072
 			{
 				row(summary, "stockCalculatorPayloadProof", AcademyConditionalEffects072.CALCULATOR_PAYLOAD, calculatorPayloadProof.pin(),
 					String.join(",", new TreeSet<>(calculatorPayloadProof.handlers())), "STOCK_STAT_OUTPUT_ONLY_AFTER_NATIVE_ADMISSION");
+			}
+			if (!threatProof.isEmpty())
+			{
+				row(summary, "stockThreatLocalWriteProof", AcademyStockThreat072.SCHEMA, threatProof, "NATIVE_ADMISSION_AND_AI_DECISIONS_RETAINED");
 			}
 			row(summary, "observedLawSampleAndAttemptLimit", AcademyInitialObservedLaw072.SAMPLE, AcademyAdaptivePlanner.discoveryAttemptLimit(),
 				"FIXED_OUTPUT_SAMPLE_WITH_PREDECLARED_ALTERNATIVES");
@@ -1167,6 +1189,14 @@ public final class AcademyInitialCurriculum072
 				continue;
 			}
 			final boolean blocked = unavailable.contains(operation);
+			if (!blocked && AcademyStockThreat072.intrinsic(operation) && scene.admittedThreatDomain()
+				&& fields[5].equals("ACTION") && AcademyInitialComposition072.ordinarySource(objective))
+			{
+				add(Work.STOCK_NUMERIC_STATE, AcademyStockThreat072.SCHEMA + "/AFTER_NATIVE_TARGET_OR_OBSERVER_ADMISSION",
+					probe.within(List.of()), 0, proof);
+				counts.merge("stockThreatLocalWriteObligations", 1, Integer::sum);
+				continue;
+			}
 			if (!blocked && scoped.contains(operation))
 			{
 				final String stock = AcademyInitialEventLaw072.exactState(boundary, operation);
@@ -2117,8 +2147,10 @@ public final class AcademyInitialCurriculum072
 					final int samples = panel.orders.size(), fixtures = panel.fixtures.size();
 					final var required = panel.requiredFeatures(key);
 					panel.replace(key, target, required);
-					require(panel.orders.size() == samples && panel.fixtures.size() == fixtures
+					require(panel.orders.size() == samples && panel.fixtures.size() >= fixtures
 						&& panel.fixtures.keySet().containsAll(panel.witnesses.values()), "same law samples, fixtures and named witnesses");
+					if (panel.fixtures.size() > fixtures)
+					{ counts.merge("sharedLawAdditionalDistinctInputs/" + key.stage(), 1, Integer::sum); }
 					orders.get(target).units().add(replacement.getKey());
 					anchors.add(target);
 					row(changes, key.stage(), replacement.getKey(), key.driver(), key.fixture(), key.replicate(),
@@ -2135,7 +2167,7 @@ public final class AcademyInitialCurriculum072
 
 	private LawBatch lawBatch(OrderKey key)
 	{
-		return new LawBatch(key.stage(), dispatchByDriver.get(key.driver()), key.replicate() != 0, qualifiedRanks.containsKey(key.driver()));
+		return new LawBatch(key.stage(), dispatchByDriver.get(key.driver()), qualifiedRanks.containsKey(key.driver()));
 	}
 
 	private OrderKey replacementOrder(OrderKey key, LawPanel panel, List<OrderKey> eligible, Map<OrderKey, Order> orders)
@@ -2145,19 +2177,49 @@ public final class AcademyInitialCurriculum072
 		final int outgoing = panel.fixtures.get(key.fixture());
 		if (repeated ? outgoing < 2 : outgoing != 1) { return null; }
 		final var required = panel.requiredFeatures(key);
+		final var channels = supportedLawChannels(panel.unit, key.driver());
+		final var channelConditions = outgoing == 1 && !channels.isEmpty() ? panel.unit.pool.get(key.fixture()).strata() : List.<String>of();
 		final int seconds = secondsByFixture.get(key.fixture());
 		final int preparation = scenes.get(key.fixture()).statusCasts();
+		OrderKey additionalIndependentFixture = null;
 		for (var candidate : eligible)
 		{
+			final boolean alreadyInPanel = panel.fixtures.containsKey(candidate.fixture());
 			if (!orders.containsKey(candidate) || panel.orders.contains(candidate)
-				|| panel.fixtures.containsKey(candidate.fixture()) != repeated || secondsByFixture.get(candidate.fixture()) < seconds
+				|| !repeated && alreadyInPanel || secondsByFixture.get(candidate.fixture()) < seconds
 				|| scenes.get(candidate.fixture()).statusCasts() > preparation) { continue; }
 			final var probe = panel.unit.pool.get(candidate.fixture());
 			if (probe != null && probe.id().equals(candidate.driver()) && probe.execution() == candidate.execution()
 				&& repairedPhases.getOrDefault(probe.fixture(), probe.stage()) == candidate.stage()
-				&& probe.strata().containsAll(required) && panel.witnesses.keySet().containsAll(probe.strata())) { return candidate; }
+				&& probe.strata().containsAll(required) && probe.strata().containsAll(channelConditions)
+				&& panel.witnesses.keySet().containsAll(probe.strata())
+				&& preservesLawChannels(channels, supportedLawChannels(panel.unit, candidate.driver())))
+			{
+				if ((candidate.replicate() != 0) == repeated && alreadyInPanel == repeated) { return candidate; }
+				// The outgoing input still has another draw and keeps all its witnesses. The shared arm adds
+				// a distinct input from the same sealed family and retains the output sample counts.
+				if (repeated && !alreadyInPanel && additionalIndependentFixture == null
+					&& AcademyInitialObservedLaw072.supports(panel.unit.contract))
+				{ additionalIndependentFixture = candidate; }
+			}
 		}
-		return null;
+		return additionalIndependentFixture;
+	}
+
+	private Set<String> supportedLawChannels(Unit unit, String driver)
+	{
+		if (unit.statDomains.isEmpty()) { return Set.of(); }
+		final var objective = AcademyObjectivePlan.decode(driver);
+		final var shapes = observedShapes.get(objective.first() + ":" + objective.firstRank());
+		final var slots = shapes == null ? Map.<Integer, AcademyInitialObservedLaw072.Slot>of()
+			: shapes.getOrDefault(AcademyInitialObservedLaw072.unbound(unit.contract), Map.of());
+		final String shape = AcademyInitialObservedLaw072.boundShape(unit.contract);
+		return slots.values().stream().filter(slot -> slot.shape().equals(shape)).findFirst().orElseThrow().stats();
+	}
+
+	static boolean preservesLawChannels(Set<String> outgoing, Set<String> incoming)
+	{
+		return incoming.contains("*") || incoming.containsAll(outgoing);
 	}
 
 	static boolean witnessesFirst(List<String> manifest) throws IOException
