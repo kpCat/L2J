@@ -1,8 +1,16 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.header;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.reader;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.require;
+
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.l2jmobius.gameserver.model.skill.EffectScope;
@@ -13,10 +21,73 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 /** Conditional estimates for attributed native outputs in a reserved operator panel. */
 final class AcademyInitialObservedLaw072
 {
-	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/2";
+	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/3";
+	private static final String SHAPE_CONTRACT = "ACADEMY_OBSERVED_STOCK_SHAPE/1/";
+	static final String DOMAINS = "initial-observed-law-domains.tsv";
 	static final int SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
 
-	private record Binding(EffectScope scope, String handler) { }
+	record Slot(String shape, EffectScope scope, String handler, int inScope, Set<String> stats)
+	{
+		boolean admitsStat(String stat) { return stats.contains("*") || stats.contains(stat); }
+	}
+
+	record DeclaredDomain(String shape, Set<String> strata, Map<String, Set<String>> statStrata)
+	{
+		Set<String> statConditions(String stat)
+		{
+			final var result = new HashSet<>(statStrata.getOrDefault("*", Set.of()));
+			result.addAll(statStrata.getOrDefault(stat, Set.of()));
+			return result;
+		}
+	}
+
+	static Map<String, DeclaredDomain> readDomains(Path path) throws IOException
+	{
+		final var domains = new TreeMap<String, DeclaredDomain>();
+		try (var in = reader(path))
+		{
+			header(in, "unit", "shape", "channel", "strata", "fitReservations", "qualificationReservations", "blindReservations");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var fields = line.split("\t", -1);
+				require(fields.length == 7 && fields[0].matches("[a-f0-9]{64}") && fields[1].matches("[a-f0-9]{64}")
+					&& !fields[3].isBlank(), "sealed native observation domain");
+				final var strata = Set.of(fields[3].split(",", -1));
+				if (fields[2].equals("ALL"))
+				{
+					require(domains.putIfAbsent(fields[0], new DeclaredDomain(fields[1], strata, new TreeMap<>())) == null,
+						"one native observation domain per proof unit");
+				}
+				else
+				{
+					final var domain = domains.get(fields[0]);
+					require(fields[2].matches("STAT:(?:[A-Z][A-Z0-9_]*|\\*)") && domain != null && domain.shape().equals(fields[1])
+						&& domain.strata().containsAll(strata) && domain.statStrata().putIfAbsent(fields[2].substring(5), strata) == null,
+						"stat eligibility in the same stock domain");
+				}
+			}
+		}
+		return domains;
+	}
+
+	record Domain(Set<String> strata, Map<String, Set<String>> witnesses, int orders, int distinctFixtures)
+	{
+		boolean canSample()
+		{
+			return orders >= SAMPLE && distinctFixtures >= AcademyInitialCurriculum072.PARITY_FIXTURES
+				&& witnesses.keySet().containsAll(strata);
+		}
+
+		Set<String> unwitnessed(Set<String> seen)
+		{
+			final var pending = new HashSet<>(strata);
+			for (var witness : witnesses.entrySet())
+			{
+				if (!java.util.Collections.disjoint(witness.getValue(), seen)) { pending.remove(witness.getKey()); }
+			}
+			return pending;
+		}
+	}
 
 	record Estimate(String output, double centre, double lower, double upper)
 	{
@@ -32,26 +103,87 @@ final class AcademyInitialObservedLaw072
 
 	static boolean supports(String contract)
 	{
-		return !AcademyNumericImpactGate072.supports(contract) && binding(contract) != null;
-	}
-
-	private static Binding binding(String contract)
-	{
 		final var fields = contract.split("/", -1);
-		if (fields.length < 5 || fields[fields.length - 1].equals("EXCLUDED")) { return null; }
+		if (fields.length < 5 || fields[fields.length - 1].equals("EXCLUDED") || AcademyNumericImpactGate072.supports(contract)) { return false; }
 		final String scope = fields[fields.length - 5], handler = fields[fields.length - 4];
-		if (!handler.matches("[A-Za-z0-9]+")) { return null; }
+		if (!handler.matches("[A-Za-z0-9]+")) { return false; }
 		for (EffectScope value : EffectScope.values())
 		{
-			if (value.name().equals(scope)) { return new Binding(value, handler); }
+			if (value.name().equals(scope)) { return true; }
 		}
-		return null;
+		return false;
 	}
 
-	static Map<String, Double> measure(String contract, Objective objective, Result result)
+	private static String operator(String contract)
 	{
-		final var binding = binding(contract);
-		if (binding == null || !result.outcome().equals("MEASURED") || result.opening() == null
+		final var fields = contract.split("/", -1);
+		return String.join("/", java.util.Arrays.copyOfRange(fields, fields.length - 5, fields.length));
+	}
+
+	static String bind(String contract, String shape) { return SHAPE_CONTRACT + shape + "/" + contract; }
+
+	static String boundShape(String contract)
+	{
+		return contract.startsWith(SHAPE_CONTRACT)
+			? contract.substring(SHAPE_CONTRACT.length(), contract.indexOf('/', SHAPE_CONTRACT.length())) : "";
+	}
+
+	static String unbound(String contract)
+	{
+		return contract.startsWith(SHAPE_CONTRACT) ? contract.substring(contract.indexOf('/', SHAPE_CONTRACT.length()) + 1) : contract;
+	}
+
+	/**
+	 * Rebind the native global ordinal to this operator's structural support.
+	 * Unrelated slots before it do not change the channel. Numeric parameters
+	 * still have to pass the independent calibration in this domain.
+	 */
+	static Map<Integer, Slot> slots(String contract, Skill rank, List<AcademyMechanics.Binding> bindings)
+	{
+		if (rank == null || !supports(contract)) { return Map.of(); }
+		final String key = operator(contract);
+		final var matches = bindings.stream().filter(b -> AcademyInitialCurriculum072.bindingKey(b).equals(key)).toList();
+		if (matches.isEmpty()) { return Map.of(); }
+		final var scope = matches.getFirst().scope();
+		final var effects = rank.getEffects(scope);
+		final String reservedShape = boundShape(contract);
+		final var slots = new TreeMap<Integer, Slot>();
+		int position = 0;
+		for (int i = 0; i < effects.size(); i++)
+		{
+			final var effect = effects.get(i);
+			final int ordinal = AcademyMechanics.ordinalOf(rank, scope, effect);
+			final var binding = matches.stream().filter(candidate -> candidate.ordinal() == ordinal).findFirst().orElse(null);
+			if (binding == null) { continue; }
+			// Stat functions, flags, and child ranks are stock inputs. They are
+			// not separate physical sampling panels for the same callback.
+			final String structure = String.join("\n", key, position++ + "/" + matches.size(), effect.getClass().getName(),
+				Boolean.toString(effect.isInstant()), Boolean.toString(effect.getTicks() > 0), Boolean.toString(effect.hasAttachCondition()));
+			final String shape = PhantomCombatScenarioGenerator.digest(structure);
+			if (reservedShape.isEmpty() || reservedShape.equals(shape))
+			{
+				// These base handlers write only their loaded stat functions. Other
+				// handlers can write stats inside a callback and stay unrestricted.
+				final var stats = switch (effect.getClass().getName())
+				{
+					case "handlers.skill.effects.Buff", "handlers.skill.effects.Debuff" -> Set.copyOf(binding.statDependencies());
+					default -> Set.of("*");
+				};
+				slots.put(ordinal, new Slot(shape, scope, binding.handler(), i, stats));
+			}
+		}
+		return Map.copyOf(slots);
+	}
+
+	static Map<Integer, Slot> slots(String contract, Objective objective)
+	{
+		final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+		return rank == null ? Map.of() : slots(contract, rank, AcademyMechanics.bindings(rank));
+	}
+
+	static Map<String, Double> measure(Map<Integer, Slot> slots, Objective objective, Result result)
+	{
+		if (slots.isEmpty() || !result.outcome().equals("MEASURED") || result.opening() == null
 			|| !objective.component() || result.opening().compared() || result.opening().skillId() != objective.first())
 		{ return Map.of(); }
 		final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
@@ -61,8 +193,13 @@ final class AcademyInitialObservedLaw072
 		{
 			final String output = entry.getKey().substring(entry.getKey().indexOf('!') + 1);
 			final var fields = output.split(":", -1);
-			if (fields.length == 6 && fields[1].equals(binding.scope().name()) && fields[2].equals(binding.handler()) && !stockOutput(rank, binding.scope(), fields)
-				&& Double.isFinite(entry.getValue()) && outputs.putIfAbsent(output, entry.getValue()) != null)
+			if (fields.length != 6 || !fields[0].matches("[0-9]{1,3}")) { continue; }
+			final var slot = slots.get(Integer.parseInt(fields[0]));
+			if (slot == null || !slot.scope().name().equals(fields[1]) || !slot.handler().equals(fields[2])
+				|| stockOutput(rank, slot.scope(), slot.inScope(), fields)) { continue; }
+			if (fields[3].equals("STAT") && !AcademyActiveStat072.proof(objective, result, entry.getKey(), entry.getValue()).isEmpty()) { continue; }
+			final String channel = slot.shape() + output.substring(output.indexOf(':'));
+			if (!Double.isFinite(entry.getValue()) || outputs.putIfAbsent(channel, entry.getValue()) != null)
 			{
 				// Two scopes cannot be silently averaged into one sample for this output.
 				return Map.of();
@@ -71,7 +208,7 @@ final class AcademyInitialObservedLaw072
 		return Map.copyOf(outputs);
 	}
 
-	private static boolean stockOutput(Skill rank, EffectScope scope, String[] output)
+	private static boolean stockOutput(Skill rank, EffectScope scope, int inScope, String[] output)
 	{
 		final String operation = output[4];
 		if (output[2].equals("Heal") && AcademyMechanisticModel.plainHeal(rank)) { return true; }
@@ -79,7 +216,7 @@ final class AcademyInitialObservedLaw072
 			&& AcademyMechanisticModel.durationScope(rank) != AcademyMechanisticModel.DurationScope.UNSUPPORTED) { return true; }
 		if (output[3].equals("TRIAL") && AcademyInitialRoll072.supports(rank)
 			&& (operation.equals("RESIST") || operation.equals("INSTANT_RESIST"))) { return true; }
-		final var callback = AcademyConditionalEffects072.callback(rank, scope, Integer.parseInt(output[0]));
+		final var callback = AcademyConditionalEffects072.callback(rank, scope, inScope);
 		return callback.filter(bound -> bound.handler().equals(output[2]) && bound.field().name().equals(operation)).isPresent();
 	}
 

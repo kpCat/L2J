@@ -68,6 +68,17 @@ public final class AcademyInitialEvidence072Checks
 			require(fit.stream().noneMatch(estimate -> estimate.accepts(java.util.Collections.nCopies(size, 0d)))
 				&& AcademyInitialObservedLaw072.fit(Map.of(trial, balanced.subList(0, size - 1))).isEmpty(),
 				"held-out change and undersized FIT stay open");
+			final var damage = new AcademyInitialObservedLaw072.Domain(Set.of("PV", "GROUP"),
+				Map.of("PV", Set.of("a", "b"), "GROUP", Set.of("b")), size, 2);
+			final var resource = new AcademyInitialObservedLaw072.Domain(Set.of("SOLO"), Map.of("SOLO", Set.of("c")), size, 2);
+			require(damage.canSample() && damage.unwitnessed(Set.of("a")).equals(Set.of("GROUP"))
+				&& damage.unwitnessed(Set.of("b")).isEmpty() && resource.unwitnessed(Set.of("c")).isEmpty()
+				&& resource.unwitnessed(Set.of("a", "b")).equals(Set.of("SOLO")),
+				"each channel needs its applicable strata and can use a predeclared alternate witness");
+			require(!new AcademyInitialObservedLaw072.Domain(damage.strata(), damage.witnesses(), size - 1, 2).canSample()
+				&& !new AcademyInitialObservedLaw072.Domain(damage.strata(), damage.witnesses(), size, 1).canSample()
+				&& !new AcademyInitialObservedLaw072.Domain(damage.strata(), Map.of("PV", Set.of("a", "b")), size, 2).canSample(),
+				"capacity fails closed on missing draws, starting states, or conditions");
 			System.out.println("ACADEMY_INITIAL_OBSERVED_LAW_OK");
 			return;
 		}

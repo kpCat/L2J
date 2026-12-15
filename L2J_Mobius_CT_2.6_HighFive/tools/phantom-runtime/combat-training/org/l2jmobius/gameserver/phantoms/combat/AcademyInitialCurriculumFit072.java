@@ -315,6 +315,9 @@ public final class AcademyInitialCurriculumFit072
 			: readPreparedRanks(table(plan, summary, AcademyInitialCurriculum072.PREPARED_RANKS));
 		final var strata = assessment || advanceFamily || initialBatch || policyFrontier || postFit || numericImpact
 			? table(plan, summary, "initial-strata.tsv") : null;
+		final var lawDomains = initialBatch && summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + AcademyInitialObservedLaw072.DOMAINS + "\t"))
+			? AcademyInitialObservedLaw072.readDomains(table(plan, summary, AcademyInitialObservedLaw072.DOMAINS))
+			: Map.<String, AcademyInitialObservedLaw072.DeclaredDomain>of();
 		final var output = root.resolve(args[10]);
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new initial FIT result");
 		final var frozen = postFit ? phaseProof(root, args[11], args[12]) : null;
@@ -327,7 +330,7 @@ public final class AcademyInitialCurriculumFit072
 		final var selected = automatic ? page.units() : initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary),
-			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of());
+			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains);
 		final var initialFamilies = initialBatch ? initialFamilies(proofInput, units,
 			summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t")) ? table(plan, summary, reserveTable) : null,
 			selected) : List.<InitialFamily>of();
@@ -1717,7 +1720,7 @@ public final class AcademyInitialCurriculumFit072
 	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
 		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, boolean witnessesFirst,
-		Map<String, Map<Stage, List<Order>>> batchOrders)
+		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains)
 	{
 		ProofInput withReader(String pin)
 		{
@@ -1727,7 +1730,7 @@ public final class AcademyInitialCurriculumFit072
 		ProofInput withUnit(String id, String pin)
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope,
-				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst, batchOrders);
+				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst, batchOrders, lawDomains);
 		}
 
 		List<Order> orders(Stage stage) throws IOException
@@ -1958,12 +1961,70 @@ public final class AcademyInitialCurriculumFit072
 		boolean accepted() { return boundary.equals("FIT_FROZEN") || boundary.equals("COHORT_CALIBRATED"); }
 	}
 
+	private record ObservedLawPanel(List<Block> blocks, Map<String, Map<Integer, AcademyInitialObservedLaw072.Slot>> slots,
+		AcademyInitialObservedLaw072.Domain domain, Map<String, AcademyInitialObservedLaw072.Domain> statDomains)
+	{
+		AcademyInitialObservedLaw072.Domain domain(String channel)
+		{
+			final var fields = channel.split(":", -1);
+			return fields[3].equals("STAT") ? statDomains.getOrDefault(fields[4], statDomains.get("*")) : domain;
+		}
+	}
+
+	private static ObservedLawPanel observedLawPanel(ProofInput input, MechanicalAdmission guard, Stage stage) throws IOException
+	{
+		final var required = input.lawDomains().get(input.unit());
+		require(required != null && AcademyInitialObservedLaw072.boundShape(guard.contract()).equals(required.shape()),
+			"observed law needs its sealed catalogue domain");
+		final var blocks = input.blocks(input.orders(stage), null).primary();
+		final var slots = new HashMap<String, Map<Integer, AcademyInitialObservedLaw072.Slot>>();
+		final var statOrders = new TreeMap<String, Integer>();
+		final var statFixtures = new TreeMap<String, Set<String>>();
+		final var reserved = new HashSet<String>();
+		for (var block : blocks)
+		{
+			final var order = block.order();
+			reserved.add(order.fixture());
+			final var profile = slots.computeIfAbsent(order.objective().id(), unused -> AcademyInitialObservedLaw072.slots(guard.contract(), order.objective()));
+			require(profile.size() == 1 && profile.values().iterator().next().shape().equals(required.shape()),
+				"reserved order belongs to a declared stock observation domain");
+			final var slot = profile.values().iterator().next();
+			for (String stat : required.statStrata().keySet())
+			{
+				if (!slot.admitsStat(stat)) { continue; }
+				statOrders.merge(stat, 1, Integer::sum);
+				statFixtures.computeIfAbsent(stat, unused -> new HashSet<>()).add(order.fixture());
+			}
+		}
+		final var witnesses = numericWitnesses(input.strata(), input.unit(), stage, reserved);
+		require(witnesses.keySet().equals(required.strata()), "sealed working conditions of this observation domain");
+		witnesses.values().removeIf(Set::isEmpty);
+		final var statDomains = new TreeMap<String, AcademyInitialObservedLaw072.Domain>();
+		for (String stat : required.statStrata().keySet())
+		{
+			final var strata = required.statConditions(stat);
+			final var eligible = statFixtures.getOrDefault(stat, Set.of());
+			final var applicable = new TreeMap<String, Set<String>>();
+			for (String condition : strata)
+			{
+				final var candidates = new HashSet<>(witnesses.getOrDefault(condition, Set.of()));
+				candidates.retainAll(eligible);
+				if (!candidates.isEmpty()) { applicable.put(condition, Set.copyOf(candidates)); }
+			}
+			statDomains.put(stat, new AcademyInitialObservedLaw072.Domain(strata, applicable, statOrders.getOrDefault(stat, 0), eligible.size()));
+		}
+		return new ObservedLawPanel(blocks, slots, new AcademyInitialObservedLaw072.Domain(required.strata(), witnesses, blocks.size(), reserved.size()), statDomains);
+	}
+
 	private static int advanceObservedLaw(ProofInput input, MechanicalAdmission guard, Path bank, Path output, int limit,
 		AcademyActors.WorldBaseline idle) throws Exception
 	{
 		final var proofs = input.root().resolve("initial-observed-law-proofs");
 		if (Files.notExists(proofs, NOFOLLOW_LINKS)) { Files.createDirectory(proofs); }
 		AcademyCampaign.plain(proofs);
+		final var panels = new EnumMap<Stage, ObservedLawPanel>(Stage.class);
+		for (Stage stage : Stage.values()) { panels.put(stage, observedLawPanel(input, guard, stage)); }
+		final boolean canSample = panels.values().stream().allMatch(panel -> panel.domain().canSample());
 		String fitPin = "-", qualPin = "-";
 		List<AcademyInitialObservedLaw072.Estimate> model = List.of();
 		int consumed = 0;
@@ -1978,9 +2039,9 @@ public final class AcademyInitialCurriculumFit072
 				final boolean frozenAtEntry = Files.exists(proof, NOFOLLOW_LINKS);
 				final String scope = stage == Stage.FIT ? input.fitScope() : PhantomCombatScenarioGenerator.digest(String.join("\n",
 					AcademyInitialObservedLaw072.SCHEMA, input.plan(), input.reader(), input.unit(), stage.name(), fitPin, qualPin));
-				final var blocks = input.blocks(input.orders(stage), null).primary();
 				final int before = consumed;
-				var progress = observedLawProgress(input, guard, bank, stage, scope, fitPin, qualPin, blocks, model);
+				final var panel = panels.get(stage);
+				var progress = observedLawProgress(input, guard, bank, stage, scope, fitPin, qualPin, panel, panels, canSample, model);
 				while (consumed < limit && progress.next() != null)
 				{
 					require(idle != null, "exclusive native observed law panel");
@@ -1989,7 +2050,7 @@ public final class AcademyInitialCurriculumFit072
 					AcademyInitialEvidence072.issue(input.root(), block.order().fixture(), stage, input.plan(), nativeScope);
 					observe(bank, nativeScope, block, block.stockFirst(), idle);
 					consumed++;
-					progress = observedLawProgress(input, guard, bank, stage, scope, fitPin, qualPin, blocks, model);
+					progress = observedLawProgress(input, guard, bank, stage, scope, fitPin, qualPin, panel, panels, canSample, model);
 				}
 				if (!progress.accepted())
 				{
@@ -2060,23 +2121,23 @@ public final class AcademyInitialCurriculumFit072
 		return digest(proof);
 	}
 
-	/** Replay the same prefix, even if another proof later observes more initial FIT orders. */
+	/** Freeze discovered channels only after the entire predeclared FIT panel is read. */
 	private static ObservedLawProgress observedLawProgress(ProofInput input, MechanicalAdmission guard, Path bank, Stage stage, String scope,
-		String fitPin, String qualPin, List<Block> blocks, List<AcademyInitialObservedLaw072.Estimate> frozen) throws IOException
+		String fitPin, String qualPin, ObservedLawPanel panel, Map<Stage, ObservedLawPanel> panels, boolean canSample,
+		List<AcademyInitialObservedLaw072.Estimate> frozen) throws IOException
 	{
 		final boolean fitting = stage == Stage.FIT;
-		final var witnesses = witnesses(input.strata(), input.unit(), stage).fixtures();
 		final var values = new TreeMap<String, List<Double>>();
 		final var seen = new HashMap<String, Set<String>>();
 		frozen.forEach(estimate -> values.put(estimate.output(), new ArrayList<>()));
 		final var nativeFrames = new StringWriter();
 		var model = frozen;
 		Block next = null;
-		String boundary = "PANEL_EXHAUSTED";
+		String boundary = canSample ? "PANEL_EXHAUSTED" : "RESERVED_OBSERVATION_DOMAIN_SHORTAGE";
 		try (var out = new BufferedWriter(nativeFrames))
 		{
 			row(out, "fixture", "seed", "nativeEvidence", "evidenceScope", "observedOutputs", "outputPin");
-			for (var block : blocks)
+			for (var block : panel.blocks())
 			{
 				final var order = block.order();
 				String evidenceScope = scope;
@@ -2091,10 +2152,16 @@ public final class AcademyInitialCurriculumFit072
 						observation = readObservation(bank, evidenceScope, block, block.stockFirst());
 					}
 				}
-				if (observation == null) { boundary = "WAITING_FOR_RESERVED_OBSERVATIONS"; next = block; break; }
-				final var measured = AcademyInitialObservedLaw072.measure(guard.contract(), order.objective(), observation.result());
+				if (observation == null)
+				{
+					if (canSample) { boundary = "WAITING_FOR_RESERVED_OBSERVATIONS"; next = block; }
+					break;
+				}
+				final var measured = AcademyInitialObservedLaw072.measure(panel.slots().get(order.objective().id()), order.objective(), observation.result());
 				row(out, order.fixture(), order.seed(), observation.pin(), evidenceScope, measured.size(),
 					PhantomCombatScenarioGenerator.digest(new TreeMap<>(measured).toString()));
+				if (measured.keySet().stream().anyMatch(channel -> panel.domain(channel) == null))
+				{ boundary = "UNDECLARED_NATIVE_STAT"; break; }
 				if (!fitting && !values.keySet().containsAll(measured.keySet())) { boundary = "UNSEEN_NATIVE_OUTPUT"; break; }
 				measured.forEach((key, value) ->
 				{
@@ -2102,20 +2169,28 @@ public final class AcademyInitialCurriculumFit072
 					if (sample.size() < AcademyInitialObservedLaw072.SAMPLE) { sample.add(value); }
 					seen.computeIfAbsent(key, unused -> new HashSet<>()).add(order.fixture());
 				});
-				if (values.isEmpty() || values.entrySet().stream().anyMatch(entry -> entry.getValue().size() != AcademyInitialObservedLaw072.SAMPLE
-					|| !seen.getOrDefault(entry.getKey(), Set.of()).containsAll(witnesses)
-					|| seen.get(entry.getKey()).size() < AcademyInitialCurriculum072.PARITY_FIXTURES)) { continue; }
-				if (fitting)
+			}
+		}
+		if (boundary.equals("PANEL_EXHAUSTED") && !values.isEmpty()
+			&& values.entrySet().stream().allMatch(entry -> entry.getValue().size() == AcademyInitialObservedLaw072.SAMPLE
+				&& seen.getOrDefault(entry.getKey(), Set.of()).size() >= AcademyInitialCurriculum072.PARITY_FIXTURES
+				&& panel.domain(entry.getKey()).unwitnessed(seen.get(entry.getKey())).isEmpty()))
+		{
+			if (fitting)
+			{
+				if (panels.values().stream().anyMatch(phase -> values.keySet().stream().anyMatch(channel ->
+					phase.domain(channel) == null || !phase.domain(channel).canSample())))
+				{ boundary = "CONDITIONAL_FIELD_INPUT_SHORTAGE"; }
+				else
 				{
 					model = AcademyInitialObservedLaw072.fit(values);
 					boundary = model.isEmpty() ? "INVALID_NATIVE_OUTPUT" : "FIT_FROZEN";
 				}
-				else
-				{
-					boundary = model.stream().allMatch(estimate -> estimate.accepts(values.get(estimate.output())))
-						? "COHORT_CALIBRATED" : "FIXED_SAMPLE_REJECTED";
-				}
-				break;
+			}
+			else
+			{
+				boundary = model.stream().allMatch(estimate -> estimate.accepts(values.get(estimate.output())))
+					? "COHORT_CALIBRATED" : "FIXED_SAMPLE_REJECTED";
 			}
 		}
 		final var report = new StringWriter();
@@ -2123,19 +2198,28 @@ public final class AcademyInitialCurriculumFit072
 		{
 			row(out, AcademyInitialObservedLaw072.SCHEMA, input.plan(), input.index(), input.reader(), input.unit(), fitPin, qualPin);
 			row(out, "stage", stage, "contract", guard.contract(), "scope", scope, "boundary", boundary);
-			row(out, "minimumSample", AcademyInitialObservedLaw072.SAMPLE, "requiredFixtures", witnesses.size(),
-				"applicability", "ATTRIBUTED_OUTPUT_IN_RESERVED_COHORT", "nativeCourseCredit", "NONE");
-			row(out, "output", "frozenCentre", "lower", "upper", "boundKind", "sampleSize", "observedFixtures");
+			row(out, "minimumSample", AcademyInitialObservedLaw072.SAMPLE, "applicability", "STOCK_SHAPE_AND_DECLARED_CONDITIONS", "nativeCourseCredit", "NONE");
+			row(out, "domainStage", "reservedOrders", "distinctFixtures", "unreservedConditions");
+			for (var phase : panels.entrySet())
+			{
+				final var domain = phase.getValue().domain();
+				row(out, phase.getKey(), domain.orders(), domain.distinctFixtures(), domain.strata().size() - domain.witnesses().size());
+			}
+			row(out, "output", "frozenCentre", "lower", "upper", "boundKind", "sampleSize", "observedFixtures", "unwitnessedConditions");
 			for (var estimate : model)
 			{
 				final String output = estimate.output();
 				row(out, output, estimate.centre(), estimate.lower(), estimate.upper(), estimate.boundKind(), values.get(output).size(),
-					seen.getOrDefault(output, Set.of()).size());
+					seen.getOrDefault(output, Set.of()).size(), panel.domain(output).unwitnessed(seen.getOrDefault(output, Set.of())).size());
 			}
 			if (model.isEmpty())
 			{
 				for (var entry : values.entrySet())
-				{ row(out, entry.getKey(), "-", "-", "-", "PENDING", entry.getValue().size(), seen.get(entry.getKey()).size()); }
+				{
+					final var seenFixtures = seen.getOrDefault(entry.getKey(), Set.of());
+					row(out, entry.getKey(), "-", "-", "-", "PENDING", entry.getValue().size(), seenFixtures.size(),
+						panel.domain(entry.getKey()).unwitnessed(seenFixtures).size());
+				}
 			}
 			row(out, "observedOutputKinds", values.size());
 			out.write(nativeFrames.toString());

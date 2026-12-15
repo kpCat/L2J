@@ -81,7 +81,8 @@ public final class AcademyInitialCurriculum072
 		"initial-strata.tsv", "original-blind.tsv", "pvp-frames.tsv", "retained-feedback.tsv", "stock-programs.tsv",
 		"phase-assignments.tsv", "retained-native-fit.tsv", "issued-fixtures.tsv", ADMISSION_RESERVE, PREPARED_RANKS, PHASE_DEFICITS,
 		PVP_FIT_RESERVES, DISPATCH_ORDERS, EFFECT_PROGRAMS, AcademyInitialRepresentative072.FILE, AcademyInitialPolicyFixtures072.FILE,
-		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION, ROLL_CANDIDATES, EXECUTOR_DEPENDENCIES);
+		POLICY_RECOVERY, AcademyInitialCurriculumFit072.RECIPES, CONSOLIDATION, ROLL_CANDIDATES, EXECUTOR_DEPENDENCIES,
+		AcademyInitialObservedLaw072.DOMAINS);
 	private static final int JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 	static final int PARITY_FIXTURES = 2;
 	private static final int OPPONENT_TEMPLATE_LIMIT = 8;
@@ -212,6 +213,7 @@ public final class AcademyInitialCurriculum072
 		final int minimum;
 		final int arms;
 		final Set<String> scope = new TreeSet<>();
+		final Map<String, Set<String>> statDomains = new TreeMap<>();
 		final Map<String, Probe> pool = new TreeMap<>();
 		int members;
 		final int[] phaseInputs = new int[Stage.values().length];
@@ -310,6 +312,7 @@ public final class AcademyInitialCurriculum072
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
 	private long discoveries, comparisons, modelOnly, accepted, nativeHistoryCandidates, stockCompositionDrivers;
 	private long stockProgramDrivers;
+	private final Map<String, Map<String, Map<Integer, AcademyInitialObservedLaw072.Slot>>> observedShapes = new HashMap<>();
 
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
 		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal) { }
@@ -1040,7 +1043,20 @@ public final class AcademyInitialCurriculum072
 			}
 			final boolean blocked = unavailable.contains(operation);
 			final String contract = scoped.contains(operation) ? boundary.contract() + "/" + operation : operation;
-			add(blocked ? Work.UNAVAILABLE_EXECUTOR : Work.MECHANICAL_LAW, contract, lawProbe, blocked ? 0 : minimum, proof);
+			if (!blocked && !unavailableNativeDrivers.containsKey(objective.id()) && AcademyInitialObservedLaw072.supports(contract))
+			{
+				final var shapes = observedShapes.computeIfAbsent(fields[6], unused -> new HashMap<>()).computeIfAbsent(contract, unused ->
+					AcademyInitialObservedLaw072.slots(contract, AcademyMechanisticModel.rank(objective.first(), objective.firstRank()), program.bindings()));
+				if (shapes.isEmpty()) { throw new IllegalStateException("stock shape for " + fields[6] + " " + contract); }
+				for (var slot : shapes.values().stream().sorted(Comparator.comparing(AcademyInitialObservedLaw072.Slot::shape)).toList())
+				{
+					final String shaped = AcademyInitialObservedLaw072.bind(contract, slot.shape());
+					add(Work.MECHANICAL_LAW, shaped, lawProbe, minimum, proof);
+					final var stats = units.get(Work.MECHANICAL_LAW + "\n" + shaped).statDomains;
+					for (String stat : slot.stats()) { stats.computeIfAbsent(stat, unused -> new TreeSet<>()).addAll(lawFeatures); }
+				}
+			}
+			else { add(blocked ? Work.UNAVAILABLE_EXECUTOR : Work.MECHANICAL_LAW, contract, lawProbe, blocked ? 0 : minimum, proof); }
 		}
 		if (privateDispatch)
 		{
@@ -1604,12 +1620,14 @@ public final class AcademyInitialCurriculum072
 		long reserveLinks = 0;
 		long separate = 0, shortage = 0, uncoveredSlots = 0, original = 0, history = 0;
 		try (var work = writer(out.resolve("initial-units.tsv")); var strata = writer(out.resolve("initial-strata.tsv"));
-			var holdouts = writer(out.resolve("original-blind.tsv")); var reserves = writer(out.resolve(ADMISSION_RESERVE)))
+			var holdouts = writer(out.resolve("original-blind.tsv")); var reserves = writer(out.resolve(ADMISSION_RESERVE));
+			var domains = writer(out.resolve(AcademyInitialObservedLaw072.DOMAINS)))
 		{
 			row(work, (Object[]) UNIT_COLUMNS);
 			row(strata, "unit", "stage", "stratum", "witness");
 			row(holdouts, "driver", "fitFixture", "blindFixture", "jobsPerStage");
 			row(reserves, (Object[]) RESERVE_COLUMNS);
+			row(domains, "unit", "shape", "channel", "strata", "fitReservations", "qualificationReservations", "blindReservations");
 			for (var blind : originalBlind)
 			{
 				final int jobs = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyObjectivePlan.decode(blind[0]).product());
@@ -1705,16 +1723,47 @@ public final class AcademyInitialCurriculum072
 			for (var unit : reservations)
 			{
 				if (unit.work != Work.MECHANICAL_LAW) { continue; }
+				final String shape = AcademyInitialObservedLaw072.boundShape(unit.contract);
 				for (Stage stage : Stage.values())
 				{
 					final var panel = lawPanels.get(new PanelKey(unit.id, stage));
 					for (String feature : unit.scope)
 					{
-						final var witnesses = unit.basicDistribution() ? panel.fixtures.keySet().stream().sorted()
+						final var witnesses = unit.basicDistribution() || !shape.isEmpty() ? panel.fixtures.keySet().stream().sorted()
 							.filter(fixture -> unit.pool.get(fixture).strata().contains(feature)).toList() : List.<String>of();
 						row(strata, unit.id, stage, feature, witnesses.isEmpty() ? panel.witnesses.getOrDefault(feature, "-")
 							: String.join(",", witnesses));
 					}
+				}
+				if (shape.isEmpty()) { continue; }
+				final String operator = AcademyInitialObservedLaw072.unbound(unit.contract);
+				final var arms = new long[Stage.values().length];
+				final var statArms = new TreeMap<String, long[]>();
+				for (String stat : unit.statDomains.keySet()) { statArms.put(stat, new long[Stage.values().length]); }
+				for (Stage stage : Stage.values())
+				{
+					final var panel = lawPanels.get(new PanelKey(unit.id, stage));
+					for (var order : panel.orders)
+					{
+						final var objective = AcademyObjectivePlan.decode(order.driver());
+						final var shapes = observedShapes.get(objective.first() + ":" + objective.firstRank());
+							final var slot = shapes == null ? null : shapes.getOrDefault(operator, Map.of()).values().stream()
+								.filter(candidate -> candidate.shape().equals(shape)).findFirst().orElse(null);
+							require(slot != null, "reserved observation has the admitted catalogue shape");
+							for (String stat : statArms.keySet())
+							{
+								if (slot.admitsStat(stat)) { statArms.get(stat)[stage.ordinal()]++; }
+							}
+					}
+					arms[stage.ordinal()] = panel.orders.size();
+				}
+				row(domains, unit.id, shape, "ALL", String.join(",", unit.scope),
+					arms[Stage.FIT.ordinal()], arms[Stage.QUALIFICATION.ordinal()], arms[Stage.BLIND.ordinal()]);
+				for (var stat : unit.statDomains.entrySet())
+				{
+					final var counts = statArms.get(stat.getKey());
+					row(domains, unit.id, shape, "STAT:" + stat.getKey(), String.join(",", stat.getValue()),
+						counts[Stage.FIT.ordinal()], counts[Stage.QUALIFICATION.ordinal()], counts[Stage.BLIND.ordinal()]);
 				}
 			}
 		}
