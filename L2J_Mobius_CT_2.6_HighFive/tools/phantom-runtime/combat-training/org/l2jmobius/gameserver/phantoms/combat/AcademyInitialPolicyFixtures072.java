@@ -22,12 +22,13 @@ import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
 final class AcademyInitialPolicyFixtures072
 {
 	private static final String OPPONENT_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/1";
-	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/2";
+	private static final String PARTY_LOADOUT_CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/2";
+	static final String CONTRACT = "ACADEMY_INITIAL_POLICY_FIXTURES/3";
 	static final String FILE = "initial-policy-representatives.tsv";
 	static final String[] LEGACY_COLUMNS = { "driver", "sourceDriver", "stage", "opponentSlot", "stockOpponent" };
 	static final String[] COLUMNS = { "driver", "sourceDriver", "stage", "variation", "slot", "definitionOrOtherSlot" };
 
-	enum Variation { OPPONENT, PARTY_LOADOUT }
+	enum Variation { OPPONENT, PARTY_LOADOUT, NPC_CAST_SOURCE }
 	record Choice(Variation variation, int slot, int value)
 	{
 		Choice(int slot, int definition) { this(Variation.OPPONENT, slot, definition); }
@@ -60,15 +61,39 @@ final class AcademyInitialPolicyFixtures072
 	{
 		if (recipe == null || recipe.holdout() || recipe.setup() == null) { return false; }
 		final var setup = recipe.setup();
-		return AcademyInitialComposition072.ordinaryScene(setup) && setup.linkedActors().isEmpty()
+		return (AcademyInitialComposition072.ordinaryScene(setup) || boundNpcCast(setup)) && setup.linkedActors().isEmpty()
 			&& setup.statuses().stream().allMatch(status -> status.source() < setup.left().size())
 			&& setup.npcs().stream().allMatch(npc -> npc.equals(new Npc(npc.id(), npc.level(), 1000, npc.raidFocus())));
+	}
+
+	private static boolean boundNpcCast(AcademyScenarioSpec setup)
+	{
+		return setup.npcCast() != null && (setup.encounter().equals("ordinary") || setup.encounter().equals("raid:stock"))
+			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses(), setup.npcCast()));
 	}
 
 	List<Choice> choices(Recipe source)
 	{
 		final var setup = source.setup();
 		final var choices = new ArrayList<Choice>();
+		if (boundNpcCast(setup))
+		{
+			final var cast = setup.npcCast();
+			final var rank = AcademyMechanisticModel.rank(cast.id(), cast.rank());
+			if (rank == null) { return List.of(); }
+			final boolean raidCast = setup.encounter().equals("raid:stock");
+			final var templates = raidCast ? bossesByWidth.getOrDefault(setup.npcs().size(), List.of())
+				: ordinary.getOrDefault(setup.npcs().get(cast.source()).level(), List.of());
+			for (int id : templates)
+			{
+				final int actor = raidCast ? raid.get(id).get(cast.source()).id() : id;
+				if (actor != setup.npcs().get(cast.source()).id() && NpcData.getInstance().getTemplate(actor).getSkills().get(cast.id()) == rank)
+				{
+					choices.add(new Choice(Variation.NPC_CAST_SOURCE, cast.source(), id));
+				}
+			}
+			return choices;
+		}
 		if (setup.encounter().equals("raid:stock"))
 		{
 			for (int id : bossesByWidth.getOrDefault(setup.npcs().size(), List.of())) { choices.add(new Choice(0, id)); }
@@ -105,6 +130,8 @@ final class AcademyInitialPolicyFixtures072
 	{
 		if (!supports(source) || !parent.matchesFixture(source) || !parent.fixturePin().equals(Job.fixturePin(source))
 			|| !parent.blindFixturePin().isEmpty()) { return null; }
+		if (choice.variation() == Variation.NPC_CAST_SOURCE) { return substituteNpcCastSource(parent, source, choice, phase); }
+		if (source.setup().npcCast() != null) { return null; }
 		if (choice.variation() == Variation.PARTY_LOADOUT) { return swapLoadouts(parent, source, choice, phase); }
 		if (choice.slot() < 0 || choice.slot() >= parent.rightSize()) { return null; }
 		final var setup = source.setup();
@@ -143,6 +170,42 @@ final class AcademyInitialPolicyFixtures072
 		return parent.matchesFixture(recipe) && phase == opponentPhase(recipe) ? recipe : null;
 	}
 
+	private Recipe substituteNpcCastSource(Objective parent, Recipe source, Choice choice, Stage phase)
+	{
+		final var setup = source.setup();
+		if (!boundNpcCast(setup) || parent.first() != setup.npcCast().id() || parent.firstRank() != setup.npcCast().rank()) { return null; }
+		final var cast = setup.npcCast();
+		if (choice.slot() != cast.source()) { return null; }
+		final int definition = choice.value();
+		final var npcs = new ArrayList<>(setup.npcs());
+		final var prior = npcs.get(cast.source());
+		if (setup.encounter().equals("raid:stock"))
+		{
+			final var replacement = raid.get(definition);
+			if (replacement == null || replacement.size() != npcs.size() || npcs.getFirst().id() == definition) { return null; }
+			npcs.clear();
+			npcs.addAll(replacement);
+			final int focus = setup.raidFocusSlot();
+			if (focus >= 0)
+			{
+				final var selected = npcs.get(focus);
+				npcs.set(focus, new Npc(selected.id(), selected.level(), 1000, true));
+			}
+		}
+		else
+		{
+			if (!ordinary.getOrDefault(prior.level(), List.of()).contains(definition)) { return null; }
+			npcs.set(cast.source(), new Npc(definition, prior.level(), 1000, prior.raidFocus()));
+		}
+		final int actual = npcs.get(cast.source()).id();
+		final var rank = AcademyMechanisticModel.rank(cast.id(), cast.rank());
+		if (rank == null || actual == prior.id() || NpcData.getInstance().getTemplate(actual).getSkills().get(cast.id()) != rank) { return null; }
+		final var variant = new AcademyScenarioSpec(setup.left(), setup.right(), npcs, setup.encounter(), setup.statuses(), cast);
+		final var recipe = new Recipe(source.arena(), source.leftClasses(), source.rightClasses(), source.level(), source.npcCount(),
+			source.seed(), source.loadout(), source.durationSeconds(), false, source.fixtureSeed(), variant);
+		return parent.matchesFixture(recipe) && phase == opponentPhase(recipe) ? recipe : null;
+	}
+
 	private static boolean canSwapLoadouts(Recipe source, int first, int second)
 	{
 		final var left = source.setup().left();
@@ -167,7 +230,7 @@ final class AcademyInitialPolicyFixtures072
 		final var variant = new Recipe(source.arena(), source.leftClasses(), source.rightClasses(), source.level(), source.npcCount(),
 			source.seed(), source.loadout(), source.durationSeconds(), false, source.fixtureSeed(),
 			new AcademyScenarioSpec(left, setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
-		final String pin = PhantomCombatScenarioGenerator.digest(CONTRACT + "\n" + Variation.PARTY_LOADOUT + "\n" + statePin(variant));
+		final String pin = PhantomCombatScenarioGenerator.digest(PARTY_LOADOUT_CONTRACT + "\n" + Variation.PARTY_LOADOUT + "\n" + statePin(variant));
 		return parent.matchesFixture(variant) && phase == reservedPhase(pin) ? variant : null;
 	}
 

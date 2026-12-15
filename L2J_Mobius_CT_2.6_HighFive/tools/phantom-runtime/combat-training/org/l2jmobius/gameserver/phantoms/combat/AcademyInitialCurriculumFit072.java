@@ -2725,7 +2725,7 @@ public final class AcademyInitialCurriculumFit072
 				}
 				final var variants = derived.get(objective.id());
 				if (variants == null) { return; }
-				require(AcademyInitialRepresentative072.supports(objective, recipe), "exact stock representative source");
+				require(AcademyInitialRepresentative072.supportsAdmission(objective, recipe), "exact stock representative source");
 				for (var variant : variants)
 				{
 					final var derivedRecipe = AcademyInitialRepresentative072.recipe(objective, recipe, variant.hp());
