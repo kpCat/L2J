@@ -1237,8 +1237,8 @@ public final class AcademyInitialCurriculumFit072
 		final var report = new StringWriter();
 		try (var out = new BufferedWriter(report))
 		{
-			row(out, "ACADEMY_INITIAL_BATCH/1", input.plan(), input.index(), input.reader(), "NO_COURSE_CREDIT");
-			row(out, "unit", "work", "freshArms", "result", "resultSha256");
+			row(out, "ACADEMY_INITIAL_BATCH/2", input.plan(), input.index(), input.reader(), "NO_COURSE_CREDIT");
+			row(out, "unit", "work", "freshNativeWork", "result", "resultSha256");
 			for (int i = 0; i < families.size(); i++)
 			{
 				final var item = families.get(i);
@@ -3226,8 +3226,11 @@ public final class AcademyInitialCurriculumFit072
 
 	private record Assessment(String canonical, boolean accepted) { }
 
-	private record PolicyArm(Block block, boolean stock) { }
-	private record PolicyAdvance(PolicyProgress progress, String boundary, int attempts, int recoveryArms) { }
+	private record PolicyArm(Block block, boolean stock, boolean prepare) { }
+	private record PolicyAdvance(PolicyProgress progress, String boundary, int attempts, int recoveryArms, int preparations)
+	{
+		int work() { return attempts + preparations; }
+	}
 
 	private record PolicyProgress(Assessment assessment, String boundary, PolicyArm next, int pairs, Set<String> pendingWitnesses,
 		int missingWitnesses, int consumedReservations, int minimumPairs)
@@ -3255,9 +3258,9 @@ public final class AcademyInitialCurriculumFit072
 		final var advanced = advancePolicyPhase(input, stage, fitPin, qualPin, work, maximumArms, idle);
 		final var progress = advanced.progress();
 		AcademyCourseStorage.seal(output, progress.assessment().canonical(), 128 * 1024);
-		System.out.printf("ACADEMY_POLICY_BATCH/1\t%s\t%s\tnativeArms=%d\trecoveryArms=%d\tpaired=%d\treservedBlocks=%d\tremainingBlocks=%d\tcredit=NONE%n",
+		System.out.printf("ACADEMY_POLICY_BATCH/1\t%s\t%s\tnativeArms=%d\trecoveryArms=%d\tpaired=%d\treservedBlocks=%d\tremainingBlocks=%d\tcredit=NONE\tfitPreparations=%d%n",
 			stage, advanced.boundary(), advanced.attempts(), advanced.recoveryArms(), progress.pairs(), work.primary().size(),
-			work.primary().size() - progress.consumedReservations());
+			work.primary().size() - progress.consumedReservations(), advanced.preparations());
 	}
 
 	private static PolicyAdvance advancePolicyPhase(ProofInput input, Stage stage, String fitPin, String qualPin, WorkBlocks work,
@@ -3267,6 +3270,7 @@ public final class AcademyInitialCurriculumFit072
 		final var bank = input.root().resolve("initial-fit-observations");
 		int observed = 0;
 		int recoveryArms = 0;
+		int preparations = 0;
 		PolicyProgress progress;
 		String boundary;
 		for (;;)
@@ -3274,15 +3278,23 @@ public final class AcademyInitialCurriculumFit072
 			progress = policyProgress(input, stage, fitPin, qualPin, work);
 			boundary = progress.dispatchBoundary(work);
 			final var next = progress.next();
-			if (next == null || !boundary.equals(progress.boundary()) || observed == maximumArms) { break; }
+			if (next == null || !boundary.equals(progress.boundary()) || observed + preparations == maximumArms) { break; }
 			require(idle != null, "exclusive native policy batch");
+			if (next.prepare())
+			{
+				final var prepared = input.root().resolve("initial-pvp-prepared");
+				if (Files.notExists(prepared, NOFOLLOW_LINKS)) { Files.createDirectory(prepared); }
+				preparePolicyBlock(AcademyCampaign.plain(prepared), bank, scope, input.index(), input.reader(), next.block(), idle);
+				preparations++;
+				continue;
+			}
 			AcademyInitialEvidence072.issue(input.root(), next.block().order().fixture(), stage, input.plan(), scope);
 			observe(bank, scope, next.block(), next.stock(), idle);
 			observed++;
 			if (progress.consumedReservations() >= work.ordinaryCount()) { recoveryArms++; }
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
-		return new PolicyAdvance(progress, boundary, observed, recoveryArms);
+		return new PolicyAdvance(progress, boundary, observed, recoveryArms, preparations);
 	}
 
 	private enum PolicyFamilyState { OBSERVATIONS_PENDING, NATIVE_GATE_FAILED, INDEPENDENT_PHASES_PASSED }
@@ -3364,14 +3376,14 @@ public final class AcademyInitialCurriculumFit072
 		final var report = new StringWriter();
 		try (var out = new BufferedWriter(report))
 		{
-			row(out, "ACADEMY_POLICY_FAMILY_BATCH/1", input.plan(), input.index(), input.reader(), input.unit(), "NO_COURSE_CREDIT");
-			row(out, "stage", "boundary", "freshArms", "recoveryArms", "pairedBlocks", "proof", "proofSha256");
+			row(out, "ACADEMY_POLICY_FAMILY_BATCH/2", input.plan(), input.index(), input.reader(), input.unit(), "NO_COURSE_CREDIT");
+			row(out, "stage", "boundary", "freshArms", "recoveryArms", "pairedBlocks", "proof", "proofSha256", "freshFitPreparations");
 			for (Stage stage : Stage.values())
 			{
 				final var work = new WorkBlocks(blocks.stream().filter(block -> block.order().stage() == stage).toList(),
 					Map.of(), primaryCounts.get(stage), reserves.get(stage).alternatives());
 				final var current = advancePolicyPhase(input, stage, fitPin, qualPin, work, limit - attempts, idle);
-				attempts += current.attempts();
+				attempts += current.work();
 				final var progress = current.progress();
 				final var proof = proofPath(input, proofs, stage);
 				if (!progress.assessment().accepted())
@@ -3379,12 +3391,13 @@ public final class AcademyInitialCurriculumFit072
 					require(Files.notExists(proof, NOFOLLOW_LINKS), "published policy proof lost its evidence");
 					state = progress.next() != null && progress.boundary().equals(current.boundary())
 						? PolicyFamilyState.OBSERVATIONS_PENDING : PolicyFamilyState.NATIVE_GATE_FAILED;
-					row(out, stage, current.boundary(), current.attempts(), current.recoveryArms(), progress.pairs(), "-", "-");
+					row(out, stage, current.boundary(), current.attempts(), current.recoveryArms(), progress.pairs(), "-", "-", current.preparations());
 					break;
 				}
 				AcademyCourseStorage.seal(proof, progress.assessment().canonical(), 128 * 1024);
 				final String pin = digest(proof);
-				row(out, stage, "ACCEPTED", current.attempts(), current.recoveryArms(), progress.pairs(), input.root().relativize(proof), pin);
+				row(out, stage, "ACCEPTED", current.attempts(), current.recoveryArms(), progress.pairs(), input.root().relativize(proof), pin,
+					current.preparations());
 				if (stage == Stage.FIT) { fitPin = pin; }
 				if (stage == Stage.QUALIFICATION) { qualPin = pin; }
 				if (stage == Stage.BLIND) { blindPin = pin; }
@@ -3445,7 +3458,8 @@ public final class AcademyInitialCurriculumFit072
 			if (first == null)
 			{
 				boundary = "AWAITING_RESERVED_FIRST_ARM";
-				next = new PolicyArm(block, stockFirst);
+				next = new PolicyArm(block, stockFirst, staged == null && stage == Stage.FIT
+					&& block.order().execution() == Execution.PVP_COMPARISON);
 				break;
 			}
 			final var objective = block.order().objective();
@@ -3461,7 +3475,7 @@ public final class AcademyInitialCurriculumFit072
 			if (second == null)
 			{
 				boundary = "AWAITING_RESERVED_SECOND_ARM";
-				next = new PolicyArm(block, !stockFirst);
+				next = new PolicyArm(block, !stockFirst, false);
 				break;
 			}
 			consumedReservations++;
@@ -3619,27 +3633,36 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "original", "fixture", "candidate", "outcome", "sealedPreparation");
 			for (var original : blocks)
 			{
-				require(original.order().execution() == Execution.PVP_COMPARISON, "only prospective PvP frames can adapt their opening rank");
-				AcademyInitialEvidence072.issue(bank.getParent(), original.order().fixture(), Stage.FIT, plan, plan);
-				var staged = prepared(bank, plan, trainer, original);
-				if (staged == null)
-				{
-					requireUnusedFrame(nativeBank, plan, index, original);
-					final var candidate = AcademyNativeEpisode.preparePvpContrast(original.recipe(), original.order().objective());
-					AcademyActors.requireIdle(idle);
-					final var choice = candidate.contrast();
-					final boolean ready = choice != null && choice.admission().status() == AcademyActions.OpeningReadiness.READY;
-					final var id = ready ? candidateObjective(original, choice.skillId(), choice.rank()).id() : "-";
-					final var proof = String.join("\t", PREPARED, plan, trainer, original.order().objective().id(), original.order().fixture(),
-						candidate.initial(), id, candidate.refusal()) + "\n";
-					AcademyCourseStorage.seal(preparationFile(bank, plan, original), CombatTrainingCourseLedger.seal(proof), 4096);
-					staged = prepared(bank, plan, trainer, original);
-				}
-				require(staged != null, "prepared frame remains durable");
+				final var staged = preparePolicyBlock(bank, nativeBank, plan, index, trainer, original, idle);
 				row(out, staged.original(), original.order().fixture(), staged.block() == null ? "-" : staged.block().order().objective().id(),
 					staged.outcome(), staged.pin());
 			}
 		}
+	}
+
+	private static Prepared preparePolicyBlock(Path bank, Path nativeBank, String plan, String index, String trainer,
+		Block original, AcademyActors.WorldBaseline idle) throws Exception
+	{
+		final var order = original.order();
+		require(order.stage() == Stage.FIT && order.execution() == Execution.PVP_COMPARISON,
+			"only prospective PvP FIT frames can adapt their opening rank");
+		AcademyInitialEvidence072.issue(bank.getParent(), order.fixture(), Stage.FIT, plan, plan);
+		var staged = prepared(bank, plan, trainer, original);
+		if (staged == null)
+		{
+			requireUnusedFrame(nativeBank, plan, index, original);
+			final var candidate = AcademyNativeEpisode.preparePvpContrast(original.recipe(), order.objective());
+			AcademyActors.requireIdle(idle);
+			final var choice = candidate.contrast();
+			final boolean ready = choice != null && choice.admission().status() == AcademyActions.OpeningReadiness.READY;
+			final var id = ready ? candidateObjective(original, choice.skillId(), choice.rank()).id() : "-";
+			final var proof = String.join("\t", PREPARED, plan, trainer, order.objective().id(), order.fixture(),
+				candidate.initial(), id, candidate.refusal()) + "\n";
+			AcademyCourseStorage.seal(preparationFile(bank, plan, original), CombatTrainingCourseLedger.seal(proof), 4096);
+			staged = prepared(bank, plan, trainer, original);
+		}
+		require(staged != null, "prepared frame remains durable");
+		return staged;
 	}
 
 	private static void requireUnusedFrame(Path bank, String plan, String index, Block original) throws IOException

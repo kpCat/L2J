@@ -151,6 +151,7 @@ public final class AcademyInitialContinuations072
 		final long legacyFixtureDeficits = number(initial, "missingPhaseMinimumJobs") + number(initial, "missingNamedStratumWitnessSlots");
 		final long reserve = pair(initial, "additionalAdmissionReserveJobsAndSceneSeconds", 2)[0];
 		final long[] policyRecovery = policyRecovery(plan, initial);
+		final long[] pvpPreparations = pvpPreparations(plan, initial);
 		final var deferred = deferredCost(plan, initial);
 		final boolean witnessesFirst = AcademyInitialCurriculum072.witnessesFirst(initial);
 		final long[] policySavings = witnessesFirst ? pair(initial, "successfulPolicyArmsAndSceneSecondsAvoided", 2) : new long[2];
@@ -164,8 +165,8 @@ public final class AcademyInitialContinuations072
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new continuation budget");
 		Files.createDirectory(output);
 		final var history = write(programme, index, wave, source, drivers, output);
-		final long successful = outsideHistory + history.successfulJobs() - policySavings[0] - lawSavings;
-		final long terminal = outsideHistory + history.cappedJobsToTerminal() + policyRecovery[0];
+		final long successful = outsideHistory + pvpPreparations[0] + history.successfulJobs() - policySavings[0] - lawSavings;
+		final long terminal = outsideHistory + pvpPreparations[1] + history.cappedJobsToTerminal() + policyRecovery[0];
 		final Path pending = output.resolve("summary.pending.tsv");
 		try (var out = writer(pending))
 		{
@@ -179,6 +180,7 @@ public final class AcademyInitialContinuations072
 			row(out, "modelInputsToEvaluate", field(initial, "modelInputsToEvaluate"));
 			row(out, "nativeOrders", cohortWorks, blindReserve, legacyFixtureDeficits, reserve, rollShortage[0], rollShortage[1]);
 			row(out, "policyRecoveryArmsAndSceneSeconds", policyRecovery[0], policyRecovery[1]);
+			row(out, "pvpFitPreparations", pvpPreparations[0], pvpPreparations[1], "ONE_SCENE_PER_DISTINCT_PROSPECTIVE_FRAME");
 			if (witnessesFirst)
 			{
 				row(out, "successfulPolicyArmsAndSceneSecondsAvoided", policySavings[0], policySavings[1],
@@ -239,6 +241,38 @@ public final class AcademyInitialContinuations072
 		require(digest(programme.resolve("index.tsv")).equals(index) && digest(plan.resolve("summary.tsv")).equals(args[3]),
 			"same accepted boundary and native plan when publishing the workload estimate");
 		Files.move(pending, output.resolve("summary.tsv"), StandardCopyOption.ATOMIC_MOVE);
+	}
+
+	private static long[] pvpPreparations(Path plan, List<String> initial) throws IOException
+	{
+		final var frames = new HashSet<String>();
+		try (var in = reader(table(plan, initial, "initial-orders.tsv")))
+		{
+			require(AcademyInitialCurriculum072.ORDERS.equals(in.readLine()), "sealed physical agenda columns");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				if (!line.startsWith("FIT\tPVP_COMPARISON\t")) { continue; }
+				final var f = line.split("\t", -1);
+				require(f.length == 9, "sealed PvP opening reservation");
+				frames.add(f[2] + "\n" + f[3]);
+			}
+		}
+		final long primary = frames.size();
+		final String recovery = AcademyInitialCurriculum072.POLICY_RECOVERY;
+		if (initial.stream().anyMatch(line -> line.startsWith("fileSha256\t" + recovery + "\t")))
+		{
+			try (var in = reader(table(plan, initial, recovery)))
+			{
+				header(in, AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS);
+				for (String line; (line = in.readLine()) != null;)
+				{
+					final var f = line.split("\t", -1);
+					require(f.length == AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS.length, "sealed policy reserve");
+					if (f[1].equals("FIT") && f[2].equals("PVP_COMPARISON")) { frames.add(f[3] + "\n" + f[4]); }
+				}
+			}
+		}
+		return new long[] { primary, frames.size() };
 	}
 
 	private static Map<String, DeferredCost> deferredCost(Path plan, List<String> manifest) throws IOException

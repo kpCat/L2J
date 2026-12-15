@@ -249,12 +249,12 @@
   },
   "budget": {
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
-      30187,
-      45454
+      30268,
+      45535
     ],
     "ifNativeLawScopesRunSeparately": [
-      33620,
-      48887
+      33701,
+      48968
     ],
     "phaseSweepExtra": 490,
     "separateScopeExtra": 3923,
@@ -263,26 +263,26 @@
     "historicalAttemptsPerHour": 206,
     "capacityUtilizationPercent": 80,
     "capacity14CalendarDays": 55372,
-    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 169.09970238095235,
-    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 181.8712797619047,
+    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 169.40104166666663,
+    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 182.172619047619,
     "conditionalCalendarDays": [
-      7.632230987055015,
-      11.49221278317152
+      7.652710355987055,
+      11.51269215210356
     ],
     "separateScopeConditionalCalendarDays": [
-      8.500202265372168,
-      12.360184061488672
+      8.520681634304207,
+      12.38066343042071
     ],
     "compressionVsOneNativeArmPerOpenId": [
-      7.019580234962819,
-      10.569715440421373
+      7.007093444603052,
+      10.541429892956257
     ],
-    "conditionalHeadroom14Days": 9918,
-    "separateScopeHeadroom14Days": 6485,
+    "conditionalHeadroom14Days": 9837,
+    "separateScopeHeadroom14Days": 6404,
     "qualifiedFullCourseEta": null
   },
   "candidateSchedule": {
-    "compiler": "build/AcademySignedBuffTrainer.jar",
+    "compiler": "build/AcademyAutomaticPvpCurriculumTrainer.jar",
     "scopeDrivers": 319108,
     "discoveryModelInputs": 310397,
     "proofUnits": 1443,
@@ -312,21 +312,107 @@
       "courseCredit": "NONE"
     },
     "planCompile": {
-      "wallMs": 141978,
-      "cpuMs": 139250
+      "wallMs": 143131,
+      "cpuMs": 139297
     },
     "costCompile": {
-      "wallMs": 7192,
-      "cpuMs": 7031
+      "wallMs": 7380,
+      "cpuMs": 6922
     },
     "reduction": {
-      "wallMs": 2961,
-      "cpuMs": 2922
+      "wallMs": 3100,
+      "cpuMs": 2906
     },
     "reducedReader": {
-      "wallMs": 20169,
-      "cpuMs": 19688
-    }
+      "wallMs": 20097,
+      "cpuMs": 19391
+    },
+    "automaticFitPreparation": true
+  },
+  "pvpFitPreparation": {
+    "units": {
+      "6565a0d9d70476848b39556215a605a7bc95fb480862058413bfc18c69f3a0a0": {
+        "stats": {
+          "stage": "FIT",
+          "boundary": "AWAITING_RESERVED_FIRST_ARM",
+          "freshArms": "0",
+          "recoveryArms": "0",
+          "pairedBlocks": "0",
+          "proof": "-",
+          "proofSha256": "-",
+          "freshFitPreparations": "2"
+        },
+        "reportPin": "3165de4b3f86580161e518d82a4ec0a16eeb5c4a42e278bc8fbd6e6898af7b2e"
+      },
+      "0766c65204c1138251f1ad6f9087453324b810514636091bb32d8fd9a97e0c31": {
+        "stats": {
+          "stage": "FIT",
+          "boundary": "AWAITING_RESERVED_FIRST_ARM",
+          "freshArms": "1",
+          "recoveryArms": "0",
+          "pairedBlocks": "0",
+          "proof": "-",
+          "proofSha256": "-",
+          "freshFitPreparations": "1"
+        },
+        "reportPin": "2eec4c77276a964f323631ab9c2f67e76abda167107125cc8c9a8b78aeab0675"
+      }
+    },
+    "preparations": [
+      {
+        "fixture": "29eae0e391d5cfea41d8e8d6439a07955b0a66272e22be43a8a271d2774ae0f6",
+        "outcome": "ALTERNATIVE",
+        "original": "cb_88_76_76_0_0_1_37_22_dual@p15^29eae0e391d5cfea41d8e8d6439a07955b0a66272e22be43a8a271d2774ae0f6",
+        "prepared": "-",
+        "sha256": "e8943d2350a526500f108cf338ea8c57aa2ae488af94a3249c8587a45da251da",
+        "relativePath": "initial-pvp-prepared/1c281af307153df75c14cce0189eb377380037e1f837cf564053f009bf3ad104.tsv"
+      },
+      {
+        "fixture": "0682ac3e08a3f6b9c60b99f80d0b87567313ac7ba0b19acd9ec31360829b268f",
+        "outcome": "READY",
+        "original": "gb_4_71_71_0_0_3_9_22_sword@p56^0682ac3e08a3f6b9c60b99f80d0b87567313ac7ba0b19acd9ec31360829b268f",
+        "prepared": "gb_4_71_71_0_0_3_9_22_sword@p56^0682ac3e08a3f6b9c60b99f80d0b87567313ac7ba0b19acd9ec31360829b268f",
+        "sha256": "83af9fc510edaa22c7ebdf951f7cb89eb75ca5b794992997ac43a65c5bc054c7",
+        "relativePath": "initial-pvp-prepared/62ff9d95c2d7c8db76bdd8f3f82b9281b556d9e643d48e31bce004046a35c0e4.tsv"
+      },
+      {
+        "fixture": "15abe55219f90a9720b4d31706bb8b93da98aeab2893443377a1507ea1d503fd",
+        "outcome": "CONTEXT",
+        "original": "cb_88_76_76_0_0_1_37_22_dual@p16^15abe55219f90a9720b4d31706bb8b93da98aeab2893443377a1507ea1d503fd",
+        "prepared": "-",
+        "sha256": "08b7b7fea81c1fc839ac5c03e06e188c2aa8c7d82e4ca43523c0e7049a86033d",
+        "relativePath": "initial-pvp-prepared/c715c1ba75ce2418073651f99c0b7704b94a1888e5b9f9f6000b2f4f37820a56.tsv"
+      }
+    ],
+    "issuedCombatArms": 1,
+    "setupWork": 3,
+    "totalWork": 4,
+    "sources": {
+      "automatic-pvp-fit-probe/summary.tsv": "bf5220b1cfd03b9017c0269f1de2761cea7f513dc39820cfe938a88a9e588ff9",
+      "automatic-pvp-fit-probe.log": "ab3c2504c84f2571c81f608c96f49573e4fda8b564ea5877b4d2c8aa1466ba40"
+    },
+    "courseCredit": "NONE",
+    "workInConditionalBudget": [
+      81,
+      81
+    ],
+    "resultsByPreparation": {
+      "READY": 1,
+      "ALTERNATIVE": 1,
+      "CONTEXT": 1
+    },
+    "pairedBlocks": 0,
+    "completedIndependentPhases": 0,
+    "combatArm": {
+      "file": "initial-fit-observations/fc823e8a6b4bedaf9b5131b7f1cc0cd697ca5d85d87dc626bd0e7bd31f445a10.tsv",
+      "sha256": "fcc3c8e492dc317f18304c83ec439822516a13ffe3c53fb0fe056ccdf881fb3e",
+      "openingSkill": 3,
+      "result": "TIMEOUT",
+      "preparedInitialMatched": true,
+      "trajectoryFollowupRefused": true
+    },
+    "wallMs": 65187,
+    "cpuMs": 48828
   },
   "mixedFitBenchmark": {
     "sourcePins": {
@@ -648,6 +734,25 @@
     "pvpPairRejection": "BOTH_FORCED_ACTIONS_MUST_BE_CURRENT_AND_LEGAL_IN_THE_SAME_NATIVE_START_STATE"
   },
   "pins": {
+    "automatic-pvp-course/summary.tsv": "c19e7db2136de37966cd892b7488edba603a34183c39d09423aff446bcbb627b",
+    "automatic-pvp-course/initial-members.tsv.gz": "9390b539ac9a26c8ff94f518914a61444338d3470717d361e0e261c4bc667494",
+    "automatic-pvp-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+    "automatic-pvp-course/retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
+    "automatic-pvp-course-cost/summary.tsv": "abac52082f067730d28092f46371ff1b2b9718753e0f833caa8c058021da2764",
+    "automatic-pvp-agenda/summary.tsv": "ee5add38f2b754d024089eba8998029ade7e507e58516f91eed349ef6d753301",
+    "automatic-pvp-agenda/initial-orders.tsv": "aca583b5c6cdd9c32828edf4a896d94ab6b661daa4780b97f4a3e80e6b67579c",
+    "automatic-pvp-agenda/model-substitutions.tsv": "374acb80fd1d6ee9fa70d048b741be3442acedf65afa66375dc24a6cabb3e942",
+    "automatic-pvp-read/summary.tsv": "f67c63094ad1aab5547ac091aebc8d9e8b5c6055bd9df5b29006791b6cac77b6",
+    "automatic-pvp-read/family-agenda.tsv": "d20dc59d1a765600d2385b12f76f900c4a90e07878967f097381b9eb1870598c",
+    "build/AcademyAutomaticPvpCurriculumTrainer.jar": "78a1426cf9f75f1bd073e62b6fb0c849e3c909b6e31196624cab34dc238e952c",
+    "automatic-pvp-fit-probe/summary.tsv": "bf5220b1cfd03b9017c0269f1de2761cea7f513dc39820cfe938a88a9e588ff9",
+    "automatic-pvp-fit-probe.log": "ab3c2504c84f2571c81f608c96f49573e4fda8b564ea5877b4d2c8aa1466ba40",
+    "initial-pvp-prepared/1c281af307153df75c14cce0189eb377380037e1f837cf564053f009bf3ad104.tsv": "e8943d2350a526500f108cf338ea8c57aa2ae488af94a3249c8587a45da251da",
+    "initial-pvp-prepared/62ff9d95c2d7c8db76bdd8f3f82b9281b556d9e643d48e31bce004046a35c0e4.tsv": "83af9fc510edaa22c7ebdf951f7cb89eb75ca5b794992997ac43a65c5bc054c7",
+    "initial-pvp-prepared/c715c1ba75ce2418073651f99c0b7704b94a1888e5b9f9f6000b2f4f37820a56.tsv": "08b7b7fea81c1fc839ac5c03e06e188c2aa8c7d82e4ca43523c0e7049a86033d",
+    "automatic-pvp-fit-probe/6565a0d9d70476848b39556215a605a7bc95fb480862058413bfc18c69f3a0a0.tsv": "3165de4b3f86580161e518d82a4ec0a16eeb5c4a42e278bc8fbd6e6898af7b2e",
+    "automatic-pvp-fit-probe/0766c65204c1138251f1ad6f9087453324b810514636091bb32d8fd9a97e0c31.tsv": "2eec4c77276a964f323631ab9c2f67e76abda167107125cc8c9a8b78aeab0675",
+    "initial-fit-observations/fc823e8a6b4bedaf9b5131b7f1cc0cd697ca5d85d87dc626bd0e7bd31f445a10.tsv": "fcc3c8e492dc317f18304c83ec439822516a13ffe3c53fb0fe056ccdf881fb3e",
     "signed-candidate-course/summary.tsv": "474d4cf219f016fb216c039561a9dd1ca9014bc39f0502cc5b0a76924a7845d1",
     "signed-candidate-course/initial-members.tsv.gz": "9390b539ac9a26c8ff94f518914a61444338d3470717d361e0e261c4bc667494",
     "signed-candidate-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
