@@ -34,8 +34,8 @@ public final class AcademyInitialNativeReduction072
 {
 	static final String SCHEMA = "ACADEMY_INITIAL_NATIVE_REDUCTION/1";
 	private static final String APPLICATION = "ACADEMY_STOCK_ROLL_APPLICATION/1";
-	private static final String MEMBERS = "initial-members.tsv.gz";
-	private static final String[] MEMBER_COLUMNS = { "driver", "fixture", "legacyWork", "initialWork", "modelRules",
+	static final String MEMBERS = "initial-members.tsv.gz";
+	static final String[] MEMBER_COLUMNS = { "driver", "fixture", "legacyWork", "initialWork", "modelRules",
 		"stockRanks", "proofUnits", "courseCredit" };
 	private static final int MAX_BRIDGE = 512 * 1024;
 
@@ -77,6 +77,11 @@ public final class AcademyInitialNativeReduction072
 
 	public static void main(String[] args) throws IOException
 	{
+		if (args.length > 0 && args[0].equals("--remaining"))
+		{
+			AcademyInitialRemainingWork072.export(args);
+			return;
+		}
 		int programOffset = 6;
 		while (args.length >= programOffset + 3 && args[programOffset].equals("--exact-prior-roll-plan")) { programOffset += 3; }
 		final boolean priorRollPlan = programOffset != 6;
@@ -461,7 +466,7 @@ public final class AcademyInitialNativeReduction072
 		return known;
 	}
 
-	private static Path owned(Path root, String value) throws IOException
+	static Path owned(Path root, String value) throws IOException
 	{
 		final var path = AcademyCampaign.plain(Path.of(value));
 		require(path.startsWith(root) && !path.equals(root), "owned reduction evidence");
