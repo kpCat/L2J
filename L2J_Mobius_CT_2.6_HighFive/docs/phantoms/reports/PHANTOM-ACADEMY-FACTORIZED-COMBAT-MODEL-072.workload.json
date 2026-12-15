@@ -208,7 +208,8 @@
       7608,
       15812
     ],
-    "knownPolicyRecoveriesArms": 3744
+    "knownPolicyRecoveriesArms": 3744,
+    "originalBlindFullCycleReserveBasis": "MINIMUM_ELIGIBLE_ARMS_IN_THREE_ORDINARY_PHASES_OF_PINNED_NATIVE_PLAN"
   },
   "residual": {
     "unavailableExecutorRoots": 0,
@@ -266,7 +267,7 @@
   },
   "budget": {
     "primaryPhysicalArms": 21049,
-    "originalBlindFullCycleReserve": 3744,
+    "originalBlindFullCycleReserve": 4992,
     "nativePvpPreparations": 34,
     "upperPathAdditionalPvpPreparations": 52,
     "historicalContinuationArmsBeforeSamePhaseSharing": [
@@ -278,12 +279,12 @@
     "successfulPathConditionalPolicyArms": 0,
     "upperPathPairedRecoveryArms": 3744,
     "eligibleNativeAttemptsIncludingRetainedContinuations": [
-      28909,
-      43794
+      30157,
+      50034
     ],
     "ifNativeLawScopesRunSeparately": [
-      32341,
-      47226
+      33589,
+      53466
     ],
     "phaseSweepExtra": 490,
     "separateScopeExtra": 3922,
@@ -292,25 +293,162 @@
     "historicalAttemptsPerHour": 206,
     "capacityUtilizationPercent": 80,
     "capacity14CalendarDays": 55372,
-    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 162.92410714285714,
-    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 175.69196428571428,
+    "rateBeforeUtilizationToFit14DaysWithSharedPhases": 186.13839285714286,
+    "rateBeforeUtilizationToFit14DaysWithSeparateScopes": 198.90625,
     "conditionalCalendarDays": [
-      7.309112055016181,
-      11.072512135922329
+      7.624646035598705,
+      12.65018203883495
     ],
     "separateScopeConditionalCalendarDays": [
-      8.176830501618122,
-      11.94023058252427
+      8.492364482200646,
+      13.517900485436892
     ],
     "compressionVsOneNativeArmPerOpenId": [
-      7.285655569256062,
-      11.036978103704728
+      6.377023623935724,
+      10.58023012899161
     ],
-    "conditionalHeadroom14Days": 11578,
-    "separateScopeHeadroom14Days": 8146,
-    "qualifiedFullCourseEta": null
+    "conditionalHeadroom14Days": 5338,
+    "separateScopeHeadroom14Days": 1906,
+    "qualifiedFullCourseEta": null,
+    "originalBlindFullCycleAttemptCap": 9984,
+    "originalBlindOrdinaryPhaseArms": [
+      3744,
+      7488
+    ],
+    "originalBlindPreviousComparisonArms": [
+      1248,
+      2496
+    ]
   },
-  "currentPlanEvidence": "policyEquivalence",
+  "currentPlanEvidence": "originalHoldoutBudget",
+  "originalHoldoutBudget": {
+    "delta": [
+      1248,
+      6240
+    ],
+    "shared": [
+      30157,
+      50034
+    ],
+    "separate": [
+      33589,
+      53466
+    ],
+    "ordinary": [
+      3744,
+      7488
+    ],
+    "previous": [
+      1248,
+      2496
+    ],
+    "purePhysicalArms": 21049,
+    "pins": {
+      "policy-equivalence-sealed-course/summary.tsv": "3c8d5dda5924bb7cfa7e8150f735c0ba51fdc1d97fc155b583ee01c7a10c0431",
+      "policy-equivalence-sealed-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+      "policy-equivalence-sealed-course/initial-members.tsv.gz": "10604b365198a9d592c3bf64570680ccb0b68087311ff8c016ad9bda9cf65325",
+      "build/AcademyPolicyEquivalenceSealedTrainer.jar": "5ed869b15276b043f4c95010e831abe00381600d47ce03270184a89f8f738b24",
+      "build/AcademyHoldoutBudgetEvaluator.jar": "cfb1f6247a67b0fb4eabb616b7156b6037ebd9fd6fee40f4169b9098ddd76fd2",
+      "holdout-budget-cost/summary.tsv": "681d13e0127931996f80fa233247a6dc8ca196fb5c6d84cce211af2525d1168e",
+      "holdout-budget-agenda/summary.tsv": "4bd5cd82933d8166c5764cddcca09a025f1829a3ad819972a2e5432b9a183730",
+      "holdout-budget-agenda/initial-orders.tsv": "a6ac79e05db9bff9fb23c6b9c5d8c81b334b4b6d7d83e9dabfe523a6b9bf54de",
+      "holdout-budget-reader/family-agenda.tsv": "0580a5c1310a416d7f5cc8b825028321b9938710b12a40aba697751e16cb7271",
+      "pinned-curriculum-fit-mix.log": "9381246bd26fe861b1ac6edc4613b177c533202003564563b4cb7f6db2c865c1"
+    },
+    "projection": {
+      "added": [
+        1248,
+        6240
+      ],
+      "shared": [
+        30157,
+        50034
+      ],
+      "separate": [
+        33589,
+        53466
+      ],
+      "days": [
+        7.624646035598705,
+        12.65018203883495
+      ],
+      "separateDays": [
+        8.492364482200646,
+        13.517900485436892
+      ],
+      "required": [
+        186.13839285714286,
+        198.90625
+      ],
+      "headroom": [
+        5338,
+        1906
+      ],
+      "averageWall": [
+        19.340448495023384,
+        18.09897879025923
+      ],
+      "compression": [
+        6.377023623935724,
+        10.58023012899161
+      ],
+      "cap": 55372
+    },
+    "currentPlan": {
+      "pins": {
+        "policy-equivalence-sealed-course/summary.tsv": "3c8d5dda5924bb7cfa7e8150f735c0ba51fdc1d97fc155b583ee01c7a10c0431",
+        "policy-equivalence-sealed-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+        "policy-equivalence-sealed-course/initial-members.tsv.gz": "10604b365198a9d592c3bf64570680ccb0b68087311ff8c016ad9bda9cf65325",
+        "build/AcademyPolicyEquivalenceSealedTrainer.jar": "5ed869b15276b043f4c95010e831abe00381600d47ce03270184a89f8f738b24",
+        "build/AcademyHoldoutBudgetEvaluator.jar": "cfb1f6247a67b0fb4eabb616b7156b6037ebd9fd6fee40f4169b9098ddd76fd2",
+        "holdout-budget-cost/summary.tsv": "681d13e0127931996f80fa233247a6dc8ca196fb5c6d84cce211af2525d1168e",
+        "holdout-budget-agenda/summary.tsv": "4bd5cd82933d8166c5764cddcca09a025f1829a3ad819972a2e5432b9a183730",
+        "holdout-budget-agenda/initial-orders.tsv": "a6ac79e05db9bff9fb23c6b9c5d8c81b334b4b6d7d83e9dabfe523a6b9bf54de",
+        "holdout-budget-reader/family-agenda.tsv": "0580a5c1310a416d7f5cc8b825028321b9938710b12a40aba697751e16cb7271",
+        "pinned-curriculum-fit-mix.log": "9381246bd26fe861b1ac6edc4613b177c533202003564563b4cb7f6db2c865c1"
+      },
+      "primaryPhysicalArms": 21049,
+      "qualifiedEta": null
+    },
+    "activePredecessor": {
+      "release": 71,
+      "trainer": "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06",
+      "generation": "4d581d406aefe82c11316b28b3eb7d8b1d653cae101a2850e667d49fd835c8a6.academy",
+      "attemptsPerPhase": 48,
+      "eligiblePairsPerPhase": 24,
+      "previousChoiceAfterSuccessfulBlindWithBaseline": true
+    },
+    "playback": {
+      "freshNativeArms": 0,
+      "nativePlanUnchanged": true,
+      "reducedOrdersByteIdentical": true,
+      "readerAgendaByteIdentical": true,
+      "acceptedNewCourseReceipts": 0,
+      "verifiedRows": 0
+    },
+    "timing": {
+      "budgetWallMs": 9919,
+      "budgetCpuMs": 8547,
+      "reductionWallMs": 4212,
+      "reductionCpuMs": 3547,
+      "readerWallMs": 28200,
+      "readerCpuMs": 25938,
+      "maxWorkers": 1,
+      "logicalCpus": 1,
+      "priority": "BelowNormal"
+    },
+    "scratch": [
+      {
+        "files": 19,
+        "logicalBytes": 4550077,
+        "run": "holdout-budget-build"
+      },
+      {
+        "keptFiles": 38,
+        "keptLogicalBytes": 11154987
+      }
+    ]
+  },
   "policyEquivalence": {
     "contract": "ACADEMY_NATIVE_POLICY_EQUIVALENCE/1",
     "coverage": {

@@ -26,6 +26,7 @@ import java.util.TreeMap;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 
@@ -109,6 +110,8 @@ public final class AcademyInitialContinuations072
 
 	private record DeferredPanel(String work, String contract, int minimum, int arms, Set<String> strata) { }
 
+	private record HoldoutWork(long successful, long capped, long previousSuccessful, long previousCapped) { }
+
 	private record DeferredCost(long panels, long phaseMinimum, long withExtraWitnesses)
 	{
 		DeferredCost plus(DeferredCost other)
@@ -147,7 +150,9 @@ public final class AcademyInitialContinuations072
 		final var rollShortage = pair(initial, "stockRollDeficits", 2);
 		final long oldHistoryComparator = number(initial, "historyFullCycleReserveExcludingOriginalBlind");
 		final long cohortWorks = number(initial, "plannedEligibleUnitsIfEachOrderSucceeds");
-		final long blindReserve = number(initial, "originalBlindFullCycleReserve");
+		final var holdouts = originalHoldoutWork(table(plan, initial, "original-blind.tsv"));
+		require(holdouts.successful() == number(initial, "originalBlindFullCycleReserve"),
+			"same fixed sample for every original holdout");
 		final long legacyFixtureDeficits = number(initial, "missingPhaseMinimumJobs") + number(initial, "missingNamedStratumWitnessSlots");
 		final long reserve = pair(initial, "additionalAdmissionReserveJobsAndSceneSeconds", 2)[0];
 		final long[] policyRecovery = policyRecovery(plan, initial);
@@ -159,28 +164,32 @@ public final class AcademyInitialContinuations072
 		final long lawSavings = agenda.lawSchedule().values().stream().mapToLong(cost -> cost.reserved() - cost.newPrefix()).sum();
 		require(policySavings[0] >= 0 && policySavings[0] + lawSavings <= cohortWorks && policySavings[1] >= 0,
 			"successful paths only omit existing reservations");
-		require(cohortWorks + blindReserve + legacyFixtureDeficits + reserve + oldHistoryComparator
+		require(cohortWorks + holdouts.successful() + legacyFixtureDeficits + reserve + oldHistoryComparator
 			== number(initial, "conditionalIncludingAllAdditionalAdmissionReserves"), "reproduce the original conditional scenario");
-		final long outsideHistory = cohortWorks + blindReserve + legacyFixtureDeficits + reserve + rollShortage[0] + rollShortage[1];
+		final long outsideHistory = cohortWorks + legacyFixtureDeficits + reserve + rollShortage[0] + rollShortage[1];
 		final Path output = root.resolve(args[1]);
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new continuation budget");
 		Files.createDirectory(output);
 		final var history = write(programme, index, wave, source, drivers, output);
 		final long successful = outsideHistory + pvpPreparations[0] + history.successfulJobs()
-			- (priceFullPolicyPanels ? 0 : policySavings[0]) - lawSavings;
-		final long terminal = outsideHistory + pvpPreparations[1] + history.cappedJobsToTerminal() + policyRecovery[0];
+			+ holdouts.successful() + holdouts.previousSuccessful() - (priceFullPolicyPanels ? 0 : policySavings[0]) - lawSavings;
+		final long terminal = outsideHistory + pvpPreparations[1] + history.cappedJobsToTerminal() + policyRecovery[0]
+			+ holdouts.capped() + holdouts.previousCapped();
 		final Path pending = output.resolve("summary.pending.tsv");
 		try (var out = writer(pending))
 		{
 			row(out, VERSION);
 			row(out, "nativePlan", args[3], field(initial, "compiler"), AcademyInitialEvidence072.fitScope(initial, args[3]));
+			row(out, "costEvaluator", AcademyCampaign.trainerPin());
 			row(out, "sourceWave", args[5]);
 			row(out, "index", index);
 			row(out, "scope", field(initial, "scope"));
 			row(out, "acceptedActualClosures", field(initial, "acceptedActualClosures"));
 			row(out, "independentOriginalBlind", field(initial, "independentOriginalBlind"));
 			row(out, "modelInputsToEvaluate", field(initial, "modelInputsToEvaluate"));
-			row(out, "nativeOrders", cohortWorks, blindReserve, legacyFixtureDeficits, reserve, rollShortage[0], rollShortage[1]);
+			row(out, "nativeOrders", cohortWorks, holdouts.successful(), legacyFixtureDeficits, reserve, rollShortage[0], rollShortage[1]);
+			row(out, "originalHoldoutOrdinaryStages", holdouts.successful(), holdouts.capped(), "FIT_QUALIFICATION_BLIND");
+			row(out, "originalHoldoutPreviousComparison", holdouts.previousSuccessful(), holdouts.previousCapped(), "RESERVED_FOR_CUMULATIVE_BASELINE");
 			row(out, "policyRecoveryArmsAndSceneSeconds", policyRecovery[0], policyRecovery[1]);
 			row(out, "pvpFitPreparations", pvpPreparations[0], pvpPreparations[1], "ONE_SCENE_PER_DISTINCT_PROSPECTIVE_FRAME");
 			if (witnessesFirst)
@@ -234,7 +243,7 @@ public final class AcademyInitialContinuations072
 					sharedTerminal + 2 * separate.withExtraWitnesses());
 			}
 			row(out, "phaseAwareTerms", "NEW_RESERVATIONS_PLUS_KNOWN_GAP_SLOTS_PLUS_RETAINED_HISTORY",
-				"TERMINAL_SCENARIO_INCLUDES_ALL_DECLARED_POLICY_RECOVERY",
+				"TERMINAL_SCENARIO_INCLUDES_ALL_DECLARED_POLICY_RECOVERY_AND_ORIGINAL_HOLDOUT_ATTEMPT_CAPS",
 				"UNPRICED:REFUSALS_OUTSIDE_DECLARED_RESERVES,NEW_COMPONENTS,REOPENS,OPEN_WITHOUT_CHECKPOINT,UNAVAILABLE_ROUTES");
 			row(out, "rateAssumption", field(initial, "rateAssumption"));
 			row(out, "qualifiedFullCourseEta", "UNAVAILABLE");
@@ -246,6 +255,35 @@ public final class AcademyInitialContinuations072
 		require(digest(programme.resolve("index.tsv")).equals(index) && digest(plan.resolve("summary.tsv")).equals(args[3]),
 			"same accepted boundary and native plan when publishing the workload estimate");
 		Files.move(pending, output.resolve("summary.tsv"), StandardCopyOption.ATOMIC_MOVE);
+	}
+
+	private static HoldoutWork originalHoldoutWork(Path table) throws IOException
+	{
+		final var drivers = new HashSet<String>();
+		final var fit = new HashSet<String>();
+		final var blind = new HashSet<String>();
+		long minimum = 0, maximum = 0;
+		try (var in = reader(table))
+		{
+			header(in, "driver", "fitFixture", "blindFixture", "jobsPerStage");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var fields = line.split("\t", -1);
+				require(fields.length == 4, "original holdout reservation columns");
+				final var objective = AcademyObjectivePlan.decode(fields[0]);
+				final int jobs = AcademyAdaptivePlanner.eligibleJobsPerStage(objective.product());
+				require(drivers.add(fields[0]) && fields[1].equals(objective.fixturePin())
+					&& !objective.blindFixturePin().isEmpty() && fields[2].equals(objective.blindFixturePin())
+					&& blind.add(fields[2]) && fields[3].equals(Integer.toString(jobs)), "exact original holdout identity and sample size");
+				fit.add(fields[1]);
+				minimum += jobs;
+				maximum += AcademyAdaptivePlanner.maximumJobsPerStage(objective.product());
+			}
+		}
+		require(drivers.size() == AcademyProgram070.HOLDOUT_COUNT && java.util.Collections.disjoint(fit, blind),
+			"all original holdouts remain distinct from fitting fixtures");
+		final int ordinaryStages = Stage.values().length;
+		return new HoldoutWork(ordinaryStages * minimum, ordinaryStages * maximum, minimum, maximum);
 	}
 
 	private static long[] pvpPreparations(Path plan, List<String> initial) throws IOException
