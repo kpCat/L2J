@@ -78,7 +78,8 @@ public final class AcademyInitialCurriculum072
 	private static final String PVP_FIT_RESERVES = "initial-pvp-fit-reserves.tsv";
 	static final String POLICY_RECOVERY = "initial-policy-recovery.tsv";
 	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
-	static final String POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
+	private static final String LEGACY_POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
+	static final String POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/2";
 	static final String[] POLICY_RECOVERY_COLUMNS = { "unit", "stage", "execution", "driver", "fixture", "replicate", "seed",
 		"recipeSeconds", "witnesses" };
 	private static final String[] DRIVER_COLUMNS = { "driver", "fixture", "levelMin", "levelMax", "distance", "source",
@@ -2577,10 +2578,17 @@ public final class AcademyInitialCurriculum072
 
 	static boolean witnessesFirst(List<String> manifest) throws IOException
 	{
+		return !policyAgenda(manifest).isEmpty();
+	}
+
+	static String policyAgenda(List<String> manifest) throws IOException
+	{
 		final var rows = manifest.stream().filter(line -> line.startsWith(POLICY_AGENDA_FIELD + "\t")).toList();
-		if (rows.isEmpty()) { return false; }
-		require(rows.equals(List.of(POLICY_AGENDA_FIELD + "\t" + POLICY_AGENDA)), "known frozen policy agenda");
-		return true;
+		if (rows.isEmpty()) { return ""; }
+		require(rows.size() == 1, "one frozen policy agenda");
+		final String agenda = rows.getFirst().substring(POLICY_AGENDA_FIELD.length() + 1);
+		require(agenda.equals(LEGACY_POLICY_AGENDA) || agenda.equals(POLICY_AGENDA), "known frozen policy agenda");
+		return agenda;
 	}
 
 	static <T> Comparator<T> policyOrder(ToIntFunction<T> replicate, Function<T, String> fixture, Set<String> witnesses)

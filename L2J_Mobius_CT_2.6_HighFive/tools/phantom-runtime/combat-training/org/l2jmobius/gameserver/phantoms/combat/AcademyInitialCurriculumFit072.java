@@ -377,7 +377,7 @@ public final class AcademyInitialCurriculumFit072
 			: automatic ? pages.stream().flatMap(item -> item.units().stream()).toList()
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope,
-			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.witnessesFirst(summary),
+			preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, AcademyInitialCurriculum072.policyAgenda(summary),
 			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum);
 		final Path initialReserves = initialBatch && summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 			? table(plan, summary, reserveTable) : null;
@@ -2175,7 +2175,7 @@ public final class AcademyInitialCurriculumFit072
 
 	private record ProofInput(Path root, String plan, String index, String producer, String reader, String unit,
 		Path orderTable, Path program, Path pvpFrames, Path strata, String fitScope, Map<String, AcademyNativeWorkWave072.RankOrder> preparedRanks,
-		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, boolean witnessesFirst,
+		Path representatives, Path policyRepresentatives, Path policyRecovery, Map<String, RecipeEntry> recipeBook, String policyAgenda,
 		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains,
 		boolean lawWitnessesFirst, boolean primitiveSweep)
 	{
@@ -2187,9 +2187,11 @@ public final class AcademyInitialCurriculumFit072
 		ProofInput withUnit(String id, String pin)
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope,
-				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, witnessesFirst, batchOrders, lawDomains, lawWitnessesFirst,
+				preparedRanks, representatives, policyRepresentatives, policyRecovery, recipeBook, policyAgenda, batchOrders, lawDomains, lawWitnessesFirst,
 				primitiveSweep);
 		}
+
+		boolean witnessesFirst() { return !policyAgenda.isEmpty(); }
 
 		List<Order> orders(Stage stage) throws IOException
 		{
@@ -2222,7 +2224,7 @@ public final class AcademyInitialCurriculumFit072
 
 		List<Order> policyOrder(List<Order> orders, Stage stage) throws IOException
 		{
-			if (!witnessesFirst) { return orders; }
+			if (!witnessesFirst()) { return orders; }
 			final var fixtures = witnesses(strata, unit, stage).fixtures();
 			return orders.stream().sorted(AcademyInitialCurriculum072.policyOrder(Order::replicate, Order::fixture, fixtures)).toList();
 		}
@@ -3414,6 +3416,7 @@ public final class AcademyInitialCurriculumFit072
 		final boolean stockVariant = blocks.getFirst().order().execution() == Execution.POLICY_EPISODE;
 		final boolean projectedBlind = stage == Stage.BLIND && !stockVariant;
 		final boolean allowGuaranteedPrefix = input.witnessesFirst() && stockVariant;
+		final boolean filterAbstentions = !stockVariant && input.policyAgenda().equals(AcademyInitialCurriculum072.POLICY_AGENDA);
 		require(blocks.stream().allMatch(block -> (block.order().execution() == Execution.POLICY_EPISODE) == stockVariant),
 			"one meaning of the intervention for the entire policy family");
 		final var bank = input.root().resolve("initial-fit-observations");
@@ -3469,6 +3472,14 @@ public final class AcademyInitialCurriculumFit072
 				consumedReservations++;
 				evidence.add(new String[] { objective.id(), block.order().fixture(), Long.toString(block.order().seed()),
 					first.pin(), "-", firstGate.isEmpty() ? "PREPARED_STATE_DRIFT" : firstGate, "-", "-" });
+				continue;
+			}
+			// Eligibility comes from the captured starting frame. An abstention cannot clear a witness or contribute a pair.
+			if (filterAbstentions && !first.forecast().admitsDirection())
+			{
+				consumedReservations++;
+				evidence.add(new String[] { objective.id(), block.order().fixture(), Long.toString(block.order().seed()),
+					first.pin(), "-", "MODEL_ABSTAINED_" + first.forecast().status() + "_" + first.forecast().pressure(), "-", "-" });
 				continue;
 			}
 			final var second = readObservation(bank, scope, block, !stockFirst);
@@ -3530,7 +3541,7 @@ public final class AcademyInitialCurriculumFit072
 		try (var out = new BufferedWriter(buffer))
 		{
 			row(out, POLICY, input.plan(), input.index(), input.producer(), input.reader(), input.unit(), fitPin, qualPin);
-			if (input.witnessesFirst()) { row(out, "policyAgenda", AcademyInitialCurriculum072.POLICY_AGENDA); }
+			if (input.witnessesFirst()) { row(out, "policyAgenda", input.policyAgenda()); }
 			row(out, "stage", stage, "evaluatedBlocks", evidence.size(), "nativePairs", margins.size(), "completeProjectedPairs", orientation.size());
 			if (allowGuaranteedPrefix)
 			{

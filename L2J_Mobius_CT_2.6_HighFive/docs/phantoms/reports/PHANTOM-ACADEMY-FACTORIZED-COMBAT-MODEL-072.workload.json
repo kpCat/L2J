@@ -1198,7 +1198,47 @@
       "originalBlindReassignmentRejectedWithRecomputedPins": true
     }
   },
+  "directionalPolicyAdmission": {
+    "schema": "ACADEMY_POLICY_WITNESSES_FIRST/2",
+    "basePlan": "c19e7db2136de37966cd892b7488edba603a34183c39d09423aff446bcbb627b",
+    "fixturePlan": "b53cc1857899a9c816fda93b209f19f624f5babd19d7fed30fa9e646996a1799",
+    "unchangedFixtureInputs": 27,
+    "predeclaredDirectComparisons": {
+      "fit": 579,
+      "qualification": 581,
+      "blind": 579
+    },
+    "workIssued": {
+      "nativePreparations": 3,
+      "nativeArms": 2,
+      "completedPairs": 0,
+      "withheldSecondArmAfterAbstention": 1
+    },
+    "phase": "FIT",
+    "abstention": "MODEL_ABSTAINED_PROJECTED_ORDER_CHANGES",
+    "decision": "UNFIT_FALLBACK",
+    "boundary": "AWAITING_RESERVED_FIRST_ARM",
+    "mandatoryWitnesses": {
+      "required": 72,
+      "pending": 72
+    },
+    "wallMs": 82970,
+    "cpuMs": 48406,
+    "newCourseReceipts": 0,
+    "newVerifiedRows": 0,
+    "savingAppliedToFullBudget": 0
+  },
   "pins": {
+    "build/AcademyDirectionalPolicyTrainer.jar": "5bcd163e530ded5bd9314aa918e6a3a8c9df86ea7d87fcaf7a34125f4cdaf9d3",
+    "directional-policy-fit": "d1f75aaf157e0b498dd86e3da80a22fe86d18a318c6508904008e158055090f3",
+    "directional-policy-bounded.log": "a187fbce2549bdeb773c255fea3deb40a2b0a8287833733a1ca4f3da3368085e",
+    "directional-policy-bounded.err": "9f216cf2e26bce64933432340c7dbdaab9b3b2af6b5275a3204d5b5e1f0984e3",
+    "directional-policy-fixture/summary.tsv": "b53cc1857899a9c816fda93b209f19f624f5babd19d7fed30fa9e646996a1799",
+    "initial-fit-observations/47ad41ffcd2c90547f02b62adabb0d6e859b452e607e6f1ce929e3d70d89c7f3.tsv": "aa260ffecfac2f7c05d12dd7cc56cdf5cf58d65da993838ae5075d30b6c76456",
+    "initial-fit-observations/8d79b4c63bf40d888285255bed6808e6f65d7902431b0184956af47b99b9f734.tsv": "f59b3a7b7a1b57df34190110313a88b04cf1d4743bac01b8c3ee4d85f2ff193c",
+    "initial-pvp-prepared/1b8f79005330c9a769c00bcdb3ba23bdb2b5a5f94d75e44f6438bcacf6170b3a.tsv": "2da8337951408adb6c4bfeb6f82eaad07a6e97b5b5e98829efced4b80ee566bf",
+    "initial-pvp-prepared/c0b7202030b31031507e0a2ad2194dd5d9f5b439261f94633d2cd8784ae3f91c.tsv": "3d8bb9dd4e38dc0bc0ebe2ce9c271aa93d2fda02f5ff56c592db2a2f4c999c9d",
+    "initial-pvp-prepared/31ca74c05aa3b134f042e28165e7d6ed81016ce29a1e5b8bc91ddf5635a06bca.tsv": "eb144d8c488855df8802fc14a05737df3ed721b801da337d3a80cf23d3674291",
     "stock-obligations-lane/summary.tsv": "8233255cefff5b0738531c3ede98e522d616d81ec9006386a9e30f3f0b7dc0d6",
     "stock-obligations-lane/initial-native-lane.tsv": "427872afad8137e7f63fd7fa2673fee49ddba6345e923b5cd988c9bbd20cef74",
     "stock-obligations-lane/stock-obligations.tsv": "db3c86a224e9a83a390168e03976b6819406d9adeb8cf0084809b17294bbe120",
