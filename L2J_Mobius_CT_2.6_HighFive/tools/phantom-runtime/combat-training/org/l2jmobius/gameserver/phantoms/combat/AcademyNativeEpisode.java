@@ -336,9 +336,31 @@ public final class AcademyNativeEpisode
 			projection == null ? null : new OpeningProjection(projection, false, false), null, null);
 	}
 
-	private record OpeningProjection(Consumer<AcademyTacticalProjection.Input> capture, boolean independent, boolean enact) { }
+	private record OpeningProjection(Consumer<AcademyTacticalProjection.Input> capture, boolean independent, boolean enact,
+		Consumer<AcademyTacticalProjection.Comparison> screen)
+	{
+		OpeningProjection(Consumer<AcademyTacticalProjection.Input> capture, boolean independent, boolean enact)
+		{ this(capture, independent, enact, null); }
+	}
 
 	record ProjectedEpisode(AcademyCampaign.Result result, AcademyTacticalProjection.Input input) { }
+	record ScreenedPolicyEpisode(AcademyCampaign.Result nativeResult, AcademyTacticalProjection.Comparison comparison) { }
+
+	/** A refused projection returns no native result and dispatches neither opening. */
+	static ScreenedPolicyEpisode runScreenedPolicy(AcademyCampaign.Recipe recipe, Objective objective, boolean baseline, boolean blind)
+		throws Exception
+	{
+		if (blind && !recipe.holdout() || !objective.matchesFixture(recipe) || !independentProjectionAvailable(objective, blind)
+			|| !objective.fixturePin().equals(AcademyCampaignPlan.Job.fixturePin(recipe)))
+		{ throw new IllegalArgumentException("ACADEMY_SCREENED_POLICY_SCOPE"); }
+		final var comparison = new AcademyTacticalProjection.Comparison[1];
+		final var request = new OpeningProjection(unused -> { }, recipe.holdout(), blind, value -> comparison[0] = value);
+		final Integer forced = blind ? null : objective.arm(baseline);
+		final var result = runBootstrapped(recipe, baseline, AcademyKnowledge.empty(), () -> false, objective, forced, request, null, null);
+		if (result == null && (comparison[0] == null || AcademyTacticalProjection.preferredOpening(objective, comparison[0]) >= 0))
+		{ throw new IllegalStateException("ACADEMY_SCREENED_POLICY_REFUSAL"); }
+		return new ScreenedPolicyEpisode(result, comparison[0]);
+	}
 
 	/** The phase reader admits a frozen rule before it requests an independent native episode. */
 	static ProjectedEpisode runIndependentProjection(AcademyCampaign.Recipe recipe, Objective objective,
@@ -653,10 +675,20 @@ public final class AcademyNativeEpisode
 			if (!objective.support()) { focal.setTarget(target); }
 			final var frame = AcademyTacticalProjection.capture(objective, focal, target, opponents);
 			projection.capture().accept(frame);
-			if (enactProjection)
+			if (enactProjection || projection.screen() != null)
 			{
-				projectedOpening = AcademyTacticalProjection.preferredOpening(objective, AcademyTacticalProjection.evaluate(objective, frame));
-				if (projectedOpening >= 0) { projectedRelation = frame.relation(); }
+				final var comparison = AcademyTacticalProjection.evaluate(objective, frame);
+				final int preferred = AcademyTacticalProjection.preferredOpening(objective, comparison);
+				if (projection.screen() != null)
+				{
+					projection.screen().accept(comparison);
+					if (preferred < 0) { return null; }
+				}
+				if (enactProjection)
+				{
+					projectedOpening = preferred;
+					if (projectedOpening >= 0) { projectedRelation = frame.relation(); }
+				}
 			}
 		}
 		if (enactProjection && projectedOpening < 0)

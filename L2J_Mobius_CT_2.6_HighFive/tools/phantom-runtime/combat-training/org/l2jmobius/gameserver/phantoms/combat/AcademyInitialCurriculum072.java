@@ -80,6 +80,8 @@ public final class AcademyInitialCurriculum072
 	static final String POLICY_WITNESS_RETRIES = "initial-policy-witness-retries.tsv";
 	private static final String STOCK_SHARED_POLICY_RECOVERY = "ACADEMY_POLICY_RECOVERY/2";
 	private static final String POLICY_SHARED_RECOVERY = "ACADEMY_POLICY_RECOVERY/3";
+	static final String POLICY_FRAME_SCREEN = "ACADEMY_POLICY_FRAME_SCREEN/1";
+	private static final String POLICY_FRAME_SCREEN_ROW = "policyFrameScreen\t" + POLICY_FRAME_SCREEN + "\tBEFORE_NATIVE_OPENING_NO_NATIVE_CREDIT";
 	private static final String POLICY_AGENDA_FIELD = "policyAgenda";
 	private static final String LEGACY_POLICY_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/1";
 	static final String PROJECTED_ABSTENTION_AGENDA = "ACADEMY_POLICY_WITNESSES_FIRST/2";
@@ -1191,6 +1193,7 @@ public final class AcademyInitialCurriculum072
 			row(summary, "missingNamedStratumWitnessSlots", budget.strata());
 			row(summary, "policyRecoveryContract", POLICY_SHARED_RECOVERY, "FAILED_WITNESSES_DRAW_FROM_THE_EXISTING_PHASE_ALLOWANCE",
 				"FIXED_SAMPLE_AND_PHASE_GATES");
+			row(summary, "policyFrameScreen", POLICY_FRAME_SCREEN, "BEFORE_NATIVE_OPENING_NO_NATIVE_CREDIT");
 			row(summary, "policyRecoveryArmsAndSceneSeconds", budget.policyRecovery().arms(), budget.policyRecovery().seconds());
 			row(summary, "successfulPolicyArmsAndSceneSecondsAvoided", budget.successfulPolicySavings().arms(), budget.successfulPolicySavings().seconds());
 			row(summary, "originalBlindFullCycleReserve", budget.originalBlind());
@@ -2665,6 +2668,11 @@ public final class AcademyInitialCurriculum072
 	static boolean projectedPolicyRecovery(List<String> manifest)
 	{
 		return manifest.stream().anyMatch(line -> line.startsWith("policyRecoveryContract\t" + POLICY_SHARED_RECOVERY + "\t"));
+	}
+
+	static boolean policyFrameScreen(List<String> manifest)
+	{
+		return manifest.contains(POLICY_FRAME_SCREEN_ROW);
 	}
 
 	static <T> Comparator<T> policyOrder(ToIntFunction<T> replicate, Function<T, String> fixture, Set<String> witnesses)

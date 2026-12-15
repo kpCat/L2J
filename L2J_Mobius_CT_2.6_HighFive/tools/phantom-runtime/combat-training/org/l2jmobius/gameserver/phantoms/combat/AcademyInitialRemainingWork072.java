@@ -179,10 +179,12 @@ final class AcademyInitialRemainingWork072
 	{
 		require(lines.size() >= 3 && lines.size() <= 5, "bounded native phase chain");
 		final var type = lines.getFirst().split("\t", -1)[0];
-		final boolean policy = type.equals("ACADEMY_POLICY_FAMILY_BATCH/2");
+		final boolean frameAssessments = type.equals("ACADEMY_POLICY_FAMILY_BATCH/3");
+		final boolean policy = frameAssessments || type.equals("ACADEMY_POLICY_FAMILY_BATCH/2");
 		final boolean law = type.equals(AcademyInitialObservedLaw072.SCHEMA);
 		require(lines.getFirst().equals(String.join("\t", type, input.plan(), input.index(), input.trainer(), unit, NO_CREDIT))
 			&& lines.get(1).equals(policy ? "stage\tboundary\tfreshArms\trecoveryArms\tpairedBlocks\tproof\tproofSha256\tfreshFitPreparations"
+				+ (frameAssessments ? "\tfreshFrameAssessments" : "")
 				: "stage\tboundary\tfreshAttempts\tproof\tproofSha256"), "same native family and phase codec");
 		String fit = "-", qual = "-";
 		int direction = 0;
@@ -190,8 +192,8 @@ final class AcademyInitialRemainingWork072
 		{
 			final var stage = Stage.values()[n - 2];
 			final var f = lines.get(n).split("\t", -1);
-			require(f.length == (policy ? 8 : 5) && f[0].equals(stage.name()) && f[2].equals("0")
-				&& (!policy || f[3].equals("0") && f[7].equals("0")), "ordered zero-work phase replay");
+			require(f.length == (frameAssessments ? 9 : policy ? 8 : 5) && f[0].equals(stage.name()) && f[2].equals("0")
+				&& (!policy || f[3].equals("0") && f[7].equals("0")) && (!frameAssessments || f[8].equals("0")), "ordered zero-work phase replay");
 			final String expected = law ? stage == Stage.FIT ? "FIT_FROZEN" : "COHORT_CALIBRATED" : "ACCEPTED";
 			if (!f[1].equals(expected))
 			{
