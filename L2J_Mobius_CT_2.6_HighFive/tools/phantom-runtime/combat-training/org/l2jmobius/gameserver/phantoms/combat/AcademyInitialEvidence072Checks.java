@@ -79,6 +79,14 @@ public final class AcademyInitialEvidence072Checks
 				&& !new AcademyInitialObservedLaw072.Domain(damage.strata(), damage.witnesses(), size, 1).canSample()
 				&& !new AcademyInitialObservedLaw072.Domain(damage.strata(), Map.of("PV", Set.of("a", "b")), size, 2).canSample(),
 				"capacity fails closed on missing draws, starting states, or conditions");
+			final var actorCast = Map.of("primitiveOwnerId", 1d, "primitiveSourceId", 1d, "primitiveTargetId", 2d);
+			final var npcCast = Map.of("primitiveOwnerId", 1d, "primitiveSourceId", 3d, "primitiveTargetId", 1d);
+			require(AcademyInitialObservedLaw072.effectRecipient("OWNER", actorCast).equals("EFFECT_SOURCE")
+				&& AcademyInitialObservedLaw072.effectRecipient("SOURCE", npcCast).equals("EFFECT_SOURCE")
+				&& AcademyInitialObservedLaw072.effectRecipient("OWNER", npcCast).equals("SELECTED_TARGET")
+				&& AcademyInitialObservedLaw072.effectRecipient("TARGET", actorCast).equals("SELECTED_TARGET")
+				&& AcademyInitialObservedLaw072.effectRecipient("SECONDARY_ALLY", npcCast).equals("SECONDARY_ALLY"),
+				"attributed self recipient is the source, even when the viewpoint actor differs");
 			System.out.println("ACADEMY_INITIAL_OBSERVED_LAW_OK");
 			return;
 		}

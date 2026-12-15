@@ -92,13 +92,13 @@ public final class AcademyInitialCurriculum072
 	enum Work
 	{
 		MECHANICAL_LAW, COMPOSITION, APPLICABILITY, POLICY, STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_ROLL,
-		PRIVATE_EXECUTOR, STOCK_GUARD, STOCK_SETUP_INPUT, UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR;
+		PRIVATE_EXECUTOR, STOCK_GUARD, STOCK_SETUP_INPUT, STOCK_NUMERIC_STATE, UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR;
 
 		boolean needsNativeOrders()
 		{
 			return switch (this)
 			{
-				case STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_GUARD, STOCK_SETUP_INPUT,
+				case STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_GUARD, STOCK_SETUP_INPUT, STOCK_NUMERIC_STATE,
 					UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR -> false;
 				default -> true;
 			};
@@ -307,6 +307,7 @@ public final class AcademyInitialCurriculum072
 	private final String fitScope;
 	private final String rankSource;
 	private final AcademyInitialExecution072 execution;
+	private final NumericStateProof numericStateProof;
 	private final Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks;
 	private final Path out;
 	private final Map<String, AcademyInitialEvidence072.Issue> issuedFixtures;
@@ -317,6 +318,7 @@ public final class AcademyInitialCurriculum072
 	private record Scene(List<String> strata, String encounter, String policyContext, boolean ordinaryCast,
 		boolean ordinaryCallbackTrace, String executor, int statusCasts, String initialRefusal) { }
 	private record StockWearer(int profession, AcademyScenarioSpec.Gear gear) { }
+	private record NumericStateProof(String pin, Set<String> handlers) { }
 	private record RankProgram(String route, List<String> operators, List<AcademyMechanics.Binding> bindings,
 		List<AcademyMechanisticModel.Rule> rules, String directComposition, Skill rollRank, boolean nativeComposition,
 		AcademyInitialComposition072.StockProgram effectProgram, String declaredOrder) { }
@@ -332,13 +334,16 @@ public final class AcademyInitialCurriculum072
 		final boolean observationEngine = args.length > 9 && args[9].equals("--stock-observation-engine");
 		final int rankOffset = projectionOffset + (preparationEngine ? 3 : observationEngine ? 2 : 0);
 		final boolean rankPlan = args.length > rankOffset && args[rankOffset].equals("--rank-plan");
-		final int firstFit = rankOffset + (rankPlan ? 3 : 0);
+		final int numericOffset = rankOffset + (rankPlan ? 3 : 0);
+		final boolean numericProof = args.length > numericOffset && args[numericOffset].equals("--stock-numeric-proof");
+		final int firstFit = numericOffset + (numericProof ? 3 : 0);
 		require(args.length >= firstFit && (args.length - firstFit) % 2 == 0,
 			"<owned run> <catalogue> <catalogue SHA> <source wave> <wave SHA> <programme> <new output name>"
 				+ " <applicability feedback plan> <feedback plan SHA> [--private-servitor-engine <source engine JAR> <private exit proof>]"
 				+ " [--stock-preparation-engine <tested parent engine> <exact projector engine SHA>]"
 				+ " [--stock-observation-engine <exact observation engine SHA>]"
 				+ " [--rank-plan <qualified rank plan> <rank plan SHA>]"
+				+ " [--stock-numeric-proof <qualified conditional parity> <SHA>]"
 				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var catalogue = AcademyCampaign.plain(Path.of(args[1]));
@@ -366,6 +371,16 @@ public final class AcademyInitialCurriculum072
 			privateServitor ? Path.of(args[10]) : null, privateServitor ? Path.of(args[11]) : null,
 			preparationEngine ? Path.of(args[projectionOffset + 1]) : null, preparationEngine ? args[projectionOffset + 2] : "",
 			observationEngine ? args[10] : "");
+		final NumericStateProof numeric;
+		if (numericProof)
+		{
+			final var parity = AcademyCampaign.plain(Path.of(args[numericOffset + 1]));
+			final String pin = args[numericOffset + 2];
+			require(parity.startsWith(root) && !parity.equals(root), "owned conditional stock parity");
+			numeric = new NumericStateProof(pin, AcademyInitialConditionalWork072.qualifiedCallbacks(parity, pin,
+				field(source, "index"), execution.environment()));
+		}
+		else { numeric = new NumericStateProof("", Set.of()); }
 		try (var channel = FileChannel.open(root.resolve("initial-fit.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
 			var lease = AcademyReleaseLineage.exclusive(channel))
 		{
@@ -374,7 +389,7 @@ public final class AcademyInitialCurriculum072
 				? eligibleDispatch(AcademyCampaign.plain(Path.of(inputArgs[factorOffset + 1])), root, dispatchControl, field(source, "index"),
 					execution.environment(), args[2], args[4], args[8], rankSource) : Set.of();
 			final var compiler = new AcademyInitialCurriculum072(catalogue, original, wave, source, root.resolve(args[6]),
-				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, dispatchControl, factoredDispatchCandidates);
+				AcademyInitialEvidence072.issued(root), rankSource, ranks, execution, numeric, dispatchControl, factoredDispatchCandidates);
 			compiler.bindFeedback(AcademyCampaign.plain(Path.of(args[7])), args[8], source, args[4]);
 			for (int i = firstFit; i < args.length; i += 2)
 			{
@@ -626,12 +641,13 @@ public final class AcademyInitialCurriculum072
 
 	private AcademyInitialCurriculum072(Path catalogue, List<String> original, Path wave, List<String> source, Path out,
 		Map<String, AcademyInitialEvidence072.Issue> issuedFixtures, String rankSource, Map<String, AcademyNativeWorkWave072.RankOrder> qualifiedRanks,
-		AcademyInitialExecution072 execution, String dispatchControl, Set<String> factoredDispatchCandidates)
+		AcademyInitialExecution072 execution, NumericStateProof numericStateProof, String dispatchControl, Set<String> factoredDispatchCandidates)
 		throws IOException
 	{
 		this.out = out;
 		index = field(source, "index");
 		this.execution = execution;
+		this.numericStateProof = numericStateProof;
 		this.dispatchControl = dispatchControl;
 		this.factoredDispatchCandidates = factoredDispatchCandidates;
 		fitScope = AcademyInitialEvidence072.fitScope(index, execution.environment(), AcademyCampaign.trainerPin(), rankSource);
@@ -805,6 +821,13 @@ public final class AcademyInitialCurriculum072
 			row(summary, "hypothesizedProofUnits", units.size());
 			row(summary, "stockCompositionContract", AcademyMechanisticModel.DIRECT_COMPOSITION_SCHEMA);
 			row(summary, "stockBasicLaunchCompositionContract", AcademyInitialEffectOutcome072.LAUNCH_COMPOSITION);
+			row(summary, "stockNumericStateContract", AcademyConditionalEffects072.SCHEMA);
+			if (!numericStateProof.pin().isEmpty())
+			{
+				row(summary, "stockNumericStateProof", numericStateProof.pin(), String.join(",", new TreeSet<>(numericStateProof.handlers())));
+			}
+			row(summary, "observedLawSampleAndAttemptLimit", AcademyInitialObservedLaw072.SAMPLE, AcademyAdaptivePlanner.discoveryAttemptLimit(),
+				"FIXED_OUTPUT_SAMPLE_WITH_PREDECLARED_ALTERNATIVES");
 			row(summary, "stockSingleOperatorContract", AcademyMechanisticModel.SINGLE_OPERATOR_SCHEMA);
 			row(summary, "driversWithStockComposition", stockCompositionDrivers);
 			row(summary, "stockCompositionUnits", units.values().stream().filter(u -> u.work == Work.STOCK_COMPOSITION).count());
@@ -1062,6 +1085,14 @@ public final class AcademyInitialCurriculum072
 				if (shapes.isEmpty()) { throw new IllegalStateException("stock shape for " + fields[6] + " " + contract); }
 				for (var slot : shapes.values().stream().sorted(Comparator.comparing(AcademyInitialObservedLaw072.Slot::shape)).toList())
 				{
+					if (!slot.selfTransition().isEmpty() && numericStateProof.handlers().contains(slot.handler())
+						&& scene.ordinaryCallbackTrace() && fields[5].equals("ACTION")
+						&& AcademyInitialComposition072.ordinarySource(objective))
+					{
+						add(Work.STOCK_NUMERIC_STATE, slot.selfTransition(), probe.within(List.of()), 0, proof);
+						counts.merge("stockNumericStateObligations", 1, Integer::sum);
+						continue;
+					}
 					final String shaped = AcademyInitialObservedLaw072.bind(contract, slot.shape());
 					add(Work.MECHANICAL_LAW, shaped, lawProbe, minimum, proof);
 					final var stats = units.get(Work.MECHANICAL_LAW + "\n" + shaped).statDomains;
@@ -1673,7 +1704,8 @@ public final class AcademyInitialCurriculum072
 					final boolean canCheckComposition = traceable.size() >= unit.minimum
 						&& traceable.stream().flatMap(p -> p.strata().stream()).collect(java.util.stream.Collectors.toSet()).containsAll(unit.scope);
 					final var chosen = reserve(unit, orders.keySet(), canCheckComposition ? traceable : candidates);
-					if (unit.basicDistribution()) { reserveBasicAlternatives(chosen, candidates); }
+					if (unit.basicDistribution() || unit.work == Work.MECHANICAL_LAW && AcademyInitialObservedLaw072.supports(unit.contract))
+					{ reserveConditionAlternatives(chosen, candidates); }
 					final var witnesses = new HashMap<String, String>();
 					for (var p : chosen.values())
 					{
@@ -2251,7 +2283,7 @@ public final class AcademyInitialCurriculum072
 		return chosen;
 	}
 
-	private static void reserveBasicAlternatives(Map<String, Probe> chosen, List<Probe> candidates)
+	private static void reserveConditionAlternatives(Map<String, Probe> chosen, List<Probe> candidates)
 	{
 		final var twice = new HashSet<String>();
 		final var once = new HashSet<String>();
@@ -2523,6 +2555,7 @@ public final class AcademyInitialCurriculum072
 			case PRIVATE_EXECUTOR -> AcademyInitialPrivateDispatch072.VERSION;
 			case STOCK_GUARD -> AcademyInitialPrivateDispatch072.STOCK_GUARD;
 			case STOCK_SETUP_INPUT -> AcademyInitialSetupInputs072.CONTRACT;
+			case STOCK_NUMERIC_STATE -> AcademyConditionalEffects072.SCHEMA;
 			case UNAVAILABLE_EXECUTOR -> "NO_ISOLATED_NATIVE_EXECUTOR";
 			case DEFERRED_BY_EXECUTOR -> "REQUIRES_UNAVAILABLE_NATIVE_EXECUTOR";
 		};

@@ -78,7 +78,7 @@ final class AcademyInitialFamilyAgenda072
 			switch (work)
 			{
 				case UNAVAILABLE_EXECUTOR, DEFERRED_BY_EXECUTOR: return Route.EXECUTOR_REQUIRED;
-				case STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_GUARD, STOCK_SETUP_INPUT: return Route.STOCK_CONDITIONAL;
+				case STOCK_COMPOSITION, STOCK_EFFECT_PROGRAM, STOCK_GUARD, STOCK_SETUP_INPUT, STOCK_NUMERIC_STATE: return Route.STOCK_CONDITIONAL;
 				default: break;
 			}
 			if (panels.size() != Stage.values().length || panels.values().stream().anyMatch(p -> !p.reserved || p.missingWitness || p.conditions == 0))

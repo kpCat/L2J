@@ -2130,7 +2130,7 @@ public final class AcademyInitialCurriculumFit072
 		return digest(proof);
 	}
 
-	/** Freeze discovered channels only after the entire predeclared FIT panel is read. */
+	/** Read a fixed prefix of qualified outputs, using predeclared attempts for missing observations and conditions. */
 	private static ObservedLawProgress observedLawProgress(ProofInput input, MechanicalAdmission guard, Path bank, Stage stage, String scope,
 		String fitPin, String qualPin, ObservedLawPanel panel, Map<Stage, ObservedLawPanel> panels, boolean canSample,
 		List<AcademyInitialObservedLaw072.Estimate> frozen) throws IOException
@@ -2178,12 +2178,11 @@ public final class AcademyInitialCurriculumFit072
 					if (sample.size() < AcademyInitialObservedLaw072.SAMPLE) { sample.add(value); }
 					seen.computeIfAbsent(key, unused -> new HashSet<>()).add(order.fixture());
 				});
+				// Stopping depends on sample size and witnesses, independent of the values used for calibration.
+				if (canSample && completeObservedSample(values, seen, panel)) { break; }
 			}
 		}
-		if (boundary.equals("PANEL_EXHAUSTED") && !values.isEmpty()
-			&& values.entrySet().stream().allMatch(entry -> entry.getValue().size() == AcademyInitialObservedLaw072.SAMPLE
-				&& seen.getOrDefault(entry.getKey(), Set.of()).size() >= AcademyInitialCurriculum072.PARITY_FIXTURES
-				&& panel.domain(entry.getKey()).unwitnessed(seen.get(entry.getKey())).isEmpty()))
+		if (boundary.equals("PANEL_EXHAUSTED") && completeObservedSample(values, seen, panel))
 		{
 			if (fitting)
 			{
@@ -2234,6 +2233,14 @@ public final class AcademyInitialCurriculumFit072
 			out.write(nativeFrames.toString());
 		}
 		return new ObservedLawProgress(boundary, report.toString(), model, next);
+	}
+
+	private static boolean completeObservedSample(Map<String, List<Double>> values, Map<String, Set<String>> seen, ObservedLawPanel panel)
+	{
+		return !values.isEmpty() && values.entrySet().stream().allMatch(entry ->
+			entry.getValue().size() == AcademyInitialObservedLaw072.SAMPLE
+				&& seen.getOrDefault(entry.getKey(), Set.of()).size() >= AcademyInitialCurriculum072.PARITY_FIXTURES
+				&& panel.domain(entry.getKey()).unwitnessed(seen.get(entry.getKey())).isEmpty());
 	}
 
 	private static NumericProgress numericProgress(ProofInput input, MechanicalAdmission guard, Stage stage, String fitPin,

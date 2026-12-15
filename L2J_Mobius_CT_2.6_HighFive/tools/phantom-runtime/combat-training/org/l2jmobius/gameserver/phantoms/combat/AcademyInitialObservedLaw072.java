@@ -21,12 +21,12 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 /** Conditional estimates for attributed native outputs in a reserved operator panel. */
 final class AcademyInitialObservedLaw072
 {
-	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/3";
+	static final String SCHEMA = "ACADEMY_INITIAL_OBSERVED_LAW/4";
 	private static final String SHAPE_CONTRACT = "ACADEMY_OBSERVED_STOCK_SHAPE/1/";
 	static final String DOMAINS = "initial-observed-law-domains.tsv";
 	static final int SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
 
-	record Slot(String shape, EffectScope scope, String handler, int inScope, Set<String> stats)
+	record Slot(String shape, EffectScope scope, String handler, int inScope, Set<String> stats, String selfTransition)
 	{
 		boolean admitsStat(String stat) { return stats.contains("*") || stats.contains(stat); }
 	}
@@ -169,7 +169,11 @@ final class AcademyInitialObservedLaw072
 					case "handlers.skill.effects.Buff", "handlers.skill.effects.Debuff" -> Set.copyOf(binding.statDependencies());
 					default -> Set.of("*");
 				};
-				slots.put(ordinal, new Slot(shape, scope, binding.handler(), i, stats));
+				final String selfTransition = binding.execution() == AcademyMechanics.Execution.CAST
+					? AcademyConditionalEffects072.deterministicSelfCallback(rank, scope, i)
+						.map(AcademyConditionalEffects072::selfContract).orElse("")
+					: "";
+				slots.put(ordinal, new Slot(shape, scope, binding.handler(), i, stats, selfTransition));
 			}
 		}
 		return Map.copyOf(slots);
@@ -198,7 +202,8 @@ final class AcademyInitialObservedLaw072
 			if (slot == null || !slot.scope().name().equals(fields[1]) || !slot.handler().equals(fields[2])
 				|| stockOutput(rank, slot.scope(), slot.inScope(), fields)) { continue; }
 			if (fields[3].equals("STAT") && !AcademyActiveStat072.proof(objective, result, entry.getKey(), entry.getValue()).isEmpty()) { continue; }
-			final String channel = slot.shape() + output.substring(output.indexOf(':'));
+			final String channel = slot.shape() + output.substring(output.indexOf(':'), output.lastIndexOf(':') + 1)
+				+ effectRecipient(fields[5], result.metrics());
 			if (!Double.isFinite(entry.getValue()) || outputs.putIfAbsent(channel, entry.getValue()) != null)
 			{
 				// Two scopes cannot be silently averaged into one sample for this output.
@@ -206,6 +211,19 @@ final class AcademyInitialObservedLaw072
 			}
 		}
 		return Map.copyOf(outputs);
+	}
+
+	/** Scope a value to its native participant instead of the observing player's perspective. */
+	static String effectRecipient(String attributed, Map<String, Double> metrics)
+	{
+		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d);
+		final double source = metrics.getOrDefault("primitiveSourceId", -1d);
+		final double target = metrics.getOrDefault("primitiveTargetId", -1d);
+		if (attributed.equals("SOURCE") || attributed.equals("OWNER") && owner > 0 && owner == source)
+		{ return "EFFECT_SOURCE"; }
+		if (attributed.equals("TARGET") || attributed.equals("OWNER") && owner > 0 && owner == target)
+		{ return "SELECTED_TARGET"; }
+		return attributed;
 	}
 
 	private static boolean stockOutput(Skill rank, EffectScope scope, int inScope, String[] output)

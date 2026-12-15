@@ -49,6 +49,41 @@ public final class AcademyInitialConditionalWork072
 
 	private record Bound(Skill rank, Callback callback) { }
 
+	static Set<String> qualifiedCallbacks(Path proof, String pin, String index, String environment) throws IOException
+	{
+		final var summary = manifest(proof, pin, AcademyInitialNativeReduction072.SCHEMA);
+		final var base = field(summary, "base").split("\t", 4);
+		require(base.length == 4 && base[2].equals(index) && base[3].equals(environment) && field(summary, "newCourseReceipts").equals("0")
+			&& field(summary, "modelScope").equals(AcademyConditionalEffects072.SCHEMA + "\tIMPACT_STATE_PROVIDED\tNATIVE_ANCHOR_RETAINED\tNO_COURSE_CREDIT"),
+			"conditional parity must bind the exact index and observation environment");
+		final String allowed = field(summary, "qualifiedCallbacks");
+		final var qualified = allowed.isEmpty() ? Set.<String>of() : Set.of(allowed.split(",", -1));
+		final var fixtures = new HashMap<String, Set<String>>();
+		final var cases = new HashMap<String, Set<String>>();
+		try (var in = reader(table(proof, summary, "conditional-parity.tsv")))
+		{
+			header(in, "handler", "stage", "driver", "fixture", "rank", "field", "fraction", "before", "modeled", "stockScope", "result");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var fields = line.split("\t", -1);
+				require(fields.length == 11, "complete conditional parity record");
+				if (!qualified.contains(fields[0])) { continue; }
+				final Stage stage = Stage.valueOf(fields[1]);
+				final boolean saturated = fields[6].equals("1.0");
+				final double before = Double.parseDouble(fields[7]), expected = Double.parseDouble(fields[8]);
+				final double nativeValue = Double.parseDouble(fields[9]);
+				require(fields[3].matches("[0-9a-f]{64}") && "MATCHED".equals(fields[10]) && Double.isFinite(before)
+					&& Double.isFinite(expected) && expected == nativeValue && (saturated ? expected == before : expected > before)
+					&& fixtures.computeIfAbsent(fields[0], unused -> new HashSet<>()).add(fields[3])
+					&& cases.computeIfAbsent(fields[0], unused -> new HashSet<>()).add(stage + "/" + saturated),
+					"independent stock parity for a progressing and saturated resource in every phase");
+			}
+		}
+		require(qualified.stream().allMatch(handler -> cases.getOrDefault(handler, Set.of()).size() == 2 * Stage.values().length),
+			"every compiled conditional resource has complete stock parity");
+		return qualified;
+	}
+
 	public static void main(String[] args)
 	{
 		int exit = 1;
@@ -120,7 +155,11 @@ public final class AcademyInitialConditionalWork072
 					Integer.parseInt(f[4]), f[8], Integer.parseInt(f[7]));
 				final Bound binding = bind(order, contracts.get(order.unit()), bindingCache, unsupported);
 				if (binding == null) { continue; }
-				if (order.repeat() > 0) { candidates.add(order); }
+				if (order.repeat() > 0)
+				{
+					// Shaped observation panels retain their sealed native sample. The compiler binds the proved payload separately.
+					if (AcademyInitialObservedLaw072.boundShape(contracts.get(order.unit())).isEmpty()) { candidates.add(order); }
+				}
 				else if (binding.rank().getEffects(binding.callback().scope()).size() == 1)
 				{
 					panel.computeIfAbsent(binding.callback().handler(), unused -> new TreeMap<>())
@@ -211,6 +250,23 @@ public final class AcademyInitialConditionalWork072
 		if (rank != null)
 		{
 			final var bindings = AcademyMechanics.bindings(rank);
+			if (!AcademyInitialObservedLaw072.boundShape(contract).isEmpty())
+			{
+				final var slots = AcademyInitialObservedLaw072.slots(contract, rank, bindings);
+				if (slots.size() == 1)
+				{
+					final var slot = slots.values().iterator().next();
+					final var callback = AcademyConditionalEffects072.deterministicSelfCallback(rank, slot.scope(), slot.inScope());
+					if (callback.isPresent())
+					{
+						final var bound = new Bound(rank, callback.get());
+						known.put(key, bound);
+						return bound;
+					}
+				}
+				unsupported.add(key);
+				return null;
+			}
 			if (bindings.stream().filter(binding -> AcademyInitialCurriculum072.bindingKey(binding).equals(contract)).count() != 1)
 			{
 				unsupported.add(key);

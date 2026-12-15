@@ -5,11 +5,13 @@ import java.util.Optional;
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.handler.EffectHandler;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 
 /**
  * Evaluate an admitted instantaneous state transition on private actors. The loaded
@@ -82,6 +84,28 @@ final class AcademyConditionalEffects072
 		return field != null && effect.isInstant() && !effect.hasAttachCondition()
 			&& effect.getClass() == EffectHandler.getInstance().getHandler(handler)
 			? Optional.of(new Callback(scope, index, handler, field)) : Optional.empty();
+	}
+
+	/** The conditional payload on an admitted owner. Cast admission and other callbacks keep their own obligations. */
+	static Optional<Callback> deterministicSelfCallback(Skill rank, EffectScope scope, int index)
+	{
+		final var numeric = callback(rank, scope, index);
+		if (numeric.isEmpty() || scope != EffectScope.SELF && rank.getTargetType() != TargetType.SELF
+			|| !rank.isActive() || rank.isGMSkill() || rank.isTriggeredSkill() || rank.isChanneling() || rank.isToggle())
+		{ return Optional.empty(); }
+		final var effect = rank.getEffects(scope).get(index);
+		try
+		{
+			// The parent instant effect can still refuse admission. This callback itself has no random roll.
+			return effect.getClass().getMethod("calcSuccess", Creature.class, Creature.class, Skill.class).getDeclaringClass() == AbstractEffect.class
+				? numeric : Optional.empty();
+		}
+		catch (NoSuchMethodException incompatibleHandler) { return Optional.empty(); }
+	}
+
+	static String selfContract(Callback callback)
+	{
+		return String.join("/", SCHEMA, "ADMITTED_OWNER", callback.scope().name(), callback.handler(), callback.field().name());
 	}
 
 	/**
