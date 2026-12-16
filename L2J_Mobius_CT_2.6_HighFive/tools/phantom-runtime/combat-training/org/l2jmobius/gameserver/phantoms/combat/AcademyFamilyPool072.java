@@ -110,6 +110,31 @@ final class AcademyFamilyPool072 implements AutoCloseable
 
 	static Result cleanupAbort() { return new Result(AcademyCampaign.CLEANUP_ABORT, List.of(), 0, 0, 0); }
 	static Result ownerLost() { return new Result("ABORTED_OWNER_LOST", List.of(), 0, 0, 0); }
+	static Result raidRefusal() { return new Result("UNSUPPORTED_RAID_RECOVERY_REFUSAL", List.of(), 0, 0, 0); }
+
+	// The pinned trainer appended combat diagnostics (including boolean literals) to the refusal code.
+	// Only its empty refused() result can be reconstructed. A malformed measurement stays fatal.
+	static boolean malformedRefusal(IllegalArgumentException failure)
+	{
+		if (!"ACADEMY_NATIVE_RESULT".equals(failure.getMessage()) || failure.getCause() != null || failure.getSuppressed().length != 0)
+		{ return false; }
+		final var frames = failure.getStackTrace();
+		int i = 0;
+		while (i < frames.length && frames[i].getClassName().equals(Result.class.getName()) && frames[i].getMethodName().equals("<init>")) { i++; }
+		return i > 0 && i < frames.length && frames[i].getClassName().equals(AcademyScenario066.class.getName())
+			&& frames[i].getMethodName().equals("refused");
+	}
+
+	private static Result observePrimitive(Job job, AcademyObjectivePlan.Objective objective) throws Exception
+	{
+		try { return AcademyScenario066.observeInitialPrimitive(job.recipe(), objective); }
+		catch (IllegalArgumentException failure)
+		{
+			if (job.recipe().setup() == null || !job.recipe().setup().pairedRaidRecovery() || !malformedRefusal(failure)) { throw failure; }
+			System.err.println("ACADEMY_RAID_RECOVERY_REFUSAL credit=NONE fixture=" + objective.fixturePin());
+			return raidRefusal();
+		}
+	}
 
 	synchronized void pageCommitted(int next) throws IOException
 	{
@@ -274,7 +299,7 @@ final class AcademyFamilyPool072 implements AutoCloseable
 				Result result;
 				try
 				{
-					if (rank == null) { result = AcademyScenario066.observeInitialPrimitive(job.recipe(), objective); }
+					if (rank == null) { result = observePrimitive(job, objective); }
 					else
 					{
 						final var prepared = AcademyScenario066.observeInitialPreparedPrimitive(job, objective, rank);

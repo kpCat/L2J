@@ -46,6 +46,24 @@ public final class AcademyInitialEvidence072Checks
 			final var lost = AcademyFamilyPool072.ownerLost();
 			require(lost.outcome().equals("ABORTED_OWNER_LOST") && lost.opening() == null && lost.atoms().isEmpty()
 				&& lost.actions().isEmpty() && lost.metrics().isEmpty() && lost.elapsedMillis() == 0, "worker loss carries no evidence");
+			try
+			{
+				new AcademyCampaign.Result("UNSUPPORTED_EXACT_RAID_PAIR_FIRST_FALL_DIST_30_HP_100_LOS_true_ATTACKABLE_false", List.of(), 0, 0, 0);
+				throw new AssertionError("invalid refusal must still fail result validation");
+			}
+			catch (IllegalArgumentException invalid)
+			{
+				require(!AcademyFamilyPool072.malformedRefusal(invalid), "unrelated result validation stays fatal");
+				final var frames = invalid.getStackTrace();
+				frames[frames.length - 1] = new StackTraceElement(AcademyScenario066.class.getName(), "refused", null, -1);
+				invalid.setStackTrace(frames);
+				require(AcademyFamilyPool072.malformedRefusal(invalid), "pinned trainer refused an invalid code");
+				invalid.addSuppressed(new IOException("cleanup"));
+				require(!AcademyFamilyPool072.malformedRefusal(invalid), "never mask a suppressed failure");
+			}
+			final var refusal = AcademyFamilyPool072.raidRefusal();
+			require(refusal.outcome().equals("UNSUPPORTED_RAID_RECOVERY_REFUSAL") && refusal.opening() == null
+				&& refusal.atoms().isEmpty() && refusal.actions().isEmpty() && refusal.metrics().isEmpty(), "raid refusal carries no evidence");
 			final String eof = "java.util.concurrent.ExecutionException: java.util.concurrent.ExecutionException: java.io.EOFException";
 			require(AcademyFamilyScheduler072.workerEof("warning\r\n" + eof + "\r\n")
 				&& !AcademyFamilyScheduler072.workerEof(eof + "\nother failure") && !AcademyFamilyScheduler072.workerEof("java.io.EOFException"),

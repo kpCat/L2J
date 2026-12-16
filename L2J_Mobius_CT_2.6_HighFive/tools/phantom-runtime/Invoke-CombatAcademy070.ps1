@@ -20,6 +20,7 @@ param(
     [ValidatePattern('^[a-f0-9]{64}$')][string]$FamilyPoolSha,
     [ValidateRange(1,16)][int]$FamilyWorkers = 4,
     [ValidatePattern('^[a-f0-9]{64},[a-f0-9]{64},[a-f0-9]{64}$')][string]$FamilyCleanup,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$FamilyRefusalUnit,
     [string]$ReleasePartialStage,
     [ValidatePattern('^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$')][string]$ReleaseSegment
 )
@@ -1770,8 +1771,21 @@ function Start-FamilySlice([string]$Java, $Family, $Cursor, [string]$Cleanup) {
                 throw 'Не подтверждена утрата владельца прерванной выдачи FIT.'
             }
         }
+        if ($FamilyRefusalUnit) {
+            $old = Read-Json $launchPath
+            $activity = Read-FamilyActivity $Family $failed
+            if ($eof -or $Cursor.phase -cne 'QUALIFICATION' -or !$activity -or $activity.phase -cne 'QUALIFICATION' -or
+                $old.identity.pid -ne $view.identity.pid -or $old.identity.started -ne $view.identity.started -or
+                $old.familyPool.sha -cne $failed.family.scheduler -or $old.familyPool.workers -ne $failed.family.workers -or
+                $old.familyPool.selection -cne $Family.selection -or $view.releaseSelection -cne $Family.selection -or
+                (Live-Process $old.standby) -or [IO.File]::Exists($stopFile) -or
+                [IO.File]::Exists((Join-Path (Family-SlicePath $Family $failed.family.slice) 'STOP'))) {
+                throw 'Не подтверждена прерванная выдача QUALIFICATION для восстановления рейдовой пары.'
+            }
+        }
         $recovery = @("-Dphantom.academy.cleanupClaim=$Cleanup","-Dphantom.academy.cleanupError=$diagnostic") + $arguments
         if ($eof) { $recovery = @('-Dphantom.academy.cleanupEof=true') + $recovery }
+        if ($FamilyRefusalUnit) { $recovery = @("-Dphantom.academy.refusalUnit=$FamilyRefusalUnit") + $recovery }
         Push-Location -LiteralPath $Family.game
         try {
             $answer = @(& $Java @recovery)
@@ -1780,7 +1794,7 @@ function Start-FamilySlice([string]$Java, $Family, $Cursor, [string]$Cleanup) {
             }
         } finally { Pop-Location }
         Write-Json (Join-Path $program "family-cleanup-$($failed.token).json") @{
-            operation=$failed; recovery=$Cleanup; scheduler=$Family.pool.sha; credit='NONE'
+            operation=$failed; recovery=$Cleanup; scheduler=$Family.pool.sha; credit='NONE'; refusalUnit=$FamilyRefusalUnit
         }
         if ($eof) {
             $failed.finished = $true
@@ -2886,6 +2900,9 @@ try {
     $record = @{token=$token; operation=$Action; identity=$null}
     if ($releaseLaunch) { $record.release = $releaseLaunch }
     if ($FamilyCleanup -and !$FamilyPoolSha) { throw 'Для восстановления требуется проверенный пул Академии.' }
+    if ($FamilyRefusalUnit -and (!$FamilyCleanup -or $Action -ne 'ResumeProgram')) {
+        throw 'Для восстановления отказа рейдовой пары нужны ResumeProgram и точная заявка FamilyCleanup.'
+    }
     if ($FamilyPoolSha) {
         if (!$releaseLaunch) { throw 'Пул требует выбранной версии программы.' }
         $record.familyPool = @{sha=$FamilyPoolSha; workers=$FamilyWorkers; selection=$releaseLaunch.selection}

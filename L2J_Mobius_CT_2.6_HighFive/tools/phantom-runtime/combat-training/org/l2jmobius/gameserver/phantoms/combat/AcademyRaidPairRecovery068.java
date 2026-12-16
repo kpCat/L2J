@@ -55,7 +55,7 @@ final class AcademyRaidPairRecovery068
 		{ throw new AcademyActors.Unsupported("EXACT_RAID_PAIR_RECOVERY_SPACING"); }
 		final double firstContact = defeat(lead, first, Math.min(deadline, start + TimeUnit.SECONDS.toNanos(9)), cancelled);
 		if (!first.isDead())
-		{ throw new AcademyActors.Unsupported("EXACT_RAID_PAIR_FIRST_FALL_" + combatState(lead, first)); }
+		{ throw new AcademyActors.Unsupported("EXACT_RAID_PAIR_FIRST_FALL:" + combatState(lead, first)); }
 		final long fallenAt = System.nanoTime();
 		final long recoveryAt = fallenAt + TimeUnit.MILLISECONDS.toNanos(RaidPairRecovery.RECOVERY_MILLIS);
 		if (recoveryAt >= deadline) { throw new AcademyActors.Unsupported("EXACT_RAID_PAIR_RECOVERY_BUDGET"); }
@@ -78,7 +78,7 @@ final class AcademyRaidPairRecovery068
 			final var hit = AcademyRaidReinforcement068.hitThatDamages(striker, second,
 				Math.min(recoveryAt, fallenAt + TimeUnit.SECONDS.toNanos(9)), cancelled);
 			if (hit == null)
-			{ throw new AcademyActors.Unsupported("EXACT_RAID_PAIR_SURVIVOR_CONTACT_" + combatState(striker, second)); }
+			{ throw new AcademyActors.Unsupported("EXACT_RAID_PAIR_SURVIVOR_CONTACT:" + combatState(striker, second)); }
 			secondContact = hit.hp();
 		}
 

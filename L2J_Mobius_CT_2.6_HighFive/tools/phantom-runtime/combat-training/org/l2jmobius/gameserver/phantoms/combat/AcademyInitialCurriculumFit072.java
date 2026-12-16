@@ -546,8 +546,10 @@ class AcademyFamilyScheduler072
 			final String recovery = System.getProperty("phantom.academy.cleanupClaim");
 			if (recovery != null)
 			{
-				require(curriculum && curriculumStart.pass() == FamilyPass.FIT, "only an interrupted primitive FIT issue can be recovered");
-				recoverCleanup(proofInput, bank, recovery);
+				final String refusalUnit = System.getProperty("phantom.academy.refusalUnit");
+				require(curriculum && curriculumStart.pass() == (refusalUnit == null ? FamilyPass.FIT : FamilyPass.QUALIFICATION),
+					"recovery must match the interrupted primitive phase");
+				recoverCleanup(proofInput, bank, recovery, refusalUnit);
 				return;
 			}
 			if (initialBatch)
@@ -1361,7 +1363,7 @@ class AcademyFamilyScheduler072
 
 	// Explicit operator recovery. A claim is never removed or executed twice. The failed process
 	// must have exited and its original diagnostic and exact issued job must both be identified.
-	private static void recoverCleanup(ProofInput input, Path bank, String recovery) throws Exception
+	private static void recoverCleanup(ProofInput input, Path bank, String recovery, String refusalUnit) throws Exception
 	{
 		final String[] pins = recovery.split(",", -1);
 		require(pins.length == 3 && Arrays.stream(pins).allMatch(pin -> pin.matches("[a-f0-9]{64}")), "fixture, claim and error pins");
@@ -1369,37 +1371,58 @@ class AcademyFamilyScheduler072
 		require(Files.size(error) <= 4 * 1024 * 1024 && digest(error).equals(pins[2]), "exact worker diagnostic");
 		final String diagnostic = new String(Files.readAllBytes(error), StandardCharsets.ISO_8859_1);
 		final boolean eof = Boolean.getBoolean("phantom.academy.cleanupEof");
-		require(eof ? workerEof(diagnostic) : diagnostic.contains("ACADEMY_WORKER_QUARANTINED") && diagnostic.contains("NATIVE_WORK_DRAIN_TIMEOUT")
-			&& diagnostic.contains("cast-launch:RESERVED") && diagnostic.contains("observeInitialPrimitive"), "native cleanup incident");
+		final boolean refusal = refusalUnit != null;
+		final Stage stage = refusal ? Stage.QUALIFICATION : Stage.FIT;
 		final var issue = AcademyInitialEvidence072.issued(input.root()).get(pins[0]);
-		require(issue != null && issue.stage() == Stage.FIT && issue.plan().equals(input.plan())
-			&& issue.scope().equals(input.fitScope()), "original FIT issue");
+		require(issue != null && issue.stage() == stage && issue.plan().equals(input.plan()), "original primitive issue");
+		String scope = input.fitScope();
+		if (refusal)
+		{
+			require(!eof && refusalUnit.matches("[a-f0-9]{64}") && diagnostic.contains("java.lang.IllegalArgumentException: ACADEMY_NATIVE_RESULT")
+				&& diagnostic.contains("AcademyCampaign$Result.<init>(") && diagnostic.contains("AcademyScenario066.refused(")
+				&& diagnostic.contains("AcademyScenario066.observeInitialPrimitive(") && diagnostic.contains("AcademyFamilyScheduler072.advanceObservedLaw(")
+				&& diagnostic.contains("ACADEMY_DISCOVERY_PLAN worker reported a native failure"), "invalid native refusal diagnostic");
+			// The fixture issue may name an earlier shared reader. Rebuild this reader's solo scope from its frozen FIT proof.
+			final var family = input.withUnit(refusalUnit, input.reader());
+			final String fitPin = frozenObservedLaw(family, input.root().resolve("initial-observed-law-proofs"), Stage.FIT, "-");
+			require(!fitPin.isEmpty(), "frozen observed law before qualification");
+			scope = observedLawScope(family, stage, fitPin, "-");
+		}
+		else
+		{
+			require(issue.scope().equals(scope), "original FIT scope");
+			require(eof ? workerEof(diagnostic) : diagnostic.contains("ACADEMY_WORKER_QUARANTINED") && diagnostic.contains("NATIVE_WORK_DRAIN_TIMEOUT")
+				&& diagnostic.contains("cast-launch:RESERVED") && diagnostic.contains("observeInitialPrimitive"), "native cleanup incident");
+		}
 		final var claim = AcademyCampaign.plain(bank.resolve(pins[1] + ".claim"));
 		require(Files.isRegularFile(claim, NOFOLLOW_LINKS) && Files.size(claim) == 0
+			&& Files.notExists(bank.resolve(pins[1] + ".tsv"), NOFOLLOW_LINKS)
 			&& Files.notExists(bank.resolve(pins[1] + ".preflight"), NOFOLLOW_LINKS), "unconsumed native claim");
 		try (var in = reader(input.orderTable()))
 		{
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
-				if (f.length != 9 || !f[0].equals("FIT") || !f[1].equals("PRIMITIVE") || !f[3].equals(pins[0])) { continue; }
-				final var order = decodeOrder(f, input.index(), Stage.FIT, Long.parseLong(f[5]));
+				if (f.length != 9 || !f[0].equals(stage.name()) || !f[1].equals("PRIMITIVE") || !f[3].equals(pins[0])
+					|| refusal && !List.of(f[8].split(",")).contains(refusalUnit)) { continue; }
+				final var order = decodeOrder(f, input.index(), stage, Long.parseLong(f[5]));
 				final var block = input.resolve(List.of(order)).getFirst();
 				final var job = block.job(false);
-				if (!observationKey(issue.scope(), block, job).equals(pins[1])) { continue; }
+				if (!observationKey(scope, block, job).equals(pins[1])) { continue; }
 				require(block.preparedRank() == null, "original plain primitive");
-				final var aborted = eof ? AcademyFamilyPool072.ownerLost() : AcademyFamilyPool072.cleanupAbort();
-				final var body = AcademyCampaignWorker.encode(issue.scope(), job, aborted);
-				AcademyCampaignWorker.decode(body, issue.scope(), job);
+				require(!refusal || job.recipe().setup() != null && job.recipe().setup().pairedRaidRecovery(), "paired raid recovery job");
+				final var aborted = refusal ? AcademyFamilyPool072.raidRefusal() : eof ? AcademyFamilyPool072.ownerLost() : AcademyFamilyPool072.cleanupAbort();
+				final var body = AcademyCampaignWorker.encode(scope, job, aborted);
+				AcademyCampaignWorker.decode(body, scope, job);
 				AcademyCourseStorage.seal(bank.resolve(pins[1] + ".tsv"), CombatTrainingCourseLedger.seal(
 					new Forecast("-", "-", "-").encode("") + body), AcademyCampaign.RESULT_LIMIT + 256);
-				require(readObservation(bank, issue.scope(), block, false).result().outcome().equals(aborted.outcome()),
+				require(readObservation(bank, scope, block, false).result().outcome().equals(aborted.outcome()),
 					"aborted observation carries no credit");
 				System.out.println("ACADEMY_CLEANUP_RECOVERED claim=" + pins[1] + " credit=NONE");
 				return;
 			}
 		}
-		throw new IOException("cleanup claim not in sealed FIT agenda");
+		throw new IOException("cleanup claim not in sealed " + stage + " agenda");
 	}
 
 	private static int advanceOne(InitialFamily item, Path bank, Path result, int allowance,
@@ -2791,6 +2814,12 @@ class AcademyFamilyScheduler072
 			AcademyInitialObservedLaw072.privateBoundary(guard.contract()));
 	}
 
+	private static String observedLawScope(ProofInput input, Stage stage, String fitPin, String qualPin)
+	{
+		return stage == Stage.FIT ? input.fitScope() : PhantomCombatScenarioGenerator.digest(String.join("\n",
+			AcademyInitialObservedLaw072.SCHEMA, input.plan(), input.reader(), input.unit(), stage.name(), fitPin, qualPin));
+	}
+
 	private static int advanceObservedLaw(ProofInput input, MechanicalAdmission guard, Path bank, Path output, int limit,
 		AcademyActors.WorldBaseline idle, Stage observedPhase) throws Exception
 	{
@@ -2813,8 +2842,7 @@ class AcademyFamilyScheduler072
 				if (observedPhase != null && stage.ordinal() > observedPhase.ordinal()) { break; }
 				final var proof = proofPath(input, proofs, stage);
 				final boolean frozenAtEntry = Files.exists(proof, NOFOLLOW_LINKS);
-				final String scope = stage == Stage.FIT ? input.fitScope() : PhantomCombatScenarioGenerator.digest(String.join("\n",
-					AcademyInitialObservedLaw072.SCHEMA, input.plan(), input.reader(), input.unit(), stage.name(), fitPin, qualPin));
+				final String scope = observedLawScope(input, stage, fitPin, qualPin);
 				final int before = consumed;
 				final var panel = panels.get(stage);
 				var progress = observedLawProgress(input, guard, bank, stage, scope, fitPin, qualPin, panel, panels, canSample, model);
