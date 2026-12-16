@@ -16,6 +16,8 @@ import org.l2jmobius.gameserver.model.events.EventType;
 import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureAttackAvoid;
 import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureDamageDealt;
 import org.l2jmobius.gameserver.model.events.listeners.ConsumerEventListener;
+import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -83,6 +85,11 @@ public final class AcademyNative062Checks
 			{
 				AcademyActors.bootstrap(game, geo);
 				checkEarnedCastDrain();
+			}
+			else if (args[2].equals("private-inventory-retire"))
+			{
+				AcademyActors.bootstrap(game, geo);
+				checkPrivateInventoryRetire();
 			}
 			else if (args[2].equals("ranged-opening"))
 			{
@@ -304,6 +311,33 @@ public final class AcademyNative062Checks
 		System.out.println("ACADEMY_PRIVATE_DEATH nativeNpcKill=true inventoryDrops=0 worldCleanup=true");
 	}
 
+	private static void checkPrivateInventoryRetire() throws Exception
+	{
+		final int before = World.getInstance().getVisibleObjectsCount();
+		final var stored = new java.util.concurrent.atomic.AtomicBoolean();
+		final var stopped = new java.util.concurrent.atomic.AtomicBoolean();
+		final Item returned;
+		try (var scene = AcademyActors.open("coliseum", new int[] { 0 }, new int[0], 8, 1, 64, "ordinary"))
+		{
+			final var player = scene.left().getFirst();
+			// Beast Farm can return a picked-up item outside AcademyActors.add.
+			returned = new Item(15474)
+			{
+				@Override public void updateDatabase(boolean force) { stored.set(true); }
+				@Override public void stopAllTasks() { super.stopAllTasks(); stopped.set(true); }
+			};
+			returned.setCount(1);
+			if (player.getInventory().addItem(ItemProcessType.REWARD, returned, player, null) != returned)
+			{ throw new AssertionError("Private spice fixture refused"); }
+			stored.set(false);
+			stopped.set(false);
+		}
+		if (stored.get() || !stopped.get() || World.getInstance().findObject(returned.getObjectId()) != null
+			|| World.getInstance().getVisibleObjectsCount() != before || DatabaseFactory.isInitialized())
+		{ throw new AssertionError("Private item retirement: store=" + stored.get() + " stopped=" + stopped.get()); }
+		System.out.println("ACADEMY_PRIVATE_INVENTORY store=false stopped=true worldCleanup=true");
+	}
+
 	private static void checkEarnedCastDrain() throws Exception
 	{
 		final int worldBefore = World.getInstance().getVisibleObjectsCount();
@@ -318,13 +352,13 @@ public final class AcademyNative062Checks
 			PlayerNativeWork.run(player, "ACADEMY_EARNED_DRAIN_FIXTURE", () ->
 			{
 				final var future = PlayerNativeWork.schedule(opponent, List.of(player), "cast-launch", PlayerNativeWork.Semantics.EARNED,
-					() -> retired.set(PlayerNativeWork.current(owner) != null), 6500);
+					() -> retired.set(PlayerNativeWork.current(owner) != null), 20000);
 				if (future == null || future.isDone()) { throw new AssertionError("Earned cast launch was not reserved"); }
 			});
 		}
 		if (!retired.get() || World.getInstance().getVisibleObjectsCount() != worldBefore || DatabaseFactory.isInitialized())
 		{ throw new AssertionError("Earned cast launch did not retire under its owner before private World cleanup"); }
-		System.out.println("ACADEMY_EARNED_CAST_DRAIN scheduledDelayMs=6500 retired=true worldCleanup=true");
+		System.out.println("ACADEMY_EARNED_CAST_DRAIN scheduledDelayMs=20000 retired=true worldCleanup=true");
 	}
 
 	private static void checkOffline()

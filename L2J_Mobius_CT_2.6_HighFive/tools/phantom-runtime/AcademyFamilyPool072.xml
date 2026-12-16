@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project name="AcademyFamilyPool072" default="pool">
+    <!-- Build only the scheduler and its pipe worker. The selected trainer and engine stay first. -->
+    <target name="pool">
+        <fail unless="academy.run" />
+        <fail unless="academy.oldTrainer" />
+        <fail unless="academy.engine" />
+        <fail unless="academy.dependencies" />
+        <fail message="Use a marked empty pool output inside the isolated run">
+            <condition><or>
+                <not><available file="${academy.run}/.codex-owned.json" /></not>
+                <available file="${academy.run}/pool" />
+            </or></condition>
+        </fail>
+        <property name="out" location="${academy.run}/pool" />
+        <property name="combat" value="org/l2jmobius/gameserver/phantoms/combat" />
+        <path id="native">
+            <pathelement location="${academy.oldTrainer}" />
+            <pathelement location="${academy.engine}" />
+            <fileset dir="${academy.dependencies}" includes="*.jar" />
+        </path>
+        <mkdir dir="${out}/bin" />
+        <javac srcdir="combat-training" destdir="${out}/bin" sourcepath="" release="25"
+               encoding="UTF-8" includeantruntime="false" classpathref="native">
+            <include name="${combat}/AcademyFamilyPool072.java" />
+            <include name="${combat}/AcademyInitialCurriculumFit072.java" />
+            <include name="${combat}/AcademyInitialEvidence072Checks.java" />
+        </javac>
+        <java fork="true" failonerror="true" classname="org.l2jmobius.gameserver.phantoms.combat.AcademyInitialEvidence072Checks">
+            <classpath><pathelement location="${out}/bin" /><path refid="native" /></classpath>
+            <jvmarg value="-Djava.io.tmpdir=${out}" />
+            <arg value="--family-curriculum" />
+        </java>
+        <jar destfile="${out}/AcademyFamilyPool.jar" basedir="${out}/bin" duplicate="fail">
+            <include name="${combat}/AcademyFamilyPool072*.class" />
+            <include name="${combat}/AcademyFamilyScheduler072*.class" />
+        </jar>
+    </target>
+</project>

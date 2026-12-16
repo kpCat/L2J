@@ -20,8 +20,8 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Prob
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Unit;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work;
-import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculumFit072.CurriculumProgress;
-import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculumFit072.FamilyPass;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyFamilyScheduler072.CurriculumProgress;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyFamilyScheduler072.FamilyPass;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Evidence contracts and bounded checks of native phase boundaries. */
@@ -36,6 +36,13 @@ public final class AcademyInitialEvidence072Checks
 		}
 		if (args.length == 1 && args[0].equals("--family-curriculum"))
 		{
+			require(AcademyFamilyPool072.batches(List.of(Set.of("a"), Set.of("b"), Set.of("a", "c"), Set.of("c")))
+				.equals(List.of(List.of(0, 1), List.of(2), List.of(3))), "shared fixture must be observed once and in order");
+			require(AcademyFamilyPool072.capacity(16, 16, 128L << 30, .1) == 16
+				&& AcademyFamilyPool072.capacity(16, 16, 4L << 30, .1) == 0
+				&& AcademyFamilyPool072.capacity(16, 16, 128L << 30, .98) == 0, "worker budget must honor CPU and memory");
+			require(AcademyFamilyPool072.cleanupAbort().outcome().equals("ABORTED_NATIVE_CLEANUP")
+				&& AcademyFamilyPool072.cleanupAbort().atoms().isEmpty(), "quarantine has zero evidence");
 			var progress = new CurriculumProgress(FamilyPass.FIT, 0, 0);
 			for (var phase : List.of(FamilyPass.FIT, FamilyPass.QUALIFICATION, FamilyPass.BLIND, FamilyPass.INDEPENDENT, FamilyPass.STOCK_APPLICATION))
 			{

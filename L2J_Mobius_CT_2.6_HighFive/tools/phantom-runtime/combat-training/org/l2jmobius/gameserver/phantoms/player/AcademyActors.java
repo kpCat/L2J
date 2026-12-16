@@ -1907,8 +1907,12 @@ public final class AcademyActors implements AutoCloseable
 
 	private static void clearInventory(org.l2jmobius.gameserver.model.itemcontainer.Inventory inv)
 	{
+		// A native pickup can return a stock Item. ItemContainer.deleteMe also persists it and its variables.
+		if (!DatabaseFactory.isDisabledForProcess()) { throw new IllegalStateException("ACADEMY_PRIVATE_INVENTORY_REQUIRED"); }
 		final var remaining = List.copyOf(inv.getItems());
-		inv.deleteMe();
+		for (var item : remaining) { item.stopAllTasks(); }
+		for (var item : remaining) { World.getInstance().removeObject(item); }
+		inv.getItems().clear();
 		for (var item : remaining) { IdManager.getInstance().releaseId(item.getObjectId()); }
 	}
 
@@ -1998,7 +2002,8 @@ public final class AcademyActors implements AutoCloseable
 			for (var owner : owners) { cleanup(failures, () -> stopPlayer(owner)); }
 			for (var party : parties) { cleanup(failures, party::disbandParty); }
 			// An aborted native cast still owns its earned callback until the stock scheduler retires it.
-			final long drainDeadline = System.nanoTime() + RETIRE_TIMEOUT_NANOS;
+			// A reserved Party Recall can take 20 s before cast-speed modifiers. Never cancel earned work.
+			final long drainDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(75);
 			for (var owner : owners) { cleanup(failures, () -> removePlayer(owner, drainDeadline)); }
 			for (var monster : monsters.reversed())
 			{

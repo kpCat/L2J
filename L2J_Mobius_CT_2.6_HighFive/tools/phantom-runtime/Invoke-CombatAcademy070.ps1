@@ -16,6 +16,9 @@ param(
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseAuthoritySha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseVerifierSha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseIntentSha,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$FamilyPoolSha,
+    [ValidateRange(1,16)][int]$FamilyWorkers = 4,
+    [ValidatePattern('^[a-f0-9]{64},[a-f0-9]{64},[a-f0-9]{64}$')][string]$FamilyCleanup,
     [string]$ReleasePartialStage,
     [ValidatePattern('^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$')][string]$ReleaseSegment
 )
@@ -380,6 +383,15 @@ function Test-AcademyOperator {
         throw 'Перепутаны остаток исходных целей и резерв нативных попыток.'
     }
     'ACADEMY_072_FAMILY_PROGRESS_OK remaining=319067 reserve=1385 writes=0'
+    if (!$page.Contains('Нативная работа') -or $page.IndexOf('Нативная работа') -gt $page.IndexOf('Удовлетворено исходных') -or
+        !$page.Contains('1,07%') -or !$page.Contains('Текущий темп')) { throw 'Потеряна сводка первого прохода.' }
+    $blocked = Write-Progress 'BLOCKED_ERROR' 'Ошибка' 'families' @{} $example $null 10 0 -PreviewOnly
+    if (!$blocked.Contains('Прогноз приостановлен')) { throw 'Показан прогноз остановленного курса.' }
+    $speedCheck = Render-FamilyProgress 'FAMILY_RUNNING' $clock 103 $mixedPlan.modelPlan $script:familyProgress @{attempts=5; phase='FIT'} @(
+        @{at=$clock.ToUnixTimeSeconds()-120; native=10; plan=$mixedPlan.modelPlan.pin})
+    if (!$speedCheck.Contains('300 / ч') -or !$speedCheck.Contains('≈ 5 ч') -or !$speedCheck.Contains('1,43%')) {
+        throw 'Темп, доля работы или прогноз расходятся с фактическим приростом.'
+    }
     $mixedFields[23] = '9'
     $stalePrice = $false
     try { $null = Read-ReleaseExecution @($trainingRecord,($mixedFields -join [char]9),($successor -join [char]9)) '-' ('e' * 64) }
@@ -835,7 +847,13 @@ function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirecto
     $record.identity = Process-Identity $process
     $record.pending = $false
     Write-Json $operationFile $record
-    if (!$process.HasExited -and ($process.ProcessorAffinity.ToInt64() -ne $mask -or
+    $expectedMask = $mask
+    if ($Operation -ceq 'family072' -and $Family.workers -gt 8 -and !$process.HasExited) {
+        $expectedMask = 65535L
+        $process.ProcessorAffinity = [IntPtr]$expectedMask
+        $process.Refresh()
+    }
+    if (!$process.HasExited -and ($process.ProcessorAffinity.ToInt64() -ne $expectedMask -or
         $process.PriorityClass -ne [Diagnostics.ProcessPriorityClass]::BelowNormal)) {
         throw "Дочерний процесс $($process.Id) имеет неожиданные пределы ресурсов."
     }
@@ -1664,17 +1682,73 @@ function Request-FamilyStop($Family, $Operation) {
     }
 }
 
-function Start-FamilySlice([string]$Java, $Family, $Cursor) {
+function Confirm-FamilyPool($Options,$Family) {
+    if (!$Options) { return }
+    if (!$Family -or $Options.sha -cnotmatch '^[a-f0-9]{64}$' -or $Options.workers -notin 1..16 -or
+        $Options.selection -cne $Family.selection) { throw 'Параметры пула не соответствуют выпуску Академии.' }
+    $jar = Plain (Join-Path $run "versions/$($Options.sha)/AcademyFamilyPool.jar")
+    if ((Sha $jar) -cne $Options.sha) { throw 'Изменился JAR пула Академии.' }
+    $Family.pool = $Options
+    $Family.poolJar = $jar
+}
+
+function Read-FamilyActivity($Family,$Operation) {
+    if (!$Family.pool -or !$Operation.family -or $Operation.operation -cne 'family072') { return }
+    $path = Join-Path (Family-SlicePath $Family $Operation.family.slice) 'running.tsv'
+    if (![IO.File]::Exists($path)) { return }
+    $fields = (Read-Text $path 512).TrimEnd([char]10).Split([char]9)
+    if ($fields.Count -ne 9 -or $fields[0] -cne 'ACADEMY_FAMILY_RUNNING/1' -or $fields[1] -cnotin 'FIT','QUALIFICATION','BLIND' -or
+        ($fields[2..8] -cnotmatch '^[0-9]{1,8}$').Count -or [int]$fields[3] -gt $Family.spec.budget -or
+        [int]$fields[4] + [int]$fields[5] -gt [int]$fields[3] -or [int]$fields[8] -ne $Family.pool.workers) { return }
+    @{phase=$fields[1]; cursor=[int]$fields[2]; attempts=[int]$fields[3]; measured=[int]$fields[4]; aborted=[int]$fields[5];
+        active=[int]$fields[6]; workers=[int]$fields[7]; limit=[int]$fields[8]}
+}
+
+function Start-FamilySlice([string]$Java, $Family, $Cursor, [string]$Cleanup) {
     $spec = $Family.spec
     if ($Cursor.complete -or (Sha (Join-Path $program 'index.tsv')) -cne $spec.index -or
         (Sha (Join-Path $Family.recipes 'index.tsv')) -cne $spec.recipeIndex -or
         (Sha (Join-Path $program 'executor-selection.tsv')) -cne $Family.selection -or
         (Has-Lock (Join-Path $Family.owner 'initial-fit.lock'))) { throw 'Потеряна точная граница или исключительное владение семейной очередью.' }
     $slice = 'family-' + [Guid]::NewGuid().ToString('N')
-    $arguments = $Family.jvm + @("$package.AcademyInitialCurriculumFit072",'--advance-initial-batch',$Family.owner,$Family.plan,$spec.plan,
+    $vm = $Family.jvm.Clone()
+    $entry = "$package.AcademyInitialCurriculumFit072"
+    if ($Family.pool) {
+        Confirm-FamilyPool $Family.pool $Family
+        $vm[-1] += [IO.Path]::PathSeparator + $Family.poolJar
+        $vm = @("-Dphantom.academy.familyWorkers=$($Family.pool.workers)") + $vm
+        $entry = "$package.AcademyFamilyScheduler072"
+    }
+    $arguments = $vm + @($entry,'--advance-initial-batch',$Family.owner,$Family.plan,$spec.plan,
         $Family.recipes,$Family.geo,$spec.trainer,'AUTO','0',[string]$spec.page,$slice,
         '--reduced-agenda',$Family.agenda,$spec.agenda,'--warm-family-curriculum',[string]$spec.budget,$Cursor.path,$Cursor.pin)
-    Start-Child $Java $arguments $Family.game 'family072' 'families' @{slice=$slice; previous=$Cursor.pin}
+    if ($Cleanup) {
+        $failed = Read-Json $operationFile
+        $diagnostic = Join-Path $run "family072-$($failed.token).err"
+        $pins = $Cleanup.Split(',')
+        if (!$Family.pool -or $failed.operation -cne 'family072' -or !$failed.finished -or $failed.pending -or
+            $failed.exit -ne 1 -or $failed.releaseSelection -cne $Family.selection -or $failed.family.previous -cne $Cursor.pin -or
+            $failed.token -cnotmatch '^[a-f0-9]{32}$' -or $failed.error -cne $diagnostic -or (Sha $diagnostic) -cne $pins[2] -or
+            (Live-Process $failed.identity) -or (Read-Json $runtimeFile).state -cne 'BLOCKED_ERROR' -or
+            [IO.File]::Exists((Join-Path (Family-SlicePath $Family $failed.family.slice) 'summary.tsv'))) {
+            throw 'Нет подтверждения аварийного выхода исполнителя с незавершённой выдачей.'
+        }
+        $recovery = @("-Dphantom.academy.cleanupClaim=$Cleanup","-Dphantom.academy.cleanupError=$diagnostic") + $arguments
+        Push-Location -LiteralPath $Family.game
+        try {
+            $answer = @(& $Java @recovery)
+            if ($LASTEXITCODE -ne 0 -or $answer -cnotcontains "ACADEMY_CLEANUP_RECOVERED claim=$($pins[1]) credit=NONE") {
+                throw 'Не подтверждена изоляция прерванной попытки.'
+            }
+        } finally { Pop-Location }
+        Write-Json (Join-Path $program "family-cleanup-$($failed.token).json") @{
+            operation=$failed; recovery=$Cleanup; scheduler=$Family.pool.sha; credit='NONE'
+        }
+        $answer[-1]
+        return
+    }
+    Start-Child $Java $arguments $Family.game 'family072' 'families' @{slice=$slice; previous=$Cursor.pin;
+        workers=$Family.pool.workers; scheduler=$Family.pool.sha}
 }
 
 function Read-FamilyUse($Family) {
@@ -1729,6 +1803,28 @@ function Test-FamilyBoundary([string]$Stage) {
         selection=('e' * 64)}
     $first = @{operation='family072'; releaseSelection=$test.selection; family=@{slice=('family-' + 'a' * 32); previous='-'}}
     $second = @{operation='family072'; releaseSelection=$test.selection; family=@{slice=('family-' + 'b' * 32); previous='-'}}
+    if ($spec.recipeIndex -cne $spec.index -and [IO.File]::Exists((Join-Path $fixture "$($first.family.slice)/running.tsv"))) {
+        $test.pool = @{workers=4}
+        $spec.budget = 16
+        $prior = Read-FamilyBoundary $test $first.family.slice
+        $live = Read-FamilyActivity $test $first
+        if (!$live -or $live.attempts -ne $prior.used) { throw 'Количество попыток первой выдачи не совпало.' }
+        Save-FamilyOutcomes $test @{pin='-'} $prior
+        Write-Json $test.cursor @{selection=$test.selection; slice=$prior.slice; pin=$prior.pin; journal=$prior.journal}
+        $second.family.previous = $prior.pin
+        $test.pool.workers = 16
+        $prior = Read-FamilyCursor $test
+        $spec.budget = 64
+        $live = Read-FamilyActivity $test $second
+        $after = Read-FamilyBoundary $test $second.family.slice
+        Save-FamilyOutcomes $test $prior $after
+        $again = Read-FamilyBoundary $test $second.family.slice
+        Save-FamilyOutcomes $test $prior $again
+        if (!$live -or $live.attempts -ne $after.used -or $again.attempts -ne $prior.attempts + $live.attempts -or
+            $after.journal -cne $again.journal) { throw 'Повтор приёмки изменил учёт параллельных заданий.' }
+        "ACADEMY_072_PARALLEL_ACCEPT_OK attempts=$($again.attempts) fresh=$($live.attempts) measured=$($live.measured) cursor=$($after.cursor)"
+        return
+    }
     if ($spec.recipeIndex -cne $spec.index) {
         # The two measured slices used different physical budgets. Reopen each with its own exact limit.
         $spec.budget = 16
@@ -1979,6 +2075,49 @@ $script:releasePlan = $null
 $script:familyProgress = $null
 $script:familyUse = $null
 
+function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History) {
+    if (!$Boundary -or !$Plan.initialJobs -or !$Plan.nativeHigh -or $Jobs -lt $Plan.initialJobs) { return '' }
+    $accepted = [long]$Boundary.attempts + [long]$script:familyUse.charged + ($Jobs - $Plan.initialJobs)
+    $done = $accepted + [long]$Live.attempts
+    $budget = [long]$Plan.nativeHigh
+    $left = [Math]::Max(0L, $budget - $done)
+    $percent = ($done * 100.0 / $budget).ToString('F2',[Globalization.CultureInfo]::GetCultureInfo('ru-RU'))
+    $running = $State -cin 'FAMILY_RUNNING','RUNNING'
+    $speed = if ($running) { 'Сбор данных' } else { '0 / ч' }
+    $forecast = if ($running) { 'Сбор данных' } else { 'Прогноз приостановлен' }
+    $epoch = $Now.ToUnixTimeSeconds()
+    $rates = foreach ($window in 900,3600,86400) {
+        $first = $History | Where-Object { $_.at -ge $epoch - $window -and $_.plan -ceq $Plan.pin -and $null -ne $_.native } | Select-Object -First 1
+        if ($first -and $epoch - $first.at -ge 60 -and $done -ge $first.native) {
+            [Math]::Round(3600.0 * ($done - $first.native) / ($epoch - $first.at),1)
+        } else { '—' }
+    }
+    if ($running -and $rates[0] -ne '—') {
+        $speed = "$($rates[0]) / ч"
+        if ($rates[0] -gt 0 -and $left -gt 0) {
+            $hours = $left / $rates[0]
+            $forecast = "≈ $([Math]::Ceiling($hours)) ч · " + $Now.AddHours($hours).ToString('dd.MM.yyyy HH:mm')
+        } elseif (!$left) { $forecast = 'Смета исчерпана' }
+        else { $forecast = 'Нет прироста' }
+    }
+    $phase = if ($Live) { $Live.phase } else { $Boundary.phase }
+    $position = if ($Live) { $Live.cursor } else { $Boundary.cursor }
+    $detail = if ($Live) {
+        "В выдаче $($Live.attempts) попыток, из них измерено $($Live.measured), прервано $($Live.aborted). JVM занято $($Live.active) из $($Live.workers)."
+    } else { '' }
+    @"
+<article class="summary"><small>ПЕРВЫЙ ПРОХОД · $(Display-Text $phase) · КУРСОР $(Display-Number $position)</small>
+<h2>Нативная работа <b>$percent%</b></h2>
+<progress value="$([Math]::Min($budget,$done))" max="$budget" aria-label="Расход сметы первого прохода"></progress>
+<section><div>Попыток по смете<b>$(Display-Number $done) / $(Display-Number $budget)</b></div>
+<div>Осталось<b>$(Display-Number $left)</b></div>
+<div>Текущий темп<b id="rate">$speed</b></div><div>Прогноз первого прохода<b id="forecast">$forecast</b></div></section>
+<p>Принято $(Display-Number $accepted). $detail</p>
+<small>Попыток в час за 15 мин / 1 ч / 24 ч · $($rates -join ' / ')<br>
+Процент показывает расход верхней сметы. Прогноз по последним 15 минутам включает паузы. Квалификация знаний учитывается отдельно.</small></article>
+"@
+}
+
 function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount, [switch]$PreviewOnly) {
     $script:progressState = $State
     $script:progressReason = $Reason
@@ -1997,8 +2136,12 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     } elseif ($old -and $Status.Count -gt 0) { $worldJobs = [long]$Status['completed'] }
     $epoch = $now.ToUnixTimeSeconds()
     while ($script:timeline.Count -gt 0 -and $script:timeline[0].at -lt $epoch - 86410) { $script:timeline.RemoveAt(0) }
-    if ($null -ne $worldJobs -and ($script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240)) {
-        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']})
+    $native = if ($script:familyProgress -and $script:releasePlan.initialJobs -and $worldJobs -ge $script:releasePlan.initialJobs) {
+        [long]$script:familyProgress.attempts + [long]$script:familyUse.charged + [long]$script:familyActivity.attempts + ($worldJobs - $script:releasePlan.initialJobs)
+    }
+    if ($null -ne $worldJobs -and ($script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240 -or
+        ($null -ne $native -and ($null -eq $script:timeline[-1].native -or $epoch - $script:timeline[-1].at -ge 60)))) {
+        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin})
         if (!$PreviewOnly) { Write-Json (Join-Path $program 'rates.json') @($script:timeline.ToArray()) }
     }
     $speeds = foreach ($window in 3600,86400) {
@@ -2079,6 +2222,10 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
         $prefix = $_
         @($Status.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) }).Count
     })
+    $summary = Render-FamilyProgress $State $now $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity $script:timeline
+    $workerMask = if ($script:familyActivity.limit -gt 8) { '0xFFFF' } else { '0xFF' }
+    $workerText = if ($script:familyActivity) { "$($script:familyActivity.active) / $($script:familyActivity.limit)" }
+        else { "$(Display-Number $Status['inFlight']) / 4" }
     $page = @"
 <!doctype html>
 <!-- PhantomWorld Academy 070 -->
@@ -2089,10 +2236,17 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
 h1{margin:.35em 0}h2{font-size:1.2rem}article{background:white;border:1px solid #bdcdca;border-radius:.8rem;padding:1.15rem;margin:1rem 0}
 strong[data-state]{display:inline-block;background:#dceae4;padding:.2rem .6rem;border-radius:.3rem}strong[data-state^="BLOCKED"],strong[data-state="STALE"]{background:#ffded3}
 dl{display:grid;grid-template-columns:minmax(12rem,2fr) auto;gap:.45rem .85rem;margin:0}dt,dd{margin:0}dd{text-align:right;font-variant-numeric:tabular-nums}
-small{overflow-wrap:anywhere;color:#405855}code{overflow-wrap:anywhere}</style></head>
+small{overflow-wrap:anywhere;color:#405855}code,p,dd{overflow-wrap:anywhere}
+.summary{border-top:4px solid #15725d;font-variant-numeric:tabular-nums}.summary h2{font-size:1.45rem;margin:.35rem 0}
+.summary h2 b{float:right;color:#10664f}progress{width:100%;height:1rem;accent-color:#15725d}
+section{display:grid;grid-template-columns:1.2fr .8fr 1fr 1.6fr;gap:1rem;margin-top:1rem;color:#405855}
+section b{display:block;font-size:1.12rem;color:#123e35}details>summary{cursor:pointer;font-weight:600;padding:.5rem}
+@media(max-width:720px){section{grid-template-columns:1fr 1fr}dl{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}main{padding:.8rem}.summary h2{font-size:1.15rem}}
+</style></head>
 <body><main><h1>Академия фантомов</h1>
 <strong id="state" data-state="$(Display-Text $State)">$(Display-Text $State)</strong>
 <p>$(Display-Text $Reason)</p><small id="beat" data-epoch="$epoch">Обновлено $stamp · $($now.UtcDateTime.ToString('HH:mm:ss')) UTC · программа 070 · $(Display-Text $Segment)</small>
+$summary
 <article><h2>Удовлетворено исходных обязательств $(Display-Number $resolved) / $(Display-Number $total)$percent</h2>
 <p>Счётчики учитывают подтверждённые результаты после приёмки сегмента. $oldHint</p>
 <dl><dt>Осталось разобрать</dt><dd>$(Display-Number $remaining)</dd>
@@ -2103,7 +2257,7 @@ small{overflow-wrap:anywhere;color:#405855}code{overflow-wrap:anywhere}</style><
 <dt>Независимые контрольные сцены</dt><dd>$(Display-Number $Index['holdoutsVerified']) / 26</dd>
 <dt>Продукты / проверено / отклонено / пробелы</dt><dd>$(Display-Number $Index['products']) / $(Display-Number $Index['verified']) / $(Display-Number $Index['rejected']) / $(Display-Number $Index['productGaps'])</dd>
 <dt>Продуктов в FIT / QUAL / BLIND</dt><dd>$(Display-Number $Index['fit']) / $(Display-Number $Index['qual']) / $(Display-Number $Index['blind'])</dd></dl></article>
-<article><h2>Работа и темп</h2><dl>
+<details><summary>Задания и темп принятых сегментов</summary><article><dl>
 <dt>Фактически выполнено заданий</dt><dd>$(Display-Number $worldJobs)</dd>
 <dt>В текущем сегменте / внутренний предел</dt><dd>$(Display-Number $Status['completed']) / $(Display-Number $Status['workBudget'])</dd>
 <dt>Заданий FIT / QUAL / BLIND</dt><dd>$(Display-Number $fitJobs) / $(Display-Number $qualJobs) / $(Display-Number $blindJobs)</dd>
@@ -2114,21 +2268,26 @@ small{overflow-wrap:anywhere;color:#405855}code{overflow-wrap:anywhere}</style><
 <dt>Сочетаний размеров PvE / PvP, доменов и комплектов</dt><dd>$($axes[2]) / $($axes[3]) / $($axes[4]) / $($axes[5])</dd>
 <dt>Заданий в час за окно 1 ч / 24 ч</dt><dd>$($speeds[0]) / $($speeds[1])</dd>
 <dt>Разобранных целей в час</dt><dd>$resolutionSpeed</dd></dl>
-<p>$eta</p></article>
+<p>$eta</p></article></details>
+<details><summary>План модели и результаты семейств</summary>
 $modelPlan
-<article><h2>Процессы и ресурсы</h2><dl>
+</details><details><summary>Процессы, ресурсы и контрольная точка</summary><article><dl>
 <dt>Выбранный исполнитель</dt><dd>$(Display-Text $script:releaseLabel)</dd>
 <dt>Монитор / координатор PID</dt><dd>$PID / $coordinatorText</dd>
-<dt>В работе / максимум workers</dt><dd>$(Display-Number $Status['inFlight']) / 4</dd>
-<dt>Общий CPU / маска / приоритет</dt><dd>$cpuText / 0xFF / BelowNormal</dd>
+<dt>В работе / предел исполнителей</dt><dd>$workerText</dd>
+<dt>Общий CPU / маска / приоритет</dt><dd>$cpuText / $workerMask / BelowNormal</dd>
 <dt>Свободно на диске D / ресурсных пауз</dt><dd>$drive ГиБ / $PauseCount</dd></dl>
 <p><small>Контрольная точка <code>$checkpoint</code></small></p>
 <p><small>Остановка через <code>Invoke-CombatAcademy070.ps1 StopProgram</code>. Снимок <code>$(Display-Text (Join-Path $program 'progress.tsv'))</code>.</small></p></article>
-</main><script>
+</details></main><script>
 const state = document.getElementById('state');
 const beat = Number(document.getElementById('beat').dataset.epoch);
 if (/^(WAITING|RUNNING|FAMILY_RUNNING|VERIFY|EVALUATE|ADOPT|PAUSED_RESOURCES|STARTING|STOPPING)/.test(state.dataset.state) && Date.now()/1000-beat > 90) {
   state.dataset.state='STALE'; state.textContent='STALE · монитор давно не обновлял файл';
+  if (document.getElementById('rate')) {
+    document.getElementById('rate').textContent='Нет данных';
+    document.getElementById('forecast').textContent='Прогноз приостановлен';
+  }
 }
 
 </script></body></html>
@@ -2168,6 +2327,7 @@ function Run-Supervisor($Launch) {
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"
             $script:releasePlan = $execution.modelPlan
             $family = Get-FamilyRuntime $prepared $execution
+            Confirm-FamilyPool $ready.familyPool $family
         } else {
             $prepared = Confirm-SelectedExecutor071 $prepared
             $version = if ($prepared.persistent071) { '071' } else { '070' }
@@ -2187,7 +2347,7 @@ function Run-Supervisor($Launch) {
         $priorRuntime = Read-Document $runtimeFile
         $pauseCount = [int]$priorRuntime.pauses
         if ([IO.File]::Exists($seriesFile)) {
-            foreach ($sample in @(Read-Json $seriesFile)) { $script:timeline.Add($sample) }
+            foreach ($sample in @((Read-Text $seriesFile 524288) | ConvertFrom-Json -AsHashtable)) { $script:timeline.Add($sample) }
         }
         $segment = '069-course069a'
         $status = @{}
@@ -2260,6 +2420,7 @@ function Run-Supervisor($Launch) {
                 $child.process.Refresh()
                 if ($child.process.HasExited) {
                     $finished = $child.record
+                    $script:familyActivity = $null
                     $finished.finished = $true
                     $finished.exit = $child.process.ExitCode
                     if ($finished.exit -eq 0 -and $finished.operation -ceq 'family072') {
@@ -2279,7 +2440,9 @@ function Run-Supervisor($Launch) {
                     }
                     Write-Json $operationFile $finished
                     if ($finished.exit -ne 0) {
-                        $details = (Get-Content -Encoding UTF8 -LiteralPath (Plain $finished.error) -Tail 3) -join ' '
+                        $lines = Get-Content -Encoding UTF8 -LiteralPath (Plain $finished.error) -Tail 100
+                        $details = $lines | Where-Object { $_ -match '^Caused by:|^[a-zA-Z0-9.$]+(Exception|Error|Failure):' } | Select-Object -Last 1
+                        if (!$details) { $details = ($lines | Select-Object -Last 3) -join ' ' }
                         throw "Операция $($finished.operation) завершилась с кодом $($finished.exit). $details"
                     }
                     if ($finished.operation -cin 'verify069','evaluate069','adopt') {
@@ -2325,6 +2488,8 @@ function Run-Supervisor($Launch) {
                 continue
             }
             if ($child -and $child.record.operation -cin 'family072','applyRoles072') {
+                $script:familyActivity = Read-FamilyActivity $family $child.record
+                if ($script:familyActivity) { $cpu = Read-Cpu }
                 Write-Progress 'FAMILY_RUNNING' 'Семейная выдача работает под общим lock программы.' 'families' $status $index $child.process $cpu $pauseCount
                 Start-Sleep -Seconds $interval
                 continue
@@ -2656,6 +2821,21 @@ try {
     $token = [Guid]::NewGuid().ToString('N')
     $record = @{token=$token; operation=$Action; identity=$null}
     if ($releaseLaunch) { $record.release = $releaseLaunch }
+    if ($FamilyCleanup -and !$FamilyPoolSha) { throw 'Для восстановления требуется проверенный пул Академии.' }
+    if ($FamilyPoolSha) {
+        if (!$releaseLaunch) { throw 'Пул требует выбранной версии программы.' }
+        $record.familyPool = @{sha=$FamilyPoolSha; workers=$FamilyWorkers; selection=$releaseLaunch.selection}
+        $poolPrepared = $prepared.Clone()
+        $poolPrepared.trainer = $execution.trainer
+        $poolPrepared.trainer_file = "versions/$($execution.trainer)/PhantomCombatTrainer.jar"
+        $poolPrepared.releaseAuthority = $releaseLaunch.authority
+        $poolPrepared.releaseSelection = $execution.selection
+        $selectedFamily = Get-FamilyRuntime $poolPrepared $execution
+        Confirm-FamilyPool $record.familyPool $selectedFamily
+        if ($FamilyCleanup) {
+            Start-FamilySlice (Get-Java) $selectedFamily (Read-FamilyCursor $selectedFamily) $FamilyCleanup
+        }
+    }
     Write-Json $launchPath $record
     $out = Join-Path $run "supervisor-$token.out"
     $err = Join-Path $run "supervisor-$token.err"

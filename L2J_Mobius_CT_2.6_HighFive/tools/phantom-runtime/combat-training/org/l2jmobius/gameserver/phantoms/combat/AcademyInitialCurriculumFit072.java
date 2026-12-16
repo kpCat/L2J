@@ -50,8 +50,17 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** The family curriculum uses the existing native episodes and result codec. */
-public final class AcademyInitialCurriculumFit072
+public final class AcademyInitialCurriculumFit072 extends AcademyFamilyScheduler072
 {
+	private AcademyInitialCurriculumFit072() { }
+
+	public static void main(String[] args) { AcademyFamilyScheduler072.main(args); }
+}
+
+// A separate entry point lets an admitted trainer provide all native classes unchanged.
+class AcademyFamilyScheduler072
+{
+	private static AcademyFamilyPool072 pool;
 	static final String SCHEMA = "ACADEMY_INITIAL_CURRICULUM_FIT/2";
 	static final String RECIPES = "initial-recipes.tsv.gz";
 	private static final String[] RECIPE_COLUMNS = { "driver", "stage", "executions", "originalRecipeJob" };
@@ -534,6 +543,13 @@ public final class AcademyInitialCurriculumFit072
 			if (preparation && Files.notExists(preparedBank, NOFOLLOW_LINKS)) { Files.createDirectory(preparedBank); }
 			if (Files.exists(preparedBank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(preparedBank); }
 			AcademyActors.bootstrap(game, geo);
+			final String recovery = System.getProperty("phantom.academy.cleanupClaim");
+			if (recovery != null)
+			{
+				require(curriculum && curriculumStart.pass() == FamilyPass.FIT, "only an interrupted primitive FIT issue can be recovered");
+				recoverCleanup(proofInput, bank, recovery);
+				return;
+			}
 			if (initialBatch)
 			{
 				final var idle = AcademyActors.idleBaseline();
@@ -545,7 +561,13 @@ public final class AcademyInitialCurriculumFit072
 				}
 				else if (curriculum)
 				{
-					warmFamilyCurriculum(proofInput, units, initialReserves, stockUnits, output, limit, idle, agenda, curriculumStart, sweepBudget);
+					final int workers = Integer.getInteger("phantom.academy.familyWorkers", 0);
+					try (var lanes = workers == 0 ? null : new AcademyFamilyPool072(root, geo, output, args[6], workers))
+					{
+						pool = lanes;
+						warmFamilyCurriculum(proofInput, units, initialReserves, stockUnits, output, limit, idle, agenda, curriculumStart, sweepBudget);
+					}
+					finally { pool = null; }
 				}
 				else if (sweep)
 				{
@@ -779,7 +801,7 @@ public final class AcademyInitialCurriculumFit072
 	private static Map<String, Block> repeatAnchors(ProofInput input, Stage stage, List<Order> batch) throws IOException
 	{
 		final var fixtures = new HashSet<String>();
-		batch.stream().filter(AcademyInitialCurriculumFit072::repeat).map(Order::fixture).forEach(fixtures::add);
+		batch.stream().filter(AcademyFamilyScheduler072::repeat).map(Order::fixture).forEach(fixtures::add);
 		if (fixtures.isEmpty()) { return Map.of(); }
 		final var primary = input.orders(stage, "ALL").stream().filter(order -> order.execution() == Execution.PRIMITIVE
 			&& order.replicate() == 0 && fixtures.contains(order.fixture())).toList();
@@ -820,7 +842,7 @@ public final class AcademyInitialCurriculumFit072
 			row(out, "stage", "driver", "fixture", "repeatSeed", "primarySeed", "units", "state", "nativeEvidence", "outcome");
 			for (Stage stage : Stage.values())
 			{
-				final var batch = input.orders(stage).stream().filter(AcademyInitialCurriculumFit072::repeat).toList();
+				final var batch = input.orders(stage).stream().filter(AcademyFamilyScheduler072::repeat).toList();
 				final var anchors = repeatAnchors(input, stage, batch);
 				final String scope = stage == Stage.FIT ? input.fitScope() : mechanicalScope(input.plan(), stage);
 				final var counts = new EnumMap<RepeatState, Integer>(RepeatState.class);
@@ -1122,6 +1144,7 @@ public final class AcademyInitialCurriculumFit072
 		while (progress.pass() != FamilyPass.COMPLETE && used < budget && Files.notExists(stop, NOFOLLOW_LINKS))
 		{
 			final var pass = progress.pass();
+			if (pool != null) { pool.enabled = pass.stage != null; }
 			final int cursor = progress.cursor();
 			final Path selected = output.resolve(pass.name());
 			final SweepProgress result;
@@ -1259,29 +1282,65 @@ public final class AcademyInitialCurriculumFit072
 		{
 			blocked = warmPause(input, output, heapMiB);
 			if (!blocked.isEmpty()) { break; }
-			final var page = pages.get(current);
-			var families = preparedPages.get(current);
-			if (families == null)
+			// Reserve full page budgets before dispatch. Never cross the end of a sweep,
+			// reuse a fixture concurrently, or publish a cursor out of order.
+			final var work = new ArrayList<List<InitialFamily>>();
+			final var reserved = new HashSet<String>();
+			final int window = pool == null || phase == null ? 1 : Math.min(4, Math.max(1, remaining / limit));
+			for (int j = 0; j < window && current + j < pages.size() && pagesSinceArm + j < pages.size(); j++)
 			{
-				families = initialFamilies(input, units, reserves, page.units());
-				if (phase != null)
+				final int index = current + j;
+				var families = preparedPages.get(index);
+				if (families == null)
 				{
-					require(families.stream().allMatch(family -> input.primitiveSweep() ? family.primitiveCohort() : family.observedLaw()),
+					families = initialFamilies(input, units, reserves, pages.get(index).units());
+					require(phase == null || families.stream().allMatch(family -> input.primitiveSweep() ? family.primitiveCohort() : family.observedLaw()),
 						"the sealed page must support the requested independent phase sweep");
+					preparedPages.put(index, families);
 				}
-				preparedPages.put(current, families);
+				if (window > 1)
+				{
+					final var keys = new HashSet<String>();
+					for (var family : families) { keys.addAll(fixtureIds(family, phase)); }
+					if (!java.util.Collections.disjoint(keys, reserved)) { break; }
+					reserved.addAll(keys);
+				}
+				work.add(families);
 			}
-			final Path child = output.resolve("page-" + completed);
-			final int used = initialBatch(input, families, child,
-				Math.min(limit, remaining), idle, System.nanoTime(), cpuMillis(), agenda, page, phase);
-			remaining -= used;
-			pagesSinceArm = used == 0 ? pagesSinceArm + 1 : 0;
-			current = (current + 1) % pages.size();
-			final var position = String.join("\t", "ACADEMY_INITIAL_SWEEP_PAGE/1", input.plan(), agendaPin, phaseName,
-				Long.toString(completed), Integer.toString(page.cursor()), Integer.toString(pages.get(current).cursor()), Integer.toString(used),
-				Integer.toString(remaining), digest(child.resolve("summary.tsv"))) + "\n";
-			AcademyCourseStorage.seal(child.resolve("position.tsv"), position, 1024);
-			completed++;
+			if (pool != null && phase != null && pool.resize(work.stream().mapToInt(List::size).sum(), phaseName, pages.get(current).cursor()) == 0)
+			{
+				blocked = "PAUSED_RESOURCES";
+				break;
+			}
+			final int allowance = Math.min(limit, remaining);
+			final var results = new ArrayList<java.util.concurrent.FutureTask<Integer>>();
+			try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor())
+			{
+				for (int j = 0; j < work.size(); j++)
+				{
+					final Path child = output.resolve("page-" + (completed + j));
+					final var page = pages.get(current + j);
+					final var families = work.get(j);
+					final var task = new java.util.concurrent.FutureTask<>(() -> initialBatch(input, families, child,
+						allowance, idle, System.nanoTime(), cpuMillis(), agenda, page, phase));
+					results.add(task);
+					if (work.size() == 1) { task.run(); } else { executor.execute(task); }
+				}
+				for (var result : results)
+				{
+					final var page = pages.get(current);
+					final Path child = output.resolve("page-" + completed);
+					final int used = result.get();
+					remaining -= used;
+					pagesSinceArm = used == 0 ? pagesSinceArm + 1 : 0;
+					current = (current + 1) % pages.size();
+					final var position = String.join("\t", "ACADEMY_INITIAL_SWEEP_PAGE/1", input.plan(), agendaPin, phaseName,
+						Long.toString(completed), Integer.toString(page.cursor()), Integer.toString(pages.get(current).cursor()), Integer.toString(used),
+						Integer.toString(remaining), digest(child.resolve("summary.tsv"))) + "\n";
+					AcademyCourseStorage.seal(child.resolve("position.tsv"), position, 1024);
+					completed++;
+				}
+			}
 		}
 		final String boundary = Files.exists(stop, NOFOLLOW_LINKS) ? "STOP_AT_PAGE_BOUNDARY"
 			: !blocked.isEmpty() ? blocked : remaining == 0 ? "PHYSICAL_ARM_BUDGET" : EXHAUSTED;
@@ -1290,6 +1349,91 @@ public final class AcademyInitialCurriculumFit072
 			"NO_COURSE_CREDIT") + "\n";
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), record, 1024);
 		return new SweepProgress(boundary, pages.get(current).cursor(), budget - remaining);
+	}
+
+	// Explicit operator recovery. A claim is never removed or executed twice. The failed process
+	// must have exited and its original diagnostic and exact issued job must both be identified.
+	private static void recoverCleanup(ProofInput input, Path bank, String recovery) throws Exception
+	{
+		final String[] pins = recovery.split(",", -1);
+		require(pins.length == 3 && Arrays.stream(pins).allMatch(pin -> pin.matches("[a-f0-9]{64}")), "fixture, claim and error pins");
+		final var error = AcademyCampaign.plain(Path.of(System.getProperty("phantom.academy.cleanupError")));
+		require(Files.size(error) <= 4 * 1024 * 1024 && digest(error).equals(pins[2]), "exact worker diagnostic");
+		final String diagnostic = new String(Files.readAllBytes(error), StandardCharsets.ISO_8859_1);
+		require(diagnostic.contains("ACADEMY_WORKER_QUARANTINED") && diagnostic.contains("NATIVE_WORK_DRAIN_TIMEOUT")
+			&& diagnostic.contains("cast-launch:RESERVED") && diagnostic.contains("observeInitialPrimitive"), "native cleanup incident");
+		final var issue = AcademyInitialEvidence072.issued(input.root()).get(pins[0]);
+		require(issue != null && issue.stage() == Stage.FIT && issue.plan().equals(input.plan())
+			&& issue.scope().equals(input.fitScope()), "original FIT issue");
+		final var claim = AcademyCampaign.plain(bank.resolve(pins[1] + ".claim"));
+		require(Files.isRegularFile(claim, NOFOLLOW_LINKS) && Files.size(claim) == 0
+			&& Files.notExists(bank.resolve(pins[1] + ".preflight"), NOFOLLOW_LINKS), "unconsumed native claim");
+		try (var in = reader(input.orderTable()))
+		{
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final var f = line.split("\t", -1);
+				if (f.length != 9 || !f[0].equals("FIT") || !f[1].equals("PRIMITIVE") || !f[3].equals(pins[0])) { continue; }
+				final var order = decodeOrder(f, input.index(), Stage.FIT, Long.parseLong(f[5]));
+				final var block = input.resolve(List.of(order)).getFirst();
+				final var job = block.job(false);
+				if (!observationKey(issue.scope(), block, job).equals(pins[1])) { continue; }
+				require(block.preparedRank() == null, "original plain primitive");
+				final var body = AcademyCampaignWorker.encode(issue.scope(), job, AcademyFamilyPool072.cleanupAbort());
+				AcademyCampaignWorker.decode(body, issue.scope(), job);
+				AcademyCourseStorage.seal(bank.resolve(pins[1] + ".tsv"), CombatTrainingCourseLedger.seal(
+					new Forecast("-", "-", "-").encode("") + body), AcademyCampaign.RESULT_LIMIT + 256);
+				require(readObservation(bank, issue.scope(), block, false).result().outcome().equals(AcademyCampaign.CLEANUP_ABORT),
+					"aborted observation carries no credit");
+				System.out.println("ACADEMY_CLEANUP_RECOVERED claim=" + pins[1] + " credit=NONE");
+				return;
+			}
+		}
+		throw new IOException("cleanup claim not in sealed FIT agenda");
+	}
+
+	private static int advanceOne(InitialFamily item, Path bank, Path result, int allowance,
+		AcademyActors.WorldBaseline idle, Stage observedPhase) throws Exception
+	{
+		final var family = item.input();
+		final var guard = item.guard();
+		return item.observedLaw() ? advanceObservedLaw(family, guard, bank, result, allowance, idle, observedPhase)
+			: item.swingPanel() ? advanceEffectOutcome(family, guard, bank, result, allowance, idle)
+			: guard == null ? advancePolicyFamily(family, result, allowance, idle).attempts()
+				: advanceMechanical(family, guard, bank, result, allowance, idle, observedPhase);
+	}
+
+	private static Set<String> fixtureIds(InitialFamily family, Stage stage) throws IOException
+	{
+		require(family.primitiveCohort(), "parallel workers only receive primitive phase orders");
+		final var ids = new HashSet<String>();
+		for (var order : family.input().orders(stage)) { ids.add(order.fixture()); }
+		for (var order : family.guard().reserves().values()) { ids.add(order.fixture()); }
+		return ids;
+	}
+
+	private static int[] parallelPage(List<InitialFamily> families, Path bank, Path output, int limit,
+		AcademyActors.WorldBaseline idle, Stage stage) throws Exception
+	{
+		final var fixtures = new ArrayList<Set<String>>();
+		for (var family : families) { fixtures.add(fixtureIds(family, stage)); }
+		final int[] counts = new int[families.size()];
+		try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor())
+		{
+			for (var group : AcademyFamilyPool072.batches(fixtures))
+			{
+				final var tasks = new ArrayList<java.util.concurrent.Future<Integer>>();
+				for (int index : group)
+				{
+					final var family = families.get(index);
+					final int allowance = limit / counts.length + (index < limit % counts.length ? 1 : 0);
+					tasks.add(executor.submit(() -> advanceOne(family, bank, output.resolve(family.input().unit() + ".tsv"),
+						allowance, idle, stage)));
+				}
+				for (int i = 0; i < tasks.size(); i++) { counts[group.get(i)] = tasks.get(i).get(); }
+			}
+		}
+		return counts;
 	}
 
 	private static int initialBatch(ProofInput input, List<InitialFamily> families, Path output, int limit,
@@ -1304,18 +1448,18 @@ public final class AcademyInitialCurriculumFit072
 		{
 			row(out, "ACADEMY_INITIAL_BATCH/2", input.plan(), input.index(), input.reader(), "NO_COURSE_CREDIT");
 			row(out, "unit", "work", "freshNativeWork", "result", "resultSha256");
+			final int[] counts = pool != null && observedPhase != null && limit >= families.size()
+				? parallelPage(families, bank, output, limit, idle, observedPhase) : null;
 			for (int i = 0; i < families.size(); i++)
 			{
 				final var item = families.get(i);
 				final var family = item.input();
 				final var guard = item.guard();
 				final Path result = output.resolve(family.unit() + ".tsv");
-				final int allowance = Math.ceilDiv(limit - consumed, families.size() - i);
+				final int allowance = counts == null ? Math.ceilDiv(limit - consumed, families.size() - i)
+					: limit / counts.length + (i < limit % counts.length ? 1 : 0);
 				final boolean single = item.singleEffect();
-				final int fresh = item.observedLaw() ? advanceObservedLaw(family, guard, bank, result, allowance, idle, observedPhase)
-					: item.swingPanel() ? advanceEffectOutcome(family, guard, bank, result, allowance, idle)
-					: guard == null ? advancePolicyFamily(family, result, allowance, idle).attempts()
-						: advanceMechanical(family, guard, bank, result, allowance, idle, observedPhase);
+				final int fresh = counts == null ? advanceOne(item, bank, result, allowance, idle, observedPhase) : counts[i];
 				require(fresh >= 0 && fresh <= allowance, "the batch shares one physical-arm limit");
 				consumed += fresh;
 				row(out, family.unit(), single ? Execution.EFFECT_OBSERVATION : guard == null ? Work.POLICY : guard.work(),
@@ -2044,7 +2188,7 @@ public final class AcademyInitialCurriculumFit072
 					}
 				}
 				final long shared = retained.stream().map(orders::get).filter(java.util.Objects::nonNull)
-					.filter(AcademyInitialCurriculumFit072::reusedStockRollOrder).count();
+					.filter(AcademyFamilyScheduler072::reusedStockRollOrder).count();
 				if (!pending.isEmpty() || retained.size() < AcademyInitialCurriculum072.PARITY_FIXTURES || !frozen && idle == null)
 				{
 					require(!frozen, "sealed joint application must still cover its exact phase");
@@ -2186,7 +2330,7 @@ public final class AcademyInitialCurriculumFit072
 					}
 				}
 				final var proof = bank.resolve(scope + ".proof.tsv");
-				final long shared = selected.stream().filter(AcademyInitialCurriculumFit072::reusedStockRollOrder).count();
+				final long shared = selected.stream().filter(AcademyFamilyScheduler072::reusedStockRollOrder).count();
 				if (!failure.isEmpty())
 				{
 					require(Files.notExists(proof, NOFOLLOW_LINKS), "sealed stock application lost its witnesses");
@@ -2299,7 +2443,7 @@ public final class AcademyInitialCurriculumFit072
 				require(phase != null && !phase.isEmpty(), "reservation for this phase and proof unit");
 				return phase;
 			}
-			return AcademyInitialCurriculumFit072.orders(orderTable, index, stage, selectedUnit, 0, Integer.MAX_VALUE, null);
+			return AcademyFamilyScheduler072.orders(orderTable, index, stage, selectedUnit, 0, Integer.MAX_VALUE, null);
 		}
 
 		WorkBlocks policyBlocks(List<Order> orders, Stage stage) throws IOException
@@ -4499,7 +4643,7 @@ public final class AcademyInitialCurriculumFit072
 		return new Order(stage, execution, objective, row[4], replicate, seed, seconds, unit);
 	}
 
-	private static Map<String, AcademyNativeWorkWave072.RankOrder> readPreparedRanks(Path path) throws IOException
+	static Map<String, AcademyNativeWorkWave072.RankOrder> readPreparedRanks(Path path) throws IOException
 	{
 		final var ranks = new HashMap<String, AcademyNativeWorkWave072.RankOrder>();
 		try (var in = reader(path))
@@ -4778,7 +4922,8 @@ public final class AcademyInitialCurriculumFit072
 		{
 			final var claim = bank.resolve(stem + ".claim");
 			require(Files.notExists(claim, NOFOLLOW_LINKS), "prior native claim requires recovery");
-			Files.createFile(claim);
+			final boolean remote = pool != null && block.order().execution() == Execution.PRIMITIVE && pool.enabled;
+			if (!remote) { Files.createFile(claim); }
 			final var recipe = job.recipe();
 			final var objective = block.order().objective();
 			final Result result;
@@ -4786,7 +4931,12 @@ public final class AcademyInitialCurriculumFit072
 			String policyInitial = "";
 			if (block.order().execution() == Execution.PRIMITIVE)
 			{
-				if (block.preparedRank() == null)
+				if (remote)
+				{
+					result = pool.observe(plan, job, block.preparedRank(), claim);
+					forecast = new Forecast(block.preparedRank() == null ? "-" : PREPARED_RANK, "-", "-");
+				}
+				else if (block.preparedRank() == null)
 				{
 					result = AcademyScenario066.observeInitialPrimitive(recipe, objective);
 					forecast = new Forecast("-", "-", "-");
@@ -4830,7 +4980,7 @@ public final class AcademyInitialCurriculumFit072
 				result = episode.nativeResult();
 				forecast = Forecast.of(objective, episode.input());
 			}
-			AcademyActors.requireIdle(idle);
+			if (!remote) { AcademyActors.requireIdle(idle); }
 			StockCombatTrainingCapture.requireDatabaseFree();
 			if (result == null)
 			{
@@ -4843,6 +4993,7 @@ public final class AcademyInitialCurriculumFit072
 			final String body = AcademyCampaignWorker.encode(plan, job, result);
 			AcademyCampaignWorker.decode(body, plan, job);
 			AcademyCourseStorage.seal(recorded, CombatTrainingCourseLedger.seal(forecast.encode(policyInitial) + body), AcademyCampaign.RESULT_LIMIT + 256);
+			if (remote) { pool.published(result); }
 		}
 		final var observed = readObservation(bank, plan, block, first);
 		require(observed != null, "sealed native observation still present");
@@ -4898,5 +5049,5 @@ public final class AcademyInitialCurriculumFit072
 		return new Observation(digest(sealed), result, new Forecast(prediction[1], prediction[2], prediction[3]), policyInitial);
 	}
 
-	private AcademyInitialCurriculumFit072() { }
+	AcademyFamilyScheduler072() { }
 }
