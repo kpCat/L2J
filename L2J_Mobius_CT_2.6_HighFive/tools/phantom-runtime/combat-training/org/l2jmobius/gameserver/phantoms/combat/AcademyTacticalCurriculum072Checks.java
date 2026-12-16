@@ -36,6 +36,7 @@ public final class AcademyTacticalCurriculum072Checks
 			else if (args.length == 1 && args[0].equals("--policy-equivalence")) { policyEquivalence(); }
 			else if (args.length == 1 && args[0].equals("--stock-challenger")) { stockChallenger(); }
 			else if (args.length == 1 && args[0].equals("--stock-role-router")) { stockRoleRouter(); }
+			else if (args.length == 1 && args[0].equals("--stock-role-intervention-fit")) { stockRoleIntervention(); }
 			else { run(args); }
 			exit = 0;
 		}
@@ -45,6 +46,51 @@ public final class AcademyTacticalCurriculum072Checks
 			ThreadPool.shutdown();
 			System.exit(exit);
 		}
+	}
+
+	private static void stockRoleIntervention() throws Exception
+	{
+		final var guarded = AcademyStockRoleIntervention072.portfolio("RAID_WITH_GUARDS", true);
+		require(guarded.equals(List.of(RolePolicy.RETARGET, RolePolicy.AGGRO_ADMISSION, RolePolicy.PARTY_MAINTENANCE))
+			&& AcademyStockRoleIntervention072.portfolio("RAID_UNGUARDED", true).size() == 2
+			&& AcademyStockRoleIntervention072.portfolio("PVP", true).size() == 2
+			&& AcademyStockRoleIntervention072.portfolio("PVE", true).size() == 3
+			&& AcademyStockRoleIntervention072.portfolio("PVE", false).size() == 1
+			&& AcademyStockRoleIntervention072.portfolio("PVP", false).size() == 1, "prospective role portfolios by family");
+		final var distinctOrders = new java.util.HashSet<List<RolePolicy>>();
+		for (long seed = -1; seed < 3; seed++)
+		{
+			final var order = AcademyStockRoleIntervention072.issueOrder(guarded, seed);
+			require(order.size() == 4 && java.util.Collections.frequency(order, RolePolicy.STOCK) == 1
+				&& order.containsAll(guarded), "one matched native control for three causal interventions");
+			distinctOrders.add(order);
+		}
+		require(distinctOrders.size() == 4, "stock control occupies each issue position");
+		final int length = AcademyStockRoleIntervention072.SAMPLE;
+		final int threshold = AcademyStockRoleIntervention072.fitWins(guarded.size());
+		require(threshold > AcademyAdaptivePlanner.STOCK_POLICY_FIT_WITNESSES, "account for every inspected signed hypothesis");
+		final var samples = new java.util.EnumMap<RolePolicy, List<Double>>(RolePolicy.class);
+		for (var role : guarded) { samples.put(role, java.util.Collections.nCopies(length - 1, -.1d)); }
+		require(AcademyStockRoleIntervention072.fit(samples).isEmpty(), "prefix cannot freeze an intervention");
+		for (var role : guarded) { samples.put(role, java.util.Collections.nCopies(length, -.1d)); }
+		require(AcademyStockRoleIntervention072.fit(samples).orElseThrow().direction() == -1, "retain stock only with superiority over every candidate");
+		samples.put(RolePolicy.RETARGET, java.util.Collections.nCopies(length, 0d));
+		require(AcademyStockRoleIntervention072.fit(samples).isEmpty() && !AcademyStockRoleIntervention072.reachable(samples, 0),
+			"an undecided contrast cannot warrant retention");
+		samples.put(RolePolicy.RETARGET, java.util.stream.IntStream.range(0, length)
+			.mapToObj(index -> index < threshold ? .1d : 0d).toList());
+		final var chosen = AcademyStockRoleIntervention072.fit(samples).orElseThrow();
+		require(chosen.equals(new AcademyStockRoleIntervention072.Choice(RolePolicy.RETARGET, 1)), "freeze one independently testable candidate");
+		final String arm = AcademyStockRoleIntervention072.ARM + "\t";
+		require(AcademyStockRoleIntervention072.frozen(List.of(arm + AcademyStockRoleIntervention072.tag(chosen.role()))) == chosen.role(),
+			"read exact frozen role version");
+		try
+		{
+			AcademyStockRoleIntervention072.frozen(List.of(arm + "OPEN"));
+			throw new AssertionError("an unfinished portfolio reached independent validation");
+		}
+		catch (java.io.IOException expected) { require(expected.getMessage().contains("exact frozen stock role intervention"), "no FIT credit for a partial panel"); }
+		System.out.println("ACADEMY_STOCK_ROLE_INTERVENTION_FIT/1 SHARED_CONTROL FIXED_SAMPLE MULTIPLICITY FROZEN_ROLE");
 	}
 
 	private static void stockRoleRouter() throws Exception

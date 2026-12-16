@@ -94,8 +94,17 @@ public final class AcademyInitialCurriculumFit072
 		Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank)
 		{ this(order, recipe, preparedInitial, preparedRank, RolePolicy.COMBINED); }
 
+		Block withChallenger(RolePolicy role) { return new Block(order, recipe, preparedInitial, preparedRank, role); }
+
 		String stockChallengerSchema()
-		{ return stockChallenger == RolePolicy.CONTEXTUAL ? AcademyInitialCurriculum072.CONTEXTUAL_STOCK_POLICY : "-"; }
+		{
+			return switch (stockChallenger)
+			{
+				case COMBINED -> "-";
+				case CONTEXTUAL -> AcademyInitialCurriculum072.CONTEXTUAL_STOCK_POLICY;
+				default -> AcademyStockRoleIntervention072.tag(stockChallenger);
+			};
+		}
 
 		Job job(boolean first)
 		{
@@ -396,15 +405,20 @@ public final class AcademyInitialCurriculumFit072
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
 		final var roleRouter = capabilityProbe ? AcademyStockRoleRouter072.Profile.CAPABILITIES : AcademyStockRoleRouter072.declared(summary);
 		final var challenger = stockChallenger(summary);
+		final boolean stockInterventions = AcademyStockRoleIntervention072.declared(summary);
 		require(roleRouter == AcademyStockRoleRouter072.Profile.NONE && !routerProbe || challenger == RolePolicy.CONTEXTUAL
 			&& AcademyInitialCurriculum072.policyAgenda(summary).equals(AcademyInitialCurriculum072.POLICY_AGENDA)
 			&& (!routerProbe || !nativeRun && offset == 0 && !args[7].equals("ALL")), "stock role router needs the exact contextual challenger and phased agenda");
+		require(!stockInterventions || challenger == RolePolicy.COMBINED && roleRouter == AcademyStockRoleRouter072.Profile.NONE
+			&& !routerProbe && summary.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW)
+			&& AcademyInitialCurriculum072.policyAgenda(summary).equals(AcademyInitialCurriculum072.POLICY_AGENDA),
+			"stock role interventions need their exclusive independent policy agenda");
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope, policyFitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, AcademyInitialCurriculum072.policyAgenda(summary),
 			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum, frozen,
 			projectedRecovery, AcademyInitialCurriculum072.policyFrameScreen(summary), AcademyInitialCurriculum072.directionalProjection(summary),
 			summary.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW), challenger, roleRouter, routerProbe,
-			roleRouter == AcademyStockRoleRouter072.Profile.CAPABILITIES ? new AcademyStockRoleRouter072.Books() : null);
+			roleRouter == AcademyStockRoleRouter072.Profile.CAPABILITIES ? new AcademyStockRoleRouter072.Books() : null, stockInterventions);
 		final Path initialReserves = initialBatch && summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 			? table(plan, summary, reserveTable) : null;
 		final var curriculumStart = curriculum ? readCurriculumBoundary(proofInput, limit,
@@ -579,6 +593,8 @@ public final class AcademyInitialCurriculumFit072
 			final var batchOrders = benchmark ? mixedFitOrders(orders, AcademyInitialEvidence072.issued(root).keySet(), limit) : orders;
 			final var blocks = policyFrontier ? proofInput.policyBlocks(batchOrders, stage) : proofInput.blocks(batchOrders, reuseDispatch ? null : guard);
 			final var anchors = repeatAnchors(proofInput, stage, batchOrders);
+			require(!stockInterventions || policyFrontier || blocks.primary().stream().noneMatch(block -> block.order().execution() == Execution.POLICY_EPISODE),
+				"stock role interventions require the phased policy executor");
 			require(!preparation && !preparedRun || blocks.primary().stream().allMatch(block -> block.order().execution() == Execution.PVP_COMPARISON),
 				"only synthetic PvP policy orders use adaptive admission");
 			final boolean sharedPolicyFit = stage == Stage.FIT && !policyFitScope.equals(args[3])
@@ -2229,7 +2245,7 @@ public final class AcademyInitialCurriculumFit072
 		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains,
 		boolean lawWitnessesFirst, boolean primitiveSweep, Path suppliedFit, boolean projectedRecovery, boolean frameScreen,
 		boolean directionalProjection, boolean policyEquivalence, RolePolicy stockChallenger,
-		AcademyStockRoleRouter072.Profile stockRouter, boolean routerProbe, AcademyStockRoleRouter072.Books roleBooks)
+		AcademyStockRoleRouter072.Profile stockRouter, boolean routerProbe, AcademyStockRoleRouter072.Books roleBooks, boolean stockInterventions)
 	{
 		ProofInput withReader(String pin)
 		{
@@ -2240,7 +2256,8 @@ public final class AcademyInitialCurriculumFit072
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope, policyFitScope,
 				preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, policyAgenda, batchOrders, lawDomains, lawWitnessesFirst,
-				primitiveSweep, suppliedFit, projectedRecovery, frameScreen, directionalProjection, policyEquivalence, stockChallenger, stockRouter, routerProbe, roleBooks);
+				primitiveSweep, suppliedFit, projectedRecovery, frameScreen, directionalProjection, policyEquivalence, stockChallenger, stockRouter, routerProbe,
+				roleBooks, stockInterventions);
 		}
 
 		AcademyStockRoleRouter072.Profile routerProfile()
@@ -3574,12 +3591,153 @@ public final class AcademyInitialCurriculumFit072
 		return AcademyStockRoleRouter072.supported(input.routerProfile(), framesByPhase);
 	}
 
+	private record InterventionBlock(Map<RolePolicy, Observation> observed, PolicyArm next, String admission) { }
+
+	private static InterventionBlock interventionBlock(Path bank, String scope, Block block, List<RolePolicy> roles) throws IOException
+	{
+		final var observed = new LinkedHashMap<RolePolicy, Observation>();
+		String matchedState = "";
+		for (var role : AcademyStockRoleIntervention072.issueOrder(roles, block.order().seed()))
+		{
+			final var arm = block.withChallenger(role);
+			final boolean stock = role == RolePolicy.STOCK;
+			final var result = readObservation(bank, scope, arm, stock);
+			if (result == null) { return new InterventionBlock(observed, new PolicyArm(arm, stock, false), "PENDING"); }
+			observed.put(role, result);
+			final String refusal = armRefusal(arm, stock, result);
+			if (!refusal.isEmpty()) { return new InterventionBlock(observed, null, refusal); }
+			if (!matchedState.isEmpty() && !matchedState.equals(result.policyInitial()))
+			{ return new InterventionBlock(observed, null, "UNMATCHED_POLICY_STATE"); }
+			matchedState = result.policyInitial();
+		}
+		return new InterventionBlock(observed, null, "MATCHED");
+	}
+
+	private static PolicyProgress interventionFitProgress(ProofInput input, WorkBlocks work) throws IOException
+	{
+		final var blocks = work.primary();
+		final var roles = AcademyStockRoleIntervention072.portfolio(blocks.getFirst().recipe());
+		require(!roles.isEmpty() && AcademyStockRoleIntervention072.SAMPLE == POLICY_BLOCKS
+			&& blocks.stream().allMatch(block -> block.order().execution() == Execution.POLICY_EPISODE
+				&& AcademyStockRoleIntervention072.portfolio(block.recipe()).equals(roles)),
+			"one fixed stock role portfolio across the FIT panel");
+		final var bank = input.root().resolve("initial-fit-observations");
+		if (Files.exists(bank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(bank); }
+		final String scope = input.policyScope(Stage.FIT, "-", "-");
+		final var samples = new EnumMap<RolePolicy, List<Double>>(RolePolicy.class);
+		for (var role : roles) { samples.put(role, new ArrayList<>()); }
+		final var witnessPlan = witnesses(input.strata(), input.unit(), Stage.FIT);
+		final var pending = witnessPlan.fixtures();
+		final int requiredWitnesses = pending.size();
+		final var evidence = new ArrayList<String[]>();
+		int paired = 0, consumed = 0, recoveryUsed = 0;
+		String boundary = "END_OF_RESERVED_INPUTS";
+		PolicyArm next = null;
+		for (var block : blocks)
+		{
+			final String fixture = block.order().fixture();
+			final String witness = work.requiredWitness(block);
+			final var aliases = work.alternatives().getOrDefault(fixture, Set.of());
+			final boolean recovery = work.isRecovery(consumed);
+			if (witness != null && (!pending.contains(witness) || recoveryUsed == work.recoveryLimit())
+				|| paired == POLICY_BLOCKS && witness == null && !pending.contains(fixture) && java.util.Collections.disjoint(aliases, pending))
+			{
+				consumed++;
+				continue;
+			}
+			if (recovery)
+			{
+				if (recoveryUsed == work.recoveryLimit())
+				{
+					boundary = "RECOVERY_BUDGET_EXHAUSTED";
+					break;
+				}
+				recoveryUsed++;
+			}
+			final var trial = interventionBlock(bank, scope, block, roles);
+			final boolean matched = trial.admission().equals("MATCHED");
+			final var physical = trial.observed().values().stream().map(Observation::pin).toList();
+			final var arms = new ArrayList<String>();
+			final double control = matched ? utility(block, trial.observed().get(RolePolicy.STOCK).result()) : Double.NaN;
+			for (var entry : trial.observed().entrySet())
+			{
+				final var role = entry.getKey();
+				final double delta = matched ? utility(block, entry.getValue().result()) - control : Double.NaN;
+				arms.add(role.name() + "=" + entry.getValue().pin() + "=" + (matched ? Double.toHexString(delta) : "-"));
+				if (matched && role != RolePolicy.STOCK && paired < POLICY_BLOCKS) { samples.get(role).add(delta); }
+			}
+			if (!physical.isEmpty())
+			{
+				evidence.add(new String[] { block.order().objective().id(), fixture, Long.toString(block.order().seed()), physical.getFirst(),
+					physical.size() > 1 ? physical.get(1) : "-", trial.admission(), String.join(",", arms) });
+			}
+			if (trial.next() != null)
+			{
+				next = trial.next();
+				boundary = physical.isEmpty() ? "AWAITING_RESERVED_FIRST_ARM" : "AWAITING_RESERVED_SECOND_ARM";
+				break;
+			}
+			consumed++;
+			if (!matched) { continue; }
+			paired = Math.min(POLICY_BLOCKS, paired + 1);
+			pending.remove(fixture);
+			pending.removeAll(aliases);
+			if (witness != null) { pending.remove(witness); }
+			if (!AcademyStockRoleIntervention072.reachable(samples, POLICY_BLOCKS - paired))
+			{
+				boundary = "FIXED_SAMPLE_CANNOT_PASS";
+				break;
+			}
+			if (paired == POLICY_BLOCKS && pending.isEmpty() && witnessPlan.withoutFixture() == 0)
+			{
+				boundary = "FIXED_SAMPLE_AND_STRATA_COMPLETE";
+				break;
+			}
+		}
+		final var selection = AcademyStockRoleIntervention072.fit(samples);
+		final boolean accepted = selection.isPresent() && pending.isEmpty() && witnessPlan.withoutFixture() == 0;
+		final var report = new StringWriter();
+		try (var out = new BufferedWriter(report))
+		{
+			row(out, POLICY, input.plan(), input.index(), input.producer(), input.reader(), input.unit(), "-", "-");
+			row(out, "policyAgenda", input.policyAgenda());
+			row(out, "stage", Stage.FIT, "evaluatedBlocks", evidence.size(), "nativePairs", paired, "completeProjectedPairs", paired);
+			row(out, "fixedPanelGate", POLICY_BLOCKS, "positiveWitnessesRequired", AcademyStockRoleIntervention072.fitWins(roles.size()),
+				"signedHypotheses", 2 * roles.size(), "commonNativeControl", "true");
+			row(out, "representativeFixtures", requiredWitnesses, "pending", pending.size(), "strataWithoutFixture", witnessPlan.withoutFixture());
+			row(out, "sharedRecovery", "pairsAtCursor", recoveryUsed, "phaseLimit", work.recoveryLimit());
+			if (accepted)
+			{
+				final var chosen = selection.orElseThrow();
+				row(out, AcademyStockRoleIntervention072.ARM, AcademyStockRoleIntervention072.tag(chosen.role()));
+				row(out, "stockDirection", chosen.direction());
+				if (chosen.direction() == 0) { row(out, AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW); }
+				final var selected = samples.get(chosen.role());
+				row(out, "referenceArmPreference", AcademyAdaptivePlanner.preference(selected), "projectionPreference",
+					AcademyAdaptivePlanner.preference(orientedMargins(chosen.direction(), selected)), "candidate", stockCandidate(chosen.direction()));
+			}
+			else
+			{
+				row(out, AcademyStockRoleIntervention072.ARM, "OPEN");
+				row(out, "referenceArmPreference", "-", "projectionPreference", "-", "candidate", "UNFIT_FALLBACK");
+			}
+			row(out, "boundary", boundary, "requiredNext", "QUALIFICATION_THEN_FROZEN_POLICY_BLIND", "nativeCourseCredit", "NONE");
+			row(out, "driver", "fixture", "seed", "firstPhysical", "secondPhysical", "admission", "nativeRoleObservations");
+			for (var sample : evidence) { row(out, (Object[]) sample); }
+		}
+		return new PolicyProgress(new Assessment(report.toString(), accepted), boundary, next, paired, Set.copyOf(pending),
+			witnessPlan.withoutFixture(), consumed, POLICY_BLOCKS, recoveryUsed, Set.of());
+	}
+
 	private static PolicyProgress policyProgress(ProofInput input, Stage stage, String fitPin, String qualPin, WorkBlocks work,
 		List<AcademyStockRoleRouter072.Rule> routerRules) throws IOException
 	{
 		final var blocks = work.primary();
 		require(blocks.stream().allMatch(block -> block.order().execution().arms() == 2), "policy FIT needs matched comparisons");
 		final boolean stockVariant = blocks.getFirst().order().execution() == Execution.POLICY_EPISODE;
+		final boolean factored = stockVariant && input.stockInterventions();
+		if (factored && stage == Stage.FIT) { return interventionFitProgress(input, work); }
+		final var frozenRole = factored ? AcademyStockRoleIntervention072.frozen(frozenPolicyRows(input, fitPin, true)) : null;
 		final boolean projectedBlind = stage == Stage.BLIND && !stockVariant;
 		final boolean routed = !routerRules.isEmpty();
 		final boolean allowGuaranteedPrefix = input.witnessesFirst() && stockVariant && !routed;
@@ -3600,6 +3758,8 @@ public final class AcademyInitialCurriculumFit072
 		final boolean screenRecovery = !stockVariant && input.projectedRecovery();
 		require(blocks.stream().allMatch(block -> (block.order().execution() == Execution.POLICY_EPISODE) == stockVariant),
 			"one meaning of the intervention for the entire policy family");
+		require(!factored || blocks.stream().allMatch(block -> AcademyStockRoleIntervention072.portfolio(block.recipe()).contains(frozenRole)),
+			"the frozen intervention applies to the independent panel");
 		final var bank = input.root().resolve("initial-fit-observations");
 		if (Files.exists(bank, NOFOLLOW_LINKS)) { AcademyCampaign.plain(bank); }
 		final String scope = input.policyScope(stage, fitPin, qualPin);
@@ -3662,7 +3822,7 @@ public final class AcademyInitialCurriculumFit072
 					staged.pin(), "-", "PREPARATION_" + staged.outcome(), "-", "-" });
 				continue;
 			}
-			final var block = staged == null ? original : staged.block();
+			final var block = factored ? original.withChallenger(frozenRole) : staged == null ? original : staged.block();
 			final boolean stockFirst = block.stockFirst();
 			final var firstRefusal = frameScreen(input, block) ? readFrameRefusal(bank, scope, block, stockFirst) : null;
 			if (firstRefusal != null)
@@ -3812,6 +3972,7 @@ public final class AcademyInitialCurriculumFit072
 					"allUnseenPairsCountAgainstIntervention", "true", "guaranteed", guaranteed);
 			}
 			if (directionalStock && !routed) { row(out, "stockDirection", direction); }
+			if (factored) { row(out, AcademyStockRoleIntervention072.ARM, AcademyStockRoleIntervention072.tag(frozenRole)); }
 			if (accepted && equivalent) { row(out, AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW); }
 			if (directionalProjection)
 			{
@@ -4676,7 +4837,7 @@ public final class AcademyInitialCurriculumFit072
 	private static String observationKey(String plan, Block block, Job job)
 	{
 		final String key = plan + "\n" + block.order().execution() + "\n" + job.encode();
-		return PhantomCombatScenarioGenerator.digest(block.stockChallenger() == RolePolicy.CONTEXTUAL
+		return PhantomCombatScenarioGenerator.digest(block.order().execution() == Execution.POLICY_EPISODE && block.stockChallenger() != RolePolicy.COMBINED
 			? key + "\n" + block.stockChallengerSchema() : key);
 	}
 

@@ -320,7 +320,169 @@
       2496
     ]
   },
-  "currentPlanEvidence": "stockRoleCapabilities",
+  "currentPlanEvidence": "stockRoleIntervention",
+  "stockRoleIntervention": {
+    "schema": "ACADEMY_STOCK_ROLE_INTERVENTION_FIT/1",
+    "status": "MODEL_READY_BUDGET_NOT_PROVEN",
+    "profileOptIn": "--stock-role-intervention-fit",
+    "pins": {
+      "build/AcademyStockRoleInterventionTrainer.jar": "8300797098d3d4529cb4766d261e8e495072f7140063a56df27591ddab10f8c4",
+      "stock-role-intervention-course/summary.tsv": "b655d5939a9aac2513a37f8a009f2455fd4573a499db50f676ac775fa61b61e1",
+      "stock-role-intervention-cost/summary.tsv": "472be5bb6f37a7df479045b571986c2d02c90fcd32a766a021f4756bf3764dd9",
+      "stock-role-intervention-agenda/summary.tsv": "0d9b5c63d5a49261734bc793fdfdb4deda6ba45c38a2719fee74e5261567b84b",
+      "stock-role-intervention-reader/family-agenda.tsv": "44edcc32ceecef3bcd6a8aa83cb282a5195fcfddc9544dbb8d9a80f0d1685e68",
+      "stock-role-intervention-remaining/summary.tsv": "a4927370886e18471a3ea7adf3104dcb8828bd3c7d9d362e1bc8c8f1577a554b",
+      "stock-role-intervention-course/initial-members.tsv.gz": "10604b365198a9d592c3bf64570680ccb0b68087311ff8c016ad9bda9cf65325",
+      "stock-role-intervention-course/issued-fixtures.tsv": "168c8eee6b1b1aac15a9f8f5a92141bc4607222d74169ab5d7d0b6913d7ec4a2",
+      "stock-role-intervention-course/retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
+      "stock-role-intervention-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+      "stock-role-intervention-guarded-raid-fit": "23c7968a28a8cd782b97c439c36acc5e1fc0f73a4778a9d663101b69e74bde68",
+      "stock-role-guarded-matched-read": "0c28f0263c0b631b95b37e89b4ebf79f5ec5487590f2ef43c5fa43f425d62bfc"
+    },
+    "scope": {
+      "catalogueIds": 319108,
+      "modelInputs": 310397,
+      "originalComparisons": 8711,
+      "originalIndependentBlind": 26,
+      "retainedFit": 67,
+      "retainedIssuedFixtures": 1186,
+      "activeAcceptedActualClosures": 40,
+      "activePartial": 98,
+      "activeCumulativeBaseline": 424,
+      "activeConflicts": 14,
+      "autoFamilies": 616,
+      "stockApplicationArms": 52,
+      "distinctStockRoleMemberIds": 74122
+    },
+    "portfolio": {
+      "PVE_SOLO": [
+        "RETARGET"
+      ],
+      "PVE_PARTY": [
+        "RETARGET",
+        "AGGRO_ADMISSION",
+        "PARTY_MAINTENANCE"
+      ],
+      "PVP_SOLO": [
+        "RETARGET"
+      ],
+      "PVP_PARTY": [
+        "RETARGET",
+        "PARTY_MAINTENANCE"
+      ],
+      "RAID_UNGUARDED_PARTY": [
+        "AGGRO_ADMISSION",
+        "PARTY_MAINTENANCE"
+      ],
+      "RAID_WITH_GUARDS_PARTY": [
+        "RETARGET",
+        "AGGRO_ADMISSION",
+        "PARTY_MAINTENANCE"
+      ]
+    },
+    "fit": {
+      "sameStartingDigestRequired": true,
+      "fixedMatchedBlocksPerFamily": 24,
+      "controlArmsPerBlock": 1,
+      "signedHypothesesPerAlternative": 2,
+      "qualifiedProofs": 0,
+      "oneFrozenComparisonInIndependentPhases": true
+    },
+    "nativeBudget": {
+      "encodedBasePrimaryArms": 21049,
+      "additionalFitPrimaryArms": 144,
+      "physicalPrimaryArms": 21193,
+      "advertisedPrimaryArmsUnsettled": 21193,
+      "additionalFitRecoveryArms": 144,
+      "baselineFitPlusQualBlindStockReservedPrimaryArms": 864,
+      "baselineFitPlusQualBlindStockReservedRecoveryArms": 864,
+      "modeledSharedPhaseBudget": [
+        30302,
+        50322
+      ],
+      "modeledSeparatePhaseBudget": [
+        33734,
+        53754
+      ],
+      "comparedToOneArmPerOpenId": 319068,
+      "primaryCompression": 15.055348464115509,
+      "sharedBudgetCompression": [
+        6.34052700608084,
+        10.52960200646822
+      ]
+    },
+    "eta": {
+      "historicalAttemptsPerHour": 206,
+      "utilization": 0.8,
+      "sharedConditionalDays": [
+        7.661306634304207,
+        12.722997572815535
+      ],
+      "separateConditionalDays": [
+        8.52902508090615,
+        13.590716019417476
+      ],
+      "whole14DayCapacityArms": 55372,
+      "upperSharedHeadroomArms": 5050,
+      "upperSeparateHeadroomArms": 1618,
+      "upperSharedMinimumActiveAttemptsPerHour": 187.20982142857142,
+      "upperSeparateMinimumActiveAttemptsPerHour": 199.97767857142856,
+      "qualifiedFullCourseEta": null
+    },
+    "measured": {
+      "fullCompilerWallSeconds": 204.122,
+      "fullCompilerCpuSeconds": 193.672,
+      "costWallSeconds": 8.613,
+      "reductionWallSeconds": 3.738,
+      "readerWallSeconds": 24.707,
+      "remainingReaderWallSeconds": 3.487,
+      "logicalCpu": 1,
+      "priority": "BelowNormal",
+      "nativePilotWallSeconds": 120.04,
+      "nativePilotCpuSeconds": 61.016,
+      "pilotReplayWallSeconds": 9.489,
+      "pilotReplayCpuSeconds": 9.219
+    },
+    "residual": {
+      "unroutedPhysicalArms": 0,
+      "unavailableExecutorDrivers": 0,
+      "legacyEmpiricalSlotsExcludedByExactThreshold": 78,
+      "stockPolicyFamiliesStillNeedIndependentAdmission": 6,
+      "representedDifferentConditionsWithinEachFamilyRequired": true,
+      "verifiedSustainedMix": false,
+      "activeRelease": "071",
+      "release072Handoff": false,
+      "newCourseReceipts": 0,
+      "newVerifiedRows": 0,
+      "additionalCostsNotProved": [
+        "REFUSALS_OUTSIDE_DECLARED_ATTEMPT_CAPS",
+        "NEW_OR_REOPENED_COMPONENTS",
+        "UNPROVED_APPLICATION_BOUNDARIES"
+      ],
+      "remainingInitialFitArmsInReservationsIncludesFourPartialObservations": true
+    },
+    "pilot": {
+      "unit": "752199ae2cd20b5ff9a7ab8c269559629fb327313885e63632740d53cdf9e4de",
+      "fixture": "19c0097ca68625d01e1bffa0d4c4ec21e22f87bc16e0e9682724b068a3074bfa",
+      "nativeInitial": "eecabeb4cf291a515f82e42d90f2c2c29fefade3c7f6b97d0cd17b438c4da0b1",
+      "freshArms": 4,
+      "matchedBlocks": 1,
+      "distinctNativeControls": 1,
+      "comparisons": 3,
+      "freshArmsDuringRead": 0,
+      "remainingMatchedBlocksMinimum": 23,
+      "remainingRequiredWitnesses": 9,
+      "attemptedQualOrBlind": 0,
+      "boundary": "AWAITING_RESERVED_FIRST_ARM",
+      "fallback": "UNFIT_FALLBACK",
+      "rawNativePins": {
+        "RETARGET": "85cf0df850c9bef2593222d549f38e5ce45db2aa617f31957842baac96ac41b6",
+        "AGGRO_ADMISSION": "38dcd0e45441ac111e9e14bf5d260dd263ee1b548ef729a899f5a522bf4e4673",
+        "PARTY_MAINTENANCE": "ec39a0302e1e3293f5d7d15fd0d51df4216532423155aecea1935977e07f8a2c",
+        "STOCK": "b16bf4b499021c4e83f02e41f7d34cd94044cfec31d676cd0c20f43ab9199f16"
+      }
+    }
+  },
   "guardedRaidNativePanel": {
     "unit": "752199ae2cd20b5ff9a7ab8c269559629fb327313885e63632740d53cdf9e4de",
     "contract": "STOCK_POLICY/RAID_WITH_GUARDS/PARTY",

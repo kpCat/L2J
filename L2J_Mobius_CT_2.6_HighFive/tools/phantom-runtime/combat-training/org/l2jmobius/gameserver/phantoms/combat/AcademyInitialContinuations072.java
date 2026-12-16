@@ -156,6 +156,14 @@ public final class AcademyInitialContinuations072
 		final long legacyFixtureDeficits = number(initial, "missingPhaseMinimumJobs") + number(initial, "missingNamedStratumWitnessSlots");
 		final long reserve = pair(initial, "additionalAdmissionReserveJobsAndSceneSeconds", 2)[0];
 		final long[] policyRecovery = policyRecovery(plan, initial);
+		final var factorFit = AcademyStockRoleIntervention072.declared(initial)
+			? AcademyStockRoleIntervention072.budget(table(plan, initial, "initial-units.tsv"), table(plan, initial, AcademyInitialCurriculum072.POLICY_RECOVERY))
+			: new AcademyStockRoleIntervention072.Budget(0, 0);
+		if (AcademyStockRoleIntervention072.declared(initial))
+		{
+			require(field(initial, "stockRoleAdditionalFitArms").equals(factorFit.main() + "\t" + factorFit.recovery() + "\tSAME_NATIVE_CONTROL_PER_MATCHED_BLOCK"),
+				"reproduce the reserved intervention work");
+		}
 		final long[] pvpPreparations = pvpPreparations(plan, initial);
 		final var deferred = deferredCost(plan, initial);
 		final boolean witnessesFirst = AcademyInitialCurriculum072.witnessesFirst(initial);
@@ -166,14 +174,14 @@ public final class AcademyInitialContinuations072
 			"successful paths only omit existing reservations");
 		require(cohortWorks + holdouts.successful() + legacyFixtureDeficits + reserve + oldHistoryComparator
 			== number(initial, "conditionalIncludingAllAdditionalAdmissionReserves"), "reproduce the original conditional scenario");
-		final long outsideHistory = cohortWorks + legacyFixtureDeficits + reserve + rollShortage[0] + rollShortage[1];
+		final long outsideHistory = cohortWorks + legacyFixtureDeficits + reserve + rollShortage[0] + rollShortage[1] + factorFit.main();
 		final Path output = root.resolve(args[1]);
 		require(Files.notExists(output, NOFOLLOW_LINKS), "new continuation budget");
 		Files.createDirectory(output);
 		final var history = write(programme, index, wave, source, drivers, output);
 		final long successful = outsideHistory + pvpPreparations[0] + history.successfulJobs()
 			+ holdouts.successful() + holdouts.previousSuccessful() - (priceFullPolicyPanels ? 0 : policySavings[0]) - lawSavings;
-		final long terminal = outsideHistory + pvpPreparations[1] + history.cappedJobsToTerminal() + policyRecovery[0]
+		final long terminal = outsideHistory + pvpPreparations[1] + history.cappedJobsToTerminal() + policyRecovery[0] + factorFit.recovery()
 			+ holdouts.capped() + holdouts.previousCapped();
 		final Path pending = output.resolve("summary.pending.tsv");
 		try (var out = writer(pending))
@@ -191,6 +199,8 @@ public final class AcademyInitialContinuations072
 			row(out, "originalHoldoutOrdinaryStages", holdouts.successful(), holdouts.capped(), "FIT_QUALIFICATION_BLIND");
 			row(out, "originalHoldoutPreviousComparison", holdouts.previousSuccessful(), holdouts.previousCapped(), "RESERVED_FOR_CUMULATIVE_BASELINE");
 			row(out, "policyRecoveryArmsAndSceneSeconds", policyRecovery[0], policyRecovery[1]);
+			if (factorFit.main() > 0 || factorFit.recovery() > 0)
+			{ row(out, "stockRoleAdditionalFitArms", factorFit.main(), factorFit.recovery(), "SAME_NATIVE_CONTROL_PER_MATCHED_BLOCK"); }
 			row(out, "pvpFitPreparations", pvpPreparations[0], pvpPreparations[1], "ONE_SCENE_PER_DISTINCT_PROSPECTIVE_FRAME");
 			if (witnessesFirst)
 			{

@@ -416,7 +416,7 @@ public final class AcademyNativeEpisode
 	static PolicyEpisode runStockPolicyEpisode(AcademyCampaign.Recipe recipe, Objective source, boolean baseline, RolePolicy challenger) throws Exception
 	{
 		if (!source.blindFixturePin().isEmpty() || !source.matchesFixture(recipe) || !stockPolicyContextSource(source)
-			|| stockPolicyContext(recipe.setup()).isEmpty() || challenger == RolePolicy.STOCK)
+			|| stockPolicyContext(recipe.setup()).isEmpty() || challenger == RolePolicy.STOCK && !baseline)
 		{ throw new IllegalArgumentException("ACADEMY_INITIAL_POLICY_SCENE"); }
 		final var trace = new PolicyTrace(source, challenger);
 		final var result = runBootstrapped(recipe, baseline, AcademyKnowledge.empty(), () -> false, null, null, null, null, trace);

@@ -70,7 +70,14 @@ public final class AcademyActions
 		return chooseAndDispatch(actor, allies, opponents, pvp, variant == 0 ? RolePolicy.STOCK : RolePolicy.COMBINED, knowledge);
 	}
 
-	public enum RolePolicy { STOCK, COMBINED, CONTEXTUAL }
+	public enum RolePolicy
+	{
+		STOCK, COMBINED, CONTEXTUAL, RETARGET, AGGRO_ADMISSION, PARTY_MAINTENANCE;
+
+		boolean retargets() { return this == CONTEXTUAL || this == RETARGET; }
+		boolean checksAggroCapacity() { return this == CONTEXTUAL || this == AGGRO_ADMISSION; }
+		boolean maintainsParty() { return this == CONTEXTUAL || this == PARTY_MAINTENANCE; }
+	}
 
 	public static Pending chooseAndDispatch(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean pvp,
 		RolePolicy policy, AcademyKnowledge knowledge)
@@ -95,11 +102,11 @@ public final class AcademyActions
 		final var skills = AcademyTactics.trainingSkills(actor).stream().filter(AcademyActions::roleActionSkill)
 			.sorted(Comparator.comparingInt(Skill::getId)).toList();
 		Creature selectedEnemy = continuationTarget == null ? enemies.getFirst() : continuationTarget;
-		if (continuationTarget == null && rolePolicy != RolePolicy.STOCK)
+		if (continuationTarget == null && (rolePolicy.retargets() || rolePolicy == RolePolicy.COMBINED))
 		{
 			for (Creature candidate : enemies)
 			{
-				final boolean chosen = rolePolicy == RolePolicy.CONTEXTUAL ? actionablePressure(actor, allies, candidate, skills, pvp)
+				final boolean chosen = rolePolicy.retargets() ? actionablePressure(actor, allies, candidate, skills, pvp)
 					: candidate.announcesMagicCastAt(null) || candidate instanceof Monster mob && mob.getMostHated() instanceof Player victim
 						&& victim != actor && allies.contains(victim) && victim.getCurrentHp() < victim.getMaxHp() * 0.7;
 				if (chosen)
@@ -659,7 +666,7 @@ public final class AcademyActions
 		}
 		final Summon hostile = pvp && enemy instanceof Player opponent ? opponent.getSummon() : null;
 		final boolean canMaintain = !actor.isInCombat() && (!actor.isInParty() || policy == RolePolicy.COMBINED
-			|| policy == RolePolicy.CONTEXTUAL && allies.stream().filter(AcademyActions::alive).noneMatch(Creature::isInCombat));
+			|| policy.maintainsParty() && allies.stream().filter(AcademyActions::alive).noneMatch(Creature::isInCombat));
 		for (Skill skill : skills)
 		{
 			if (hostile != null && skill.getTargetType() == TargetType.ENEMY_SUMMON && AcademyActors.opponents(actor, hostile) && alive(hostile)
@@ -675,12 +682,12 @@ public final class AcademyActions
 			if (!pvp && enemy instanceof Monster monster && monster.getMostHated() instanceof Player victim && victim != actor
 				&& allies.contains(victim) && switch (policy)
 				{
-					case STOCK -> victim.getCurrentHp() < victim.getMaxHp() * 0.8;
 					case COMBINED -> true;
-					case CONTEXTUAL -> canTakePressure(actor, victim);
+					case CONTEXTUAL, AGGRO_ADMISSION -> canTakePressure(actor, victim);
+					default -> victim.getCurrentHp() < victim.getMaxHp() * 0.8;
 				}
 				&& PhantomCombatSkillSafety.supportsNpcAggro(skill, actor.isTransformed()) && ready(actor, enemy, skill)
-				&& (policy != RolePolicy.CONTEXTUAL || immediateTarget(actor, enemy, skill))
+				&& (!policy.checksAggroCapacity() || immediateTarget(actor, enemy, skill))
 				&& geo.canSeeTarget(actor, enemy) && safeAssistance(actor, monster))
 			{
 				final var action = new Pending(actor, actor, monster, skill, "AGGRO", false, 0, null);

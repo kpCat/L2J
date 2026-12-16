@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions.RolePolicy;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Price the remaining main reservations from exact zero-work replays of the existing native phase gates. */
@@ -44,7 +45,7 @@ final class AcademyInitialRemainingWork072
 
 	private record Input(Path root, String plan, String index, String trainer, String orders,
 		Map<String, AcademyInitialEvidence072.Issue> issued, boolean directionalPolicy, boolean directionalProjection,
-		boolean policyEquivalence, AcademyStockRoleRouter072.Profile stockRouter) { }
+		boolean policyEquivalence, AcademyStockRoleRouter072.Profile stockRouter, boolean stockInterventions) { }
 	private record Phase(String unit, Stage stage) implements Comparable<Phase>
 	{
 		@Override
@@ -55,7 +56,7 @@ final class AcademyInitialRemainingWork072
 		}
 	}
 	private record Unit(Work work, String contract) { }
-	private record Arms(long total, long remaining, long shared) { }
+	private record Arms(long total, long remaining, long shared, long additionalFit, long additionalOpen) { }
 	private record Members(int original, int affected, int affectedWithOtherObligations) { }
 
 	static void export(String[] args) throws IOException
@@ -88,7 +89,7 @@ final class AcademyInitialRemainingWork072
 		final var input = new Input(root, args[3], index, field(initial, "compiler"), digest(orders), AcademyInitialEvidence072.issued(root),
 			AcademyInitialCurriculum072.POLICY_AGENDA.equals(AcademyInitialCurriculum072.policyAgenda(initial)),
 			AcademyInitialCurriculum072.directionalProjection(initial), initial.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW),
-			AcademyStockRoleRouter072.declared(initial));
+			AcademyStockRoleRouter072.declared(initial), AcademyStockRoleIntervention072.declared(initial));
 		final var units = units(table(plan, initial, "initial-units.tsv"));
 		final var accepted = new TreeMap<Phase, String>();
 		final var replays = new HashSet<String>();
@@ -100,7 +101,7 @@ final class AcademyInitialRemainingWork072
 		final var members = members(table(plan, initial, AcademyInitialNativeReduction072.MEMBERS), accepted.keySet(), units);
 		final var output = root.resolve(args[6]);
 		Files.createDirectory(output);
-		final var arms = writeRemaining(orders, output.resolve(REMAINING), accepted.keySet(), units);
+		final var arms = writeRemaining(orders, output.resolve(REMAINING), accepted.keySet(), units, input.stockInterventions());
 		final var main = field(reduced, "wholeNativeJobsBeforeDisplacedAfter").split("\t", -1);
 		require(main.length == 3 && Long.parseLong(main[2]) == arms.total(), "remaining work accounts for the complete reduced agenda");
 		try (var out = writer(output.resolve(REPLAYED)))
@@ -116,6 +117,13 @@ final class AcademyInitialRemainingWork072
 				"affectedWithOtherObligations", members.affectedWithOtherObligations());
 			row(out, "mainNativeArms", arms.total(), "settled", arms.total() - arms.remaining(),
 				"remaining", arms.remaining(), "sharedWithOpenWork", arms.shared());
+			if (input.stockInterventions())
+			{
+				final var addition = field(initial, "stockRoleAdditionalFitArms").split("\t", -1);
+				require(addition.length == 3 && Long.parseLong(addition[0]) == arms.additionalFit(), "retained stock FIT reservations");
+				row(out, "stockRoleAdditionalFitArms", arms.additionalFit(), "remaining", arms.additionalOpen());
+				row(out, "physicalMainNativeArms", arms.total() + arms.additionalFit(), "remaining", arms.remaining() + arms.additionalOpen());
+			}
 			row(out, "acceptedActualClosures", field(reduced, "acceptedActualClosures"));
 			row(out, "replayedPhaseProofs", accepted.size(), "newCourseClosures", 0, "newCourseReceipts", 0, "newVerifiedRows", 0);
 			for (String pin : replays.stream().sorted().toList()) { row(out, "replaySha256", pin); }
@@ -192,6 +200,7 @@ final class AcademyInitialRemainingWork072
 		String fit = "-", qual = "-";
 		int direction = 0;
 		var router = java.util.Optional.<AcademyStockRoleRouter072.Rule>empty();
+		RolePolicy selectedRole = null;
 		for (int n = 2; n < lines.size(); n++)
 		{
 			final var stage = Stage.values()[n - 2];
@@ -222,6 +231,12 @@ final class AcademyInitialRemainingWork072
 			}
 			else if (policy && (stock ? input.directionalPolicy() : input.directionalProjection()))
 			{
+				if (stock && input.stockInterventions())
+				{
+					final var frozen = AcademyStockRoleIntervention072.frozen(proof);
+					require(stage == Stage.FIT || frozen == selectedRole, "QUAL and BLIND keep the frozen stock intervention");
+					selectedRole = frozen;
+				}
 				final int proven = stock ? AcademyInitialCurriculumFit072.stockDirection(proof) : AcademyInitialCurriculumFit072.projectedDirection(proof);
 				require(proven != 0 || input.policyEquivalence(), "neutral policy needs the frozen equivalence contract");
 				require(stage == Stage.FIT || proven == direction, "QUAL and BLIND keep the frozen FIT direction");
@@ -307,9 +322,9 @@ final class AcademyInitialRemainingWork072
 		require(observed, "native phase proof must refer to an observed fixture");
 	}
 
-	private static Arms writeRemaining(Path file, Path remaining, Set<Phase> accepted, Map<String, Unit> units) throws IOException
+	private static Arms writeRemaining(Path file, Path remaining, Set<Phase> accepted, Map<String, Unit> units, boolean interventions) throws IOException
 	{
-		long total = 0, open = 0, shared = 0;
+		long total = 0, open = 0, shared = 0, additional = 0, additionalOpen = 0;
 		try (var in = reader(file); var out = writer(remaining))
 		{
 			require(AcademyInitialCurriculum072.ORDERS.equals(in.readLine()), "exact reduced order columns");
@@ -326,6 +341,13 @@ final class AcademyInitialRemainingWork072
 				require(arms == AcademyInitialCurriculum072.Execution.valueOf(f[1]).arms(), "exact reserved arms");
 				total += arms;
 				final long done = assigned.stream().filter(unit -> accepted.contains(new Phase(unit, stage))).count();
+				if (interventions && stage == Stage.FIT && f[1].equals("POLICY_EPISODE"))
+				{
+					require(assigned.size() == 1, "one FIT role portfolio per stock fixture");
+					final int extra = AcademyStockRoleIntervention072.additionalArms(units.get(assigned.iterator().next()).contract());
+					additional += extra;
+					if (done == 0) { additionalOpen += extra; }
+				}
 				if (done == assigned.size()) { continue; }
 				open += arms;
 				if (done > 0) { shared += arms; }
@@ -333,7 +355,7 @@ final class AcademyInitialRemainingWork072
 				out.write('\n');
 			}
 		}
-		return new Arms(total, open, shared);
+		return new Arms(total, open, shared, additional, additionalOpen);
 	}
 
 	private static Members members(Path file, Set<Phase> accepted, Map<String, Unit> units) throws IOException
