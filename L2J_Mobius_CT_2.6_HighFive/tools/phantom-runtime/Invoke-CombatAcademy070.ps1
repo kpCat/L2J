@@ -2517,7 +2517,7 @@ if ($Action -eq 'Status') {
     if (!$snapshot) { "PREPARED $html"; return }
     $live = Live-Process $snapshot.identity
     $age = Heartbeat-Age $snapshot.heartbeat ([DateTimeOffset]::UtcNow)
-    if ($snapshot.state -match '^(WAITING|RUNNING|VERIFY|EVALUATE|ADOPT|PAUSED_RESOURCES|STARTING|STOPPING)' -and (!$live -or $age -gt 90)) {
+    if ($snapshot.state -match '^(WAITING|RUNNING|FAMILY_RUNNING|VERIFY|EVALUATE|ADOPT|PAUSED_RESOURCES|STARTING|STOPPING)' -and (!$live -or $age -gt 90)) {
         $snapshot.state = 'STALE'
         $snapshot.reason = 'Супервизор не подтвердил свежий heartbeat.'
     }

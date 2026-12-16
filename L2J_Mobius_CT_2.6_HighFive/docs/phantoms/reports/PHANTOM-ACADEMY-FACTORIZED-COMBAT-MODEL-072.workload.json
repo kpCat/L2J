@@ -1,9 +1,112 @@
 {
   "schema": "ACADEMY_INITIAL_FULL_CATALOGUE_WORKLOAD/1",
   "successorProjection": {
-    "status": "MODEL_READY_BUDGET_NOT_PROVEN",
-    "trainingReleaseSelected": 71,
-    "trainingRunning": false,
+    "status": "FACTORIZED_CURRICULUM_RUNNING_072",
+    "trainingReleaseSelected": 72,
+    "trainingRunning": true,
+    "transition": {
+      "scope": "OPERATOR_CONFIRMED_INITIAL_RESERVATIONS_ONLY",
+      "programme": "070-full-curriculum",
+      "revision": 1,
+      "predecessor": "1899153c35be1db27909f23489977ed8095521244c0eaadfa6a5209a88f3ab29",
+      "release": "e989ea2d6b59d4c5c4a99410f75689d2d2ac7946c526c2376cfcc6847350c175",
+      "authority": "ba30688b2e635cbbdd5bddec1ff3de3813609a4a7bb529f3987443460b33017c",
+      "intent": "460c7137e456855e39e7a9bfdebd2832d2432211d496dc304c1eea7b6dedad94",
+      "admission": "8ea553cd4f9ba03ca8d5a974e9c18bd9c13162de9b86d25fa6c15218957b0333",
+      "selection": "e397409fb472aaf6c0a7a235370dd4885dfbdbf93774b389811e3794e36e11c2",
+      "stop": "7417ff72ae056f8f982c9daf43dc1b5fe0a2761d02ea41effb9db3c630f68c9d",
+      "admissionReport": "648c146ede84863573cabcaae4378ccb26f34689ed03624f62ae451e853d3415",
+      "plan": "0195ee2bed70dabe6171de0274cc45a049b7952232bcf7384179eb6b21ae334c",
+      "benchmark": "0627bbec4990f65a07f7eab89d3ac394a89a0cc19054d45dd79e879941f864f3",
+      "trainingCandidate": "908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451",
+      "oldIndex": "93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f",
+      "newIndex": "87d6a0a86168a40f14bb6878e0d0c1477a9917ea988d5c5ae400c716204d5f7a",
+      "terminal": "e1d008c5e37924e5447bd336418a630bdeb561e6e4f9d5c213b18874dd9a16d9",
+      "acceptance": "3b37e8380e44699603adf947fa9470aa60d65fd99e8c4ef1dc2245e93ab7dd66",
+      "cumulative": "d78b790ea4f2305d3fd190924cb641aca3c76ae643efbae2bce505192ae68f04",
+      "continuation": "28ab35254d0b756d050a19ebc06739b4a9a85afdc2201c9e56ba8b105ea60fca",
+      "appliedOnce": true,
+      "pending": false,
+      "supervisorAtLaunch": 33292,
+      "governor": {
+        "priority": "BelowNormal",
+        "affinity": "0xFF",
+        "maxWorkers": 4,
+        "globalDeadline": null
+      },
+      "firstResourcePause": {
+        "slice": "family-5c49cb6809354a30ad2d5235400ce20b",
+        "boundary": "796e7bf2cd8b057b200441e3bb5348745390597b6889cc705b8c81e00d9d6e3b",
+        "journal": "c7756601e893ee6f6d245e583c2ebc6829291097f091686735b2156b78286f51",
+        "debited": 0,
+        "courseCredit": 0
+      },
+      "backupManifest": "55787ad74ec60b9499f850601c026d6007e3d040b8a526380c5d60033cb259cd"
+    },
+    "familyStartup": {
+      "firstTwoPages": {
+        "asOfLocal": "2026-12-16T06:48:01.2134955+02:00",
+        "phase": "FIT",
+        "pages": [
+          {
+            "page": 0,
+            "cursor": 0,
+            "next": 8,
+            "attempts": 8,
+            "wallMs": 107524,
+            "cpuMs": 5891,
+            "summarySha256": "b87d9e907407dbba30ff045007065208878509b60186a4f48f8726c33a9dab64"
+          },
+          {
+            "page": 1,
+            "cursor": 8,
+            "next": 16,
+            "attempts": 14,
+            "wallMs": 151694,
+            "cpuMs": 2312,
+            "summarySha256": "710ee828214d01f130b207a24224e41b25f071cc264d018e2f534e5be07d6202"
+          }
+        ],
+        "attempts": 22,
+        "measured": 17,
+        "refusals": {
+          "UNSUPPORTED_EXACT_NPC_DEFEAT_TARGET_ALIVE_HP_2_HITS_3": 1,
+          "UNSUPPORTED_EXACT_STATUS_NOT_APPLIED": 1,
+          "UNSUPPORTED_EXACT_STATUS_PROFILE_LOST": 1,
+          "UNSUPPORTED_NATIVE_CHARGE_SETUP": 1,
+          "UNSUPPORTED_NATIVE_STATUS_SETUP": 1
+        },
+        "elapsedFromFirstWorkerSeconds": 357.8654955,
+        "elapsedFromResumedWorkerSeconds": 272.6714955,
+        "subsequentPageStarted": true,
+        "remainingInSlice": 234,
+        "remainingSeparateReservationAtPageBoundary": 50466,
+        "modelChecksAtPlan": 310397,
+        "measuredModelChecksRemaining": null,
+        "newVerifiedRows": 0,
+        "newCourseClosures": 0,
+        "independentHoldoutsUsed": 0
+      },
+      "automaticResumeAfterLowCpuSamples": 4,
+      "resumedFrom": "796e7bf2cd8b057b200441e3bb5348745390597b6889cc705b8c81e00d9d6e3b",
+      "workerAtFirstMeasurement": 26972,
+      "slice": "family-cdd1c72e9401450aa21b15e57a4cca16",
+      "firstMeasurement": {
+        "relativePath": "adaptive-discovery-admission/initial-fit-observations/b13bd6b892e8513818ee263a5330444548285bea1fb1d894273c12bd09835ac4.tsv",
+        "sha256": "80e29a8a5cf3ed8419403f4ad9c351500220641dcf05c0b9f22e653b3c9f80b3",
+        "bodySha256": "2bcda6e23fcf78450d0a395a069de30ba2167e67a1c53c8d814dcebc2303aeb9",
+        "observedLocal": "2026-12-16T06:43:57.4863951+02:00",
+        "phase": "FIT",
+        "status": "MEASURED",
+        "skill": 1403,
+        "rank": 1,
+        "level": 76,
+        "advertisedCastMs": 8325,
+        "measuredCastMs": 8328.3559,
+        "courseCredit": 0,
+        "verifiedRows": 0
+      }
+    },
     "independentPhaseReplay": {
       "scope": "INDEPENDENT_DISPATCH_APPLICABILITY_ONLY",
       "memberCount": 9,
@@ -246,7 +349,7 @@
         "OLYMPIAD"
       ]
     },
-    "actual": {
+    "predecessorActual": {
       "acceptedSegments": 2,
       "acceptedJobs": 11507,
       "closed": 40,
@@ -259,8 +362,38 @@
       "executor": "263371a8be0abfdf5340da1573b29a7a83093472f365cfa2e6a90d6413f8e070",
       "html": "2435d91e3833c65e79153eaa295f4008dd2ebdc4d65eff141377c774d3cf7b5e"
     },
+    "actual": {
+      "snapshot": "AT_HANDOFF",
+      "acceptedSegments": 3,
+      "acceptedJobs": 14576,
+      "closed": 41,
+      "partial": 64,
+      "rows": 526,
+      "conflicts": 21,
+      "selectedTrainer": "908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451",
+      "selectedEvaluator": "908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451",
+      "selectedRelease": "e989ea2d6b59d4c5c4a99410f75689d2d2ac7946c526c2376cfcc6847350c175",
+      "sourceManifest": "47efd8a20eace2059a93a74356825b57027ff92824c461ada467ed847e1be64f",
+      "acceptedIndex": "87d6a0a86168a40f14bb6878e0d0c1477a9917ea988d5c5ae400c716204d5f7a",
+      "executor": "e397409fb472aaf6c0a7a235370dd4885dfbdbf93774b389811e3794e36e11c2",
+      "openOrUnresolved": 319067,
+      "independentBlindVerified": 0,
+      "actions": 4027,
+      "nativeComponents": 98278,
+      "nativeJobs": {
+        "FIT": 4990,
+        "QUALIFICATION": 4145,
+        "BLIND": 5441
+      },
+      "activeStates": {
+        "FIT": 63,
+        "QUALIFICATION": 1,
+        "BLIND": 0
+      },
+      "unqualifiedCoverageCountedAsClosed": 0
+    },
     "historicalProjection": {
-      "applied": false,
+      "applied": true,
       "quarantineRetained": true,
       "segment": 3,
       "events": 3069,
@@ -533,7 +666,7 @@
       "classDeltaCount": 796,
       "reviewInventory": "c1d5f470f3c8b1bc76e854ccf2b5e113aac8cff37447d216a6d106c3e70f7d12",
       "compatibilityReview": {
-        "scope": "SEPARATE_PINNED_JVM_ONLY_NO_RELEASE_DECISION",
+        "scope": "SEPARATE_PINNED_JVM_ONLY",
         "previousTrainerAndEvaluator": "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06",
         "rejectedCandidate": {
           "file": "role-application-072/PhantomCombatTrainer.jar",
@@ -601,9 +734,9 @@
           "stdoutSHA256": "24b58c10c9fbd4ce741333f6cd8a318bca4f4f9176972966e56d334d087ed921",
           "approved": false
         },
-        "releasePin": null,
-        "authorityPin": null,
-        "admissionPin": null,
+        "releasePin": "e989ea2d6b59d4c5c4a99410f75689d2d2ac7946c526c2376cfcc6847350c175",
+        "authorityPin": "ba30688b2e635cbbdd5bddec1ff3de3813609a4a7bb529f3987443460b33017c",
+        "admissionPin": "8ea553cd4f9ba03ca8d5a974e9c18bd9c13162de9b86d25fa6c15218957b0333",
         "familyReward": {
           "trainer": "15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c",
           "nativeExit": 0,
@@ -758,10 +891,10 @@
         "evaluatorDelta": "c1d5f470f3c8b1bc76e854ccf2b5e113aac8cff37447d216a6d106c3e70f7d12",
         "tableUtf8Lf": "0e84693050b2bb9cf61ebbfb7f1f1076b0d495354719f3ef4ee0b7b0654f44eb",
         "isolatedProfilesOnly": true,
-        "authorityIssued": false
+        "authorityIssued": true
       },
       "initialProposal": {
-        "state": "PROPOSED_ONLY_NO_ACTIVATION",
+        "state": "OPERATOR_APPROVED_INITIAL_ONLY_APPLIED",
         "schema": "ACADEMY_RELEASE_ADMISSION/3",
         "report": "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.admission.md",
         "reportSHA256": "648c146ede84863573cabcaae4378ccb26f34689ed03624f62ae451e853d3415",
@@ -776,24 +909,33 @@
           "admission": "executor071.tsv",
           "acceptedBoundary": "adaptive-discovery-admission/damage-domain-proof-historical-boundary.log"
         },
-        "approvalRequired": true
+        "approvalRequired": true,
+        "approvalReceived": true
       },
       "firstShard": 0,
       "firstShardPreviewOnly": true,
       "trainingAdmissionSchema": "ACADEMY_RELEASE_ADMISSION/3",
       "familyTerminalRequired": true,
-      "leaseTransferred": false,
-      "liveWrites": 0,
+      "leaseTransferred": true,
+      "liveWrites": "ACADEMY_ONLY",
       "consumerEnabled": false,
       "unresolved": [
         "K4_NO_ACTUAL_POSITIVE_TERMINAL_FOR_SELECTED_POLICY_APPLICATION",
-        "K5_RELEASE_PIN_AUTHORITY_AND_INITIAL_ADMISSION_PENDING",
-        "K6_SUSTAINED_PHASE_MIX_UNKNOWN",
-        "K7_LIVE_QUARANTINE_BOUNDARY_NOT_APPLIED"
+        "K6_SUSTAINED_PHASE_MIX_UNKNOWN"
       ]
     }
   },
   "operationalCheckpoint": {
+    "selectedAcademyRelease": 72,
+    "segment": "families",
+    "courseState": "FAMILY_RUNNING",
+    "ownerDecision": "SINGLE_SUPERVISOR_CONFIRMED",
+    "quarantinedSegmentAccepted": true,
+    "acceptedIndex": "87d6a0a86168a40f14bb6878e0d0c1477a9917ea988d5c5ae400c716204d5f7a",
+    "qualifiedFullCourseEta": null,
+    "approvedScheduleInSelectedSupervisor": true
+  },
+  "predecessorCheckpoint": {
     "selectedAcademyRelease": 71,
     "segment": "seg000003",
     "courseState": "COURSE_NATIVE_QUARANTINE_LIMIT",
@@ -828,9 +970,9 @@
     "numericSampleMinimumPerPhase": 24,
     "newCourseReceipts": 0
   },
-  "status": "CONDITIONAL_RESERVATIONS_NOT_RELEASE_ADMISSION",
+  "status": "FACTORIZED_CURRICULUM_RUNNING_072",
   "supervisorIntegration": {
-    "selectedReleaseActivated": false,
+    "selectedReleaseActivated": true,
     "familyAndRetainedShareSupervisorLease": true,
     "nativeStartRequiresCompletedFamilyTraversal": true,
     "familyTraversalAwardsCourseCredit": false,
