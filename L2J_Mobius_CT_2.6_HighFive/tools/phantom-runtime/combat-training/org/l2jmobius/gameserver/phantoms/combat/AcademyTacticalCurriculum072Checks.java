@@ -17,6 +17,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions.RolePolicy;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
@@ -33,6 +34,7 @@ public final class AcademyTacticalCurriculum072Checks
 			if (args.length > 0 && args[0].equals("--role-equivalence")) { roleEquivalence(args); }
 			else if (args.length == 1 && args[0].equals("--projected-policy-direction")) { projectedPolicyDirection(); }
 			else if (args.length == 1 && args[0].equals("--policy-equivalence")) { policyEquivalence(); }
+			else if (args.length == 1 && args[0].equals("--stock-challenger")) { stockChallenger(); }
 			else { run(args); }
 			exit = 0;
 		}
@@ -42,6 +44,26 @@ public final class AcademyTacticalCurriculum072Checks
 			ThreadPool.shutdown();
 			System.exit(exit);
 		}
+	}
+
+	private static void stockChallenger() throws Exception
+	{
+		final String field = AcademyInitialCurriculum072.STOCK_POLICY_FIELD + "\t";
+		final String contextual = field + AcademyInitialCurriculum072.CONTEXTUAL_STOCK_POLICY;
+		require(AcademyInitialCurriculumFit072.stockChallenger(List.of()) == RolePolicy.COMBINED
+			&& AcademyInitialCurriculumFit072.stockChallenger(List.of(contextual)) == RolePolicy.CONTEXTUAL,
+			"historical plans retain their combined intervention and the new profile is explicit");
+		for (var invalid : List.of(List.of(field + "UNRECOGNIZED"), List.of(contextual, contextual)))
+		{
+			try
+			{
+				AcademyInitialCurriculumFit072.stockChallenger(invalid);
+				throw new AssertionError("ambiguous stock challenger was accepted");
+			}
+			catch (java.io.IOException expected)
+			{ require(expected.getMessage().contains("exact contextual stock challenger"), "reject the profile before native issue"); }
+		}
+		System.out.println("ACADEMY_STOCK_ROLE_POLICY/2 EXPLICIT_PROFILE UNKNOWN_AND_DUPLICATE_REFUSED");
 	}
 
 	private static void projectedPolicyDirection() throws Exception

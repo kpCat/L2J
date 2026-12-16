@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions.RolePolicy;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 import org.l2jmobius.gameserver.util.LocationUtil;
@@ -402,17 +403,22 @@ public final class AcademyNativeEpisode
 	private static final class PolicyTrace
 	{
 		final Objective source;
+		final RolePolicy challenger;
 		String initial = "";
 
-		PolicyTrace(Objective source) { this.source = source; }
+		PolicyTrace(Objective source, RolePolicy challenger)
+		{
+			this.source = source;
+			this.challenger = challenger;
+		}
 	}
 
-	static PolicyEpisode runStockPolicyEpisode(AcademyCampaign.Recipe recipe, Objective source, boolean baseline) throws Exception
+	static PolicyEpisode runStockPolicyEpisode(AcademyCampaign.Recipe recipe, Objective source, boolean baseline, RolePolicy challenger) throws Exception
 	{
 		if (!source.blindFixturePin().isEmpty() || !source.matchesFixture(recipe) || !stockPolicyContextSource(source)
-			|| stockPolicyContext(recipe.setup()).isEmpty())
+			|| stockPolicyContext(recipe.setup()).isEmpty() || challenger == RolePolicy.STOCK)
 		{ throw new IllegalArgumentException("ACADEMY_INITIAL_POLICY_SCENE"); }
-		final var trace = new PolicyTrace(source);
+		final var trace = new PolicyTrace(source, challenger);
 		final var result = runBootstrapped(recipe, baseline, AcademyKnowledge.empty(), () -> false, null, null, null, null, trace);
 		return new PolicyEpisode(result, trace.initial);
 	}
@@ -707,6 +713,7 @@ public final class AcademyNativeEpisode
 			_projectedGroup = new GroupContinuation(role);
 		}
 		if (policy != null) { policy.initial = initialDigest(actors.left(), opponents, recipe.setup()); }
+		final RolePolicy challenger = policy == null ? RolePolicy.COMBINED : policy.challenger;
 		final var starting = Stock.snapshot(actors.left());
 		final Stock rightStarting = _bilateral == null ? null : Stock.snapshot(actors.right());
 		final long started = System.nanoTime();
@@ -833,7 +840,7 @@ public final class AcademyNativeEpisode
 				}
 				final boolean candidate = objective == null && f.learner() && !baseline;
 				final var handle = AcademyActions.chooseAndDispatch(f.actor(), f.allies(), f.opponents(), pvp,
-					candidate ? 1 : 0, candidate || evaluating && f.learner() ? knowledge : AcademyKnowledge.empty());
+					candidate ? challenger : RolePolicy.STOCK, candidate || evaluating && f.learner() ? knowledge : AcademyKnowledge.empty());
 				if (handle != null)
 				{
 					if (policy != null && candidate) { add("initialPolicyCandidateDispatches", 1); }

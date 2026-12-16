@@ -44,6 +44,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Stag
 import org.l2jmobius.gameserver.phantoms.combat.AcademyInitialCurriculum072.Work;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions.RolePolicy;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
@@ -87,9 +88,14 @@ public final class AcademyInitialCurriculumFit072
 	private static final String ROLL_KERNEL = "ACADEMY_STOCK_ROLL_KERNEL/3";
 
 	record Order(Stage stage, Execution execution, Objective objective, String fixture, int replicate, long seed, int seconds, String units) { }
-	private record Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank)
+	private record Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank, RolePolicy stockChallenger)
 	{
 		Block(Order order, Recipe recipe, String preparedInitial) { this(order, recipe, preparedInitial, null); }
+		Block(Order order, Recipe recipe, String preparedInitial, AcademyNativeWorkWave072.RankOrder preparedRank)
+		{ this(order, recipe, preparedInitial, preparedRank, RolePolicy.COMBINED); }
+
+		String stockChallengerSchema()
+		{ return stockChallenger == RolePolicy.CONTEXTUAL ? AcademyInitialCurriculum072.CONTEXTUAL_STOCK_POLICY : "-"; }
 
 		Job job(boolean first)
 		{
@@ -390,7 +396,7 @@ public final class AcademyInitialCurriculumFit072
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, AcademyInitialCurriculum072.policyAgenda(summary),
 			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum, frozen,
 			projectedRecovery, AcademyInitialCurriculum072.policyFrameScreen(summary), AcademyInitialCurriculum072.directionalProjection(summary),
-			summary.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW));
+			summary.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW), stockChallenger(summary));
 		final Path initialReserves = initialBatch && summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 			? table(plan, summary, reserveTable) : null;
 		final var curriculumStart = curriculum ? readCurriculumBoundary(proofInput, limit,
@@ -2213,7 +2219,7 @@ public final class AcademyInitialCurriculumFit072
 		Path representatives, Path policyRepresentatives, Path policyRecovery, Path policyWitnessRetries, Map<String, RecipeEntry> recipeBook, String policyAgenda,
 		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains,
 		boolean lawWitnessesFirst, boolean primitiveSweep, Path suppliedFit, boolean projectedRecovery, boolean frameScreen,
-		boolean directionalProjection, boolean policyEquivalence)
+		boolean directionalProjection, boolean policyEquivalence, RolePolicy stockChallenger)
 	{
 		ProofInput withReader(String pin)
 		{
@@ -2224,7 +2230,7 @@ public final class AcademyInitialCurriculumFit072
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope, policyFitScope,
 				preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, policyAgenda, batchOrders, lawDomains, lawWitnessesFirst,
-				primitiveSweep, suppliedFit, projectedRecovery, frameScreen, directionalProjection, policyEquivalence);
+				primitiveSweep, suppliedFit, projectedRecovery, frameScreen, directionalProjection, policyEquivalence, stockChallenger);
 		}
 
 		boolean witnessesFirst() { return !policyAgenda.isEmpty(); }
@@ -2316,18 +2322,35 @@ public final class AcademyInitialCurriculumFit072
 
 		private List<Block> resolve(List<Order> orders) throws IOException
 		{
+			final List<Block> result;
 			if (recipeBook.isEmpty())
-			{ return boundBlocks(program, index, orders, pvpFrames, preparedRanks, representatives, policyRepresentatives); }
-			final var result = new ArrayList<Block>(orders.size());
-			for (var order : orders)
 			{
-				final var entry = recipeBook.get(order.objective().id());
-				require(entry != null && entry.stage() == order.stage() && entry.executions().contains(order.execution()),
-					"order is a member of the sealed native recipe book");
-				result.add(block(order, entry.originalRecipe(), preparedRanks));
+				result = boundBlocks(program, index, orders, pvpFrames, preparedRanks, representatives, policyRepresentatives);
 			}
-			return List.copyOf(result);
+			else
+			{
+				result = new ArrayList<>(orders.size());
+				for (var order : orders)
+				{
+					final var entry = recipeBook.get(order.objective().id());
+					require(entry != null && entry.stage() == order.stage() && entry.executions().contains(order.execution()),
+						"order is a member of the sealed native recipe book");
+					result.add(block(order, entry.originalRecipe(), preparedRanks));
+				}
+			}
+			if (stockChallenger == RolePolicy.COMBINED) { return List.copyOf(result); }
+			return result.stream().map(block -> block.order().execution() != Execution.POLICY_EPISODE ? block
+				: new Block(block.order(), block.recipe(), block.preparedInitial(), block.preparedRank(), stockChallenger)).toList();
 		}
+	}
+
+	static RolePolicy stockChallenger(List<String> manifest) throws IOException
+	{
+		final String prefix = AcademyInitialCurriculum072.STOCK_POLICY_FIELD + "\t";
+		final var rows = manifest.stream().filter(row -> row.startsWith(prefix)).toList();
+		if (rows.isEmpty()) { return RolePolicy.COMBINED; }
+		require(rows.equals(List.of(prefix + AcademyInitialCurriculum072.CONTEXTUAL_STOCK_POLICY)), "exact contextual stock challenger");
+		return RolePolicy.CONTEXTUAL;
 	}
 
 	private static void requireFrozen(ProofInput input, MechanicalAdmission guard, Path frozen, String fitPin, Path qualified) throws IOException
@@ -3707,6 +3730,8 @@ public final class AcademyInitialCurriculumFit072
 		{
 			row(out, POLICY, input.plan(), input.index(), input.producer(), input.reader(), input.unit(), fitPin, qualPin);
 			if (input.witnessesFirst()) { row(out, "policyAgenda", input.policyAgenda()); }
+			if (stockVariant && input.stockChallenger() == RolePolicy.CONTEXTUAL)
+			{ row(out, AcademyInitialCurriculum072.STOCK_POLICY_FIELD, AcademyInitialCurriculum072.CONTEXTUAL_STOCK_POLICY); }
 			row(out, "stage", stage, "evaluatedBlocks", evidence.size(), "nativePairs", margins.size(), "completeProjectedPairs", orientation.size());
 			if (allowGuaranteedPrefix)
 			{
@@ -3796,6 +3821,7 @@ public final class AcademyInitialCurriculumFit072
 		final var rows = Files.readAllLines(phaseProof(input.root(), path.toString(), fitPin));
 		require(!rows.isEmpty() && rows.getFirst().equals(String.join("\t", POLICY, input.plan(), input.index(), input.producer(), input.reader(),
 			input.unit(), "-", "-")) && rows.stream().anyMatch(row -> row.startsWith("stage\tFIT\t")), "same frozen policy FIT");
+		require(stockChallenger(rows) == (stock ? input.stockChallenger() : RolePolicy.COMBINED), "same frozen tactical intervention");
 		final int direction = stock ? stockDirection(rows) : projectedDirection(rows);
 		require(direction != 0 || input.policyEquivalence(), "only opted-in plans freeze policy equivalence");
 		return direction;
@@ -4499,10 +4525,10 @@ public final class AcademyInitialCurriculumFit072
 			}
 			else if (block.order().execution() == Execution.POLICY_EPISODE)
 			{
-				final var episode = AcademyNativeEpisode.runStockPolicyEpisode(recipe, objective, job.baseline());
+				final var episode = AcademyNativeEpisode.runStockPolicyEpisode(recipe, objective, job.baseline(), block.stockChallenger());
 				result = episode.result();
 				policyInitial = episode.initial();
-				forecast = new Forecast("STOCK_POLICY", "-", "-");
+				forecast = new Forecast("STOCK_POLICY", "-", block.stockChallengerSchema());
 			}
 			else if (block.order().execution() == Execution.EFFECT_OBSERVATION && AcademyInitialEffectOutcome072.supports(objective, recipe))
 			{
@@ -4567,7 +4593,9 @@ public final class AcademyInitialCurriculumFit072
 
 	private static String observationKey(String plan, Block block, Job job)
 	{
-		return PhantomCombatScenarioGenerator.digest(plan + "\n" + block.order().execution() + "\n" + job.encode());
+		final String key = plan + "\n" + block.order().execution() + "\n" + job.encode();
+		return PhantomCombatScenarioGenerator.digest(block.stockChallenger() == RolePolicy.CONTEXTUAL
+			? key + "\n" + block.stockChallengerSchema() : key);
 	}
 
 	private static Observation readObservation(Path bank, String plan, Block block, boolean first) throws IOException
@@ -4586,6 +4614,8 @@ public final class AcademyInitialCurriculumFit072
 		require((prediction.length == 4 || prediction.length == 5) && prediction[0].equals("projection"), "sealed projection columns");
 		final String policyInitial = prediction.length == 5 ? prediction[4] : "";
 		require(policyInitial.isEmpty() || prediction[1].equals("STOCK_POLICY") && policyInitial.matches("[a-f0-9]{64}"), "native policy initial frame");
+		require(block.order().execution() != Execution.POLICY_EPISODE
+			|| prediction[1].equals("STOCK_POLICY") && prediction[3].equals(block.stockChallengerSchema()), "exact observed stock role challenger");
 		require(prediction[1].equals(PREPARED_RANK) == (block.preparedRank() != null), "exact native preparation route");
 		final var result = AcademyCampaignWorker.decode(raw.substring(newline + 1), plan, job);
 		return new Observation(digest(sealed), result, new Forecast(prediction[1], prediction[2], prediction[3]), policyInitial);

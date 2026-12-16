@@ -67,6 +67,14 @@ public final class AcademyActions
 	public static Pending chooseAndDispatch(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean pvp, long variant,
 		AcademyKnowledge knowledge)
 	{
+		return chooseAndDispatch(actor, allies, opponents, pvp, variant == 0 ? RolePolicy.STOCK : RolePolicy.COMBINED, knowledge);
+	}
+
+	public enum RolePolicy { STOCK, COMBINED, CONTEXTUAL }
+
+	public static Pending chooseAndDispatch(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean pvp,
+		RolePolicy policy, AcademyKnowledge knowledge)
+	{
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (!Boolean.getBoolean("phantom.academy.standalone") || !AcademyActors.current(actor)
 			|| !allies.contains(actor) || allies.size() > 9 || opponents.isEmpty()
@@ -83,23 +91,24 @@ public final class AcademyActions
 		if (enemies.isEmpty()) { return null; }
 		final Creature continuationTarget = knowledge == null ? null
 			: enemies.stream().filter(candidate -> AcademyFollowup.continuesAgainst(actor, candidate, knowledge)).findFirst().orElse(null);
-		final long roleVariant = sameStockRolePolicy(allies.size(), opponents.size(), actor.isInParty()) ? 0 : variant;
+		final RolePolicy rolePolicy = sameStockRolePolicy(allies.size(), opponents.size(), actor.isInParty()) ? RolePolicy.STOCK : policy;
+		final var skills = AcademyTactics.trainingSkills(actor).stream().filter(skill -> skill.isActive() && !skill.isPassive() && !skill.isToggle())
+			.sorted(Comparator.comparingInt(Skill::getId)).toList();
 		Creature selectedEnemy = continuationTarget == null ? enemies.getFirst() : continuationTarget;
-		if (continuationTarget == null && roleVariant != 0)
+		if (continuationTarget == null && rolePolicy != RolePolicy.STOCK)
 		{
-			// A challenger may interrupt an announced cast or peel a monster from a wounded ally.
 			for (Creature candidate : enemies)
 			{
-				if (candidate.announcesMagicCastAt(null) || candidate instanceof Monster mob && mob.getMostHated() instanceof Player victim
-					&& victim != actor && allies.contains(victim) && victim.getCurrentHp() < victim.getMaxHp() * 0.7)
+				final boolean chosen = rolePolicy == RolePolicy.CONTEXTUAL ? actionablePressure(actor, allies, candidate, skills, pvp)
+					: candidate.announcesMagicCastAt(null) || candidate instanceof Monster mob && mob.getMostHated() instanceof Player victim
+						&& victim != actor && allies.contains(victim) && victim.getCurrentHp() < victim.getMaxHp() * 0.7;
+				if (chosen)
 				{ selectedEnemy = candidate; break; }
 			}
 		}
 		final Creature enemy = selectedEnemy;
 		final var geo = GeoEngine.getInstance();
 		if (!geo.hasGeo(actor.getX(), actor.getY()) || !geo.hasGeo(enemy.getX(), enemy.getY())) { return null; }
-		final var skills = AcademyTactics.trainingSkills(actor).stream().filter(skill -> skill.isActive() && !skill.isPassive() && !skill.isToggle())
-			.sorted(Comparator.comparingInt(Skill::getId)).toList();
 		final Player patient = allies.stream().filter(AcademyActions::alive).min(Comparator.comparingDouble(
 			(Player member) -> member.getCurrentHp() / Math.max(1, member.getMaxHp()))).orElse(actor);
 		if (patient.getCurrentHp() < patient.getMaxHp() * 0.9)
@@ -107,7 +116,7 @@ public final class AcademyActions
 			final var support = heal(actor, patient, skills, pvp, knowledge, false);
 			if (support != null) { return support; }
 		}
-		final Pending role = role(actor, allies, enemy, skills, pvp, roleVariant, knowledge);
+		final Pending role = role(actor, allies, enemy, skills, pvp, rolePolicy, knowledge);
 		if (role != null) { return role; }
 		actor.setTarget(enemy);
 		final var choice = PhantomTacticalDecision.chooseTraining(actor, enemy, pvp, true,
@@ -576,7 +585,35 @@ public final class AcademyActions
 			&& (!PhantomPvpSkillSafety.requiresRear(skill) || !actor.isInFrontOf(target)) && ready(actor, target, skill);
 	}
 
-	private static Pending role(Player actor, List<Player> allies, Creature enemy, List<Skill> skills, boolean pvp, long variant, AcademyKnowledge knowledge)
+	private static boolean actionablePressure(Player actor, List<Player> allies, Creature enemy, List<Skill> skills, boolean pvp)
+	{
+		final var geo = GeoEngine.getInstance();
+		if (!geo.hasGeo(actor.getX(), actor.getY()) || !geo.hasGeo(enemy.getX(), enemy.getY()) || !geo.canSeeTarget(actor, enemy))
+		{ return false; }
+		if (allies.stream().anyMatch(ally -> alive(ally) && enemy.announcesMagicCastAt(ally))
+			&& skills.stream().anyMatch(skill -> skill.hasEffectType(EffectType.STUN, EffectType.PARALYZE, EffectType.SLEEP,
+				EffectType.MUTE, EffectType.FEAR) && offensive(actor, enemy, skill, pvp) && immediateTarget(actor, enemy, skill)))
+		{ return true; }
+		return !pvp && enemy instanceof Monster monster && monster.getMostHated() instanceof Player victim && victim != actor
+			&& allies.contains(victim) && canTakePressure(actor, victim) && safeAssistance(actor, monster)
+			&& skills.stream().anyMatch(skill -> PhantomCombatSkillSafety.supportsNpcAggro(skill, actor.isTransformed())
+				&& ready(actor, enemy, skill) && immediateTarget(actor, enemy, skill));
+	}
+
+	private static boolean canTakePressure(Player actor, Player victim)
+	{
+		final double wounded = victim.getCurrentHp() / Math.max(1, victim.getMaxHp());
+		return alive(victim) && wounded < 0.8 && actor.getCurrentHp() / Math.max(1, actor.getMaxHp()) > wounded;
+	}
+
+	private static boolean immediateTarget(Player actor, Creature enemy, Skill skill)
+	{
+		return actor.calculateDistance3D(enemy) <= actor.getMagicalAttackRange(skill)
+			&& skill.getTargetList(actor, false, enemy).equals(List.of(enemy));
+	}
+
+	private static Pending role(Player actor, List<Player> allies, Creature enemy, List<Skill> skills, boolean pvp,
+		RolePolicy policy, AcademyKnowledge knowledge)
 	{
 		final var geo = GeoEngine.getInstance();
 		final var summon = actor.getSummon();
@@ -609,6 +646,8 @@ public final class AcademyActions
 			}
 		}
 		final Summon hostile = pvp && enemy instanceof Player opponent ? opponent.getSummon() : null;
+		final boolean canMaintain = !actor.isInCombat() && (!actor.isInParty() || policy == RolePolicy.COMBINED
+			|| policy == RolePolicy.CONTEXTUAL && allies.stream().filter(AcademyActions::alive).noneMatch(Creature::isInCombat));
 		for (Skill skill : skills)
 		{
 			if (hostile != null && skill.getTargetType() == TargetType.ENEMY_SUMMON && AcademyActors.opponents(actor, hostile) && alive(hostile)
@@ -622,8 +661,14 @@ public final class AcademyActions
 				action.close();
 			}
 			if (!pvp && enemy instanceof Monster monster && monster.getMostHated() instanceof Player victim && victim != actor
-				&& allies.contains(victim) && (variant != 0 || victim.getCurrentHp() < victim.getMaxHp() * 0.8)
+				&& allies.contains(victim) && switch (policy)
+				{
+					case STOCK -> victim.getCurrentHp() < victim.getMaxHp() * 0.8;
+					case COMBINED -> true;
+					case CONTEXTUAL -> canTakePressure(actor, victim);
+				}
 				&& PhantomCombatSkillSafety.supportsNpcAggro(skill, actor.isTransformed()) && ready(actor, enemy, skill)
+				&& (policy != RolePolicy.CONTEXTUAL || immediateTarget(actor, enemy, skill))
 				&& geo.canSeeTarget(actor, enemy) && safeAssistance(actor, monster))
 			{
 				final var action = new Pending(actor, actor, monster, skill, "AGGRO", false, 0, null);
@@ -636,10 +681,9 @@ public final class AcademyActions
 				catch (RuntimeException failure) { action.close(); throw failure; }
 				action.close();
 			}
-			if ("combat.buff".equals(PhantomSupportEffectAuthority.nativeCapability(skill))
+			if (canMaintain && "combat.buff".equals(PhantomSupportEffectAuthority.nativeCapability(skill))
 				&& PhantomSupportEffectAuthority.maintenanceAffordable(actor, skill)
-				&& (skill.getTargetType() == TargetType.SELF || skill.getTargetType() == TargetType.ONE)
-				&& !actor.isInCombat() && (variant != 0 || !actor.isInParty()))
+				&& (skill.getTargetType() == TargetType.SELF || skill.getTargetType() == TargetType.ONE))
 			{
 				final var recipient = skill.getTargetType() == TargetType.SELF ? actor : allies.stream().filter(AcademyActions::alive)
 					.filter(member -> PhantomSupportEffectAuthority.status(member, skill, 0) == PhantomSupportEffectAuthority.Status.MISSING)
