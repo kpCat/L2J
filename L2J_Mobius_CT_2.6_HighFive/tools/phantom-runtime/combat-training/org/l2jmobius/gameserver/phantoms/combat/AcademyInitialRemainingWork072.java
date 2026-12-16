@@ -44,7 +44,7 @@ final class AcademyInitialRemainingWork072
 
 	private record Input(Path root, String plan, String index, String trainer, String orders,
 		Map<String, AcademyInitialEvidence072.Issue> issued, boolean directionalPolicy, boolean directionalProjection,
-		boolean policyEquivalence, boolean stockRouter) { }
+		boolean policyEquivalence, AcademyStockRoleRouter072.Profile stockRouter) { }
 	private record Phase(String unit, Stage stage) implements Comparable<Phase>
 	{
 		@Override
@@ -210,9 +210,9 @@ final class AcademyInitialRemainingWork072
 				"native phase proof from the owned bank");
 			final var proof = exact(input.root().resolve(link), pin, 128 * 1024);
 			final boolean stock = work.contract().startsWith("STOCK_POLICY/");
-			if (policy && stock && input.stockRouter())
+			if (policy && stock && input.stockRouter() != AcademyStockRoleRouter072.Profile.NONE)
 			{
-				final var frozen = AcademyStockRoleRouter072.frozen(proof);
+				final var frozen = AcademyStockRoleRouter072.frozen(input.stockRouter(), proof);
 				require(stage == Stage.FIT || frozen.equals(router), "QUAL and BLIND keep the frozen stock role rule");
 				router = frozen;
 				require(router.isEmpty() ? input.policyEquivalence() && proof.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW)

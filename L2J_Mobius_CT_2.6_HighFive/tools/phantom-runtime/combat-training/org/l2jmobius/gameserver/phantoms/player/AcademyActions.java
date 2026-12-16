@@ -92,7 +92,7 @@ public final class AcademyActions
 		final Creature continuationTarget = knowledge == null ? null
 			: enemies.stream().filter(candidate -> AcademyFollowup.continuesAgainst(actor, candidate, knowledge)).findFirst().orElse(null);
 		final RolePolicy rolePolicy = sameStockRolePolicy(allies.size(), opponents.size(), actor.isInParty()) ? RolePolicy.STOCK : policy;
-		final var skills = AcademyTactics.trainingSkills(actor).stream().filter(skill -> skill.isActive() && !skill.isPassive() && !skill.isToggle())
+		final var skills = AcademyTactics.trainingSkills(actor).stream().filter(AcademyActions::roleActionSkill)
 			.sorted(Comparator.comparingInt(Skill::getId)).toList();
 		Creature selectedEnemy = continuationTarget == null ? enemies.getFirst() : continuationTarget;
 		if (continuationTarget == null && rolePolicy != RolePolicy.STOCK)
@@ -591,13 +591,25 @@ public final class AcademyActions
 		if (!geo.hasGeo(actor.getX(), actor.getY()) || !geo.hasGeo(enemy.getX(), enemy.getY()) || !geo.canSeeTarget(actor, enemy))
 		{ return false; }
 		if (allies.stream().anyMatch(ally -> alive(ally) && enemy.announcesMagicCastAt(ally))
-			&& skills.stream().anyMatch(skill -> skill.hasEffectType(EffectType.STUN, EffectType.PARALYZE, EffectType.SLEEP,
-				EffectType.MUTE, EffectType.FEAR) && offensive(actor, enemy, skill, pvp) && immediateTarget(actor, enemy, skill)))
+			&& skills.stream().anyMatch(skill -> roleInterruptSkill(skill) && offensive(actor, enemy, skill, pvp) && immediateTarget(actor, enemy, skill)))
 		{ return true; }
 		return !pvp && enemy instanceof Monster monster && monster.getMostHated() instanceof Player victim && victim != actor
 			&& allies.contains(victim) && canTakePressure(actor, victim) && safeAssistance(actor, monster)
 			&& skills.stream().anyMatch(skill -> PhantomCombatSkillSafety.supportsNpcAggro(skill, actor.isTransformed())
 				&& ready(actor, enemy, skill) && immediateTarget(actor, enemy, skill));
+	}
+
+	public static boolean roleActionSkill(Skill skill) { return skill.isActive() && !skill.isPassive() && !skill.isToggle(); }
+
+	public static boolean roleInterruptSkill(Skill skill)
+	{
+		return skill.hasEffectType(EffectType.STUN, EffectType.PARALYZE, EffectType.SLEEP, EffectType.MUTE, EffectType.FEAR);
+	}
+
+	public static boolean roleMaintenanceSkill(Skill skill)
+	{
+		return "combat.buff".equals(PhantomSupportEffectAuthority.nativeCapability(skill))
+			&& (skill.getTargetType() == TargetType.SELF || skill.getTargetType() == TargetType.ONE);
 	}
 
 	private static boolean canTakePressure(Player actor, Player victim)
@@ -681,9 +693,7 @@ public final class AcademyActions
 				catch (RuntimeException failure) { action.close(); throw failure; }
 				action.close();
 			}
-			if (canMaintain && "combat.buff".equals(PhantomSupportEffectAuthority.nativeCapability(skill))
-				&& PhantomSupportEffectAuthority.maintenanceAffordable(actor, skill)
-				&& (skill.getTargetType() == TargetType.SELF || skill.getTargetType() == TargetType.ONE))
+			if (canMaintain && roleMaintenanceSkill(skill) && PhantomSupportEffectAuthority.maintenanceAffordable(actor, skill))
 			{
 				final var recipient = skill.getTargetType() == TargetType.SELF ? actor : allies.stream().filter(AcademyActions::alive)
 					.filter(member -> PhantomSupportEffectAuthority.status(member, skill, 0) == PhantomSupportEffectAuthority.Status.MISSING)

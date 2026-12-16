@@ -196,7 +196,8 @@ public final class AcademyInitialCurriculumFit072
 		final boolean advanceFamily = advanceMechanical || advancePolicy || stockRoll;
 		final long start = benchmark || initialBatch ? System.nanoTime() : 0;
 		final long startCpu = benchmark || initialBatch ? cpuMillis() : -1;
-		final boolean routerProbe = mode.equals("--read-stock-router-fit");
+		final boolean capabilityProbe = mode.equals("--read-stock-capability-router-fit");
+		final boolean routerProbe = capabilityProbe || mode.equals("--read-stock-router-fit");
 		final boolean policyFrontier = routerProbe || List.of("--advance-policy-fit", "--advance-policy-qualification", "--advance-policy-blind",
 			"--read-policy-frontier-fit", "--read-policy-frontier-qualification", "--read-policy-frontier-blind").contains(mode);
 		final boolean rollAssessment = List.of("--fit-stock-roll", "--check-stock-roll-qualification", "--check-stock-roll-blind").contains(mode);
@@ -393,16 +394,17 @@ public final class AcademyInitialCurriculumFit072
 		final var selected = retainedFirst ? retainedTrials.stream().flatMap(trial -> trial.families().stream()).distinct().sorted().toList()
 			: automatic ? pages.stream().flatMap(item -> item.units().stream()).toList()
 			: initialBatch ? List.of(args[7].split(",")) : List.<String>of();
-		final boolean roleRouter = AcademyStockRoleRouter072.declared(summary);
+		final var roleRouter = capabilityProbe ? AcademyStockRoleRouter072.Profile.CAPABILITIES : AcademyStockRoleRouter072.declared(summary);
 		final var challenger = stockChallenger(summary);
-		require(!roleRouter && !routerProbe || challenger == RolePolicy.CONTEXTUAL
+		require(roleRouter == AcademyStockRoleRouter072.Profile.NONE && !routerProbe || challenger == RolePolicy.CONTEXTUAL
 			&& AcademyInitialCurriculum072.policyAgenda(summary).equals(AcademyInitialCurriculum072.POLICY_AGENDA)
 			&& (!routerProbe || !nativeRun && offset == 0 && !args[7].equals("ALL")), "stock role router needs the exact contextual challenger and phased agenda");
 		final var proofInput = new ProofInput(root, args[3], index, producer, args[6], args[7], orderTable, program, pvpFrames, strata, fitScope, policyFitScope,
 			preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, AcademyInitialCurriculum072.policyAgenda(summary),
 			initialBatch ? batchOrders(orderTable, index, Set.copyOf(selected)) : Map.of(), lawDomains, lawWitnessesFirst, primitiveSweep || curriculum, frozen,
 			projectedRecovery, AcademyInitialCurriculum072.policyFrameScreen(summary), AcademyInitialCurriculum072.directionalProjection(summary),
-			summary.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW), challenger, roleRouter, routerProbe);
+			summary.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW), challenger, roleRouter, routerProbe,
+			roleRouter == AcademyStockRoleRouter072.Profile.CAPABILITIES ? new AcademyStockRoleRouter072.Books() : null);
 		final Path initialReserves = initialBatch && summary.stream().anyMatch(line -> line.startsWith("fileSha256\t" + reserveTable + "\t"))
 			? table(plan, summary, reserveTable) : null;
 		final var curriculumStart = curriculum ? readCurriculumBoundary(proofInput, limit,
@@ -434,6 +436,7 @@ public final class AcademyInitialCurriculumFit072
 					if (retainedFirst) { retainedPolicyBatch(proofInput, initialFamilies, retainedTrials, inputArgs[suffix + 2], output, 0, null); }
 					else { initialBatch(proofInput, initialFamilies, output, 0, null, start, startCpu, agenda, page, observedPhase); }
 				}
+				proofInput.reportRoleBookWork();
 				return;
 			}
 			if (mechanicalFrontier)
@@ -2225,7 +2228,8 @@ public final class AcademyInitialCurriculumFit072
 		Path representatives, Path policyRepresentatives, Path policyRecovery, Path policyWitnessRetries, Map<String, RecipeEntry> recipeBook, String policyAgenda,
 		Map<String, Map<Stage, List<Order>>> batchOrders, Map<String, AcademyInitialObservedLaw072.DeclaredDomain> lawDomains,
 		boolean lawWitnessesFirst, boolean primitiveSweep, Path suppliedFit, boolean projectedRecovery, boolean frameScreen,
-		boolean directionalProjection, boolean policyEquivalence, RolePolicy stockChallenger, boolean stockRouter, boolean routerProbe)
+		boolean directionalProjection, boolean policyEquivalence, RolePolicy stockChallenger,
+		AcademyStockRoleRouter072.Profile stockRouter, boolean routerProbe, AcademyStockRoleRouter072.Books roleBooks)
 	{
 		ProofInput withReader(String pin)
 		{
@@ -2236,7 +2240,18 @@ public final class AcademyInitialCurriculumFit072
 		{
 			return new ProofInput(root, plan, index, producer, pin, id, orderTable, program, pvpFrames, strata, fitScope, policyFitScope,
 				preparedRanks, representatives, policyRepresentatives, policyRecovery, policyWitnessRetries, recipeBook, policyAgenda, batchOrders, lawDomains, lawWitnessesFirst,
-				primitiveSweep, suppliedFit, projectedRecovery, frameScreen, directionalProjection, policyEquivalence, stockChallenger, stockRouter, routerProbe);
+				primitiveSweep, suppliedFit, projectedRecovery, frameScreen, directionalProjection, policyEquivalence, stockChallenger, stockRouter, routerProbe, roleBooks);
+		}
+
+		AcademyStockRoleRouter072.Profile routerProfile()
+		{ return routerProbe && stockRouter == AcademyStockRoleRouter072.Profile.NONE ? AcademyStockRoleRouter072.Profile.ROSTER : stockRouter; }
+
+		AcademyStockRoleRouter072.Frame roleFrame(Block block) throws IOException
+		{ return roleBooks == null ? AcademyStockRoleRouter072.Frame.of(block.recipe().setup()) : roleBooks.frame(block.recipe()); }
+
+		void reportRoleBookWork()
+		{
+			if (roleBooks != null) { System.out.println("ACADEMY_STOCK_ROLE_ACQUISITION_BOOKS\t" + roleBooks.size()); }
 		}
 
 		boolean witnessesFirst() { return !policyAgenda.isEmpty(); }
@@ -3377,6 +3392,7 @@ public final class AcademyInitialCurriculumFit072
 		System.out.printf("ACADEMY_POLICY_BATCH/1\t%s\t%s\tnativeArms=%d\trecoveryArms=%d\tpaired=%d\treservedBlocks=%d\tremainingBlocks=%d\tcredit=NONE\tfitPreparations=%d\tframeAssessments=%d%n",
 			stage, advanced.boundary(), advanced.attempts(), advanced.recoveryArms(), progress.pairs(), work.reservedPairs(),
 			progress.remainingPairs(work), advanced.preparations(), advanced.frameAssessments());
+		input.reportRoleBookWork();
 	}
 
 	private static PolicyAdvance advancePolicyPhase(ProofInput input, Stage stage, String fitPin, String qualPin, WorkBlocks work,
@@ -3544,17 +3560,18 @@ public final class AcademyInitialCurriculumFit072
 	{
 		final boolean stock = work.primary().getFirst().order().execution() == Execution.POLICY_EPISODE;
 		require(!input.routerProbe() || stock, "stock role router replay needs a paired stock policy unit");
-		if (!stock || !input.stockRouter() && !input.routerProbe()) { return List.of(); }
+		if (!stock || input.routerProfile() == AcademyStockRoleRouter072.Profile.NONE) { return List.of(); }
 		final var framesByPhase = new ArrayList<Set<AcademyStockRoleRouter072.Frame>>();
 		for (Stage stage : Stage.values())
 		{
 			final var orders = input.orders(stage);
 			// Inspect reservations before outcomes. A split must be represented independently in each phase.
 			final var blocks = input.policyBlocks(orders, stage).primary();
-			framesByPhase.add(blocks.stream().map(block -> AcademyStockRoleRouter072.Frame.of(block.recipe().setup()))
-				.collect(java.util.stream.Collectors.toSet()));
+			final var frames = new HashSet<AcademyStockRoleRouter072.Frame>();
+			for (var block : blocks) { frames.add(input.roleFrame(block)); }
+			framesByPhase.add(frames);
 		}
-		return AcademyStockRoleRouter072.supported(framesByPhase);
+		return AcademyStockRoleRouter072.supported(input.routerProfile(), framesByPhase);
 	}
 
 	private static PolicyProgress policyProgress(ProofInput input, Stage stage, String fitPin, String qualPin, WorkBlocks work,
@@ -3571,7 +3588,8 @@ public final class AcademyInitialCurriculumFit072
 		final boolean directionalProjection = !stockVariant && input.directionalProjection();
 		final boolean directional = directionalStock || directionalProjection;
 		final boolean chooseDirection = directional && stage == Stage.FIT;
-		final var frozenRoute = routed && !chooseDirection ? AcademyStockRoleRouter072.frozen(frozenPolicyRows(input, fitPin, true))
+		final var profile = input.routerProfile();
+		final var frozenRoute = routed && !chooseDirection ? AcademyStockRoleRouter072.frozen(profile, frozenPolicyRows(input, fitPin, true))
 			: java.util.Optional.<AcademyStockRoleRouter072.Rule>empty();
 		require(frozenRoute.isEmpty() || routerRules.contains(frozenRoute.orElseThrow()), "frozen route belongs to each independent panel");
 		final int frozenDirection = routed ? (frozenRoute.isPresent() ? 1 : 0)
@@ -3718,7 +3736,7 @@ public final class AcademyInitialCurriculumFit072
 					double value = retentionBlind ? projectedRetentionMargin(delta, differentOpening) : Math.copySign(1d, prediction) * delta;
 					if (routed)
 					{
-						final var pair = new AcademyStockRoleRouter072.Pair(AcademyStockRoleRouter072.Frame.of(block.recipe().setup()), delta);
+						final var pair = new AcademyStockRoleRouter072.Pair(input.roleFrame(block), delta);
 						if (fixedSample) { routedSample.add(pair); }
 						routedEvidence.put(block.order().fixture() + ":" + block.order().seed(), pair);
 						if (frozenRoute.isPresent()) { value = frozenRoute.orElseThrow().orient(pair); }
@@ -3731,7 +3749,7 @@ public final class AcademyInitialCurriculumFit072
 			}
 			evidence.add(new String[] { objective.id(), block.order().fixture(), Long.toString(block.order().seed()),
 				first.pin(), second.pin(), gate.isEmpty() ? "MATCHED" : gate, raw, oriented });
-			final boolean reachable = routed && chooseDirection ? equivalenceReachable || AcademyStockRoleRouter072.reachable(routerRules, routedSample)
+			final boolean reachable = routed && chooseDirection ? equivalenceReachable || AcademyStockRoleRouter072.reachable(profile, routerRules, routedSample)
 				: chooseDirection ? equivalenceReachable || AcademyAdaptivePlanner.stockPolicyFitReachable(orientation)
 				: equivalence ? equivalenceReachable
 				: stage == Stage.BLIND && !retentionBlind ? AcademyAdaptivePlanner.policyBlindReachable(orientedMargins(frozenDirection, orientation))
@@ -3751,7 +3769,7 @@ public final class AcademyInitialCurriculumFit072
 				break;
 			}
 		}
-		final var route = routed && chooseDirection ? AcademyStockRoleRouter072.fit(routerRules, routedSample) : frozenRoute;
+		final var route = routed && chooseDirection ? AcademyStockRoleRouter072.fit(profile, routerRules, routedSample) : frozenRoute;
 		final int direction = routed ? (route.isPresent() ? 1 : 0)
 			: chooseDirection ? AcademyAdaptivePlanner.stockPolicyFitDirection(orientation) : frozenDirection;
 		final var oriented = routed && chooseDirection && route.isPresent()
@@ -3768,7 +3786,7 @@ public final class AcademyInitialCurriculumFit072
 		final String candidate = !accepted ? "UNFIT_FALLBACK" : routed && route.isPresent() ? "ROUTED_STOCK_ROLE_POLICY"
 			: stockVariant ? stockCandidate(direction) : projectedCandidate(direction);
 		final int requiredPairs = equivalent || equivalence && !chooseDirection ? POLICY_BLOCKS
-			: routed && chooseDirection ? AcademyStockRoleRouter072.FIT_WINS
+			: routed && chooseDirection ? profile.fitWins()
 			: routed ? AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES
 			: chooseDirection && stockVariant ? AcademyAdaptivePlanner.STOCK_POLICY_FIT_WITNESSES
 			: allowGuaranteedPrefix ? AcademyAdaptivePlanner.STOCK_POLICY_POSITIVE_WITNESSES : POLICY_BLOCKS;
@@ -3781,7 +3799,7 @@ public final class AcademyInitialCurriculumFit072
 			{ row(out, AcademyInitialCurriculum072.STOCK_POLICY_FIELD, AcademyInitialCurriculum072.CONTEXTUAL_STOCK_POLICY); }
 			if (routed)
 			{
-				row(out, AcademyStockRoleRouter072.FIELD, AcademyStockRoleRouter072.SCHEMA,
+				row(out, AcademyStockRoleRouter072.FIELD, profile.schema,
 					accepted ? route.map(Enum::name).orElse("EQUIVALENT") : "OPEN");
 				row(out, "stockRoleSupportedRules", routerRules.stream().map(Enum::name).collect(java.util.stream.Collectors.joining(",")));
 				if (chooseDirection) { row(out, "stockRoleFitMaximumPossible", AcademyStockRoleRouter072.maximumPossible(routerRules, routedSample)); }

@@ -320,7 +320,7 @@
       2496
     ]
   },
-  "currentPlanEvidence": "stockRoleRouter",
+  "currentPlanEvidence": "stockRoleCapabilities",
   "guardedRaidNativePanel": {
     "unit": "752199ae2cd20b5ff9a7ab8c269559629fb327313885e63632740d53cdf9e4de",
     "contract": "STOCK_POLICY/RAID_WITH_GUARDS/PARTY",
@@ -436,6 +436,187 @@
       "retainedModelInputs": 310397,
       "primaryPhysicalArmsClaimedRemaining": 21049,
       "settledMainArmsCredited": 0
+    }
+  },
+  "stockRoleCapabilities": {
+    "schema": "ACADEMY_STOCK_ROLE_ROUTER/2",
+    "status": "MODEL_READY_BUDGET_NOT_PROVEN",
+    "profileOptIn": "--contextual-stock-capability-router",
+    "currentPlan": {
+      "pins": {
+        "build/AcademyStockCapabilitiesPinnedTrainer.jar": "03312337a574eb4a76bc33bbcc73a31ece120e7a55001f7fa5290d142a91e476",
+        "stock-capability-final-course/summary.tsv": "93ae68eae8221ae0690f2546b58820c14ca71e85bc5de307261aa1575fc00afd",
+        "stock-capability-final-cost/summary.tsv": "a1a07e5cc0c18130fe0f98073a4dc1ca73dae05e53e8c390a5ca6338caa54fdd",
+        "stock-capability-final-agenda/summary.tsv": "91ed3cb9c0b0facf3bb4e5ed46a6312bedb110b5377840f7b4da2059c25488ff",
+        "stock-capability-final-agenda/initial-orders.tsv": "25272e576809799958b37ec1957d750d6649bb2c607a4143a40725d0ee49c4f6",
+        "stock-capability-final-reader/family-agenda.tsv": "1b7bf33ac12845200135dc1647df06a3d45628fa2f9ddb5bd15e0acd8f79c7ba",
+        "stock-capability-final-six-family-reader/summary.tsv": "70065e3305fe0eb1e3fb56161e4de08c0dd1d1e75a14e9a9a42cc025a52ea3ea",
+        "stock-capability-final-course/initial-members.tsv.gz": "10604b365198a9d592c3bf64570680ccb0b68087311ff8c016ad9bda9cf65325",
+        "stock-capability-final-course/retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
+        "stock-capability-final-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+        "stock-capability-final-guarded-raid-fit": "84156e4bb1b8f691bf0a56600b3ef0d42ca5971e9d853e76fd8227ca4122bd11"
+      },
+      "primaryPhysicalArms": 21049,
+      "qualifiedEta": null
+    },
+    "scope": {
+      "drivers": 319108,
+      "modelInputs": 310397,
+      "originalComparisons": 8711,
+      "originalIndependentBlind": 26,
+      "retainedFit": 67,
+      "issuedFixtures": 1186,
+      "actualClosed": 40,
+      "autoFamilies": 616,
+      "roleFamilies": 6,
+      "uniqueRoleMembers": 74122,
+      "stockApplicationArms": 52
+    },
+    "fit": {
+      "menuSize": 12,
+      "matchedPairsRequired": 24,
+      "minimumWins": 20,
+      "unionTailUpperUnderBinomialNull": 0.009263277053833008,
+      "priorSingleDirectionTail": 0.011327922344207764
+    },
+    "basis": {
+      "source": "NATIVE_BASE_ACQUISITION_BOOK",
+      "cachedBy": [
+        "class",
+        "level"
+      ],
+      "capabilities": [
+        "INTERRUPT",
+        "AGGRO",
+        "MAINTENANCE"
+      ],
+      "replicationRequired": 2,
+      "unknownBookFitsCapability": false,
+      "sixFamilyDistinctBooksRead": 865,
+      "liveDispatchLegalityStillApplies": true,
+      "bookCountsInCanonicalProof": false
+    },
+    "archive": {
+      "sourcePlan": "3f23667cbe3f85ce2ae48e610e953a6bd34c667d4b3d7acdc3f73a8b23e614f0",
+      "unit": "752199ae2cd20b5ff9a7ab8c269559629fb327313885e63632740d53cdf9e4de",
+      "booksRead": 149,
+      "pairsRead": 12,
+      "matched": 11,
+      "supportedRules": 6,
+      "maximumPossibleWins": 19,
+      "previousRosterMaximumPossibleWins": 19,
+      "minimumWins": 20,
+      "boundary": "FIXED_SAMPLE_CANNOT_PASS",
+      "fallback": "UNFIT_FALLBACK",
+      "freshNativeArms": 0,
+      "newPhaseProofs": 0,
+      "newCourseReceipts": 0,
+      "newVerifiedRows": 0,
+      "leftSettlementsAggregate": {
+        "BUFF": {
+          "stock": 0,
+          "challenger": 30,
+          "matchedPairsWithEither": 8
+        },
+        "AGGRO": {
+          "stock": 1,
+          "challenger": 5,
+          "matchedPairsWithEither": 3
+        },
+        "CONTROL": {
+          "stock": 12,
+          "challenger": 11,
+          "matchedPairsWithEither": 9
+        }
+      },
+      "settlementsUse": "OBSERVED_CONTRAST_EXPOSURE_NOT_CAUSAL_OR_PRE_DECISION_INPUT"
+    },
+    "projection": {
+      "shared": [
+        30158,
+        50034
+      ],
+      "separate": [
+        33590,
+        53466
+      ],
+      "days": [
+        7.624898867313916,
+        12.65018203883495
+      ],
+      "separateDays": [
+        8.492617313915858,
+        13.517900485436892
+      ],
+      "historicalAttemptsPerHour": 206,
+      "utilization": 0.8,
+      "verifiedFullMixRate": false,
+      "qualifiedFullCourseEta": null
+    },
+    "prospectiveSeparateInterventions": {
+      "status": "SCENARIO_ONLY_NOT_EXECUTED",
+      "factorByFamily": {
+        "PVE/PARTY": 3,
+        "PVE/SOLO": 1,
+        "PVP/PARTY": 2,
+        "PVP/SOLO": 1,
+        "RAID_UNGUARDED/PARTY": 2,
+        "RAID_WITH_GUARDS/PARTY": 3
+      },
+      "existingFitChallengers": 6,
+      "prospectiveFitChallengers": 12,
+      "sharedControlAdditionalFitArms": [
+        144,
+        288
+      ],
+      "separateControlsAdditionalFitArms": [
+        288,
+        576
+      ],
+      "sameQualificationAndBlindForOneFrozenIntervention": true,
+      "separatePhasesWithSharedFitControl": [
+        33734,
+        53754
+      ],
+      "separatePhasesWithSeparateFitControls": [
+        33878,
+        54042
+      ],
+      "separatePhaseWorstCaseDays": [
+        13.5907,
+        13.6635
+      ],
+      "sharedControlRequires": "SAME_SEALED_INITIAL_NATIVE_STATE_AND_INDEPENDENT_FIXED_BLOCKS",
+      "qualityUnpriced": "OUT_OF_RESERVE_REFUSALS_AND_POLICY_REJECTION"
+    },
+    "timing": {
+      "finalExportWallMs": 201725,
+      "costWallMs": 8434,
+      "reductionWallMs": 3911,
+      "fullReaderWallMs": 24661,
+      "sixFamilyReaderWallMs": 31135,
+      "archivedReadWallMs": 26573,
+      "workers": 1,
+      "logicalCpus": 1,
+      "priority": "BelowNormal"
+    },
+    "operational": {
+      "selectedRelease": 71,
+      "state": "COURSE_NATIVE_QUARANTINE_LIMIT",
+      "owner": "OWNER_UNPROVEN",
+      "activePid": null,
+      "qualifiedEta": null,
+      "handoff": false
+    },
+    "scratch": {
+      "retainedFiles": 102,
+      "retainedBytes": 102739074,
+      "removedBuildFiles": 110,
+      "removedBuildBytes": 5788506,
+      "removedDraftFiles": 68,
+      "removedDraftBytes": 102676205,
+      "backupCreated": false,
+      "testWritersRemaining": 0
     }
   },
   "stockRoleRouter": {

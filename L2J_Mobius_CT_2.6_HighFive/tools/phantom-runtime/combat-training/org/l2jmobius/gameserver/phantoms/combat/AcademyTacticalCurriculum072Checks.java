@@ -52,24 +52,34 @@ public final class AcademyTacticalCurriculum072Checks
 		final var pressure = new AcademyStockRoleRouter072.Frame(true, false);
 		final var even = new AcademyStockRoleRouter072.Frame(false, false);
 		final var rule = AcademyStockRoleRouter072.Rule.CHALLENGER_WHEN_OUTNUMBERED;
+		final var roster = AcademyStockRoleRouter072.Profile.ROSTER;
+		final var capabilities = AcademyStockRoleRouter072.Profile.CAPABILITIES;
 		final var frames = java.util.Set.of(pressure, even);
-		final var menu = AcademyStockRoleRouter072.supported(List.of(frames, frames, frames));
-		require(AcademyStockRoleRouter072.FIT_WINS == 20 && menu.contains(rule)
-			&& !AcademyStockRoleRouter072.supported(List.of(frames, frames, java.util.Set.of(even))).contains(rule),
+		final var menu = AcademyStockRoleRouter072.supported(roster, List.of(frames, frames, frames));
+		require(roster.fitWins() == 20 && capabilities.fitWins() == 20 && menu.contains(rule)
+			&& !AcademyStockRoleRouter072.supported(roster, List.of(frames, frames, java.util.Set.of(even))).contains(rule),
 			"bounded FIT selection and availability in every independent phase");
 		final var pairs = java.util.stream.IntStream.range(0, 24)
 			.mapToObj(i -> new AcademyStockRoleRouter072.Pair(i % 2 == 0 ? pressure : even, i % 2 == 0 ? .10 : -.10)).toList();
 		require(AcademyAdaptivePlanner.stockPolicyFitDirection(pairs.stream().map(AcademyStockRoleRouter072.Pair::nativeDelta).toList()) == 0
-			&& AcademyStockRoleRouter072.fit(menu, pairs).orElseThrow() == rule, "one state rule replaces two failed uniform choices");
+			&& AcademyStockRoleRouter072.fit(roster, menu, pairs).orElseThrow() == rule, "one state rule replaces two failed uniform choices");
 		final var shortSample = new java.util.ArrayList<>(pairs);
 		for (int i = 0; i < 5; i++) { shortSample.set(i, new AcademyStockRoleRouter072.Pair(pairs.get(i).frame(), 0)); }
-		require(AcademyStockRoleRouter072.fit(menu, shortSample).isEmpty()
-			&& !AcademyStockRoleRouter072.reachable(menu, shortSample), "nineteen wins cannot pass the expanded FIT selection");
+		require(AcademyStockRoleRouter072.fit(roster, menu, shortSample).isEmpty()
+			&& !AcademyStockRoleRouter072.reachable(roster, menu, shortSample), "nineteen wins cannot pass the expanded FIT selection");
+		final var redundancy = new AcademyStockRoleRouter072.Frame(false, false,
+			java.util.Optional.of(java.util.Set.of(AcademyStockRoleRouter072.Capability.AGGRO)));
+		final var noRedundancy = new AcademyStockRoleRouter072.Frame(false, false, java.util.Optional.of(java.util.Set.of()));
+		final var bookFrames = java.util.Set.of(redundancy, noRedundancy);
+		final var bookRule = AcademyStockRoleRouter072.Rule.CHALLENGER_WHEN_MULTIPLE_AGGRO_OWNERS;
+		require(AcademyStockRoleRouter072.supported(capabilities, List.of(bookFrames, bookFrames, bookFrames)).contains(bookRule)
+			&& !AcademyStockRoleRouter072.supported(capabilities, List.of(bookFrames, bookFrames, java.util.Set.of(redundancy, even))).contains(bookRule),
+			"unknown acquisition books cannot serve as observed absence");
 		final String decision = AcademyStockRoleRouter072.FIELD + "\t" + AcademyStockRoleRouter072.SCHEMA + "\t" + rule.name();
-		require(AcademyStockRoleRouter072.frozen(List.of(decision)).orElseThrow() == rule, "same frozen rule in later phases");
+		require(AcademyStockRoleRouter072.frozen(roster, List.of(decision)).orElseThrow() == rule, "same frozen rule in later phases");
 		try
 		{
-			AcademyStockRoleRouter072.frozen(List.of(decision, AcademyStockRoleRouter072.READ_ONLY + "\tFIT_HYPOTHESIS_ONLY"));
+			AcademyStockRoleRouter072.frozen(roster, List.of(decision, AcademyStockRoleRouter072.READ_ONLY + "\tFIT_HYPOTHESIS_ONLY"));
 			throw new AssertionError("archived FIT replay was accepted as a native phase proof");
 		}
 		catch (java.io.IOException expected)
