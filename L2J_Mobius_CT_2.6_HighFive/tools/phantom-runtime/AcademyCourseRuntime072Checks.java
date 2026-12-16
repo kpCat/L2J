@@ -5,6 +5,7 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyDiscoveryPlan072.r
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
@@ -21,12 +22,57 @@ public final class AcademyCourseRuntime072Checks
 	private static final String QUEUE = "994ee30180b5f01db4d5d17b7bef9921b0cac3a2b09130479b17eceea06aab12";
 	private static final String ENGINE = "98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce";
 	private static final String STOCK = "66294ef8d080699275f711690fc240abede06affbb04a8f97868342372d1f9d5";
+	private static final String PREVIOUS = "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06";
+	private static final String CANDIDATE = "908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451";
+	private static final String REVIEW = "0e84693050b2bb9cf61ebbfb7f1f1076b0d495354719f3ef4ee0b7b0654f44eb";
+	private static final String DELTA = "c1d5f470f3c8b1bc76e854ccf2b5e113aac8cff37447d216a6d106c3e70f7d12";
+	private static final String BENCHMARK = "0627bbec4990f65a07f7eab89d3ac394a89a0cc19054d45dd79e879941f864f3";
 
 	public static void main(String[] args) throws Exception
 	{
 		DatabaseFactory.disableForProcess();
+		if (args.length == 4 && args[0].equals("--review-inputs"))
+		{
+			try { reviewInputs(args); }
+			finally { StockCombatTrainingCapture.requireDatabaseFree(); }
+			return;
+		}
 		try { inspect(args); }
 		finally { ThreadPool.shutdown(); StockCombatTrainingCapture.requireDatabaseFree(); }
+	}
+
+	/** Bind the independently reviewed table to the loaded binary. Never derive permission from releaseInventory. */
+	private static void reviewInputs(String[] args) throws Exception
+	{
+		require(Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live")
+			&& AcademyCampaign.trainerPin().equals(CANDIDATE) && AcademyKnowledge.enginePin().equals(ENGINE), "reviewed JVM");
+		final Path stage = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+		final Path worker = AcademyCampaign.owned(Path.of(args[2]));
+		final Path table = AcademyCampaign.plain(Path.of(args[3]));
+		final String raw = Files.readString(table).replace("\r\n", "\n");
+		require(PhantomCombatScenarioGenerator.digest(raw).equals(REVIEW), "independent comparison table");
+		final var names = raw.lines().skip(1).map(line -> line.split("\t", -1)[1]).toList();
+		final Set<String> entries = Set.copyOf(names);
+		require(entries.size() == 796 && names.equals(entries.stream().sorted().toList())
+			&& PhantomCombatScenarioGenerator.digest(String.join("\n", names) + "\n").equals(DELTA), "reviewed trainer and evaluator delta");
+		final Path before = AcademyProgram070.pinnedTrainer(worker.resolve("versions"), PREVIOUS);
+		final Path candidate = PhantomSimCompatibility052.strictLoadedJar(AcademyCampaign.class);
+		require(AcademyProgram070.compareApprovedEntries(before, candidate, entries).equals(names), "exact class delta");
+		final Path bank = AcademyCampaign.plain(stage.resolve("admissions"));
+		final Path data = AcademyCampaign.plain(bank.resolve(PLAN));
+		final String summary = Files.readString(AcademyCampaign.plain(bank.resolve(PLAN + ".plan.tsv")));
+		final var model = AcademyReleaseModelPlan.inspect(data, summary, PLAN, STOCK, INDEX);
+		final Path versions = stage.resolve("versions");
+		model.verifyBinaries(versions.resolve(model.engine()).resolve("GameServer.jar"), AcademyProgram070.pinnedTrainer(versions, model.trainer()));
+		final var lane = AcademyInitialNativeLane072.approved(stage, PLAN, INDEX);
+		final String family = AcademyReleaseAdmission.family(data, summary, lane, versions);
+		final var cost = AcademyCampaign.plain(bank.resolve(BENCHMARK + ".benchmark.tsv"));
+		require(lane != null && lane.shards().size() == 10 && digest(data.resolve("initial-native-lane/native-lanes.tsv")).equals(QUEUE)
+			&& digest(cost).equals(BENCHMARK), "original holdouts, continuations and measured reservations");
+		AcademyInitialReleaseWork072.verifyPrice(data, model, family, Files.readString(cost));
+		System.out.println(model.record());
+		System.out.printf("ACADEMY_REVIEW_INPUTS_OK previous=%s candidate=%s delta=%s classes=%d benchmark=%s admission=NONE%n",
+			PREVIOUS, CANDIDATE, DELTA, names.size(), BENCHMARK);
 	}
 
 	private static void inspect(String[] args) throws Exception

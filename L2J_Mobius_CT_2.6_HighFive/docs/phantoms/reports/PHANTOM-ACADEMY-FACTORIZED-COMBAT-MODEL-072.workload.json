@@ -4,6 +4,75 @@
     "status": "MODEL_READY_BUDGET_NOT_PROVEN",
     "trainingReleaseSelected": 71,
     "trainingRunning": false,
+    "independentPhaseReplay": {
+      "scope": "INDEPENDENT_DISPATCH_APPLICABILITY_ONLY",
+      "memberCount": 9,
+      "memberCountWithOtherObligations": 9,
+      "unitIds": [
+        "cfcd941ac343cfc831525d7227205526337808e87e26a06b08f93077581aa3ce",
+        "fd48e76c7c7212adb00dcfe7e6485f5564289ce2cee90b13e712bacf83358a6e"
+      ],
+      "earlierPhaseReplayOnly": true,
+      "perUnit": {
+        "FIT": 2,
+        "QUALIFICATION": 2,
+        "BLIND": 2
+      },
+      "originalControlsUsed": 0,
+      "attempts": 12,
+      "wallCpuSeconds": [
+        100.0868451,
+        49.984375
+      ],
+      "readOnlyWallCpuSeconds": [
+        9.3974916,
+        8.984375
+      ],
+      "summarySha256": {
+        "current-plan-cohort": "2303d25535c6dfe57c35e6ac73ad03a9a4ed0f3c29bfed7c8c43030153e683c8",
+        "current-plan-replay": "13792cd3f7311d1cdf913881fb9c1833f8e55873aaffd652a524c6fbd71fee97",
+        "current-plan-read-468": "7e97c1eba801fe5a0f1e940fcfc16634d69f800f5d255f61b4f4ca81c28a7ab1",
+        "current-plan-read-578": "5e6de78303918439b115c2dbab5928fc01103fa16d99779f41ef056be4497ac2",
+        "current-plan-residual": "38eb34002f8853dd1d26a7f10dd3f96f0fcf4489e77a1788735bced7a9c14f46"
+      },
+      "autoReplays": [
+        {
+          "offset": 468,
+          "attempts": 0,
+          "wallCpuSeconds": [
+            42.289678,
+            41.484375
+          ]
+        },
+        {
+          "offset": 578,
+          "attempts": 0,
+          "wallCpuSeconds": [
+            19.1535063,
+            18.5625
+          ]
+        }
+      ],
+      "pricedPages": [
+        0,
+        468,
+        578
+      ],
+      "replayCostWallCpuSeconds": [
+        2.980314,
+        2.90625
+      ],
+      "replayPhaseProofs": 14,
+      "primaryReserved": 21193,
+      "settledPreviously": 3,
+      "settledAfter": 15,
+      "physicalMainRemainingOnPricedPagesAndUnreviewedAgenda": 21178,
+      "sharedWithOpenWork": 13,
+      "newCourseClosures": 0,
+      "newCourseReceipts": 0,
+      "newVerifiedRows": 0,
+      "qualifiedTacticalRolesIssued": 0
+    },
     "familyDelivery": {
       "mode": "AFTER_AUTHORIZED_SUCCESSOR_FAMILY_TERMINAL_BEFORE_EXACT_SEGMENT",
       "operation": "applyRoles072",
@@ -679,8 +748,36 @@
         "classDeltaCount": 791,
         "reviewInventory": "0201e5a60f952a2e4e6ffdc21df4fb35f24a5aef9b6e69b5a4b3a37be665c8d2"
       },
-      "authorizedDelta": false,
-      "operatorDecision": null,
+      "authorizedDelta": true,
+      "operatorDecision": {
+        "scope": "COMPATIBILITY_ONLY_SEPARATELY_CONFIRMED",
+        "previousTrainerAndEvaluator": "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06",
+        "trainer": "908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451",
+        "evaluator": "908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451",
+        "trainerDelta": "c1d5f470f3c8b1bc76e854ccf2b5e113aac8cff37447d216a6d106c3e70f7d12",
+        "evaluatorDelta": "c1d5f470f3c8b1bc76e854ccf2b5e113aac8cff37447d216a6d106c3e70f7d12",
+        "tableUtf8Lf": "0e84693050b2bb9cf61ebbfb7f1f1076b0d495354719f3ef4ee0b7b0654f44eb",
+        "isolatedProfilesOnly": true,
+        "authorityIssued": false
+      },
+      "initialProposal": {
+        "state": "PROPOSED_ONLY_NO_ACTIVATION",
+        "schema": "ACADEMY_RELEASE_ADMISSION/3",
+        "report": "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.admission.md",
+        "reportSHA256": "648c146ede84863573cabcaae4378ccb26f34689ed03624f62ae451e853d3415",
+        "benchmark": "0627bbec4990f65a07f7eab89d3ac394a89a0cc19054d45dd79e879941f864f3",
+        "predecessorIfAccepted": "1899153c35be1db27909f23489977ed8095521244c0eaadfa6a5209a88f3ab29",
+        "admissionIfAccepted": "8ea553cd4f9ba03ca8d5a974e9c18bd9c13162de9b86d25fa6c15218957b0333",
+        "releaseIfAccepted": "e989ea2d6b59d4c5c4a99410f75689d2d2ac7946c526c2376cfcc6847350c175",
+        "releaseOrdinal": 72,
+        "priorAnchorSources": {
+          "predecessor": "baseline-switch.json",
+          "plan": "catalogue.tsv",
+          "admission": "executor071.tsv",
+          "acceptedBoundary": "adaptive-discovery-admission/damage-domain-proof-historical-boundary.log"
+        },
+        "approvalRequired": true
+      },
       "firstShard": 0,
       "firstShardPreviewOnly": true,
       "trainingAdmissionSchema": "ACADEMY_RELEASE_ADMISSION/3",
@@ -690,7 +787,7 @@
       "consumerEnabled": false,
       "unresolved": [
         "K4_NO_ACTUAL_POSITIVE_TERMINAL_FOR_SELECTED_POLICY_APPLICATION",
-        "K5_EXACT_DELTA_AUTHORITY",
+        "K5_RELEASE_PIN_AUTHORITY_AND_INITIAL_ADMISSION_PENDING",
         "K6_SUSTAINED_PHASE_MIX_UNKNOWN",
         "K7_LIVE_QUARANTINE_BOUNDARY_NOT_APPLIED"
       ]

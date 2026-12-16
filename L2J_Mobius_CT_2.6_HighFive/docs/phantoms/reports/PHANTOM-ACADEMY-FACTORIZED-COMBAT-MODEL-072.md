@@ -1,6 +1,52 @@
 # PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072
 
-## Материалы для отдельного решения о совместимости 072
+## 16 декабря. Применимость модели и подготовка к передаче 072
+
+**Выбрана 071, обучение остановлено на COURSE_NATIVE_QUARANTINE_LIMIT.** Оператор подтвердил совместимость JAR `908f6c63…` с `c3ea6d9e…` для двух изолированных профилей и точной [дельты из 796 классов](./PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.compatibility.tsv). Отдельное решение по [начальному курсу](./PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.admission.md) ещё требуется. До него K5 и K7 остаются открытыми. Подготовка проходила вне рабочей программы. Операции STOP, ApplyRelease, ResumeProgram и запись в learned не выполнялись.
+
+**D1–D3, K0–K3.** Ветка feature/phantom-world и полученный FETCH_HEAD совпали на `87c7e419a2741fb55b9e0f7446ecc854bb632715`, предок 1bfcaea подтверждён. Изменений в проверенном trainer нет. [Машинный план](./PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.workload.json) охватывает 319 108 ID, 616 семейств, 64 продолжения и 26 исходных независимых BLIND. Полная стоимость первого прохода с раздельными резервами составляет 31 625–50 488 работ, с повторным использованием закреплённых доказательств 28 193–47 045. При 206 работах за активный час и 80% доступности это соответственно 8,00–12,76 и 7,13–11,89 суток. Верхняя экономия при этих предпосылках составляет 3 443 работы. Срок квалификации всех тактик неизвестен.
+
+**D4, K4.** На расписании принятого к проверке плана две разные задачи применимости прошли по две независимые пробы в каждой из фаз FIT, QUALIFICATION и BLIND. Исходные 26 контролей не использованы. Нативное исполнение с закреплённым семейным trainer `83007970…` заняло 100,087 с при 49,984 CPU-с. Повторное чтение после перезапуска заняло 9,397 с, все шесть SHA совпали, новых попыток 0. В ручной выборке нет курсора AUTO, поэтому её прямой учёт читатель отклонил. Два чтения AUTO с позиций 468 и 578 восстановили доказательства без новых проб.
+
+Читатель `908f6c63…` включил обе страницы и ранее проверенную страницу 0. Восстановлены 14 фазовых доказательств, учтены 15 основных работ вместо трёх. Осталось 21 034 основных назначения и 144 дополнительных FIT, всего 21 178 из 21 193 до резервов, контрольных заданий и продолжений. У 13 общих назначений есть открытые зависимости. Все девять затронутых ID требуют других доказательств. Новых закрытий, verified rows, квитанций курса и выданных ролей нет. Результат относится к применимости. Положительное применение тактики после всей квалификации пока не наблюдалось, действует штатный fallback.
+
+**D5, K5.** Внешний `AcademyCourseRuntime072Checks --review-inputs` сверил SHA и порядок отдельно подтверждённой таблицы, сравнил JAR через штатный compareApprovedEntries, проверил 10 частей очереди, версии модели и цену по закреплённому замеру. Код проверки вне JAR. Генерируемый список изменений не служит разрешением. В разделе `successorProjection.handoff.initialProposal` сохранены ожидаемые SHA для проверки при неизменной границе.
+
+| Предмет | SHA-256 |
+| --- | --- |
+| Заключение K0–K6 | `648c146ede84863573cabcaae4378ccb26f34689ed03624f62ae451e853d3415` |
+| Исходный Release.pin() | `1899153c35be1db27909f23489977ed8095521244c0eaadfa6a5209a88f3ab29` |
+| Предложение решения ACADEMY_RELEASE_ADMISSION/3 | `8ea553cd4f9ba03ca8d5a974e9c18bd9c13162de9b86d25fa6c15218957b0333` |
+| Ожидаемый Release.pin() после приёмки | `e989ea2d6b59d4c5c4a99410f75689d2d2ac7946c526c2376cfcc6847350c175` |
+
+**D6, K6–K7.** JDK 25, изолированные проверки с одним CPU BelowNormal. Ограничения курса сохранены. В рабочем индексе 40 закрытий, 98 частичных состояний, 424 строки и 14 конфликтов. У остановленного третьего сегмента 3 069 событий, в работе 0. Прогноз после приёмки составляет 41 закрытие, 63 FIT, 1 QUAL, 526 строк и 21 конфликт. Передача требует отдельного допуска, нового STOP, свежей проверки InspectReleasePartial и точного совпадения границы под исключительной блокировкой. NO_DEPLOY, игровой потребитель OFF. Bartz061, SQL, георазведка, V1 и V2 не затронуты. 073 не начата.
+
+Сводки и измерения находятся в `successorProjection.independentPhaseReplay`. В маркированном scratch 072 сохранены `adaptive-discovery-admission/current-plan-*` (6 116 954 байта), адресные доказательства фаз, перечень `current-plan-residual/remaining-orders.tsv`, его SHA `86d5a23712dea155daed132a29e493f8c6b4e1aefc2766133d870f84be37859c`. В `successor-plan-072` оставлены точные копии двух trainer и заключения (5 975 315 байт) для сверки вместе с прежним планом. Причина отказа ручной выборки сохранена в `family-runtime-072/remaining-check.err`. Исторические срезы ниже описывают состояние на момент своих проверок.
+
+Команды Git этого среза приведены с переменными из раздела воспроизведения ниже. Разрешены владельцем и LIVE_AND_GIT.md. Перечень `$prior` соответствует шести файлам предыдущей публикации.
+
+```powershell
+$prior = @("$combat/AcademyFamilyOutcome072.java","$runtime/AcademyCompatibilityReview072.java","$runtime/AcademyCourseRuntime072Checks.java",$report.Replace('.md','.compatibility.tsv'),$report,$report.Replace('.md','.workload.json'))
+$files = @("$runtime/AcademyCourseRuntime072Checks.java",$report.Replace('.md','.admission.md'),$report.Replace('.md','.workload.json'),$report)
+git symbolic-ref --short HEAD
+git status --short -- $prior "$runtime/Invoke-CombatAcademy070.ps1"
+git fetch --no-tags origin refs/heads/feature/phantom-world
+git rev-parse HEAD FETCH_HEAD
+git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD
+git status --short -- $files
+git -c core.whitespace=cr-at-eol diff --check -- $files
+git diff --no-renames --cached --name-only
+git -c core.safecrlf=false add -- $files
+git -c core.whitespace=cr-at-eol diff --cached --check -- $files
+git diff --no-renames --cached --name-only
+git -c core.safecrlf=false commit --only -m 'Academy 072: bind the reviewed delta and verify independent native phase replay' -- $files
+git push origin HEAD:feature/phantom-world
+git ls-remote --exit-code origin refs/heads/feature/phantom-world
+git rev-parse HEAD
+git status --short -- $files
+```
+
+## Предыдущий срез. Материалы для отдельного решения о совместимости 072
 
 **Выбрана 071, курс остановлен на COURSE_NATIVE_QUARANTINE_LIMIT. Запуска и переключения нет.** Статус `MODEL_READY_BUDGET_NOT_PROVEN`. Проверена возможность работы двух изолированных профилей. Смешивание классов между выпусками исключено. Приведённые ниже материалы не содержат разрешения оператора.
 
