@@ -109,6 +109,13 @@ final class AcademyFamilyPool072 implements AutoCloseable
 	}
 
 	static Result cleanupAbort() { return new Result(AcademyCampaign.CLEANUP_ABORT, List.of(), 0, 0, 0); }
+	static Result ownerLost() { return new Result("ABORTED_OWNER_LOST", List.of(), 0, 0, 0); }
+
+	synchronized void pageCommitted(int next) throws IOException
+	{
+		cursor = next;
+		report();
+	}
 
 	Result observe(String scope, Job job, AcademyNativeWorkWave072.RankOrder rank, Path claim) throws Exception
 	{
@@ -138,7 +145,7 @@ final class AcademyFamilyPool072 implements AutoCloseable
 	{
 		completed++;
 		if (result.outcome().equals("MEASURED")) { measured++; }
-		if (result.outcome().equals(AcademyCampaign.CLEANUP_ABORT)) { quarantined++; }
+		if (result.outcome().equals(AcademyCampaign.CLEANUP_ABORT) || result.outcome().equals("ABORTED_OWNER_LOST")) { quarantined++; }
 		report();
 		// A repeated infrastructure fault must not consume the agenda.
 		require(quarantined < 3, "repeated native cleanup quarantine");
@@ -182,7 +189,28 @@ final class AcademyFamilyPool072 implements AutoCloseable
 			require(read(from, 128).equals("READY"), "standalone family worker");
 		}
 
-		Result execute(String scope, Job job, AcademyNativeWorkWave072.RankOrder rank) throws IOException
+		Result execute(String scope, Job job, AcademyNativeWorkWave072.RankOrder rank) throws IOException, InterruptedException
+		{
+			final String reply;
+			try
+			{
+				dispatch(scope, job, rank);
+				reply = read(from, AcademyCampaign.RESULT_LIMIT);
+			}
+			catch (java.io.EOFException disconnected)
+			{
+				// Never retry a claimed job. Only a confirmed dead process can forfeit its result.
+				if (!process.waitFor(15, TimeUnit.SECONDS)) { throw disconnected; }
+				System.err.println("ACADEMY_WORKER_EOF pid=" + process.pid() + " exit=" + process.exitValue() + " credit=NONE");
+				from.close();
+				process = null;
+				return ownerLost();
+			}
+			require(!reply.equals("FAILED"), "worker reported a native failure");
+			return AcademyCampaignWorker.decode(reply, scope, job);
+		}
+
+		private void dispatch(String scope, Job job, AcademyNativeWorkWave072.RankOrder rank) throws IOException
 		{
 			to.writeUTF(scope);
 			to.writeBoolean(rank != null);
@@ -194,7 +222,6 @@ final class AcademyFamilyPool072 implements AutoCloseable
 				to.writeDouble(rank.successUpperBound());
 			}
 			send(to, job.encode());
-			return AcademyCampaignWorker.decode(read(from, AcademyCampaign.RESULT_LIMIT), scope, job);
 		}
 
 		@Override public void close() throws IOException
@@ -268,7 +295,11 @@ final class AcademyFamilyPool072 implements AutoCloseable
 			ThreadPool.shutdown();
 			exit = 0;
 		}
-		catch (Exception | LinkageError | AssertionError failure) { failure.printStackTrace(System.err); }
+		catch (Exception | LinkageError | AssertionError failure)
+		{
+			failure.printStackTrace(System.err);
+			try { send(out, "FAILED"); } catch (IOException broken) { failure.addSuppressed(broken); }
+		}
 		System.exit(exit);
 	}
 }

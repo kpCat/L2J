@@ -5,6 +5,7 @@ param(
     [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','CheckFamilyBoundary','InspectRelease','InspectAcceptedRelease','InspectReleasePartial','ApplyRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
+    [switch]$Standby,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedStopSha,
     [string]$CandidateStage,
@@ -60,6 +61,17 @@ function Heartbeat-Age($Timestamp, [DateTimeOffset]$Now) {
     $beat = if ($Timestamp -is [DateTime]) { [DateTimeOffset]::new($Timestamp) }
         else { [DateTimeOffset]::ParseExact([string]$Timestamp, 'o', [Globalization.CultureInfo]::InvariantCulture) }
     ($Now - $beat).TotalSeconds
+}
+
+function Test-FamilyOwner($Launch,$View,$Child) {
+    $Launch.operation -ceq 'ResumeProgram' -and $Launch.familyPool.sha -cmatch '^[a-f0-9]{64}$' -and
+        $View.state -ceq 'FAMILY_RUNNING' -and $View.segment -ceq 'families' -and
+        $Launch.identity.pid -eq $View.identity.pid -and $Launch.identity.started -eq $View.identity.started -and
+        $Child.operation -ceq 'family072' -and !$Child.pending -and !$Child.finished -and
+        $Child.identity.pid -gt 0 -and $Child.identity.pid -eq $View.activePid -and
+        $Child.family.scheduler -ceq $Launch.familyPool.sha -and $Child.family.workers -eq $Launch.familyPool.workers -and
+        $Child.releaseSelection -cmatch '^[a-f0-9]{64}$' -and $Child.releaseSelection -ceq $View.releaseSelection -and
+        $Child.releaseSelection -ceq $Launch.release.selection -and $Child.releaseSelection -ceq $Launch.familyPool.selection
 }
 
 function Advance-Handoff($Current, [string]$Operation, [string]$Proof, [string]$Output, $Terminal, $Adoption) {
@@ -383,6 +395,19 @@ function Test-AcademyOperator {
         throw 'Перепутаны остаток исходных целей и резерв нативных попыток.'
     }
     'ACADEMY_072_FAMILY_PROGRESS_OK remaining=319067 reserve=1385 writes=0'
+    $who = @{pid=131; started=70}
+    $lease = @{identity=$who; operation='ResumeProgram'; release=@{selection='b'*64}; familyPool=@{sha='a'*64; workers=16; selection='b'*64}}
+    $view = @{identity=$who; state='FAMILY_RUNNING'; segment='families'; activePid='17'; releaseSelection='b'*64}
+    $child = @{identity=@{pid=17}; operation='family072'; family=@{scheduler='a'*64; workers=16}; releaseSelection='b'*64}
+    if (!(Test-FamilyOwner $lease $view $child)) { throw 'Не найден действующий владелец выдачи.' }
+    foreach ($change in @(@{pending=$true},@{finished=$true},@{identity=@{pid=18}},@{releaseSelection='c'*64})) {
+        $bad = $child.Clone()
+        foreach ($k in $change.Keys) { $bad[$k] = $change[$k] }
+        if (Test-FamilyOwner $lease $view $bad) { throw 'Подмена владельца выдачи.' }
+    }
+    $view.state = 'STOPPING'
+    if (Test-FamilyOwner $lease $view $child) { throw 'Нельзя возобновлять остановленную выдачу.' }
+    'ACADEMY_072_FAMILY_OWNER_OK rejected=5'
     if (!$page.Contains('Нативная работа') -or $page.IndexOf('Нативная работа') -gt $page.IndexOf('Удовлетворено исходных') -or
         !$page.Contains('1,07%') -or !$page.Contains('Текущий темп')) { throw 'Потеряна сводка первого прохода.' }
     $blocked = Write-Progress 'BLOCKED_ERROR' 'Ошибка' 'families' @{} $example $null 10 0 -PreviewOnly
@@ -1726,14 +1751,27 @@ function Start-FamilySlice([string]$Java, $Family, $Cursor, [string]$Cleanup) {
         $failed = Read-Json $operationFile
         $diagnostic = Join-Path $run "family072-$($failed.token).err"
         $pins = $Cleanup.Split(',')
-        if (!$Family.pool -or $failed.operation -cne 'family072' -or !$failed.finished -or $failed.pending -or
-            $failed.exit -ne 1 -or $failed.releaseSelection -cne $Family.selection -or $failed.family.previous -cne $Cursor.pin -or
+        $view = Read-Json $runtimeFile
+        $eof = !$failed.finished
+        if (!$Family.pool -or $failed.operation -cne 'family072' -or $failed.pending -or
+            $failed.releaseSelection -cne $Family.selection -or $failed.family.previous -cne $Cursor.pin -or
             $failed.token -cnotmatch '^[a-f0-9]{32}$' -or $failed.error -cne $diagnostic -or (Sha $diagnostic) -cne $pins[2] -or
-            (Live-Process $failed.identity) -or (Read-Json $runtimeFile).state -cne 'BLOCKED_ERROR' -or
+            (Live-Process $failed.identity) -or (Live-Process $view.identity) -or
+            (!$eof -and ($failed.exit -ne 1 -or $view.state -cne 'BLOCKED_ERROR')) -or
             [IO.File]::Exists((Join-Path (Family-SlicePath $Family $failed.family.slice) 'summary.tsv'))) {
             throw 'Нет подтверждения аварийного выхода исполнителя с незавершённой выдачей.'
         }
+        if ($eof) {
+            $old = Read-Json $launchPath
+            if (!(Test-FamilyOwner $old $view $failed) -or (Live-Process $old.identity) -or
+                (Heartbeat-Age $view.heartbeat ([DateTimeOffset]::UtcNow)) -le 90 -or [IO.File]::Exists($stopFile) -or
+                [IO.File]::Exists((Join-Path (Family-SlicePath $Family $failed.family.slice) 'STOP')) -or
+                $Cursor.phase -cne 'FIT' -or !(Read-FamilyActivity $Family $failed)) {
+                throw 'Не подтверждена утрата владельца прерванной выдачи FIT.'
+            }
+        }
         $recovery = @("-Dphantom.academy.cleanupClaim=$Cleanup","-Dphantom.academy.cleanupError=$diagnostic") + $arguments
+        if ($eof) { $recovery = @('-Dphantom.academy.cleanupEof=true') + $recovery }
         Push-Location -LiteralPath $Family.game
         try {
             $answer = @(& $Java @recovery)
@@ -1743,6 +1781,11 @@ function Start-FamilySlice([string]$Java, $Family, $Cursor, [string]$Cleanup) {
         } finally { Pop-Location }
         Write-Json (Join-Path $program "family-cleanup-$($failed.token).json") @{
             operation=$failed; recovery=$Cleanup; scheduler=$Family.pool.sha; credit='NONE'
+        }
+        if ($eof) {
+            $failed.finished = $true
+            $failed.interrupted = 'ABORTED_OWNER_LOST'
+            Write-Json $operationFile $failed
         }
         $answer[-1]
         return
@@ -2691,6 +2734,13 @@ if ($Action -eq 'Status') {
 }
 
 if ($Action -eq 'Watch') {
+    if ($Standby) {
+        # This process belongs to one launch only. Never schedule a service or compete with a live owner.
+        $primary = Read-Json $launchPath
+        if (!$WatchToken -or $primary.token -cne $WatchToken -or !$primary.familyPool) { return }
+        $process = Live-Process $primary.identity
+        if ($process) { $process.WaitForExit() }
+    }
     $gate = $null
     $until = [DateTimeOffset]::UtcNow.AddSeconds(10)
     while (!$gate) {
@@ -2699,6 +2749,20 @@ if ($Action -eq 'Watch') {
     }
     try {
         $launch = Read-Json $launchPath
+        if ($Standby) {
+            $view = Read-Document $runtimeFile
+            $child = Read-Document $operationFile
+            $self = Process-Identity ([Diagnostics.Process]::GetCurrentProcess())
+            if ($launch.token -cne $WatchToken -or $launch.standby.pid -ne $self.pid -or
+                $launch.standby.started -ne $self.started -or $launch.operatorSha -cne (Sha $PSCommandPath) -or
+                (Live-Process $launch.identity) -or (Has-Lock $programLock) -or [IO.File]::Exists($stopFile) -or
+                !(Test-FamilyOwner $launch $view $child) -or $launch.release.stop -cne '-') { return }
+            $launch.replaced = $launch.identity
+            $launch.identity = $self
+            $launch.Remove('standby')
+            Write-Json $launchPath $launch
+            "ACADEMY_072_SUPERVISOR_TAKEOVER pid=$PID"
+        }
         if ($launch.identity.pid -ne $PID -or
             $launch.identity.started -ne (Process-Identity ([Diagnostics.Process]::GetCurrentProcess())).started) {
             throw 'Не совпадает владелец запуска супервизора.'
@@ -2845,5 +2909,13 @@ try {
     $process = Start-Process @options
     $record.identity = Process-Identity $process
     Write-Json $launchPath $record
+    if ($record.familyPool -and $record.release.stop -ceq '-') {
+        $options.ArgumentList = $commandLine + ' -Standby'
+        $options.RedirectStandardOutput = Join-Path $run "standby-$token.out"
+        $options.RedirectStandardError = Join-Path $run "standby-$token.err"
+        $record.operatorSha = Sha $PSCommandPath
+        $record.standby = Process-Identity (Start-Process @options)
+        Write-Json $launchPath $record
+    }
     "ACADEMY_070_SUPERVISOR pid=$($process.Id) token=$token progress=$html"
 } finally { $gate.Dispose() }

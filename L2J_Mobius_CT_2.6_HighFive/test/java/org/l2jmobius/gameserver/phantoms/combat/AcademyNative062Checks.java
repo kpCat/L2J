@@ -19,6 +19,8 @@ import org.l2jmobius.gameserver.model.events.listeners.ConsumerEventListener;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
+import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
@@ -90,6 +92,17 @@ public final class AcademyNative062Checks
 			{
 				AcademyActors.bootstrap(game, geo);
 				checkPrivateInventoryRetire();
+			}
+			else if (args[2].equals("exact-private-ranks"))
+			{
+				AcademyActors.bootstrap(game, geo);
+				final var valid = AcademyAcquisition066.exactRank(new SkillHolder(9086, 1));
+				if (valid == null || valid.getId() != 9086 || valid.getLevel() != 1
+					|| AcademyAcquisition066.exactRank(new SkillHolder(9086, 2)) != null
+					|| AcademyAcquisition066.exactRank(new SkillHolder(0, 1)) != null
+					|| AcademyAcquisition066.hasForgottenScroll(valid) || DatabaseFactory.isInitialized())
+				{ throw new AssertionError("Private skill lookup accepted a missing rank or an invalid source"); }
+				System.out.println("ACADEMY_EXACT_PRIVATE_RANKS valid=1 rejected=2");
 			}
 			else if (args[2].equals("ranged-opening"))
 			{

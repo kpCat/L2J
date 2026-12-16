@@ -1338,6 +1338,7 @@ class AcademyFamilyScheduler072
 						Long.toString(completed), Integer.toString(page.cursor()), Integer.toString(pages.get(current).cursor()), Integer.toString(used),
 						Integer.toString(remaining), digest(child.resolve("summary.tsv"))) + "\n";
 					AcademyCourseStorage.seal(child.resolve("position.tsv"), position, 1024);
+					if (pool != null && phase != null) { pool.pageCommitted(pages.get(current).cursor()); }
 					completed++;
 				}
 			}
@@ -1351,6 +1352,13 @@ class AcademyFamilyScheduler072
 		return new SweepProgress(boundary, pages.get(current).cursor(), budget - remaining);
 	}
 
+	static boolean workerEof(String diagnostic)
+	{
+		final String text = diagnostic.stripTrailing();
+		return text.substring(text.lastIndexOf('\n') + 1).equals(
+			"java.util.concurrent.ExecutionException: java.util.concurrent.ExecutionException: java.io.EOFException");
+	}
+
 	// Explicit operator recovery. A claim is never removed or executed twice. The failed process
 	// must have exited and its original diagnostic and exact issued job must both be identified.
 	private static void recoverCleanup(ProofInput input, Path bank, String recovery) throws Exception
@@ -1360,7 +1368,8 @@ class AcademyFamilyScheduler072
 		final var error = AcademyCampaign.plain(Path.of(System.getProperty("phantom.academy.cleanupError")));
 		require(Files.size(error) <= 4 * 1024 * 1024 && digest(error).equals(pins[2]), "exact worker diagnostic");
 		final String diagnostic = new String(Files.readAllBytes(error), StandardCharsets.ISO_8859_1);
-		require(diagnostic.contains("ACADEMY_WORKER_QUARANTINED") && diagnostic.contains("NATIVE_WORK_DRAIN_TIMEOUT")
+		final boolean eof = Boolean.getBoolean("phantom.academy.cleanupEof");
+		require(eof ? workerEof(diagnostic) : diagnostic.contains("ACADEMY_WORKER_QUARANTINED") && diagnostic.contains("NATIVE_WORK_DRAIN_TIMEOUT")
 			&& diagnostic.contains("cast-launch:RESERVED") && diagnostic.contains("observeInitialPrimitive"), "native cleanup incident");
 		final var issue = AcademyInitialEvidence072.issued(input.root()).get(pins[0]);
 		require(issue != null && issue.stage() == Stage.FIT && issue.plan().equals(input.plan())
@@ -1379,11 +1388,12 @@ class AcademyFamilyScheduler072
 				final var job = block.job(false);
 				if (!observationKey(issue.scope(), block, job).equals(pins[1])) { continue; }
 				require(block.preparedRank() == null, "original plain primitive");
-				final var body = AcademyCampaignWorker.encode(issue.scope(), job, AcademyFamilyPool072.cleanupAbort());
+				final var aborted = eof ? AcademyFamilyPool072.ownerLost() : AcademyFamilyPool072.cleanupAbort();
+				final var body = AcademyCampaignWorker.encode(issue.scope(), job, aborted);
 				AcademyCampaignWorker.decode(body, issue.scope(), job);
 				AcademyCourseStorage.seal(bank.resolve(pins[1] + ".tsv"), CombatTrainingCourseLedger.seal(
 					new Forecast("-", "-", "-").encode("") + body), AcademyCampaign.RESULT_LIMIT + 256);
-				require(readObservation(bank, issue.scope(), block, false).result().outcome().equals(AcademyCampaign.CLEANUP_ABORT),
+				require(readObservation(bank, issue.scope(), block, false).result().outcome().equals(aborted.outcome()),
 					"aborted observation carries no credit");
 				System.out.println("ACADEMY_CLEANUP_RECOVERED claim=" + pins[1] + " credit=NONE");
 				return;

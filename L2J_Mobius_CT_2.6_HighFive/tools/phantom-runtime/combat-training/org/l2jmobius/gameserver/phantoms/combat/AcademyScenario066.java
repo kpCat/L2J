@@ -877,8 +877,8 @@ public final class AcademyScenario066
 				{
 					if (b.mechanism() != AcademyMechanics.Mechanism.PROC) { continue; }
 					if (skill.getEffects(b.scope()).stream().filter(e -> AcademyMechanics.ordinalOf(skill, b.scope(), e) == b.ordinal())
-						.flatMap(e -> e.getReferencedSkills().stream()).anyMatch(ref -> ref.getSkill() == null || ref.getSkill().getLevel() != ref.getSkillLevel()
-							|| !AcademyMechanics.safeForPrivateDispatch(ref.getSkill()))) { return refused("PASSIVE_CHILD_DOMAIN"); }
+						.flatMap(e -> e.getReferencedSkills().stream()).map(AcademyAcquisition066::exactRank)
+						.anyMatch(child -> child == null || !AcademyMechanics.safeForPrivateDispatch(child))) { return refused("PASSIVE_CHILD_DOMAIN"); }
 				}
 				try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), actor, actor, skill, roster,
 					org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
@@ -1783,8 +1783,8 @@ public final class AcademyScenario066
 			if (receivedChains && effect == receivedEffect(skill) && receivedChainEnd(skill) != null) { continue; }
 			if (effect.getReferencedSkills().isEmpty() || effect.getReferencedSkills().stream().anyMatch(ref ->
 			{
-				final var child = ref.getSkill();
-				return child == null || child.getLevel() != ref.getSkillLevel() || child.isGMSkill() || !AcademyMechanics.safeForPrivateDispatch(child);
+				final var child = AcademyAcquisition066.exactRank(ref);
+				return child == null || child.isGMSkill() || !AcademyMechanics.safeForPrivateDispatch(child);
 			})) { return false; }
 		}
 		return true;

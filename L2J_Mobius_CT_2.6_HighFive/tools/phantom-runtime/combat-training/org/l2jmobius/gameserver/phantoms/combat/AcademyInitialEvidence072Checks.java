@@ -43,6 +43,13 @@ public final class AcademyInitialEvidence072Checks
 				&& AcademyFamilyPool072.capacity(16, 16, 128L << 30, .98) == 0, "worker budget must honor CPU and memory");
 			require(AcademyFamilyPool072.cleanupAbort().outcome().equals("ABORTED_NATIVE_CLEANUP")
 				&& AcademyFamilyPool072.cleanupAbort().atoms().isEmpty(), "quarantine has zero evidence");
+			final var lost = AcademyFamilyPool072.ownerLost();
+			require(lost.outcome().equals("ABORTED_OWNER_LOST") && lost.opening() == null && lost.atoms().isEmpty()
+				&& lost.actions().isEmpty() && lost.metrics().isEmpty() && lost.elapsedMillis() == 0, "worker loss carries no evidence");
+			final String eof = "java.util.concurrent.ExecutionException: java.util.concurrent.ExecutionException: java.io.EOFException";
+			require(AcademyFamilyScheduler072.workerEof("warning\r\n" + eof + "\r\n")
+				&& !AcademyFamilyScheduler072.workerEof(eof + "\nother failure") && !AcademyFamilyScheduler072.workerEof("java.io.EOFException"),
+				"only the terminal nested worker EOF qualifies for explicit recovery");
 			var progress = new CurriculumProgress(FamilyPass.FIT, 0, 0);
 			for (var phase : List.of(FamilyPass.FIT, FamilyPass.QUALIFICATION, FamilyPass.BLIND, FamilyPass.INDEPENDENT, FamilyPass.STOCK_APPLICATION))
 			{

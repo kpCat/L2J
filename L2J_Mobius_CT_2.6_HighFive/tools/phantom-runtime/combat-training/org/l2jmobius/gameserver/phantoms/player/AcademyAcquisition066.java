@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.enums.AcquireSkillType;
+import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.skill.holders.SkillLearn;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.spawns.Spawn;
@@ -44,6 +45,14 @@ import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.Ski
 public final class AcademyAcquisition066
 {
 	private AcademyAcquisition066() { }
+
+	/** A training reference cannot fall back to the highest available level. */
+	public static Skill exactRank(SkillHolder ref)
+	{
+		if (ref == null || ref.getSkillId() <= 0 || ref.getSkillLevel() <= 0) { return null; }
+		final Skill skill = SkillData.getInstance().getExactSkill(ref.getSkillId(), ref.getSkillLevel());
+		return skill != null && skill.getId() == ref.getSkillId() && skill.getLevel() == ref.getSkillLevel() ? skill : null;
+	}
 
 	private static class Equipment
 	{
@@ -85,7 +94,7 @@ public final class AcademyAcquisition066
 				if (item.getDefaultAction() != ActionType.SKILL_REDUCE || item.isForNpc() || item.isQuestItem()
 					|| item.isHeroItem() || item.isPetItem() || item.getTime() != -1 || item.getDuration() > 0
 					|| !"ItemSkills".equals(item.getHandlerName()) || !item.hasSkills() || item.getSkills().length != 1) { continue; }
-				final var cast = item.getSkills()[0].getSkill();
+				final var cast = exactRank(item.getSkills()[0]);
 				if (cast == null || !cast.isActive() || cast.isToggle() || cast.isContinuous() || cast.isGMSkill()
 					|| cast.isSuicideAttack() || cast.isTransformation() || cast.getTargetType() != TargetType.SELF
 					|| cast.getItemConsumeId() != item.getId() || cast.getItemConsumeCount() != 1) { continue; }
