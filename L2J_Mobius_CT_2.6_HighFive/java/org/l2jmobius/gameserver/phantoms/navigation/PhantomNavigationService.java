@@ -155,6 +155,18 @@ public final class PhantomNavigationService
 	{
 		return submit(request, true, null);
 	}
+
+	/** Same local corridor and limits, with a directed, arrival-proven detour before stock search. */
+	public Submission submitLearningWalk(PhantomNavigationRequest request, Set<PhantomWalkCorridorPlanner.Edge> blocked)
+	{
+		if (blocked.size() > 16) { throw new IllegalArgumentException("Too many learning WALK exclusions."); }
+		return submit(request, true, false, null, Set.of(), Set.copyOf(blocked), true, false, null, new ItineraryWalk(List.of(), true));
+	}
+
+	public boolean canWalkNow(PhantomNavigationPoint from, PhantomNavigationPoint to)
+	{
+		return from.instanceId() == to.instanceId() && from.distanceTo(to) <= _policy.maximumRouteDistance() && _backend.canWalkDirect(from, to);
+	}
 	/** Opt-in hierarchical WALK. A successful route ends at its factual local checkpoint. */
 	public Submission submitWalkEpisode(PhantomNavigationRequest request)
 	{
@@ -1002,9 +1014,11 @@ public final class PhantomNavigationService
 		final var origin = entry._request.origin();
 		final java.util.function.BiPredicate<PhantomNavigationPoint, PhantomNavigationPoint> geometry = entry._geoProbe ? nativeBackend::canWalkLearned
 			: (from, to) -> nativeBackend.canWalkLearnedFromStage(from, to, origin);
-		final var points = memory.route(entry._request, _policy, entry._walkEpisode, entry._episodeVisited, entry._blockedEdges, System.currentTimeMillis(),
-			(from, to) -> permitsSegment(entry, from, to) && geometry.test(from, to),
-			() -> interruption(entry, cancellationGeneration) != Status.PATH_FOUND);
+		final java.util.function.BiPredicate<PhantomNavigationPoint, PhantomNavigationPoint> walk = (from, to) -> permitsSegment(entry, from, to) && geometry.test(from, to);
+		final java.util.function.BooleanSupplier interrupted = () -> interruption(entry, cancellationGeneration) != Status.PATH_FOUND;
+		final var points = entry._itinerary != null && entry._itinerary.provenOnly()
+			? memory.provenTravelWalk(entry._request, _policy, entry._blockedEdges, System.currentTimeMillis(), walk, interrupted)
+			: memory.route(entry._request, _policy, entry._walkEpisode, entry._episodeVisited, entry._blockedEdges, System.currentTimeMillis(), walk, interrupted);
 		if (points.isEmpty()) { return null; }
 		if (entry._walkEpisode) { entry._episodeDestination = points.getLast(); }
 		final var validated = validateBackendPath(entry, points, cancellationGeneration, geometry);
@@ -1303,7 +1317,10 @@ public final class PhantomNavigationService
 
 	private static String requestKind(RequestEntry entry) { return entry._swim != null ? "FARM_SWIM" : entry._travelOptions != null ? "TRAVEL" : entry._walkEpisode ? "EPISODE" : entry._walkCorridor ? "CORRIDOR" : "PATH"; }
 	private record SwimSearch(PhantomFarmSwimRoute.Geometry geometry, double speed, long availableMillis) { }
-	private record ItineraryWalk(List<PhantomNavigationPoint> points) { }
+	private record ItineraryWalk(List<PhantomNavigationPoint> points, boolean provenOnly)
+	{
+		private ItineraryWalk(List<PhantomNavigationPoint> points) { this(points, false); }
+	}
 	private static final class RequestEntry
 	{
 		private PhantomNavigationResult.BudgetProof _proof = PhantomNavigationResult.BudgetProof.unknown();

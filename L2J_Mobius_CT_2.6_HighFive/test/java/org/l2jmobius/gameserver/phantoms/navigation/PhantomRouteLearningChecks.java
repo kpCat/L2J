@@ -614,6 +614,7 @@ public final class PhantomRouteLearningChecks
 		final var navigationBackend = new L2jNavigationBackend();
 		// As in GameServer boot, initialize GeoData, zones and world collision before timing the requests.
 		check(navigationBackend.canWalkLearned(a, b), "Fixture native geometry did not initialize");
+		cancelLesson(navigationBackend, a, b);
 		check(!navigationBackend.canWalkLearned(new PhantomNavigationPoint(a.x(), a.y(), a.z() + 16, 0), b), "Wrong floor passed learned GeoData validation");
 		final var landing = new PhantomNavigationPoint(a.x(), a.y(), a.z() + 5, 0);
 		check(navigationBackend.canWalkLearnedFromStage(landing, b, landing), "Native landing offset prevented learned egress");
@@ -639,8 +640,16 @@ public final class PhantomRouteLearningChecks
 			final var egress = new PhantomNavigationPoint(b.x() + 528, b.y(), b.z(), b.instanceId());
 			final var direct = new Edge(a, egress);
 			final var learnedEgress = new Edge(b, egress);
+			final var withoutProof = lesson(navigation, 7301, a, egress, Set.of(direct));
+			check(!withoutProof.contains(b), "An unconfirmed candidate influenced the lesson");
 			memory.arrived(ab);
 			memory.arrived(learnedEgress);
+			final var withProof = lesson(navigation, 7302, a, egress, Set.of(direct));
+			check(withProof.equals(List.of(b, egress)), "Learning WALK missed a proven directed detour");
+			check(!lesson(navigation, 7303, egress, a, Set.of(new Edge(egress, a))).contains(b), "Lesson invented reverse traversal");
+			check(!lesson(navigation, 7304, a, egress, Set.of(direct, ab)).contains(b), "Lesson reused an excluded edge");
+			check(lesson(navigation, 7305, a, egress, Set.of()).equals(List.of(egress)), "Proven detour displaced a direct WALK");
+			System.out.println("073 K3 blocked=" + direct + " candidate=" + withoutProof + " proven=" + withProof);
 			final var options = new PhantomTravelStrategy.Options(List.of(), 120, 0, 0, 0, 20, 0, false, "", null, 0, 120_000, Set.of(direct));
 			final long travelNow = System.nanoTime();
 			final var arrived = navigation.submitTravelPlan(new PhantomNavigationRequest(3, a, egress, travelNow, travelNow + 3_000_000_000L, 20_000), options);
@@ -669,6 +678,37 @@ public final class PhantomRouteLearningChecks
 			check(reloaded.find(ba) == null, "A cancelled future probe produced a reverse route");
 		}
 		System.out.println("PASS one stock GeoData probe, pacing, Solo reuse, blacklist fallback and STOP/readback");
+	}
+
+	private static void cancelLesson(L2jNavigationBackend backend, PhantomNavigationPoint from, PhantomNavigationPoint to)
+	{
+		final var queue = new ArrayDeque<Runnable>();
+		final var clock = new AtomicLong(1);
+		final var service = new PhantomNavigationService(PhantomNavigationPolicy.productionDefaults(), backend, queue::offer, clock::get, new PhantomMetrics());
+		check(service.start(), "Learning cancellation worker missing");
+		try
+		{
+			final var blocked = Set.of(new Edge(from, to));
+			final long first = service.submitLearningWalk(new PhantomNavigationRequest(73, from, to, 1, 1000, 2000), blocked).requestId();
+			check(service.cancel(74, first).status() == PhantomNavigationService.CancelStatus.STALE, "Foreign cancellation");
+			check(service.cancel(73, first).status() == PhantomNavigationService.CancelStatus.CANCELLED_QUEUED, "Own cancellation lost");
+			queue.remove().run();
+			check(service.consume(first).orElseThrow().status() == PhantomNavigationResult.Status.CANCELLED, "Cancelled route released");
+			final long late = service.submitLearningWalk(new PhantomNavigationRequest(74, from, to, 1, 1000, 2000), blocked).requestId();
+			clock.set(1001);
+			queue.remove().run();
+			check(service.consume(late).orElseThrow().status() == PhantomNavigationResult.Status.DEADLINE_EXPIRED, "Late worker released a route");
+		}
+		finally { service.beginStop(); check(service.finishStop(), "Learning worker leaked"); }
+	}
+
+	private static List<PhantomNavigationPoint> lesson(PhantomNavigationService navigation, long profile, PhantomNavigationPoint from, PhantomNavigationPoint to, Set<Edge> blocked)
+	{
+		final long now = System.nanoTime();
+		final var request = new PhantomNavigationRequest(profile, from, to, now, now + 3_000_000_000L, 20_000);
+		final var result = navigation.submitLearningWalk(request, blocked).immediateResult();
+		check(result != null && result.route() != null && result.route().destination().equals(to), "Missing learning corridor " + result);
+		return result.route().waypoints();
 	}
 
 	private static void await(BooleanSupplier condition, String failure) throws InterruptedException

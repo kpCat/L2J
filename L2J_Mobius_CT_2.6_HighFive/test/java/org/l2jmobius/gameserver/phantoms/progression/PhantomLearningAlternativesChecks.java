@@ -49,12 +49,12 @@ public final class PhantomLearningAlternativesChecks
 						final var point = new PhantomNavigationPoint(0, 0, 0, 0);
 						final var request = new L2jPhantomLearningJourney.Request(0, 0, 3, 1, point);
 						final long deadline = 123_456_789L;
-						final var before = new L2jPhantomLearningJourney.Travel(null, 59, 2, request, false, trainers.get(first - 1).npcId(), List.of(point), 0, deadline, 77, List.of(point), 0, trainers, first - 1, 1, null);
+						final var before = new L2jPhantomLearningJourney.Travel(null, 59, 2, request, false, trainers.get(first - 1).npcId(), List.of(point), 0, deadline, 77, null, 0, trainers, first - 1, 1, null, java.util.Set.of(), false);
 						final var after = before.nextTrainer(selected);
 						PhantomAssertions.assertEquals(deadline, after.deadlineNanos(), "Trainer fallback renewed the original deadline.");
 						PhantomAssertions.assertTrue(after.trainerIndex() == expected && after.trainerNpcId() == trainers.get(expected).npcId() && after.destinations().equals(selected.points()), "Trainer index/NPC/approaches lost their exact association.");
 						PhantomAssertions.assertTrue(after.actor() == before.actor() && after.request() == request && after.goalId() == before.goalId() && after.goalRevision() == before.goalRevision() && after.issuedWalk() == before.issuedWalk(), "Trainer fallback changed actor/intent/walk authority.");
-						PhantomAssertions.assertTrue(after.requestId() == 0 && after.waypoints().isEmpty() && after.destinationIndex() == 0 && after.segmentAttempt() == 0, "Trainer fallback retained a stale route.");
+						PhantomAssertions.assertTrue(after.requestId() == 0 && after.route() == null && !after.tracking() && after.destinationIndex() == 0 && after.segmentAttempt() == 0, "Trainer fallback retained a stale route.");
 					}
 					checked++;
 				}

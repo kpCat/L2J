@@ -46,9 +46,13 @@ import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.Spa
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeQuery;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint;
+import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationProgressTracker.BeginStatus;
+import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationProgressTracker.ProgressStatus;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationRequest;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationResult;
+import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationRoute;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationService;
+import org.l2jmobius.gameserver.phantoms.navigation.PhantomWalkCorridorPlanner.Edge;
 import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializationService;
 import org.l2jmobius.gameserver.phantoms.profile.PhantomProfileRepository;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.AcquireKind;
@@ -80,6 +84,7 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 	private String _knowledgeHash;
 	private volatile State _state = State.NEW;
 	private PhantomAutonomousLearning _automatic;
+	private BiPredicate<Long, Long> _releaseFarm = (_, _) -> true;
 	private PhantomOrdinaryCraftRecipes _craftRecipes;
 	private org.l2jmobius.gameserver.phantoms.topology.PhantomRelevanceSignalPort _signals;
 	private final Map<Long, Demand> _demands = new HashMap<>();
@@ -99,9 +104,15 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 	/** Install the ordinary farm producer before start; explicit learning remains compatible. */
 	public void enableAutonomous(PhantomProfileRepository profiles, BiPredicate<Long, Long> pauseFarm, PhantomAutonomousLearningPolicy policy)
 	{
+		enableAutonomous(profiles, pauseFarm, (_, _) -> true, policy);
+	}
+
+	public void enableAutonomous(PhantomProfileRepository profiles, BiPredicate<Long, Long> pauseFarm, BiPredicate<Long, Long> releaseFarm, PhantomAutonomousLearningPolicy policy)
+	{
 		synchronized (_monitor)
 		{
 			if (_state != State.NEW || _automatic != null) { throw new IllegalStateException("Autonomous learning must be installed once before start."); }
+			_releaseFarm = java.util.Objects.requireNonNull(releaseFarm);
 			_automatic = new PhantomAutonomousLearning(profiles, _materialization, _progression, this, pauseFarm, id -> _executionOwned.test(id) && _actionAllowed.test(id), policy);
 		}
 	}
@@ -164,6 +175,23 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 		synchronized (_monitor) { final var demand = _demands.remove(profileId); if (demand != null && _signals != null) { _signals.withdraw(profileId, SIGNAL_SOURCE, demand.sequence); } }
 	}
 	void finished(long profileId) { cleanup(profileId); releaseDemand(profileId); }
+	void releaseFarm(long profileId, PhantomGoal intent) { _releaseFarm.test(profileId, intent.deadlineEpochMillis()); }
+	void interrupted(long profileId, PhantomGoal root)
+	{
+		final Demand demand;
+		final Travel travel;
+		synchronized (_monitor)
+		{
+			demand = _demands.get(profileId);
+			if (demand == null || demand.rootId != root.goalId() || demand.rootRevision != root.revision() || _active.contains(profileId)) { return; }
+			travel = _travels.get(profileId);
+			if (travel != null && (travel.request().returnOnly() || travel.goalId() != root.goalId() || travel.goalRevision() != root.revision())) { return; }
+			_travels.remove(profileId);
+			releaseDemand(profileId);
+		}
+		releaseTravel(profileId, travel);
+		releaseFarm(profileId, demand.intent);
+	}
 	public void deferAutomaticWhen(BiPredicate<Long, PhantomGoal> predicate)
 	{
 		synchronized (_monitor) { if (_state != State.NEW || _automatic == null) { throw new IllegalStateException("Life priority must be bound before start."); } _automatic.deferWhen(predicate); }
@@ -269,7 +297,7 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 				cleanup(profileId); return PhantomStepResult.of(Type.CANCELLED, "learning.cancelled");
 			}
 			if (request == null || !current(profileId, goal)) { cleanup(profileId); return fail("learning.goal.stale"); }
-			if (!_actionAllowed.test(profileId)) { return retry("learning.owner.busy"); }
+			if (!_executionOwned.test(profileId) || !_actionAllowed.test(profileId)) { cleanup(profileId); return retry("learning.owner.busy"); }
 			if (!_knowledgeHash.equals(_knowledge.get().snapshot().combinedHash())) { cleanup(profileId); return fail("learning.knowledge.changed"); }
 			final var acquired = _materialization.tryAcquireAction(profileId);
 			if (acquired.isEmpty()) { return retry("learning.actor.unavailable"); }
@@ -279,7 +307,7 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 				if (!intent.equals(goal) && (!(request.returnOnly() ? "career.autonomous" : "learning.autonomous").equals(intent.purposeKey()) || intent.goalId() != goal.goalId() || intent.constraints().getOrDefault("owner.revision", -1L) != goal.revision() || intent.constraints().getOrDefault("owner.object", -1L) != player.getObjectId())) { cleanup(profileId); return fail("learning.intent.owner_changed"); }
 				if (player.getActiveClass() != request.classId() || player.getClassIndex() != request.classIndex() || player.getLearningClass().getId() != request.classId() || player.getInstanceId() != 0) { cleanup(profileId); return fail("learning.class_or_instance.changed"); }
 				if (player.isAlikeDead()) { cleanup(profileId); return retry("learning.actor.recovery_pending"); }
-				if (player.isInParty() || player.isInCombat() || player.isAttackingNow() || player.isCastingNow() || player.isCastingSimultaneouslyNow() || player.isChangingClass() || player.isMounted() || player.isTransformed()) { return retry("learning.actor.busy"); }
+				if (player.isInParty() || player.isInCombat() || player.isAttackingNow() || player.isCastingNow() || player.isCastingSimultaneouslyNow() || player.isChangingClass() || player.isMounted() || player.isTransformed() || player.hasPendingOwnedStore() || player.isTeleporting()) { cleanup(profileId); return retry("learning.actor.busy"); }
 				final boolean returning = request.returnOnly() || PhantomJourneyLifetime.returningFailure(intent) || player.getSkillLevel(request.skillId()) >= request.skillLevel();
 				if (returning && player.calculateDistance3D(request.field().x(), request.field().y(), request.field().z()) <= _navigation.arrivalRadius())
 				{
@@ -293,6 +321,7 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 				if (travel == null)
 				{
 					if (player.isMoving()) { return retry("learning.foreign_movement"); }
+					if (!returning && !intent.equals(goal) && (_automatic == null || _automatic.requiredSp(player, request) < 0)) { return fail("learning.lesson.unavailable"); }
 					final List<SpawnFact> trainerOptions = returning ? List.of() : _trainers.stream().filter(spawn -> NpcData.getInstance().getTemplate(spawn.npcId()).canTeach(player.getLearningClass())).sorted(Comparator.comparingDouble((SpawnFact spawn) -> player.calculateDistance3D(spawn.x(), spawn.y(), spawn.z())).thenComparingInt(SpawnFact::npcId)).distinct().limit(3).toList();
 					if (!returning && trainerOptions.isEmpty()) { return fail("learning.trainer.unsupported"); }
 					final var trainerApproach = returning ? null : trainerApproach(trainerOptions, 0, spawn -> approaches(player, spawn));
@@ -304,9 +333,10 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 					if (destinations.isEmpty()) { return fail("learning.trainer.no_approach"); }
 					final long remaining = PhantomJourneyLifetime.remaining(intent, System.currentTimeMillis());
 					final long budget = Math.min(remaining, walkingBudgetMillis(player.calculateDistance3D(destinations.getFirst().x(), destinations.getFirst().y(), destinations.getFirst().z()), player.getMoveSpeed()));
-					travel = new Travel(player, goal.goalId(), goal.revision(), request, returning, trainer == null ? 0 : trainer.npcId(), destinations, 0, now + TimeUnit.MILLISECONDS.toNanos(Math.max(1, budget)), 0, List.of(), 0, trainerOptions, returning ? 0 : trainerApproach.index(), 0, null);
+					travel = new Travel(player, goal.goalId(), goal.revision(), request, returning, trainer == null ? 0 : trainer.npcId(), destinations, 0, now + TimeUnit.MILLISECONDS.toNanos(Math.max(1, budget)), 0, null, 0, trainerOptions, returning ? 0 : trainerApproach.index(), 0, null, Set.of(), false);
 					if (!put(profileId, travel)) { return retry("learning.capacity"); }
 				}
+				if (now >= travel.deadlineNanos()) { cleanup(profileId); return fail("learning.route.deadline"); }
 				if (!returning)
 				{
 					final int npcId = travel.trainerNpcId();
@@ -314,11 +344,17 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 					if (trainer != null)
 					{
 						cleanup(profileId);
-						if (cancelled(intent, request, player, token) || !current(profileId, goal) || !_actionAllowed.test(profileId)) { return PhantomStepResult.of(Type.CANCELLED, "learning.cancelled"); }
+						if (cancelled(intent, request, player, token) || !current(profileId, goal) || !_executionOwned.test(profileId) || !_actionAllowed.test(profileId)) { return PhantomStepResult.of(Type.CANCELLED, "learning.cancelled"); }
+						if (!trainer.getTemplate().canTeach(player.getLearningClass())) { return fail("learning.trainer.unsupported"); }
+						final long requiredSp = intent.equals(goal) ? 0 : _automatic == null ? -1 : _automatic.requiredSp(player, request);
+						if (requiredSp < 0) { return fail("learning.lesson.unavailable"); }
 						if (player.getTarget() != trainer) { trainer.onAction(player, false); }
 						trainer.onAction(player);
+						if (!current(profileId, goal) || !_executionOwned.test(profileId) || !_actionAllowed.test(profileId)) { return PhantomStepResult.of(Type.CANCELLED, "learning.cancelled"); }
 						final int nextRank = Math.min(request.skillLevel(), Math.max(1, player.getSkillLevel(request.skillId()) + 1));
-						final var result = _progression.learnClassSkill(new LearnSkillRequest(profileId, trainer.getObjectId(), AcquireKind.CLASS, request.skillId(), nextRank, () -> cancelled(intent, request, player, token)));
+						if (!intent.equals(goal) && nextRank != request.skillLevel()) { return fail("learning.lesson.rank_changed"); }
+						final var result = _progression.learnClassSkill(new LearnSkillRequest(profileId, trainer.getObjectId(), AcquireKind.CLASS, request.skillId(), nextRank,
+							() -> cancelled(intent, request, player, token) || player.getSp() < requiredSp || !trainer.isSpawned() || trainer.isAlikeDead() || !trainer.canInteract(player)));
 						if (_state == State.RUNNING && _craftRecipes != null && switch (result.status()) { case SUCCESS, IDEMPOTENT -> true; default -> false; }) { _craftRecipes.catchUp(profileId); }
 						return switch (result.status())
 						{
@@ -329,52 +365,86 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 						};
 					}
 				}
-				if (now >= travel.deadlineNanos()) { cleanup(profileId); return fail("learning.route.deadline"); }
 				if (travel.requestId() == 0)
 				{
 					final var origin = new PhantomNavigationPoint(player.getX(), player.getY(), player.getZ(), 0);
 					final var destinations = localDestinations(travel);
-					if (travel.segmentAttempt() >= destinations.size()) { cleanup(profileId); return fail("learning.route.no_local_approach"); }
-					final var submission = _navigation.submitWalkCorridor(new PhantomNavigationRequest(profileId, origin, destinations.get(travel.segmentAttempt()), Math.max(0, now), travel.deadlineNanos(), 50_000));
+					if (travel.segmentAttempt() >= destinations.size()) { return alternative(profileId, travel, "learning.route.no_local_approach"); }
+					final var leg = new PhantomNavigationRequest(profileId, origin, destinations.get(travel.segmentAttempt()), now, travel.deadlineNanos(), 50_000);
+					final var submission = request.returnOnly() ? _navigation.submitWalkCorridor(leg) : _navigation.submitLearningWalk(leg, travel.blocked());
 					if (submission.status() == PhantomNavigationService.SubmissionStatus.REJECTED) { return retry("learning.navigation.busy"); }
 					final var immediate = submission.immediateResult();
+					if (immediate != null) { _navigation.consume(submission.requestId()); }
 					if (immediate != null && !verified(immediate)) { return routeFailure(profileId, travel, immediate); }
-					final Travel submitted = travel.route(submission.requestId(), immediate == null ? List.of() : immediate.route().waypoints());
+					final Travel submitted = travel.route(submission.requestId(), immediate == null ? null : immediate.route());
 					if (!put(profileId, submitted)) { _navigation.cancel(profileId, submission.requestId()); return PhantomStepResult.of(Type.CANCELLED, "learning.stopping"); }
 					return retry("learning.navigation.requested");
 				}
-				if (travel.waypoints().isEmpty())
+				if (travel.route() == null)
 				{
 					final var route = _navigation.consume(travel.requestId());
-					if (route.isEmpty()) { return retry("learning.navigation.pending"); }
-					if (!verified(route.orElseThrow())) { return routeFailure(profileId, travel, route.orElseThrow()); }
-					put(profileId, travel.route(travel.requestId(), route.orElseThrow().route().waypoints()));
+					if (route.isEmpty())
+					{
+						if (_navigation.find(travel.requestId()).filter(value -> value.profileId() == profileId).isPresent()) { return retry("learning.navigation.pending"); }
+						cleanup(profileId); return fail("learning.navigation.lost");
+					}
+					final var result = route.orElseThrow();
+					if (result.profileId() != profileId || result.requestId() != travel.requestId()) { cleanup(profileId); return fail("learning.navigation.stale"); }
+					if (!verified(result)) { return routeFailure(profileId, travel, result); }
+					put(profileId, travel.route(travel.requestId(), result.route()));
 					return retry("learning.navigation.ready");
 				}
-				final var waypoint = travel.waypoints().get(travel.waypoint());
-				if (player.calculateDistance3D(waypoint.x(), waypoint.y(), waypoint.z()) <= _navigation.arrivalRadius())
+				final var waypoint = travel.route().waypoints().get(travel.waypoint());
+				final var position = PhantomNativeTravelActions.point(player);
+				if (position.distanceTo(waypoint) <= _navigation.arrivalRadius())
 				{
-					if (travel.waypoint() + 1 >= travel.waypoints().size())
+					PhantomNativeTravelActions.cancelWalk(travel.issuedWalk());
+					_navigation.progressTracker().cancel(profileId, travel.requestId());
+					if (travel.waypoint() + 1 >= travel.route().waypoints().size())
 					{
-						if (player.calculateDistance3D(travel.destination().x(), travel.destination().y(), travel.destination().z()) > _navigation.arrivalRadius())
-						{ put(profileId, travel.localArrived()); return retry("learning.navigation.local_arrived"); }
-						cleanup(profileId); return retry("learning.navigation.arrived");
+						if (position.distanceTo(travel.destination()) > _navigation.arrivalRadius())
+						{
+							if (position.distanceTo(travel.destination()) >= travel.route().origin().distanceTo(travel.destination()))
+							{ return alternative(profileId, travel, "learning.route.no_progress"); }
+							put(profileId, travel.localArrived()); return retry("learning.navigation.local_arrived");
+						}
+						// Contact and the exact field were checked above. Never reset to the same nearest point.
+						return alternative(profileId, travel, returning ? "learning.field.out_of_range" : "learning.trainer.no_contact");
 					}
 					put(profileId, travel.next()); return retry("learning.navigation.waypoint");
 				}
-				if (cancelled(intent, request, player, token) || !current(profileId, goal) || !_actionAllowed.test(profileId))
+				if (cancelled(intent, request, player, token) || !current(profileId, goal) || !_executionOwned.test(profileId) || !_actionAllowed.test(profileId))
 				{
 					if (token.yieldRequested() && current(profileId, goal)) { return retry("learning.execution.yield_requested"); }
 					cleanup(profileId); return PhantomStepResult.of(Type.CANCELLED, "learning.cancelled");
 				}
-				if (!player.isMoving() && !player.isMovementDisabled())
+				if (!travel.tracking())
 				{
+					final var start = travel.waypoint() == 0 ? travel.route().origin() : travel.route().waypoints().get(travel.waypoint() - 1);
+					if (position.distanceTo(start) > _navigation.arrivalRadius()) { cleanup(profileId); return fail("learning.navigation.stale"); }
+					final var leg = new PhantomNavigationRoute(travel.route().mode(), start, waypoint, List.of(waypoint), travel.route().geodataCapability(), now, false, 1, _navigation.policy().maximumRouteDistance());
+					if (_navigation.progressTracker().begin(profileId, travel.requestId(), leg, now).status() != BeginStatus.TRACKING)
+					{ cleanup(profileId); return fail("learning.navigation.progress_busy"); }
+					travel = travel.track();
+					if (!put(profileId, travel)) { releaseTravel(profileId, travel); return PhantomStepResult.of(Type.CANCELLED, "learning.stopping"); }
+				}
+				final var progress = _navigation.progressTracker().observe(profileId, travel.requestId(), position, now).status();
+				if (progress == ProgressStatus.STALE) { cleanup(profileId); return fail("learning.navigation.stale"); }
+				if (progress == ProgressStatus.STUCK || progress == ProgressStatus.TIMEOUT)
+				{ return stalled(profileId, travel, new Edge(position, waypoint)); }
+				if (!player.isMoving() && !player.isMovementDisabled() && (travel.issuedWalk() == null || progress == ProgressStatus.PROGRESS))
+				{
+					if (!_navigation.canWalkNow(position, waypoint) || travel.blocked().contains(new Edge(position, waypoint)))
+					{ return stalled(profileId, travel, new Edge(position, waypoint)); }
+					final PhantomNativeTravelActions.OwnedWalk issued;
 					synchronized (_monitor)
 					{
-						if (_state != State.RUNNING || _travels.get(profileId) != travel) { return PhantomStepResult.of(Type.CANCELLED, "learning.stopping"); }
+						if (_state != State.RUNNING || _travels.get(profileId) != travel || token.isCancelled() || player.isMoving() || !position.equals(PhantomNativeTravelActions.point(player))) { return retry("learning.navigation.interrupted"); }
 						player.getAI().setIntention(Intention.MOVE_TO, new Location(waypoint.x(), waypoint.y(), waypoint.z()));
-						_travels.put(profileId, travel.walk(PhantomNativeTravelActions.captureWalk(player)));
+						issued = PhantomNativeTravelActions.captureWalk(player);
+						if (issued != null) { _travels.put(profileId, travel.walk(issued)); }
 					}
+					if (issued == null && !player.isMoving()) { return stalled(profileId, travel, new Edge(position, waypoint)); }
 				}
 				return retry(returning ? "learning.field.moving" : "learning.trainer.moving");
 			}
@@ -385,7 +455,7 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 	/** No JDBC here: the existing Decision token supplies in-flight goal authority inside the SP transaction. */
 	private boolean cancelled(PhantomGoal goal, Request request, Player player, PhantomCancellationToken token)
 	{
-		return _state != State.RUNNING || token.isCancelled() || !PhantomJourneyLifetime.alive(goal, System.currentTimeMillis()) || PhantomJourneyLifetime.paused(goal) || player.getActiveClass() != request.classId() || player.getClassIndex() != request.classIndex() || player.getLearningClass().getId() != request.classId() || player.getInstanceId() != 0 || player.isInParty();
+		return _state != State.RUNNING || token.isCancelled() || !PhantomJourneyLifetime.alive(goal, System.currentTimeMillis()) || PhantomJourneyLifetime.paused(goal) || player.getActiveClass() != request.classId() || player.getClassIndex() != request.classIndex() || player.getLearningClass().getId() != request.classId() || player.getInstanceId() != 0 || player.isInParty() || player.isAlikeDead() || player.hasPendingOwnedStore() || player.isTeleporting();
 	}
 
 	private boolean current(long profileId, PhantomGoal goal) { return _goals.load(profileId).map(stored -> stored.goal().equals(goal)).orElse(false); }
@@ -444,30 +514,50 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 	{
 		if (result.status() == PhantomNavigationResult.Status.COOLDOWN)
 		{
-			_navigation.consume(result.requestId());
-			return put(profileId,travel.route(0,List.of())) ? retry("learning.navigation.cooldown") : PhantomStepResult.of(Type.CANCELLED,"learning.stopping");
+			return replaceLeg(profileId, travel.route(0, null), "learning.navigation.cooldown");
 		}
-		if (Set.of(PhantomNavigationResult.Status.NO_PATH, PhantomNavigationResult.Status.ROUTE_OBSTRUCTED, PhantomNavigationResult.Status.ROUTE_BUDGET_EXCEEDED).contains(result.status()) && travel.segmentAttempt() + 1 < localDestinations(travel).size())
+		final String reason = "learning.route." + result.status().name().toLowerCase(java.util.Locale.ROOT);
+		if (result.status() == PhantomNavigationResult.Status.NO_PATH || result.status() == PhantomNavigationResult.Status.ROUTE_OBSTRUCTED || result.status() == PhantomNavigationResult.Status.ROUTE_BUDGET_EXCEEDED)
 		{
-			_navigation.consume(result.requestId());
-			return put(profileId, travel.nextSegment()) ? retry("learning.navigation.local_replan") : PhantomStepResult.of(Type.CANCELLED, "learning.stopping");
-		}
-		if (!travel.returning() && Set.of(PhantomNavigationResult.Status.NO_PATH,PhantomNavigationResult.Status.ROUTE_OBSTRUCTED,PhantomNavigationResult.Status.ROUTE_BUDGET_EXCEEDED).contains(result.status()) && travel.destinationIndex()+1 < travel.destinations().size())
-		{
-			_navigation.consume(result.requestId());
-			return put(profileId,travel.nextDestination()) ? retry("learning.trainer.replan") : PhantomStepResult.of(Type.CANCELLED,"learning.stopping");
-		}
-		if (!travel.returning() && Set.of(PhantomNavigationResult.Status.NO_PATH,PhantomNavigationResult.Status.ROUTE_OBSTRUCTED,PhantomNavigationResult.Status.ROUTE_BUDGET_EXCEEDED).contains(result.status()) && travel.trainerIndex()+1 < travel.trainerOptions().size())
-		{
-			final var alternative = trainerApproach(travel.trainerOptions(), travel.trainerIndex()+1, spawn -> approaches(travel.actor(), spawn));
-			if (alternative != null)
+			if (travel.segmentAttempt() + 1 < localDestinations(travel).size())
 			{
-				_navigation.consume(result.requestId());
-				return put(profileId, travel.nextTrainer(alternative)) ? retry("learning.trainer.alternative") : PhantomStepResult.of(Type.CANCELLED, "learning.stopping");
+				return replaceLeg(profileId, travel.nextSegment(), "learning.navigation.local_replan");
 			}
+			return alternative(profileId, travel, reason);
 		}
 		cleanup(profileId);
-		return fail("learning.route."+result.status().name().toLowerCase(java.util.Locale.ROOT));
+		return fail(reason);
+	}
+
+	private PhantomStepResult stalled(long profileId, Travel travel, Edge edge)
+	{
+		if (!travel.request().returnOnly() && travel.blocked().size() < 16 && !travel.blocked().contains(edge))
+		{
+			releaseTravel(profileId, travel);
+			return replaceLeg(profileId, travel.exclude(edge), "learning.navigation.detour");
+		}
+		return alternative(profileId, travel, "learning.route.no_progress");
+	}
+
+	private PhantomStepResult alternative(long profileId, Travel travel, String reason)
+	{
+		releaseTravel(profileId, travel);
+		if (!travel.returning())
+		{
+			if (travel.destinationIndex() + 1 < travel.destinations().size())
+			{
+				return replaceLeg(profileId, travel.nextDestination(), "learning.trainer.replan");
+			}
+			final var alternative = trainerApproach(travel.trainerOptions(), travel.trainerIndex() + 1, spawn -> approaches(travel.actor(), spawn));
+			if (alternative != null) { return replaceLeg(profileId, travel.nextTrainer(alternative), "learning.trainer.alternative"); }
+		}
+		synchronized (_monitor) { _travels.remove(profileId, travel); }
+		return fail(reason);
+	}
+
+	private PhantomStepResult replaceLeg(long profileId, Travel next, String reason)
+	{
+		return put(profileId, next) ? retry(reason) : PhantomStepResult.of(Type.CANCELLED, "learning.stopping");
 	}
 	private boolean put(long profileId, Travel travel) { synchronized (_monitor) { if (_state != State.RUNNING || _travels.size() >= LIMIT && !_travels.containsKey(profileId)) { return false; } _travels.put(profileId, travel); return true; } }
 	private void cleanup(long profileId)
@@ -477,7 +567,14 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 	}
 	private void releaseTravel(long profileId, Travel removed)
 	{
-		if (removed != null) { PhantomNativeTravelActions.cancelWalk(removed.issuedWalk()); if (removed.requestId() > 0) { _navigation.cancel(profileId, removed.requestId()); } }
+		if (removed == null) { return; }
+		PhantomNativeTravelActions.cancelWalk(removed.issuedWalk());
+		if (removed.requestId() > 0)
+		{
+			_navigation.progressTracker().cancel(profileId, removed.requestId());
+			_navigation.cancel(profileId, removed.requestId());
+			_navigation.consume(removed.requestId());
+		}
 	}
 	/** Suspend only the physical return owned by this exact durable career child. */
 	public void suspendCareerReturn(long profileId, PhantomGoal intent)
@@ -500,7 +597,7 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 	{
 		final List<Map.Entry<Long, Travel>> owned;
 		synchronized (_monitor) { if (_state == State.STOPPED) { return; } _state = State.STOPPING; owned = new ArrayList<>(_travels.entrySet()); _travels.clear(); }
-		for (var entry : owned) { PhantomNativeTravelActions.cancelWalk(entry.getValue().issuedWalk()); if (entry.getValue().requestId() > 0) { _navigation.cancel(entry.getKey(), entry.getValue().requestId()); } }
+		for (var entry : owned) { releaseTravel(entry.getKey(), entry.getValue()); }
 		final List<Long> demands; synchronized (_monitor) { demands = List.copyOf(_demands.keySet()); } demands.forEach(this::releaseDemand);
 		if (_automatic != null) { _automatic.clear(); }
 	}
@@ -510,7 +607,19 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 	/** Durable intent binds the exact class/index and a normal-world return anchor. */
 	public static Optional<Request> request(PhantomGoal goal)
 	{
-		if (goal == null || !GOAL_TYPE.equals(goal.goalType()) || !PhantomJourneyLifetime.continuing(goal) || goal.target() == null || !"skill".equals(goal.target().namespace()) || !validConstraints(goal) || !PhantomJourneyLifetime.alive(goal, System.currentTimeMillis()) || goal.deadlineEpochMillis() > System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(30)) { return Optional.empty(); }
+		final long now = System.currentTimeMillis();
+		return PhantomJourneyLifetime.alive(goal, now) && goal.deadlineEpochMillis() <= now + TimeUnit.MINUTES.toMillis(30) ? decodeRequest(goal) : Optional.empty();
+	}
+
+	static boolean validChild(PhantomGoal goal)
+	{
+		return "learning.autonomous".equals(goal.purposeKey()) && goal.constraints().containsKey("owner.object")
+			&& PhantomJourneyLifetime.valid(goal) && decodeRequest(goal).isPresent();
+	}
+
+	private static Optional<Request> decodeRequest(PhantomGoal goal)
+	{
+		if (!GOAL_TYPE.equals(goal.goalType()) || goal.target() == null || !"skill".equals(goal.target().namespace()) || !validConstraints(goal)) { return Optional.empty(); }
 		try
 		{
 			final String[] skill = goal.target().key().split(":", -1);
@@ -527,15 +636,27 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 		final var expected = new HashSet<>(CONSTRAINTS);
 		expected.addAll(Set.of("owner.revision", "owner.object", "retry.after"));
 		if (goal.constraints().keySet().containsAll(PhantomJourneyLifetime.KEYS)) { expected.addAll(PhantomJourneyLifetime.KEYS); }
-		if (goal.constraints().containsKey("journey.return")) { if (goal.constraints().get("journey.return") < 1 || goal.constraints().get("journey.return") > 2) { return false; } expected.add("journey.return"); }
+		if (goal.constraints().containsKey("journey.return")) { if (goal.status() != PhantomGoalStatus.FAILED || goal.constraints().get("journey.return") < 1 || goal.constraints().get("journey.return") > 2) { return false; } expected.add("journey.return"); }
+		if (goal.constraints().containsKey("retry.count"))
+		{
+			final long count = goal.constraints().get("retry.count");
+			if (count < 0 || count > 4) { return false; }
+			expected.add("retry.count");
+		}
 		if (goal.constraints().containsKey("route.context")) { expected.add("route.context"); }
 		return "learning.autonomous".equals(goal.purposeKey()) && goal.constraints().keySet().equals(expected) && goal.constraints().get("owner.revision") >= 0 && goal.constraints().get("owner.object") > 0 && goal.constraints().get("retry.after") >= 0;
+	}
+
+	boolean atField(PhantomGoal intent, Player player)
+	{
+		final var values = intent.constraints();
+		return player.getInstanceId() == 0 && player.calculateDistance3D(values.get("field.x").intValue(), values.get("field.y").intValue(), values.get("field.z").intValue()) <= _navigation.arrivalRadius();
 	}
 
 	/** Compensation is a separate bounded return of a FAILED episode, never another paid attempt or a PASS conversion. */
 	Optional<PhantomGoal> failedReturnOffer(PhantomGoal failed, Player player)
 	{
-		if (failed.status() != PhantomGoalStatus.FAILED || failed.constraints().getOrDefault("journey.return", 0L) != 0 || !validConstraints(failed)
+		if (failed.status() != PhantomGoalStatus.FAILED || failed.constraints().getOrDefault("journey.return", 0L) != 0 || !validChild(failed) || failed.constraints().get("owner.object") != player.getObjectId()
 			|| player.isAlikeDead() || player.getInstanceId() != 0 || player.isInParty() || failed.constraints().get("class.id") != player.getActiveClass() || failed.constraints().get("class.index") != player.getClassIndex()) { return Optional.empty(); }
 		final double distance = player.calculateDistance3D(failed.constraints().get("field.x").intValue(), failed.constraints().get("field.y").intValue(), failed.constraints().get("field.z").intValue());
 		if (distance <= _navigation.arrivalRadius()) { return Optional.empty(); }
@@ -601,16 +722,33 @@ public final class L2jPhantomLearningJourney implements org.l2jmobius.gameserver
 		return PhantomNativeTravelActions.localWalkDestinations(PhantomNativeTravelActions.point(travel.actor()), travel.destination(), _navigation.policy().maximumLocalStraightDistance());
 	}
 
-	record Travel(Player actor, long goalId, long goalRevision, Request request, boolean returning, int trainerNpcId, List<PhantomNavigationPoint> destinations, int destinationIndex, long deadlineNanos, long requestId, List<PhantomNavigationPoint> waypoints, int waypoint, List<SpawnFact> trainerOptions, int trainerIndex, int segmentAttempt, PhantomNativeTravelActions.OwnedWalk issuedWalk)
+	record Travel(Player actor, long goalId, long goalRevision, Request request, boolean returning, int trainerNpcId,
+		List<PhantomNavigationPoint> destinations, int destinationIndex, long deadlineNanos, long requestId, PhantomNavigationRoute route, int waypoint,
+		List<SpawnFact> trainerOptions, int trainerIndex, int segmentAttempt, PhantomNativeTravelActions.OwnedWalk issuedWalk, Set<Edge> blocked, boolean tracking)
 	{
 		private PhantomNavigationPoint destination() { return destinations.get(destinationIndex); }
-		private Travel route(long id, List<PhantomNavigationPoint> points) { return new Travel(actor, goalId, goalRevision, request, returning, trainerNpcId, destinations, destinationIndex, deadlineNanos, id, List.copyOf(points), 0, trainerOptions, trainerIndex, segmentAttempt, issuedWalk); }
-		private Travel next() { return new Travel(actor, goalId, goalRevision, request, returning, trainerNpcId, destinations, destinationIndex, deadlineNanos, requestId, waypoints, waypoint + 1, trainerOptions, trainerIndex, segmentAttempt, issuedWalk); }
-		private Travel nextDestination() { return new Travel(actor, goalId, goalRevision, request, returning, trainerNpcId, destinations, destinationIndex+1, deadlineNanos, 0, List.of(), 0, trainerOptions, trainerIndex, 0, issuedWalk); }
-		Travel nextTrainer(TrainerApproach alternative) { return new Travel(actor, goalId, goalRevision, request, false, trainerOptions.get(alternative.index()).npcId(), alternative.points(), 0, deadlineNanos, 0, List.of(), 0, trainerOptions, alternative.index(), 0, issuedWalk); }
-		private Travel nextSegment() { return new Travel(actor, goalId, goalRevision, request, returning, trainerNpcId, destinations, destinationIndex, deadlineNanos, 0, List.of(), 0, trainerOptions, trainerIndex, segmentAttempt+1, issuedWalk); }
-		private Travel localArrived() { return new Travel(actor, goalId, goalRevision, request, returning, trainerNpcId, destinations, destinationIndex, deadlineNanos, 0, List.of(), 0, trainerOptions, trainerIndex, 0, issuedWalk); }
-		private Travel walk(PhantomNativeTravelActions.OwnedWalk issued) { return new Travel(actor, goalId, goalRevision, request, returning, trainerNpcId, destinations, destinationIndex, deadlineNanos, requestId, waypoints, waypoint, trainerOptions, trainerIndex, segmentAttempt, issued); }
+		private Travel route(long id, PhantomNavigationRoute path) { return leg(id, path, 0, segmentAttempt, null, blocked, false); }
+		private Travel next() { return leg(requestId, route, waypoint + 1, segmentAttempt, null, blocked, false); }
+		private Travel nextSegment() { return leg(0, null, 0, segmentAttempt + 1, null, blocked, false); }
+		private Travel localArrived() { return leg(0, null, 0, 0, null, blocked, false); }
+		private Travel track() { return leg(requestId, route, waypoint, segmentAttempt, null, blocked, true); }
+		private Travel walk(PhantomNativeTravelActions.OwnedWalk issued) { return leg(requestId, route, waypoint, segmentAttempt, issued, blocked, true); }
+		private Travel exclude(Edge edge)
+		{
+			final var excluded = new HashSet<>(blocked);
+			excluded.add(edge);
+			return leg(0, null, 0, 0, null, Set.copyOf(excluded), false);
+		}
+		private Travel leg(long id, PhantomNavigationRoute path, int index, int attempt, PhantomNativeTravelActions.OwnedWalk issued, Set<Edge> exclusions, boolean started)
+		{
+			return new Travel(actor, goalId, goalRevision, request, returning, trainerNpcId, destinations, destinationIndex, deadlineNanos, id, path, index, trainerOptions, trainerIndex, attempt, issued, exclusions, started);
+		}
+		private Travel nextDestination() { return approach(trainerIndex, destinations, destinationIndex + 1); }
+		Travel nextTrainer(TrainerApproach alternative) { return approach(alternative.index(), alternative.points(), 0); }
+		private Travel approach(int trainer, List<PhantomNavigationPoint> points, int index)
+		{
+			return new Travel(actor, goalId, goalRevision, request, false, trainerOptions.get(trainer).npcId(), points, index, deadlineNanos, 0, null, 0, trainerOptions, trainer, 0, null, blocked, false);
+		}
 	}
 
 	private enum State { NEW, RUNNING, STOPPING, STOPPED }

@@ -48,6 +48,7 @@ final class PhantomAutonomousLearning
 	private static final String CANDIDATE = "candidate.autonomous.learning";
 	private static final String ACTION = "learning.autonomous";
 	private final PhantomProfileRepository _profiles;
+	private final IntentRows _rows;
 	private final PhantomMaterializationService _materialization;
 	private final PhantomProgressionService _progression;
 	private final L2jPhantomLearningJourney _journey;
@@ -60,10 +61,18 @@ final class PhantomAutonomousLearning
 	private BiPredicate<PhantomGoal, Player> _fieldReady = (_, _) -> true;
 	private final org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundTransaction _resumeTransactions = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundTransaction();
 	private long _resumeCursor, _nextResumeMillis;
+	private long _legacyWindow;
+	private int _legacyChecks;
 
 	PhantomAutonomousLearning(PhantomProfileRepository profiles, PhantomMaterializationService materialization, PhantomProgressionService progression, L2jPhantomLearningJourney journey, BiPredicate<Long, Long> pauseFarm, LongPredicate allowed, PhantomAutonomousLearningPolicy policy)
 	{
+		this(profiles, materialization, progression, journey, pauseFarm, allowed, policy, new ProfileRows(profiles));
+	}
+
+	PhantomAutonomousLearning(PhantomProfileRepository profiles, PhantomMaterializationService materialization, PhantomProgressionService progression, L2jPhantomLearningJourney journey, BiPredicate<Long, Long> pauseFarm, LongPredicate allowed, PhantomAutonomousLearningPolicy policy, IntentRows rows)
+	{
 		_profiles = Objects.requireNonNull(profiles);
+		_rows = Objects.requireNonNull(rows);
 		_materialization = materialization;
 		_progression = progression;
 		_journey = journey;
@@ -95,16 +104,21 @@ final class PhantomAutonomousLearning
 			final Player player = action.player();
 			final Cached cached = cached(profileId);
 			final long now = System.currentTimeMillis();
-			if (bound(cached.goal, root, player))
+			final var previous = cached.goal;
+			if (previous != null && (!L2jPhantomLearningJourney.validChild(previous)
+				|| previous.constraints().get("owner.object") != player.getObjectId())) { return Optional.empty(); }
+			if (bound(previous, root, player))
 			{
-				if (PhantomJourneyLifetime.continuing(cached.goal)) { return Optional.of(cached.goal); }
-				final var returning = _journey.failedReturnOffer(cached.goal, player);
+				if (PhantomJourneyLifetime.continuing(previous)) { return Optional.of(previous); }
+				final var returning = _journey.failedReturnOffer(previous, player);
 				if (returning.isPresent()) { return returning; }
-				if (cached.goal.constraints().getOrDefault("retry.after", 0L) > now) { return Optional.empty(); }
 			}
-			if (cached.goal != null && cached.goal.constraints().getOrDefault("owner.object", -1L) == player.getObjectId()
-				&& cached.goal.constraints().getOrDefault("class.id", -1L) == player.getActiveClass() && cached.goal.constraints().getOrDefault("class.index", -1L) == player.getClassIndex()
-				&& !PhantomJourneyLifetime.continuing(cached.goal) && L2jPhantomLearningJourney.unchangedRouteFailure(cached.goal, _journey.routeContext(player, root))) { return Optional.empty(); }
+			// The retry belongs to the character and class, not to a particular FARM revision or SP balance.
+			final boolean sameClass = previous != null && previous.constraints().get("class.id") == player.getActiveClass()
+				&& previous.constraints().get("class.index") == player.getClassIndex();
+			if (sameClass && waiting(previous, now)) { return Optional.empty(); }
+			if (sameClass && "learning.trainer.unsupported".equals(previous.reasonKey())
+				&& L2jPhantomLearningJourney.unchangedRouteFailure(previous, _journey.routeContext(player, root))) { return Optional.empty(); }
 			if (player.isAlikeDead() || player.isInParty() || player.isTeleporting() || player.hasPendingOwnedStore() || player.getInstanceId() != 0 || player.isChangingClass() || player.isTransformed() || player.isMounted()) { return Optional.empty(); }
 			// A future need may be selected during farming; its executor still waits for native combat to settle.
 			if (_defer.test(profileId, root)) { return Optional.empty(); }
@@ -113,6 +127,8 @@ final class PhantomAutonomousLearning
 			final var weapon = player.getActiveWeaponInstance();
 			final String facts = root.goalId() + ":" + root.revision() + ':' + player.getObjectId() + ':' + player.getActiveClass() + ':' + player.getClassIndex() + ':' + player.getLevel() + ':' + player.getSp() + ':' + (weapon == null ? 0 : weapon.getObjectId()) + ':' + player.getInventory().getWearedMask();
 			if (facts.equals(cached.facts) && cached.nextCheck > now) { return Optional.ofNullable(cached.offer); }
+			if (sameClass && previous.status() == PhantomGoalStatus.FAILED && !previous.constraints().containsKey("retry.count")
+				&& !admitLegacy(cached, now)) { return Optional.empty(); }
 			cached.facts = facts;
 			cached.nextCheck = now + TimeUnit.SECONDS.toMillis(_policy.retrySeconds());
 			cached.offer = null;
@@ -123,9 +139,30 @@ final class PhantomAutonomousLearning
 			constraints.put("field.x", (long) player.getX()); constraints.put("field.y", (long) player.getY()); constraints.put("field.z", (long) player.getZ()); constraints.put("field.instance", 0L);
 			constraints.put("owner.revision", root.revision()); constraints.put("owner.object", (long) player.getObjectId()); constraints.put("retry.after", 0L);
 			constraints.put("route.context", _journey.routeContext(player, root));
+			constraints.put("retry.count", sameClass && previous.status() == PhantomGoalStatus.FAILED
+				&& constraints.get("route.context").equals(previous.constraints().get("route.context")) ? previous.constraints().getOrDefault("retry.count", 1L) : 0L);
 			cached.offer = PhantomJourneyLifetime.start(new PhantomGoal(root.goalId(), L2jPhantomLearningJourney.GOAL_TYPE, PhantomGoalStatus.ACTIVE, root.subject(), new PhantomDomainRef("skill", learn.getSkillId() + ":" + learn.getSkillLevel()), 1, 0, null, List.of(), root.selectedAnchor(), "learning.autonomous", 600, 0, 0, now + _journey.roundTripBudgetMillis(player, TimeUnit.MINUTES.toMillis(_policy.journeyMinutes())), constraints, "learning.native.affordable", cached.goal == null ? 0 : Math.addExact(cached.goal.revision(), 1)), now);
 			return Optional.of(cached.offer);
 		}
+	}
+
+	// Bound a backlog of expired legacy records without writing a new deadline on read or restart.
+	private synchronized boolean admitLegacy(Cached cached, long now)
+	{
+		if (cached.legacyAdmitted) { return true; }
+		if (now >= _legacyWindow) { _legacyWindow = now + 1000; _legacyChecks = 0; }
+		if (_legacyChecks >= 8) { return false; }
+		_legacyChecks++;
+		cached.legacyAdmitted = true;
+		return true;
+	}
+
+	long requiredSp(Player player, L2jPhantomLearningJourney.Request lesson)
+	{
+		return SkillTreeData.getInstance().getAvailableSkills(player, player.getLearningClass(), false, false).stream()
+			.filter(value -> value.getSkillId() == lesson.skillId() && value.getSkillLevel() == lesson.skillLevel() && eligible(player, value))
+			.mapToLong(value -> (long) value.getCalculatedLevelUpSp(player.getPlayerClass(), player.getLearningClass()) + _policy.minimumSpReserve())
+			.findFirst().orElse(-1);
 	}
 
 	private boolean eligible(Player player, SkillLearn learn)
@@ -149,7 +186,11 @@ final class PhantomAutonomousLearning
 
 	private PhantomStepResult advance(PhantomStepContext context)
 	{
-		if (context.cancellationToken().isCancelled() || !_allowed.test(context.profileId())) { return PhantomStepResult.of(Type.CANCELLED, "learning.native.cancelled"); }
+		if (context.cancellationToken().isCancelled() || !_allowed.test(context.profileId()))
+		{
+			if (!context.cancellationToken().yieldRequested()) { _journey.interrupted(context.profileId(), context.goal()); }
+			return PhantomStepResult.of(Type.CANCELLED, "learning.native.cancelled");
+		}
 		final Cached cached = cached(context.profileId());
 		PhantomGoal intent = cached.goal;
 		try (var action = _materialization.tryAcquireAction(context.profileId()).orElse(null))
@@ -159,7 +200,8 @@ final class PhantomAutonomousLearning
 			{
 				intent = proposal(context.profileId(), context.goal()).orElse(null);
 				if (intent == null) { return PhantomStepResult.of(Type.REPLAN, "learning.native.no_need"); }
-				if (!bound(intent, context.goal(), action.player())) { return PhantomStepResult.of(Type.REPLAN, "learning.native.stale_offer"); }
+				if (!bound(intent, context.goal(), action.player()) || !context.goal().equals(_journey.root(context.profileId()))
+					|| context.cancellationToken().isCancelled() || !_allowed.test(context.profileId())) { return PhantomStepResult.of(Type.REPLAN, "learning.native.stale_offer"); }
 				store(context.profileId(), cached, intent);
 			}
 			else if (PhantomJourneyLifetime.paused(intent) && !action.player().isAlikeDead())
@@ -180,12 +222,24 @@ final class PhantomAutonomousLearning
 		{
 			final boolean settling = PhantomJourneyLifetime.returningFailure(intent);
 			final Map<String, Long> constraints = new LinkedHashMap<>(intent.constraints());
-			constraints.put("retry.after", System.currentTimeMillis() + TimeUnit.SECONDS.toMillis((long) _policy.retrySeconds() * (result.type() == Type.COMPLETE_GOAL ? 1 : 4)));
 			if (settling) { constraints.put("journey.return", 2L); }
+			else
+			{
+				recordOutcome(constraints, result.type() == Type.COMPLETE_GOAL, _policy.retrySeconds(), System.currentTimeMillis());
+				if (result.type() == Type.FAIL_GOAL)
+				{
+					// A failure at the field must not pull the actor back after FARM moves it away.
+					try (var action = _materialization.tryAcquireAction(context.profileId()).orElse(null))
+					{
+						if (action != null && bound(intent, context.goal(), action.player()) && _journey.atField(intent, action.player())) { constraints.put("journey.return", 2L); }
+					}
+				}
+			}
 			final var terminal = new PhantomGoal(intent.goalId(), intent.goalType(), !settling && result.type() == Type.COMPLETE_GOAL ? PhantomGoalStatus.COMPLETED : PhantomGoalStatus.FAILED, intent.subject(), intent.target(), intent.requiredAmount(), intent.currentAmount(), intent.acquisitionMethod(), intent.validSources(), intent.selectedAnchor(), intent.purposeKey(), intent.priority(), intent.riskBudget(), intent.expenseBudget(), intent.deadlineEpochMillis(), constraints, settling ? intent.reasonKey() : result.reasonKey(), Math.addExact(intent.revision(), 1));
 			store(context.profileId(), cached, terminal);
 			_journey.finished(context.profileId());
-			if (!settling && result.type() == Type.FAIL_GOAL)
+			_journey.releaseFarm(context.profileId(), intent);
+			if (!settling && result.type() == Type.FAIL_GOAL && !constraints.containsKey("journey.return"))
 			{
 				try (var action = _materialization.tryAcquireAction(context.profileId()).orElse(null))
 				{
@@ -195,7 +249,18 @@ final class PhantomAutonomousLearning
 			}
 			return PhantomStepResult.of(result.type() == Type.COMPLETE_GOAL ? Type.SUCCESS : Type.REPLAN, result.type() == Type.COMPLETE_GOAL ? settling ? "learning.native.failed_returned_to_farm" : "learning.native.returned_to_farm" : result.reasonKey());
 		}
+		if (result.type() == Type.CANCELLED && !context.cancellationToken().yieldRequested()) { _journey.interrupted(context.profileId(), context.goal()); }
 		return result;
+	}
+
+	static boolean waiting(PhantomGoal previous, long now) { return previous.constraints().get("retry.after") > now; }
+
+	static void recordOutcome(Map<String, Long> constraints, boolean success, int seconds, long now)
+	{
+		// Three doublings, as for exhausted FARM searches. A compensation is not a second failure.
+		final long failures = success ? 0 : Math.min(4, constraints.getOrDefault("retry.count", 0L) + 1);
+		constraints.put("retry.count", failures);
+		constraints.put("retry.after", Math.addExact(now, TimeUnit.SECONDS.toMillis(seconds * (success ? 1L : 4L << (failures - 1)))));
 	}
 
 	boolean owns(long profileId, PhantomGoal root)
@@ -235,7 +300,7 @@ final class PhantomAutonomousLearning
 
 	private static boolean boundRoot(PhantomGoal goal, PhantomGoal root)
 	{
-		return goal != null && "learning.autonomous".equals(goal.purposeKey()) && goal.goalId() == root.goalId() && java.util.Objects.equals(goal.subject(), root.subject())
+		return goal != null && L2jPhantomLearningJourney.validChild(goal) && goal.goalId() == root.goalId() && java.util.Objects.equals(goal.subject(), root.subject())
 			&& goal.constraints().getOrDefault("owner.revision", -1L) == root.revision() && goal.constraints().getOrDefault("owner.object", -1L) > 0;
 	}
 
@@ -285,7 +350,7 @@ final class PhantomAutonomousLearning
 	{
 		Cached cached = _cache.get(profileId);
 		if (cached != null) { return cached; }
-		final PhantomProfileComponent component = _profiles.findComponent(profileId, COMPONENT).orElse(null);
+		final PhantomProfileComponent component = _rows.load(profileId);
 		if (component != null && component.componentSchemaVersion() != 1) { throw new IllegalArgumentException("Unknown learning.intent component version."); }
 		cached = new Cached(component == null ? null : _codec.decode(component.payload()), component == null ? -1 : component.rowVersion());
 		if (_cache.size() >= _policy.maximumProfiles()) { _cache.remove(_cache.keySet().iterator().next()); }
@@ -293,15 +358,31 @@ final class PhantomAutonomousLearning
 		return cached;
 	}
 
+	/** The child uses a single versioned row. A write always includes the current SOLO handoff guard. */
+	interface IntentRows
+	{
+		PhantomProfileComponent load(long profileId);
+		long write(long profileId, PhantomProfileRepository.ComponentMutation mutation);
+	}
+
+	private record ProfileRows(PhantomProfileRepository profiles) implements IntentRows
+	{
+		@Override public PhantomProfileComponent load(long profileId) { return profiles.findComponent(profileId, COMPONENT).orElse(null); }
+		@Override public long write(long profileId, PhantomProfileRepository.ComponentMutation mutation)
+		{
+			final var execution = new org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoffStore(profiles)
+				.guardCompletion(profileId, org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff.solo(profileId));
+			return profiles.mutateProfileComponentsAtomically(List.of(new PhantomProfileRepository.ProfileComponentMutation(profileId, mutation)),
+				execution.present(), execution.absent()).getFirst().rowVersion();
+		}
+	}
+
 	private void store(long profileId, Cached cached, PhantomGoal goal)
 	{
 		try
 		{
-			final var execution = new org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoffStore(_profiles)
-				.guardCompletion(profileId, org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff.solo(profileId));
-			final var stored = _profiles.mutateProfileComponentsAtomically(List.of(new PhantomProfileRepository.ProfileComponentMutation(profileId,
-				new PhantomProfileRepository.ComponentMutation(COMPONENT, cached.row, 1, _codec.encode(goal)))), execution.present(), execution.absent()).getFirst();
-			cached.goal = goal; cached.row = stored.rowVersion(); cached.offer = null;
+			final long row = _rows.write(profileId, new PhantomProfileRepository.ComponentMutation(COMPONENT, cached.row, 1, _codec.encode(goal)));
+			cached.goal = goal; cached.row = row; cached.offer = null; cached.facts = ""; cached.nextCheck = 0;
 		}
 		catch (RuntimeException exception) { synchronized (this) { _cache.remove(profileId); } throw exception; }
 	}
@@ -350,6 +431,7 @@ final class PhantomAutonomousLearning
 		private volatile long row;
 		private String facts = "";
 		private long nextCheck;
+		private boolean legacyAdmitted;
 		private Cached(PhantomGoal goal, long row) { this.goal = goal; this.row = row; }
 	}
 }
