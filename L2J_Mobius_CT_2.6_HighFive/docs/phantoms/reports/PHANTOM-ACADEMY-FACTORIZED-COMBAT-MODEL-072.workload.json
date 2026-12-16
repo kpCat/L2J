@@ -4,6 +4,76 @@
     "status": "MODEL_READY_BUDGET_NOT_PROVEN",
     "trainingReleaseSelected": 71,
     "trainingRunning": false,
+    "familyDelivery": {
+      "mode": "AFTER_AUTHORIZED_SUCCESSOR_FAMILY_TERMINAL_BEFORE_EXACT_SEGMENT",
+      "operation": "applyRoles072",
+      "deliverySchema": "ACADEMY_FAMILY_USE/1",
+      "applicationScene": "PREVIOUSLY_ISSUED_MATCHED_FIT_ONLY",
+      "authority": "POSITIVE_FIT_QUALIFICATION_BLIND_FROZEN_ROLE_AND_EXACT_SELECTION",
+      "applicationMaxPerQualifiedFamily": 1,
+      "reviewTrainerSha256": "c25feef5c7844d904cb4695f5060f1536df8ddc0867b941546d0d1785549d682",
+      "reviewTransferScope": "UNCHANGED_READER_AND_DISPATCH_BYTES_ONLY",
+      "roleFamilies": 6,
+      "maxNativeDebitsWithinExistingRecovery": 6,
+      "increasedReservationCap": 0,
+      "additionalDebitsIfOtherwiseNoRecovery": [0, 6],
+      "replayScope": "REPLAYED_FIT_ONLY",
+      "originalRoleMembers": 74122,
+      "originalFitInputs": 202,
+      "sealedAdditionalFitRepresentatives": 21,
+      "checkedFitInputs": 223,
+      "maxObservedReservedSeconds": 24,
+      "checkedBoundaryCases": {
+        "exhaustedReserves": 6,
+        "unknownConsumesSlot": true,
+        "duplicateRefused": true,
+        "unknownAsSuccessRefused": true
+      },
+      "nativeBlocks": [
+        {
+          "family": "RAID_UNGUARDED_PARTY",
+          "fixture": "2660a627553127c20169ed96a4be91de0c73072c2f7a5eb33e4dec3063d1fe47",
+          "stockActions": 20,
+          "interventionActions": {
+            "AGGRO_ADMISSION": 32,
+            "PARTY_MAINTENANCE": 47
+          }
+        },
+        {
+          "family": "RAID_WITH_GUARDS_PARTY",
+          "fixture": "19c0097ca68625d01e1bffa0d4c4ec21e22f87bc16e0e9682724b068a3074bfa",
+          "stockActions": 38,
+          "interventionActions": {
+            "RETARGET": 34,
+            "AGGRO_ADMISSION": 34,
+            "PARTY_MAINTENANCE": 28
+          }
+        }
+      ],
+      "matchedBlockCount": 2,
+      "variantArms": 5,
+      "stockArms": 2,
+      "actualRecordedActions": 233,
+      "freshNativeAttempts": 0,
+      "qualifiedRoles": 0,
+      "newCourseReceipts": 0,
+      "newVerifiedRows": 0,
+      "newClosures": 0,
+      "replayOutput": "266ef02caadf2799bac2d82fd2744699717f7655a0f6a9a3271b9f4f9ade48a5",
+      "wallCpuSeconds": [
+        11.0410652,
+        10.703125
+      ],
+      "selectionWallCpuSeconds": [
+        48.4791802,
+        47.28125
+      ],
+      "selectedPositiveDeliveryObserved": false,
+      "selectedDeliveryRun": false,
+      "outOfScopeRootRejected": "ACADEMY_070_ROOT",
+      "positiveProductionTerminalAvailable": false,
+      "qualificationEtaDays": null
+    },
     "familyOutcomeReview": {
       "terminalSchema": "ACADEMY_RELEASE_FAMILY_TERMINAL/2",
       "outcomesSchema": "ACADEMY_FAMILY_OUTCOMES/1",
@@ -377,10 +447,101 @@
       "newClosures": 0
     },
     "handoff": {
-      "candidate": "family-outcomes-072/PhantomCombatTrainer.jar",
-      "sha256": "a66e96857d28c0cc4cb4c569397481b7725e25c299752383ac42a1576e44b093",
-      "classDeltaCount": 793,
-      "reviewInventory": "49dc5f0b0dd0e04ed7801c060e382b8e7a3927a639cbfb12700b62e8ecb12d00",
+      "candidate": "role-application-072/pass2/PhantomCombatTrainer.jar",
+      "sha256": "15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c",
+      "classDeltaCount": 796,
+      "reviewInventory": "c1d5f470f3c8b1bc76e854ccf2b5e113aac8cff37447d216a6d106c3e70f7d12",
+      "compatibilityReview": {
+        "scope": "SEPARATE_PINNED_JVM_ONLY_NO_RELEASE_DECISION",
+        "previousTrainerAndEvaluator": "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06",
+        "rejectedCandidate": {
+          "file": "role-application-072/PhantomCombatTrainer.jar",
+          "sha256": "c25feef5c7844d904cb4695f5060f1536df8ddc0867b941546d0d1785549d682",
+          "reviewInventory": "c1d5f470f3c8b1bc76e854ccf2b5e113aac8cff37447d216a6d106c3e70f7d12",
+          "failure": "NoSuchMethodError: PlayerNativeWork.transientInventory in AcademyActors$7.calculateRewards",
+          "nativeExit": 1,
+          "wallCpuSeconds": [
+            50.516318,
+            48.5625
+          ],
+          "stderrSHA256": "684ea4276d09c624def3a00d2d2fe3b515c9e40bcef8741f61f5b15b74001a03"
+        },
+        "nameList": "successor-plan-072/review-15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c.txt",
+        "deltaTable": "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.compatibility.tsv",
+        "deltaTableUtf8LfSHA256": "739731271b5d78f89aca07bd0a4cf38d356b7b84498572d02ef9a61e98b6f223",
+        "assignment": "BY_CLASS_NAME_EXACT_AND_JAR_SHA256",
+        "unchangedEntries": 383,
+        "addedClasses": 757,
+        "modifiedClasses": 39,
+        "removedEntries": 0,
+        "combat": 771,
+        "player": 25,
+        "changedFromRejected": [
+          "org/l2jmobius/gameserver/phantoms/player/AcademyActors$7.class",
+          "org/l2jmobius/gameserver/phantoms/combat/AcademyTransientInventory072Checks.class"
+        ],
+        "mixedClasspathAllowed": false,
+        "dropInAbiExit": 1,
+        "oldNonPrivateMembersExamined": 463,
+        "removedMembersIncludingPrivate": 60,
+        "removedNonPrivate": [
+          "AcademyNpcSupport068.measure",
+          "AcademyProgram070.prepareSegment"
+        ],
+        "referencesToRemovedDescriptors": 0,
+        "courseEngine": "98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce",
+        "courseStock": "66294ef8d080699275f711690fc240abede06affbb04a8f97868342372d1f9d5",
+        "familyEngine": "eb096de00967455ee52ee4330ed8b26c00b086358c9503dfc0026659593b51ea",
+        "familyStock": "58c86d0db568a4289ec2b24e11c0a01413ba4eea14b4029540681d70715004dc",
+        "courseEngineMissingTypesInWholeTrainer": 7,
+        "familyEngineMissingTypesInWholeTrainer": 0,
+        "distinctDirectReferencesToFamilyDeclarations": 218,
+        "fullRouteLinkageVerified": false,
+        "courseReward": {
+          "nativeExit": 0,
+          "wallCpuSeconds": [
+            50.4565823,
+            49.328125
+          ],
+          "dbFree": true,
+          "idle": true,
+          "transientInventory": false,
+          "courseReceipts": 0,
+          "stdoutSHA256": "3530645aeb6d7eec9093134ca578c15bc2ff7bddf054ff64c44531f9b3181dd8"
+        },
+        "successorPreview": {
+          "exit": 0,
+          "wallCpuSeconds": [
+            50.2080457,
+            48.546875
+          ],
+          "stdoutSHA256": "fc7db9a033e39d70412fa333d0d0e877a899bf587188190caa0d178f373d947a",
+          "approved": false
+        },
+        "releasePin": null,
+        "authorityPin": null,
+        "admissionPin": null,
+        "familyReward": {
+          "nativeExit": 0,
+          "wallCpuSeconds": [
+            75.7378144,
+            47.953125
+          ],
+          "soloResisted": 2,
+          "soloSweep": true,
+          "partySweep": true,
+          "courseReceipts": 0,
+          "stdoutSHA256": "c150114d70979649bdb86294c80fc916da86b0d9222ff59cc905f14601a01077"
+        },
+        "directReferenceEvidence": "role-application-072/audit/compare.log",
+        "directReferenceSHA256": "b2b44651eb4ebc453657003850e7c28bcc57deba1148bd011623deaf7793007e"
+      },
+      "previousReaderPreviewOnly": {
+        "candidate": "family-outcomes-072/PhantomCombatTrainer.jar",
+        "sha256": "a66e96857d28c0cc4cb4c569397481b7725e25c299752383ac42a1576e44b093",
+        "classDeltaCount": 793,
+        "reviewInventory": "49dc5f0b0dd0e04ed7801c060e382b8e7a3927a639cbfb12700b62e8ecb12d00"
+      },
       "previousPreviewOnly": {
         "candidate": "retired-boundary-072/successor.jar",
         "sha256": "d03406e4b95615b61c74cf392bcf0e73ff9fa9d8efdf1c1bb8756b6f873de17b",
@@ -397,7 +558,7 @@
       "liveWrites": 0,
       "consumerEnabled": false,
       "unresolved": [
-        "K4_INDEPENDENT_POLICY_TO_CONSUMER_ADMISSION",
+        "K4_NO_ACTUAL_POSITIVE_TERMINAL_FOR_SELECTED_POLICY_APPLICATION",
         "K5_EXACT_DELTA_AUTHORITY",
         "K6_SUSTAINED_PHASE_MIX_UNKNOWN",
         "K7_LIVE_QUARANTINE_BOUNDARY_NOT_APPLIED"

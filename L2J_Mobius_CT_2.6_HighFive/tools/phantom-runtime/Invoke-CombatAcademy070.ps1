@@ -1446,7 +1446,18 @@ function Get-FamilyRuntime($Prepared, $Execution) {
     }
     $paths = @($trainer, $engine)
     foreach ($name in $Prepared.dependencies.Keys) { $paths += Join-Path $run "academy-deps/$name" }
+    $useJvm = $null
+    if ($spec.recipeIndex -cne $spec.index) {
+        $selected = Trainer-Path $Prepared
+        if ((Sha $selected) -cne $Execution.trainer) { throw 'Изменён исполнитель применения тактики.' }
+        $usePaths = @($selected) + $paths[1..($paths.Count-1)]
+        $useJvm = @('-Xmx2g','-XX:-UsePerfData',"-Djava.io.tmpdir=$run\child-temp",'-Dphantom.academy.standalone=true',
+            "-Dphantom.academy.releaseAuthority=$($Prepared.releaseAuthority)","-Dphantom.academy.releaseSelection=$($Execution.selection)",
+            '-Dphantom.academy.basicAudit=true','-Dphantom.academy.componentTrace=true','-Dphantom.academy.transientInventory=true',
+            '-cp',($usePaths -join [IO.Path]::PathSeparator))
+    }
     @{spec=$spec; owner=$owner; game=$game; geo=$geo; plan=$plan; agenda=$agenda; selection=$Execution.selection; recipes=$recipes;
+        useJvm=$useJvm; consumer=$Execution.trainer; delivery=Join-Path $program "family-use-$($Execution.selection).tsv";
         cursor=Join-Path $program "family-cursor-$($Execution.selection).json";
         terminal=Join-Path $program "family-terminal-$($Execution.selection).tsv";
         jvm=@('-Xmx2g','-XX:-UsePerfData',"-Djava.io.tmpdir=$run\child-temp",'-Dphantom.academy.standalone=true',
@@ -1657,6 +1668,47 @@ function Start-FamilySlice([string]$Java, $Family, $Cursor) {
     Start-Child $Java $arguments $Family.game 'family072' 'families' @{slice=$slice; previous=$Cursor.pin}
 }
 
+function Read-FamilyUse($Family) {
+    if (!$Family.useJvm -or ![IO.File]::Exists($Family.delivery)) { return $null }
+    $record = Read-Sealed071 $Family.delivery 4096
+    $h = $record.header
+    $outcomes = Join-Path (Split-Path -Parent $Family.terminal) "family-outcomes-$($Family.selection).tsv"
+    if ($h.Count -ne 10 -or $h[0] -cne 'ACADEMY_FAMILY_USE/1' -or $h[1] -cne $Family.selection -or
+        $h[2] -cne (Sha $Family.terminal) -or $h[3] -cne (Sha $outcomes) -or $h[4] -cne $Family.consumer -or
+        @($h[5..8] | Where-Object { $_ -cnotmatch '^(0|[1-9][0-9]?)$' }).Count -or
+        [int]$h[5] -ne ([int]$h[6] + [int]$h[7] + [int]$h[8]) -or $h[9] -cne 'NO_COURSE_CREDIT') {
+        throw 'Результат применения тактики не соответствует выбранной программе.'
+    }
+    Get-FamilyUseTotals $record.body ([int]$h[6]) ([int]$h[7]) ([int]$h[8])
+}
+
+function Get-FamilyUseTotals([string]$Body, [int]$Applied, [int]$Fallback, [int]$Unknown) {
+    $states = @{APPLIED=0; FALLBACK=0; UNKNOWN=0}
+    $seen = @{}
+    foreach ($line in $Body.TrimEnd([char]10).Split([char]10) | Select-Object -Skip 1) {
+        $row = $line.Split([char]9)
+        if ($row.Count -ne 3 -or $row[0] -cnotmatch '^[a-f0-9]{64}$' -or $seen.ContainsKey($row[0]) -or
+            $row[1] -cnotin 'APPLIED','FALLBACK','UNKNOWN' -or $row[2] -cnotmatch '^[a-f0-9]{64}$') {
+            throw 'Повреждён журнал применения тактики.'
+        }
+        $seen[$row[0]] = $true
+        $states[$row[1]]++
+    }
+    if ($states.APPLIED -ne $Applied -or $states.FALLBACK -ne $Fallback -or $states.UNKNOWN -ne $Unknown) {
+        throw 'Неверный счётчик применения тактики.'
+    }
+    @{charged=$seen.Count; applied=$states.APPLIED; fallback=$states.FALLBACK; unknown=$states.UNKNOWN}
+}
+
+function Start-FamilyUse([string]$Java, $Family) {
+    if (!$Family.useJvm -or ![IO.File]::Exists($Family.terminal) -or [IO.File]::Exists($Family.delivery) -or
+        (Sha (Join-Path $program 'index.tsv')) -cne $Family.spec.index -or
+        (Sha (Join-Path $program 'executor-selection.tsv')) -cne $Family.selection -or
+        (Has-Lock (Join-Path $Family.owner 'initial-fit.lock'))) { throw 'Потеряна граница применения тактики.' }
+    $arguments = $Family.useJvm + @("$package.AcademyFamilyDispatch072",'--deliver',$run)
+    Start-Child $Java $arguments $Family.game 'applyRoles072' 'families'
+}
+
 function Test-FamilyBoundary([string]$Stage) {
     $familyTask = 'PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072'
     $fixture = Plain $Stage
@@ -1695,6 +1747,15 @@ function Test-FamilyBoundary([string]$Stage) {
             $rejected = $true
         }
         if (!$rejected -or [IO.File]::Exists($test.terminal)) { throw 'Незавершённый FIT принят как итоговая выдача.' }
+        $empty = Get-FamilyUseTotals 'COUNTER_CHECK' 0 0 0
+        $interrupted = 'COUNTER_CHECK' + [char]10 + (@($spec.plan,'UNKNOWN',$again.journal) -join [char]9)
+        $charged = Get-FamilyUseTotals $interrupted 0 0 1
+        $rejected = $false
+        try { $null = Get-FamilyUseTotals $interrupted 1 0 0 } catch { $rejected = $true }
+        if ($empty.charged -ne 0 -or $charged.charged -ne 1 -or $charged.applied -ne 0 -or !$rejected) {
+            throw 'Неверно учтена прерванная попытка применения роли.'
+        }
+        'ACADEMY_072_ROLE_ACCOUNTING_OK missingResultCharged=true falseSuccessRejected=true'
         "ACADEMY_072_FAMILY_RECOVERY_OK attempts=$($again.attempts) panels=$($again.panels.Count) failed=$failed changedBudgetRejected=true partialRejected=true credit=NONE"
         return
     }
@@ -1907,6 +1968,7 @@ $script:releaseSelection = $null
 $script:releaseLabel = '—'
 $script:releasePlan = $null
 $script:familyProgress = $null
+$script:familyUse = $null
 
 function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount) {
     $script:progressState = $State
@@ -1979,6 +2041,10 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     if ($script:familyProgress) {
         $familyPhase = Display-Text $script:familyProgress.phase
         $modelPlan += "<p>Семейная очередь $familyPhase · выполнено физических попыток $($script:familyProgress.attempts).</p>"
+        if ($script:familyUse) {
+            $delivery = $script:familyUse
+            $modelPlan += "<p>Применено квалифицированных ролей в изолированной Академии $($delivery.applied). Штатное поведение или отказ $($delivery.fallback). Неизвестный исход $($delivery.unknown). Из резерва FIT списано $($delivery.charged) попыток без зачёта целей.</p>"
+        }
         if ($script:familyProgress.panels) {
             $observations = $script:familyProgress.panels
             $last = foreach ($panel in $observations.Values) { "$($panel[0]) · $($panel[1])" }
@@ -1993,7 +2059,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
             $eta = "Первый проход по смете $($script:releasePlan.etaLow)–$($script:releasePlan.etaHigh) ч. Срок полной квалификации неизвестен."
             $remaining = 'Остаток резерва неизвестен.'
             if ($script:releasePlan.initialJobs -and [long]$Index['jobs'] -ge $script:releasePlan.initialJobs) {
-                $unused = [long]$script:releasePlan.nativeHigh - $script:familyProgress.attempts - ([long]$Index['jobs'] - $script:releasePlan.initialJobs)
+                $unused = [long]$script:releasePlan.nativeHigh - $script:familyProgress.attempts - [long]$script:familyUse.charged - ([long]$Index['jobs'] - $script:releasePlan.initialJobs)
                 $remaining = if ($unused -ge 0) { "В раздельном резерве осталось $unused попыток." } else { 'Раздельный резерв исчерпан.' }
             }
             $modelPlan += "<p>$remaining Запланировано $($script:releasePlan.modelHigh) модельных входов. Остаток пересчётов без подтверждённого снимка неизвестен.</p>"
@@ -2098,7 +2164,11 @@ function Run-Supervisor($Launch) {
             $script:releaseLabel = "$version · $($prepared.trainer)"
         }
         $script:familyProgress = if ($family) { Read-FamilyCursor $family } else { $null }
+        $applicationPause = ''
         if ($family) { Seal-FamilyTerminal $family $script:familyProgress }
+        if ($family -and $family.useJvm -and $script:familyProgress.complete) {
+            $script:familyUse = Read-FamilyUse $family
+        }
         $java = Get-Java
         $pwsh = Join-Path $PSHOME 'pwsh.exe'
         $jvm = Java-Arguments $prepared
@@ -2140,6 +2210,13 @@ function Run-Supervisor($Launch) {
                 $previousOp.finished = $true
                 $previousOp.exit = 0
                 Write-Json $operationFile $previousOp
+            } elseif ($previousOp.operation -ceq 'applyRoles072') {
+                if (!$family.useJvm -or !$script:familyProgress.complete -or $previousOp.releaseSelection -cne $family.selection -or
+                    (Has-Lock (Join-Path $family.owner 'initial-fit.lock'))) { throw 'Не подтверждена граница применения ролей.' }
+                # A durable claim without a result remains charged and is never dispatched again.
+                $previousOp.finished = $true
+                $previousOp.recovered = $true
+                Write-Json $operationFile $previousOp
             } elseif (!$manual) { throw 'Незавершённая операция требует явного ResumeProgram.' }
         }
 
@@ -2178,6 +2255,17 @@ function Run-Supervisor($Launch) {
                     if ($finished.exit -eq 0 -and $finished.operation -ceq 'family072') {
                         $script:familyProgress = Accept-FamilySlice $family $finished
                         $low = 0
+                    }
+                    if ($finished.exit -eq 0 -and $finished.operation -ceq 'applyRoles072') {
+                        $script:familyUse = Read-FamilyUse $family
+                        if (!$script:familyUse -and ![IO.File]::Exists($stopFile)) {
+                            if ((Read-Text $finished.out) -cnotmatch '(?m)^ACADEMY_FAMILY_USE_PAUSED (PAUSED_(?:MEMORY|STORAGE|STOP|RESOURCES))\s*$') {
+                                throw 'Нет итога применения роли или проверяемой паузы.'
+                            }
+                            $applicationPause = $Matches[1]
+                            $low = 0
+                            $manual = $false
+                        }
                     }
                     Write-Json $operationFile $finished
                     if ($finished.exit -ne 0) {
@@ -2226,16 +2314,17 @@ function Run-Supervisor($Launch) {
                 $active = $null
                 continue
             }
-            if ($child -and $child.record.operation -ceq 'family072') {
+            if ($child -and $child.record.operation -cin 'family072','applyRoles072') {
                 Write-Progress 'FAMILY_RUNNING' 'Семейная выдача работает под общим lock программы.' 'families' $status $index $child.process $cpu $pauseCount
                 Start-Sleep -Seconds $interval
                 continue
             }
-            if (!$waiting -and !$active -and !$child -and $family -and !$script:familyProgress.complete) {
-                $reason = $script:familyProgress.reason
+            if (!$waiting -and !$active -and !$child -and $family -and
+                (!$script:familyProgress.complete -or ($family.useJvm -and !$script:familyUse))) {
+                $reason = if ($script:familyProgress.complete) { $applicationPause } else { $script:familyProgress.reason }
                 if ($reason -ceq 'ACCEPTED_INDEX_MOVED') { throw 'Принятый индекс изменился во время семейного прохода.' }
-                if (!$manual -and $reason -cin 'PAUSED_MEMORY','PAUSED_STORAGE') {
-                    Write-Progress $reason 'Семейный курс сохранил границу при исчерпании ресурсов.' 'families' $status $index $null $cpu $pauseCount
+                if (!$manual -and $reason -cin 'PAUSED_MEMORY','PAUSED_STORAGE','PAUSED_STOP') {
+                    Write-Progress $reason 'Семейный курс сохранил границу перед паузой.' 'families' $status $index $null $cpu $pauseCount
                     return
                 }
                 if (!$manual -and $reason -ceq 'PAUSED_RESOURCES') {
@@ -2251,7 +2340,8 @@ function Run-Supervisor($Launch) {
                 try {
                     if ([IO.File]::Exists($stopFile)) { continue }
                     if ([IO.DriveInfo]::new('D').AvailableFreeSpace -lt 20GB) { throw 'Достигнут резерв диска 20 ГиБ.' }
-                    $child = Start-FamilySlice $java $family $script:familyProgress
+                    $child = if ($script:familyProgress.complete) { Start-FamilyUse $java $family }
+                        else { Start-FamilySlice $java $family $script:familyProgress }
                     $manual = $false
                 } finally { $gate.Dispose() }
                 continue

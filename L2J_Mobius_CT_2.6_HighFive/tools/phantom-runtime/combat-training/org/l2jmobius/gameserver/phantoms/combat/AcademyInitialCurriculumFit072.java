@@ -3613,6 +3613,35 @@ public final class AcademyInitialCurriculumFit072
 		return new InterventionBlock(observed, null, "MATCHED");
 	}
 
+	// Reopen a real matched FIT block for the isolated consumer check. No order, claim or proof can be issued here.
+	static Map<RolePolicy, Result> recordedRoleFit(Path root, Path orders, String index, String scope, String unit, String driver,
+		RecipeEntry entry) throws IOException
+	{
+		require(entry.stage() == Stage.FIT && entry.executions().contains(Execution.POLICY_EPISODE), "recorded policy FIT only");
+		final var recipe = entry.originalRecipe();
+		final var bank = AcademyCampaign.plain(root.resolve("initial-fit-observations"));
+		final var roles = AcademyStockRoleIntervention072.portfolio(recipe);
+		try (var in = reader(orders))
+		{
+			require(AcademyInitialCurriculum072.ORDERS.equals(in.readLine()), "exact frozen orders");
+			for (String line; (line = in.readLine()) != null;)
+			{
+				if (!line.startsWith("FIT\tPOLICY_EPISODE\t" + driver + "\t")) { continue; }
+				final var f = line.split("\t", -1);
+				require(f.length == 9, "original FIT order shape");
+				if (!List.of(f[8].split(",")).contains(unit)) { continue; }
+				final var order = decodeOrder(f, index, Stage.FIT, Long.parseLong(f[5]));
+				require(order.fixture().equals(Job.fixturePin(recipe)) && recipe.durationSeconds() == order.seconds(), "same role fixture");
+				final var trial = interventionBlock(bank, scope, new Block(order, recipe, ""), roles);
+				if (!trial.admission().equals("MATCHED")) { continue; }
+				final var outcomes = new EnumMap<RolePolicy, Result>(RolePolicy.class);
+				trial.observed().forEach((role, observed) -> outcomes.put(role, observed.result()));
+				return Map.copyOf(outcomes);
+			}
+		}
+		return Map.of();
+	}
+
 	private static PolicyProgress interventionFitProgress(ProofInput input, WorkBlocks work) throws IOException
 	{
 		final var blocks = work.primary();

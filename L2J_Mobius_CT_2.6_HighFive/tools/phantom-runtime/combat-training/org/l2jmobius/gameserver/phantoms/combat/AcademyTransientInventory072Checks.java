@@ -43,8 +43,9 @@ public final class AcademyTransientInventory072Checks
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length == 4 && Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"),
-			"AcademyTransientInventory072Checks <owned run> <geo> <engine SHA> <stock SHA>");
+		final boolean course = args.length == 5 && args[4].equals("--course-reward");
+		require((args.length == 4 || course) && Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"),
+			"AcademyTransientInventory072Checks <owned run> <geo> <engine SHA> <stock SHA> [--course-reward]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var game = AcademyCampaign.plain(Path.of("."));
 		final var geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -54,6 +55,14 @@ public final class AcademyTransientInventory072Checks
 		System.clearProperty("phantom.academy.transientInventory");
 		AcademyActors.bootstrap(game, geo);
 		final var idle = AcademyActors.idleBaseline();
+		if (course)
+		{
+			checkCourseReward();
+			AcademyActors.requireIdle(idle);
+			StockCombatTrainingCapture.requireDatabaseFree();
+			System.out.println("ACADEMY_COURSE_REWARD_OK transientInventory=false dead=true idle=true credit=NONE");
+			return;
+		}
 		checkWithoutOptIn();
 		AcademyActors.requireIdle(idle);
 		System.setProperty("phantom.academy.transientInventory", "true");
@@ -66,6 +75,23 @@ public final class AcademyTransientInventory072Checks
 		checkSweep(2, 720727L);
 		AcademyActors.requireIdle(idle);
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkCourseReward() throws Exception
+	{
+		require(!AcademyActors.transientInventoryRequested(), "ordinary course without family inventory");
+		try (var scene = AcademyActors.open("coliseum", new int[] { PlayerClass.MALE_SOUL_HOUND.getId() }, new int[0], 79,
+			1, 720720L, "ordinary", 0, 80, null, "ordinary", false))
+		{
+			final var actor = scene.left().getFirst();
+			final var target = scene.monsters().getFirst();
+			target.disableCoreAI(true);
+			final var before = actor.getInventory().getItems().size();
+			PlayerNativeWork.run(actor, List.of(target), "ACADEMY_COURSE_REWARD", () ->
+				require(target.doDie(actor), "ordinary monster death"));
+			require(target.isDead() && !target.isSweepActive() && actor.getInventory().getItems().size() == before,
+				"ordinary course did not create a private reward");
+		}
 	}
 
 	private static void checkWithoutOptIn() throws Exception

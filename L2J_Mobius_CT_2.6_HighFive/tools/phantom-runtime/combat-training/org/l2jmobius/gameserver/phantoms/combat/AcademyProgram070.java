@@ -227,7 +227,7 @@ final class AcademyProgram070
 		return AcademyCampaign.plain(module.resolve(Path.of("dist", "learned", "combat-academy")));
 	}
 
-	private static Path programme(Path root) throws IOException
+	static Path programme(Path root) throws IOException
 	{
 		final Path program = AcademyCampaign.plain(academy(root).resolve(Path.of("programs", NAME)));
 		final String owner = read(program.resolve(".codex-owned.json"), 4096);

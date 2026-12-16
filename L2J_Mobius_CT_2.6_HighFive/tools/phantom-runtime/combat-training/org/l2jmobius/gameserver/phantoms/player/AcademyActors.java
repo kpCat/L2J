@@ -1759,6 +1759,8 @@ public final class AcademyActors implements AutoCloseable
 				@Override
 				protected void calculateRewards(Creature lastAttacker)
 				{
+					// The historical course engine has no transient inventory API. Keep its reward callback empty.
+					if (!transientInventoryRequested()) { return; }
 					final var player = lastAttacker == null ? null : lastAttacker.asPlayer();
 					if (PlayerNativeWork.transientInventory(player) && AcademyActors.this.contains(player))
 					{

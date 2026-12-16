@@ -46,21 +46,29 @@ final class AcademyFamilyOutcome072
 	private static final int LIMIT = 1024 * 1024;
 	private final Map<String, RolePolicy> roles;
 	private final Map<String, String> members;
+	private final Map<String, String> representatives;
 	private final String environment;
 	private final String trainer;
 	private final String profile;
 	private final Map<String, AcademyInitialCurriculumFit072.RecipeEntry> practiceInputs;
+	private final Map<String, String> applications;
 
 	private AcademyFamilyOutcome072(Map<String, RolePolicy> roles, Map<String, String> members, String environment, String trainer,
-		String profile, Map<String, AcademyInitialCurriculumFit072.RecipeEntry> practiceInputs)
+		String profile, Map<String, AcademyInitialCurriculumFit072.RecipeEntry> practiceInputs, Map<String, String> applications,
+		Map<String, String> representatives)
 	{
 		this.roles = Map.copyOf(roles);
 		this.members = Map.copyOf(members);
+		this.representatives = Map.copyOf(representatives);
 		this.environment = environment;
 		this.trainer = trainer;
 		this.profile = profile;
 		this.practiceInputs = Map.copyOf(practiceInputs);
+		this.applications = Map.copyOf(applications);
 	}
+
+	Map<String, String> applications() { return applications; }
+	RolePolicy policy(String unit) { return roles.getOrDefault(unit, RolePolicy.STOCK); }
 
 	private static final class Review
 	{
@@ -68,7 +76,11 @@ final class AcademyFamilyOutcome072
 		final Map<String, Unit> units;
 		final Map<Phase, String> phases = new TreeMap<>();
 		final Map<String, RolePolicy> roles = new TreeMap<>();
+		final Map<String, List<String>> candidates = new TreeMap<>();
 		final Map<String, String> outcomes = new TreeMap<>();
+		final Path recovery;
+		final Path orders;
+		final Path representatives;
 		final Path membership;
 		final Path recipes;
 		final String fitScope;
@@ -83,9 +95,12 @@ final class AcademyFamilyOutcome072
 			final var agenda = manifest(reduced, schedule[3], AcademyInitialNativeReduction072.SCHEMA);
 			environment = field(plan, "environment");
 			profile = field(plan, "policyFitRuntimeProfile");
+			recovery = table(directory, plan, "initial-policy-recovery.tsv");
+			representatives = table(directory, plan, AcademyInitialPolicyFixtures072.FILE);
 			fitScope = field(plan, "policyFitEvidenceScope");
 			recipes = table(directory, plan, AcademyInitialCurriculumFit072.RECIPES);
-			input = AcademyInitialRemainingWork072.input(owner, schedule[2], plan, digest(table(reduced, agenda, "initial-orders.tsv")));
+			orders = table(reduced, agenda, "initial-orders.tsv");
+			input = AcademyInitialRemainingWork072.input(owner, schedule[2], plan, digest(orders));
 			require(input.stockInterventions() && input.directionalPolicy() && input.index().equals(schedule[12])
 				&& schedule[4].equals(input.orders()) && schedule[6].equals(input.trainer()) && environment.startsWith(schedule[5] + "\t")
 				&& field(agenda, "base").startsWith(input.plan() + "\t") && field(agenda, "base").endsWith("\t" + input.index() + "\t" + environment),
@@ -108,7 +123,7 @@ final class AcademyFamilyOutcome072
 			{
 				require(unit.work() == Work.POLICY && id.equals(PhantomCombatScenarioGenerator.digest("POLICY\n" + unit.contract())),
 					"exact role family identity");
-				if (role != RolePolicy.STOCK) { verifyWinner(input, unit, role, lines); }
+				if (role != RolePolicy.STOCK) { candidates.put(id, verifyWinner(input, unit, role, lines, recovery)); }
 				roles.put(id, role);
 			}
 			else { require(role == RolePolicy.STOCK, "no intervention from an unrelated gate"); }
@@ -139,27 +154,64 @@ final class AcademyFamilyOutcome072
 				}
 			}
 			require(count == AcademyProgram070.DRIVER_COUNT, "full membership retained");
+			// Frozen substitutions are inputs to the same policy, not additional catalogue members.
+			final var variants = new TreeMap<String, String>();
+			final var recipeBook = AcademyInitialCurriculumFit072.readRecipeBook(recipes);
+			try (var in = reader(representatives))
+			{
+				header(in, AcademyInitialPolicyFixtures072.COLUMNS);
+				for (String line; (line = in.readLine()) != null;)
+				{
+					final var f = line.split("\t", -1);
+					require(f.length == AcademyInitialPolicyFixtures072.COLUMNS.length, "representative shape");
+					if (!f[2].equals("FIT") || !members.containsKey(f[1])) { continue; }
+					final var entry = recipeBook.get(f[0]);
+					if (entry == null || !entry.executions().contains(Execution.POLICY_EPISODE)) { continue; }
+					require(entry.stage() == Stage.FIT && !members.containsKey(f[0])
+						&& !AcademyInitialPolicyFixtures072.Variation.valueOf(f[3]).variesStartingHealth()
+						&& AcademyObjectivePlan.decode(f[0]).blindFixturePin().isEmpty()
+						&& variants.putIfAbsent(f[0], members.get(f[1])) == null, "one sealed FIT representative and source");
+				}
+			}
 			final var practice = new TreeMap<String, AcademyInitialCurriculumFit072.RecipeEntry>();
-			for (var entry : AcademyInitialCurriculumFit072.readRecipeBook(recipes).entrySet())
+			for (var entry : recipeBook.entrySet())
 			{
 				if (entry.getValue().stage() != Stage.FIT || !entry.getValue().executions().contains(Execution.POLICY_EPISODE)
-					|| !members.containsKey(entry.getKey())) { continue; }
+					|| !members.containsKey(entry.getKey()) && !variants.containsKey(entry.getKey())) { continue; }
 				final var issue = input.issued().get(AcademyObjectivePlan.decode(entry.getKey()).fixturePin());
 				if (issue != null && issue.stage() == Stage.FIT && issue.plan().equals(input.plan()) && issue.scope().equals(fitScope))
 				{ practice.put(entry.getKey(), entry.getValue()); }
 			}
-			return new AcademyFamilyOutcome072(terminal ? roles : Map.of(), members, environment, input.trainer(), profile, practice);
+			final Map<String, String> assignments = new TreeMap<>();
+			if (terminal)
+			{
+				for (var entry : candidates.entrySet())
+				{
+					// Follow the order of the frozen FIT panel, never order by measured reward.
+					for (String source : entry.getValue())
+					{
+						if (practice.containsKey(source) && entry.getKey().equals(members.getOrDefault(source, variants.get(source))))
+						{
+							assignments.put(entry.getKey(), source);
+							break;
+						}
+					}
+				}
+			}
+			return new AcademyFamilyOutcome072(terminal ? roles : Map.of(), members, environment, input.trainer(), profile, practice, assignments, variants);
 		}
 	}
 
 	/** Reapply the original fixed-sample rules to the actual matched arms, without using the verdict as a score. */
-	private static void verifyWinner(Input input, Unit unit, RolePolicy role, List<String> lines) throws IOException
+	private static List<String> verifyWinner(Input input, Unit unit, RolePolicy role, List<String> lines, Path recovery) throws IOException
 	{
 		final String[] domain = unit.contract().split("/", -1);
 		require(domain.length == 3 && Set.of("PARTY", "SOLO").contains(domain[2]), "exact stock context");
 		final var portfolio = AcademyStockRoleIntervention072.portfolio(domain[1], domain[2].equals("PARTY"));
 		require(portfolio.contains(role), "selected intervention in the original portfolio");
 		final var physical = new HashSet<String>();
+		final var matched = new ArrayList<String>();
+		boolean spare = false;
 		final int size = AcademyStockRoleIntervention072.SAMPLE;
 		for (Stage stage : Stage.values())
 		{
@@ -185,6 +237,7 @@ final class AcademyFamilyOutcome072
 				if (first)
 				{
 					final String[] arms = f[6].split(",", -1);
+					matched.add(f[0]);
 					final var order = AcademyStockRoleIntervention072.issueOrder(portfolio, Long.parseLong(f[2]));
 					require(arms.length == order.size(), "complete portfolio plus stock control");
 					for (int i = 0; i < arms.length; i++)
@@ -210,6 +263,7 @@ final class AcademyFamilyOutcome072
 			{
 				require(AcademyStockRoleIntervention072.fit(fit).filter(c -> c.role() == role && c.direction() == 1).isPresent(),
 					"same winning FIT intervention under the portfolio correction");
+				spare = unusedFitPair(proof, lines.getFirst().split("\t", -1)[4], recovery);
 			}
 			else
 			{
@@ -219,6 +273,27 @@ final class AcademyFamilyOutcome072
 					"independent native policy gate");
 			}
 		}
+		return spare ? List.copyOf(matched) : List.of();
+	}
+
+	static boolean unusedFitPair(List<String> proof, String unit, Path recovery) throws IOException
+	{
+		final String[] budget = field(proof, "sharedRecovery").split("\t", -1);
+		require(budget.length == 4 && budget[0].equals("pairsAtCursor") && budget[2].equals("phaseLimit")
+			&& budget[1].matches("0|[1-9][0-9]{0,4}") && budget[3].matches("0|[1-9][0-9]{0,4}"), "bounded FIT recovery ledger");
+		int reserved = 0;
+		try (var in = reader(recovery))
+		{
+			header(in, AcademyInitialCurriculum072.POLICY_RECOVERY_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				if (f[0].equals(unit) && f[1].equals("FIT") && f[2].equals("POLICY_EPISODE")) { reserved++; }
+			}
+		}
+		final int consumed = Integer.parseInt(budget[1]);
+		require(reserved == Integer.parseInt(budget[3]) && consumed <= reserved, "recovery belongs to the exact FIT unit");
+		return consumed < reserved;
 	}
 
 	static AcademyFamilyOutcome072 complete(Path program, Path owner, String[] schedule, String[] terminal) throws IOException
@@ -296,29 +371,37 @@ final class AcademyFamilyOutcome072
 		return pairs;
 	}
 
+	private String family(String id) { return members.getOrDefault(id, representatives.get(id)); }
+
 	private String route(AcademyObjectivePlan.Objective source, AcademyCampaign.Recipe recipe)
 	{
 		if (recipe.holdout() || !source.blindFixturePin().isEmpty()
 			|| !source.matchesFixture(recipe) || !source.fixturePin().equals(AcademyCampaignPlan.Job.fixturePin(recipe))
 			|| !AcademyNativeEpisode.stockPolicyContextSource(source) || AcademyNativeEpisode.equivalentStockRoleVariants(recipe))
 		{ return ""; }
-		final String unit = members.get(source.id());
+		final String unit = family(source.id());
 		if (unit == null) { return ""; }
 		final String context = AcademyNativeEpisode.stockPolicyContext(recipe.setup());
 		final String contract = STOCK + context + "/" + (recipe.leftClasses().length == 1 ? "SOLO" : "PARTY");
 		return !context.isEmpty() && unit.equals(PhantomCombatScenarioGenerator.digest("POLICY\n" + contract)) ? unit : "";
 	}
 
+	boolean acceptsRuntime(String runtime, String evaluator)
+	{
+		return environment.equals(runtime) && trainer.equals(evaluator) && profile.equals(AcademyInitialEvidence072.policyFitRuntimeProfile());
+	}
+
 	private RolePolicy choose(AcademyObjectivePlan.Objective source, AcademyCampaign.Recipe recipe, String runtime, String evaluator)
 	{
-		if (!environment.equals(runtime) || !trainer.equals(evaluator) || !profile.equals(AcademyInitialEvidence072.policyFitRuntimeProfile()))
-		{ return RolePolicy.STOCK; }
+		if (!acceptsRuntime(runtime, evaluator)) { return RolePolicy.STOCK; }
 		final var role = roles.getOrDefault(route(source, recipe), RolePolicy.STOCK);
 		return AcademyStockRoleIntervention072.portfolio(recipe).contains(role) ? role : RolePolicy.STOCK;
 	}
 
+	record Practice(RolePolicy role, AcademyCampaign.Result result, String refusal) { }
+
 	/** Dispatch only a separately budgeted practice scene. Never substitute for a control, retained trial or qualification. */
-	AcademyCampaign.Result practice(String id, Path game, Path geo, Path evaluator)
+	Practice practice(String id, Path game, Path geo, Path evaluator)
 		throws Exception
 	{
 		final var entry = practiceInputs.get(id);
@@ -337,8 +420,7 @@ final class AcademyFamilyOutcome072
 		AcademyActors.requireIdle(idle);
 		StockCombatTrainingCapture.requireDatabaseFree();
 		final var refusal = AcademyInitialCurriculumFit072.stockArmRefusal(role == RolePolicy.STOCK, episode.result(), episode.initial());
-		require(refusal.isEmpty(), "native practice " + refusal + " " + episode.result().outcome());
-		return episode.result();
+		return new Practice(role, episode.result(), refusal);
 	}
 
 	// The isolated family JAR includes QA probes deliberately excluded from a successor.
@@ -377,7 +459,8 @@ final class AcademyFamilyOutcome072
 	{
 		DatabaseFactory.disableForProcess();
 		final boolean exercise = args.length > 0 && args[0].equals("--exercise-fit");
-		require(args.length >= 6 && args.length % 2 == 0 && (args[0].equals("--review") || exercise)
+		final boolean check = args.length > 0 && args[0].equals("--review-application");
+		require(args.length >= 6 && args.length % 2 == 0 && (args[0].equals("--review") || exercise || check)
 			&& Boolean.getBoolean("phantom.academy.standalone") && !Boolean.getBoolean("phantom.academy.live"), "isolated reader only");
 		final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 		final var game = AcademyCampaign.plain(Path.of("."));
@@ -439,26 +522,29 @@ final class AcademyFamilyOutcome072
 			{
 				final String id = entry.getKey();
 				if (entry.getValue().stage() != Stage.FIT || !entry.getValue().executions().contains(Execution.POLICY_EPISODE)
-					|| !book.members.containsKey(id)) { continue; }
+					|| book.family(id) == null) { continue; }
 				final var source = AcademyObjectivePlan.decode(id);
 				final var recipe = entry.getValue().originalRecipe();
 				require(book.choose(source, recipe, book.environment, book.trainer) == RolePolicy.STOCK, "no role from partial evidence");
-				require(book.members.get(id).equals(book.route(source, recipe)) && practiceDuration(recipe), "exact stock family and runtime fixture");
+				require(book.family(id).equals(book.route(source, recipe)) && practiceDuration(recipe), "exact stock family and runtime fixture");
 				longest = Math.max(longest, recipe.durationSeconds());
 				// Exercise a previously issued party input. Do not expose a new condition or an independent control.
 				if (example == null && recipe.leftClasses().length >= 2 && book.practiceInputs.containsKey(id))
 				{ example = id; }
-				seen.add(book.members.get(id));
+				seen.add(book.family(id));
 				checked++;
 			}
 			require(seen.equals(review.roles.keySet()), "all reviewed role families have actual FIT inputs");
+			if (check) { book.checkApplication(owner, review); }
 			if (exercise)
 			{
 				require(example != null && available(owner), "one eligible stock party practice");
 				final Path original = owner.resolve("build/AcademyStockRoleInterventionTrainer.jar");
 				require(digest(AcademyCampaign.plain(original)).equals(book.trainer)
 					&& sameDispatcher(original, PhantomSimCompatibility052.strictLoadedJar(AcademyCampaign.class)), "pinned reference policy implementation");
-				final var result = book.practice(example, game, owner.resolve("geo"), original);
+				final var dispatch = book.practice(example, game, owner.resolve("geo"), original);
+				final var result = dispatch.result();
+				require(dispatch.role() == RolePolicy.STOCK && dispatch.refusal().isEmpty(), "native practice " + dispatch.refusal());
 				System.out.printf("ACADEMY_ROLE_PRACTICE fixture=%s role=STOCK result=%s actions=%d left=%.0f candidate=%.0f elapsedMs=%d credit=NONE%n",
 					AcademyObjectivePlan.decode(example).fixturePin(), result.outcome(), result.actions().size(),
 					result.metrics().getOrDefault("leftDispatches", 0d), result.metrics().getOrDefault("initialPolicyCandidateDispatches", 0d),
@@ -472,16 +558,68 @@ final class AcademyFamilyOutcome072
 		finally { ThreadPool.shutdown(); }
 	}
 
+	private void checkApplication(Path owner, Review review) throws IOException
+	{
+		require(applications.isEmpty() && roles.isEmpty(), "incomplete bank cannot arm the consumer");
+		final Path scratch = AcademyFactorizedPlan.ownedRun(Path.of(System.getProperty("java.io.tmpdir")));
+		require(!scratch.equals(owner) && scratch.getParent().equals(owner.getParent()), "separate owned recovery check");
+		final Path audit = Files.createTempDirectory(scratch, "role-replay-");
+		for (String unit : review.roles.keySet())
+		{
+			final int pairs = AcademyStockRoleIntervention072.SAMPLE;
+			final String last = "sharedRecovery\tpairsAtCursor\t" + (pairs - 1) + "\tphaseLimit\t" + pairs;
+			final String spent = "sharedRecovery\tpairsAtCursor\t" + pairs + "\tphaseLimit\t" + pairs;
+			require(unusedFitPair(List.of(last), unit, review.recovery) && !unusedFitPair(List.of(spent), unit, review.recovery),
+				"no delivery after the last FIT reserve");
+		}
+		int blocks = 0, variants = 0, actions = 0;
+		for (var item : new TreeMap<>(practiceInputs).entrySet())
+		{
+			final String unit = family(item.getKey());
+			final var matched = AcademyInitialCurriculumFit072.recordedRoleFit(owner, review.orders, review.input.index(), review.fitScope,
+				unit, item.getKey(), item.getValue());
+			if (matched.isEmpty()) { continue; }
+			blocks++;
+			final String fixture = AcademyObjectivePlan.decode(item.getKey()).fixturePin();
+			for (var entry : new TreeMap<>(matched).entrySet())
+			{
+				final String key = String.join("\t", "REPLAYED_FIT_ONLY", review.input.plan(), unit, entry.getKey().name(), fixture);
+				final var slot = new AcademyFamilyDispatch072.Slot(audit, key);
+				require(slot.recover() == null, "empty exercise journal");
+				slot.claim();
+				final var afterClaim = new AcademyFamilyDispatch072.Slot(audit, key);
+				require(afterClaim.recover().equals("UNKNOWN"), "interruption cannot certify or reissue");
+				boolean refused = false;
+				try { afterClaim.claim(); }
+				catch (IOException e) { refused = e.getMessage().contains("one FIT application"); }
+				require(refused, "second dispatch refused");
+				final boolean variant = entry.getKey() != RolePolicy.STOCK;
+				final String state = slot.finish(variant, variant ? "-" : "STOCK_GUARD", entry.getValue());
+				require(state.equals(variant ? "APPLIED" : "FALLBACK") && state.equals(new AcademyFamilyDispatch072.Slot(audit, key).recover()),
+					"observed FIT dispatch survives a new reader");
+				if (variant) { variants++; }
+				actions += entry.getValue().actions().size();
+			}
+		}
+		require(blocks > 0 && variants > 0 && actions > 0, "real observed intervention and control");
+		System.out.printf("ACADEMY_REPLAYED_FIT_ONLY blocks=%d variants=%d actions=%d exhaustedRejected=%d duplicateRejected=true qualified=0 issued=0 credit=NONE%n",
+			blocks, variants, actions, review.roles.size());
+	}
+
 	private static boolean practiceDuration(AcademyCampaign.Recipe recipe)
 	{
 		// Preserve the original, sealed duration of a policy input, including long party and raid scenes.
 		return recipe.durationSeconds() > 0 && recipe.durationSeconds() <= 600;
 	}
 
-	private static boolean available(Path owner) throws IOException
+	private static boolean available(Path owner) throws IOException { return pauseReason(owner).isEmpty(); }
+
+	static String pauseReason(Path owner) throws IOException
 	{
-		return Files.notExists(owner.resolve("STOP"), LinkOption.NOFOLLOW_LINKS)
-			&& AcademyCampaign.availableSlots(1, Math.ceilDiv(Runtime.getRuntime().maxMemory(), 1024L * 1024L), true, true) > 0
-			&& Files.getFileStore(owner).getUsableSpace() >= 20L * 1024 * 1024 * 1024 + 2L * AcademyCampaign.RESULT_LIMIT;
+		if (!Files.notExists(owner.resolve("STOP"), LinkOption.NOFOLLOW_LINKS)) { return "PAUSED_STOP"; }
+		final int slots = AcademyCampaign.availableSlots(1, Math.ceilDiv(Runtime.getRuntime().maxMemory(), 1024L * 1024L), true, true);
+		if (slots < 1) { return slots == -2 ? "PAUSED_MEMORY" : "PAUSED_RESOURCES"; }
+		return Files.getFileStore(owner).getUsableSpace() < 20L * 1024 * 1024 * 1024 + 2L * AcademyCampaign.RESULT_LIMIT
+			? "PAUSED_STORAGE" : "";
 	}
 }
