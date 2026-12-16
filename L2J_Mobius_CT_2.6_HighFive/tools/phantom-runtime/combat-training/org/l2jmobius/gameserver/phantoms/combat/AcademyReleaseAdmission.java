@@ -128,17 +128,25 @@ final class AcademyReleaseAdmission
 		return raw.stripTrailing();
 	}
 
+	// Preserve the historical descriptor used by already sealed segment planners.
 	static void requireFamilyComplete(Path worker, Path program, String selection, String family) throws IOException
+	{
+		familyOutcomes(worker, program, selection, family);
+	}
+
+	static AcademyFamilyOutcome072 familyOutcomes(Path worker, Path program, String selection, String family) throws IOException
 	{
 		if (family == null || !hash(selection)) { throw new IOException("ACADEMY_RELEASE_FAMILY_TERMINAL_REQUIRED"); }
 		final Path terminal = program.resolve("family-terminal-" + selection + ".tsv");
 		if (Files.notExists(terminal, java.nio.file.LinkOption.NOFOLLOW_LINKS))
 		{ throw new IOException("ACADEMY_RELEASE_FAMILY_TERMINAL_REQUIRED"); }
 		final String[] closed = CombatTrainingCourseLedger.checked(read(AcademyCampaign.plain(terminal), 1024)).stripTrailing().split("\t", -1);
-		if (closed.length != 4 || !closed[0].equals(FAMILY_TERMINAL) || !closed[1].equals(selection)
+		final String[] schedule = family.split("\t", -1);
+		final boolean successor = schedule.length == 13 && schedule[0].equals(SUCCESSOR_SCHEMA);
+		if ((successor ? closed.length != 5 || !closed[0].equals("ACADEMY_RELEASE_FAMILY_TERMINAL/2") || !hash(closed[4])
+			: schedule.length != 12 || !schedule[0].equals(FAMILY_SCHEMA) || closed.length != 4 || !closed[0].equals(FAMILY_TERMINAL)) || !closed[1].equals(selection)
 			|| !closed[2].matches("family-[a-f0-9]{32}") || !hash(closed[3]))
 		{ throw new IOException("ACADEMY_RELEASE_FAMILY_TERMINAL_PIN"); }
-		final String[] schedule = family.split("\t", -1);
 		final Path owner = AcademyFactorizedPlan.ownedRun(worker.getParent().getParent()
 			.resolve("PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072").resolve(schedule[7]));
 		final String boundary = read(AcademyCampaign.plain(owner.resolve(closed[2]).resolve("summary.tsv")), 1024);
@@ -150,6 +158,7 @@ final class AcademyReleaseAdmission
 			|| Integer.parseInt(fields[9]) > Integer.parseInt(schedule[11])
 			|| !fields[10].equals("FAMILY_RESERVATIONS_TRAVERSED_OPEN_GATES_RETAINED") || !fields[11].equals("NO_COURSE_CREDIT"))
 		{ throw new IOException("ACADEMY_RELEASE_FAMILY_TERMINAL_BOUNDARY"); }
+		return successor ? AcademyFamilyOutcome072.complete(program, owner, schedule, closed) : null;
 	}
 
 	// A separate operator decision may authorize only the bounded first sweep. All seven release gates still apply.

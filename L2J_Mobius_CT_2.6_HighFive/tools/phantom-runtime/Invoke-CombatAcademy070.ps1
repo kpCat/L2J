@@ -1582,6 +1582,28 @@ function Save-FamilyOutcomes($Family, $Before, $After) {
 function Seal-FamilyTerminal($Family, $Boundary) {
     if (!$Boundary.complete) { return }
     $fields = @('ACADEMY_RELEASE_FAMILY_TERMINAL/1',$Family.selection,$Boundary.slice,$Boundary.pin)
+    if ($Family.spec.recipeIndex -cne $Family.spec.index) {
+        $journal = Family-JournalPath $Family $Boundary.slice
+        if (!$Boundary.panels.Count -or (Sha $journal) -cne $Boundary.journal) { throw 'Терминал не подтверждает результаты семейств.' }
+        $file = Join-Path (Split-Path -Parent $Family.cursor) "family-panels-$($Family.selection).tsv"
+        $lines = [Collections.Generic.List[string]]::new()
+        $lines.Add((@('ACADEMY_FAMILY_PANELS/1',$Family.selection,$Boundary.pin,$Boundary.journal,'NO_COURSE_CREDIT') -join [char]9))
+        [string[]]$ids = @($Boundary.panels.Keys)
+        [Array]::Sort($ids,[StringComparer]::Ordinal)
+        foreach ($id in $ids) {
+            $panel = $Boundary.panels[$id]
+            if ($id -cnotmatch '^[a-f0-9]{64}$' -or $panel.Count -ne 6 -or $panel[4] -cnotin 'BLIND','INDEPENDENT') {
+                throw 'Нет итогового прохода для семейства.'
+            }
+            $lines.Add(((@($id) + $panel) -join [char]9))
+        }
+        $payload = ($lines -join [char]10) + [char]10
+        if ([IO.File]::Exists($file)) {
+            if ((Read-Text $file 1048576) -cne $payload) { throw 'Расходится индекс результатов семейств.' }
+        } else { Write-Atomic $file $payload }
+        $fields[0] = 'ACADEMY_RELEASE_FAMILY_TERMINAL/2'
+        $fields += Sha $file
+    }
     $body = ($fields -join [char]9) + [char]10
     $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($body))).ToLowerInvariant()
     $sealed = $body + (@('sha256',$pin) -join [char]9) + [char]10
@@ -1665,7 +1687,15 @@ function Test-FamilyBoundary([string]$Stage) {
             !$failed -or $again.panels.Count -le $a.panels.Count -or $again.complete -or [IO.File]::Exists($test.terminal)) {
             throw 'Не подтверждено продолжение после отклонённой гипотезы.'
         }
-        "ACADEMY_072_FAMILY_RECOVERY_OK attempts=$($again.attempts) panels=$($again.panels.Count) failed=$failed changedBudgetRejected=true credit=NONE"
+        $partial = $again.Clone()
+        $partial.complete = $true
+        $rejected = $false
+        try { Seal-FamilyTerminal $test $partial } catch {
+            if ($_.Exception.Message -cne 'Нет итогового прохода для семейства.') { throw }
+            $rejected = $true
+        }
+        if (!$rejected -or [IO.File]::Exists($test.terminal)) { throw 'Незавершённый FIT принят как итоговая выдача.' }
+        "ACADEMY_072_FAMILY_RECOVERY_OK attempts=$($again.attempts) panels=$($again.panels.Count) failed=$failed changedBudgetRejected=true partialRejected=true credit=NONE"
         return
     }
     $legacyRejected = $false

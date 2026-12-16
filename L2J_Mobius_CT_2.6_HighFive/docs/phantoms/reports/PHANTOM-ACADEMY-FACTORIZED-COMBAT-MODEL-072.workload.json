@@ -4,6 +4,77 @@
     "status": "MODEL_READY_BUDGET_NOT_PROVEN",
     "trainingReleaseSelected": 71,
     "trainingRunning": false,
+    "familyOutcomeReview": {
+      "terminalSchema": "ACADEMY_RELEASE_FAMILY_TERMINAL/2",
+      "outcomesSchema": "ACADEMY_FAMILY_OUTCOMES/1",
+      "workingReleaseChanged": false,
+      "scheduleSha256": "46fb47228a9ec189fc9c9d79694b4edeaf4cb1c25e387fbf170aa85654d22591",
+      "rolesReplaySha256": "2a5a6c307e3af853106d31950bc56296387952db80265ba53e03a81505f8c1b6",
+      "mechanicalReplaySha256": "1af8dc6a3571ad23ced33f28471a0eb78bdc7d4ddf811b40feb6f8cfc437a122",
+      "roleMap": {
+        "PVE_SOLO": 1233,
+        "PVE_PARTY": 36256,
+        "PVP_SOLO": 1225,
+        "PVP_PARTY": 35278,
+        "RAID_UNGUARDED_PARTY": 67,
+        "RAID_WITH_GUARDS_PARTY": 63
+      },
+      "roleMemberIds": 74122,
+      "roleFamilies": 6,
+      "roleMainArmsIncludingPortfolio": 1008,
+      "roleRecoveryArmsIncludingPortfolio": 1008,
+      "includedInNativeCost": true,
+      "additionalSavingsFromReader": 0,
+      "readOnly": {
+        "nativeFamilies": 616,
+        "reviewedFamilies": 22,
+        "mechanicalFitProofs": 7,
+        "tacticsAwaitingFit": 6,
+        "qualifiedTactics": 0,
+        "fitFallbacks": 202,
+        "longestSeconds": 24,
+        "incompleteTerminalRejected": true,
+        "freshArms": 0,
+        "roleReadWallCpuSeconds": [
+          10.3623747,
+          9.78125
+        ],
+        "combinedReadWallCpuSeconds": [
+          10.5210246,
+          10.375
+        ],
+        "combinedReadOutput": "7fdd4ad44dcffe32a06cab492d48a4ffa18e1fe4a511d96d0a218d197b9487a5"
+      },
+      "isolatedPractice": {
+        "pilotRefusal": "UNSUPPORTED_EXACT_STATUS_CAST_CONDITION",
+        "pilotDispatches": 0,
+        "incorrectMeasuredAssertionRejected": true,
+        "earlierIssuedPracticeActions": 51,
+        "finalPracticeTrainer": "174f8cc4f1d70d544e330d0becaed652bdc4c3b6e5358a8c16bf4f87d042e07c",
+        "fixture": "2660a627553127c20169ed96a4be91de0c73072c2f7a5eb33e4dec3063d1fe47",
+        "inputPhase": "FIT",
+        "role": "STOCK",
+        "result": "TIMEOUT",
+        "actions": 46,
+        "leftDispatches": 53,
+        "candidateDispatches": 0,
+        "elapsedMs": 12019,
+        "wallCpuSeconds": [
+          69.7453808,
+          50
+        ],
+        "outputSha256": "e12f913a130f7d15f193708e9cfc8b7061264211ec752f88fc6ae4aa282ad595",
+        "courseCredit": "NONE",
+        "includedInThroughput": false
+      },
+      "fullTerminalReplayed": false,
+      "positiveIndependentDispatchVerified": false,
+      "gameConsumerEnabled": false,
+      "selectionPreviewWallCpuSeconds": [
+        45.7605233,
+        45.234375
+      ]
+    },
     "scope": {
       "catalogue": 319108,
       "professions": 103,
@@ -306,10 +377,16 @@
       "newClosures": 0
     },
     "handoff": {
-      "candidate": "retired-boundary-072/successor.jar",
-      "sha256": "d03406e4b95615b61c74cf392bcf0e73ff9fa9d8efdf1c1bb8756b6f873de17b",
-      "classDeltaCount": 791,
-      "reviewInventory": "0201e5a60f952a2e4e6ffdc21df4fb35f24a5aef9b6e69b5a4b3a37be665c8d2",
+      "candidate": "family-outcomes-072/PhantomCombatTrainer.jar",
+      "sha256": "a66e96857d28c0cc4cb4c569397481b7725e25c299752383ac42a1576e44b093",
+      "classDeltaCount": 793,
+      "reviewInventory": "49dc5f0b0dd0e04ed7801c060e382b8e7a3927a639cbfb12700b62e8ecb12d00",
+      "previousPreviewOnly": {
+        "candidate": "retired-boundary-072/successor.jar",
+        "sha256": "d03406e4b95615b61c74cf392bcf0e73ff9fa9d8efdf1c1bb8756b6f873de17b",
+        "classDeltaCount": 791,
+        "reviewInventory": "0201e5a60f952a2e4e6ffdc21df4fb35f24a5aef9b6e69b5a4b3a37be665c8d2"
+      },
       "authorizedDelta": false,
       "operatorDecision": null,
       "firstShard": 0,

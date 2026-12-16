@@ -43,10 +43,10 @@ final class AcademyInitialRemainingWork072
 	private static final String REPLAYED = "replayed-family-phases.tsv";
 	private static final String NO_CREDIT = "NO_COURSE_CREDIT";
 
-	private record Input(Path root, String plan, String index, String trainer, String orders,
+	record Input(Path root, String plan, String index, String trainer, String orders,
 		Map<String, AcademyInitialEvidence072.Issue> issued, boolean directionalPolicy, boolean directionalProjection,
 		boolean policyEquivalence, AcademyStockRoleRouter072.Profile stockRouter, boolean stockInterventions) { }
-	private record Phase(String unit, Stage stage) implements Comparable<Phase>
+	record Phase(String unit, Stage stage) implements Comparable<Phase>
 	{
 		@Override
 		public int compareTo(Phase other)
@@ -55,7 +55,7 @@ final class AcademyInitialRemainingWork072
 			return compare == 0 ? stage.compareTo(other.stage) : compare;
 		}
 	}
-	private record Unit(Work work, String contract) { }
+	record Unit(Work work, String contract) { }
 	private record Arms(long total, long remaining, long shared, long additionalFit, long additionalOpen) { }
 	private record Members(int original, int affected, int affectedWithOtherObligations) { }
 
@@ -86,10 +86,7 @@ final class AcademyInitialRemainingWork072
 			&& field(initial, "verifiedRows").equals("0") && field(reduced, "newCourseReceipts").equals("0"),
 			"same immutable initial programme and reduction");
 		final Path orders = table(reduction, reduced, ORDERS);
-		final var input = new Input(root, args[3], index, field(initial, "compiler"), digest(orders), AcademyInitialEvidence072.issued(root),
-			AcademyInitialCurriculum072.POLICY_AGENDA.equals(AcademyInitialCurriculum072.policyAgenda(initial)),
-			AcademyInitialCurriculum072.directionalProjection(initial), initial.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW),
-			AcademyStockRoleRouter072.declared(initial), AcademyStockRoleIntervention072.declared(initial));
+		final var input = input(root, args[3], initial, digest(orders));
 		final var units = units(table(plan, initial, "initial-units.tsv"));
 		final var accepted = new TreeMap<Phase, String>();
 		final var replays = new HashSet<String>();
@@ -133,7 +130,15 @@ final class AcademyInitialRemainingWork072
 		AcademyCourseStorage.seal(output.resolve("summary.tsv"), report.toString(), 64 * 1024);
 	}
 
-	private static Map<String, Unit> units(Path file) throws IOException
+	static Input input(Path root, String plan, List<String> initial, String orders) throws IOException
+	{
+		return new Input(root, plan, field(initial, "index"), field(initial, "compiler"), orders, AcademyInitialEvidence072.issued(root),
+			AcademyInitialCurriculum072.POLICY_AGENDA.equals(AcademyInitialCurriculum072.policyAgenda(initial)),
+			AcademyInitialCurriculum072.directionalProjection(initial), initial.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW),
+			AcademyStockRoleRouter072.declared(initial), AcademyStockRoleIntervention072.declared(initial));
+	}
+
+	static Map<String, Unit> units(Path file) throws IOException
 	{
 		final var rows = new HashMap<String, Unit>();
 		try (var in = reader(file))
@@ -186,7 +191,7 @@ final class AcademyInitialRemainingWork072
 		throw new IOException("ACADEMY_DISCOVERY_PLAN replay totals missing");
 	}
 
-	private static void replayUnit(Input input, String unit, Unit work, List<String> lines, Map<Phase, String> accepted) throws IOException
+	static RolePolicy replayUnit(Input input, String unit, Unit work, List<String> lines, Map<Phase, String> accepted) throws IOException
 	{
 		require(lines.size() >= 3 && lines.size() <= 5, "bounded native phase chain");
 		final var type = lines.getFirst().split("\t", -1)[0];
@@ -211,7 +216,7 @@ final class AcademyInitialRemainingWork072
 			if (!f[1].equals(expected))
 			{
 				require(n == lines.size() - 1, "open phase cannot authorize a successor");
-				return;
+				return RolePolicy.STOCK;
 			}
 			final String pin = f[policy ? 6 : 4];
 			final String link = f[policy ? 5 : 3].replace('\\', '/');
@@ -248,6 +253,9 @@ final class AcademyInitialRemainingWork072
 			if (stage == Stage.FIT) { fit = pin; }
 			if (stage == Stage.QUALIFICATION) { qual = pin; }
 		}
+		// A partial pass, a stock win and a neutral result all preserve the default dispatcher.
+		return selectedRole != null && direction == 1 && lines.size() == 2 + Stage.values().length
+			&& accepted.containsKey(new Phase(unit, Stage.BLIND)) ? selectedRole : RolePolicy.STOCK;
 	}
 
 	private static void phase(Input in, Unit work, String unit, Stage stage, String fit, String qual, String boundary, String link,
@@ -386,7 +394,7 @@ final class AcademyInitialRemainingWork072
 
 	private static boolean pin(String value) { return value.matches("[a-f0-9]{64}"); }
 
-	private static List<String> exact(Path file, String pin, int maximum) throws IOException
+	static List<String> exact(Path file, String pin, int maximum) throws IOException
 	{
 		final var path = AcademyCampaign.plain(file);
 		require(pin(pin) && Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.size(path) <= maximum && digest(path).equals(pin),

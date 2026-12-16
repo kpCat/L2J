@@ -4159,7 +4159,12 @@ public final class AcademyInitialCurriculumFit072
 			final int expected = baseline ? result.opening().skillId() : preferred;
 			return projectedBlindArmRefusal(objective, baseline, expected, result);
 		}
-		if (!AcademyAdaptivePlanner.eligibleOutcome(result.outcome()) || sample.policyInitial().isEmpty()
+		return stockArmRefusal(baseline, result, sample.policyInitial());
+	}
+
+	static String stockArmRefusal(boolean baseline, Result result, String initial)
+	{
+		if (!AcademyAdaptivePlanner.eligibleOutcome(result.outcome()) || initial.isEmpty()
 			|| result.metrics().getOrDefault("leftDispatches", 0d) <= 0) { return "UNSETTLED_POLICY_EPISODE"; }
 		final boolean variantIssued = result.metrics().getOrDefault("initialPolicyCandidateDispatches", 0d) > 0;
 		return variantIssued == baseline ? "WRONG_STOCK_POLICY_VARIANT" : "";
