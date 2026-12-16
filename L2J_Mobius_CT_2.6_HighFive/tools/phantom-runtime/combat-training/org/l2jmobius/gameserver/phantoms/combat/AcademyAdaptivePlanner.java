@@ -25,8 +25,7 @@ final class AcademyAdaptivePlanner
 	static final int STOCK_POLICY_POSITIVE_WITNESSES = java.util.stream.IntStream.rangeClosed(1, SAMPLE)
 		.filter(AcademyAdaptivePlanner::exactMajority).findFirst().orElseThrow();
 	// Selecting either sign in FIT must spend no more null-tail probability than the old single direction.
-	static final int STOCK_POLICY_FIT_WITNESSES = java.util.stream.IntStream.rangeClosed(STOCK_POLICY_POSITIVE_WITNESSES, SAMPLE)
-		.filter(count -> 2 * majorityTail(count) <= majorityTail(STOCK_POLICY_POSITIVE_WITNESSES)).findFirst().orElseThrow();
+	static final int STOCK_POLICY_FIT_WITNESSES = stockPolicyFitWitnesses(2);
 	private static final double MARGIN = .025;
 	private static final String QUALIFICATION_FUTILE = "QUALIFICATION_FUTILE";
 	private static final String FIT_UNATTAINABLE = "FIT_UNATTAINABLE";
@@ -1084,6 +1083,14 @@ final class AcademyAdaptivePlanner
 		return Math.max(stockPolicyFitWitnesses(1, margins), stockPolicyFitWitnesses(-1, margins)) + SAMPLE - margins.size()
 			>= STOCK_POLICY_FIT_WITNESSES;
 	}
+
+	static int stockPolicyFitWitnesses(int hypotheses)
+	{
+		return java.util.stream.IntStream.rangeClosed(STOCK_POLICY_POSITIVE_WITNESSES, SAMPLE)
+			.filter(count -> hypotheses * majorityTail(count) <= majorityTail(STOCK_POLICY_POSITIVE_WITNESSES)).findFirst().orElseThrow();
+	}
+
+	static boolean stockPolicyWin(double margin) { return margin > MARGIN; }
 
 	private static long stockPolicyFitWitnesses(int direction, List<Double> margins)
 	{

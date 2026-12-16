@@ -369,7 +369,9 @@ public final class AcademyInitialCurriculum072
 
 	public static void main(String[] inputArgs) throws Exception
 	{
-		final boolean contextualStockPolicy = inputArgs.length > 0 && inputArgs[inputArgs.length - 1].equals("--contextual-stock-policy");
+		final String tail = inputArgs.length == 0 ? "" : inputArgs[inputArgs.length - 1];
+		final boolean stockRouter = tail.equals("--contextual-stock-router");
+		final boolean contextualStockPolicy = stockRouter || tail.equals("--contextual-stock-policy");
 		final int end = inputArgs.length - (contextualStockPolicy ? 1 : 0);
 		final int factorOffset = end - 3;
 		final boolean factorStockDispatch = factorOffset >= 9 && inputArgs[factorOffset].equals("--factor-stock-dispatch");
@@ -420,7 +422,8 @@ public final class AcademyInitialCurriculum072
 				+ " [--stock-zone-admission-proof <qualified native stock arena admission parity> <SHA>]"
 				+ " [--stock-toggle-entry-proof <qualified native toggle entry parity> <SHA>]"
 				+ " [--stock-local-transition-proof <qualified native local state parity> <SHA>]"
-				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>] [--contextual-stock-policy]");
+				+ " [<sealed initial FIT result> <FIT SHA>]... [--factor-stock-dispatch <control plan> <SHA>]"
+				+ " [--contextual-stock-policy | --contextual-stock-router]");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var catalogue = AcademyCampaign.plain(Path.of(args[1]));
 		final var wave = AcademyCampaign.plain(Path.of(args[3]));
@@ -559,7 +562,7 @@ public final class AcademyInitialCurriculum072
 			}
 			final var programme = AcademyCampaign.plain(Path.of(args[5]));
 			compiler.bindScenes(programme);
-			compiler.compile(catalogue, original, source, args[2], args[4], args[8], programme, contextualStockPolicy);
+			compiler.compile(catalogue, original, source, args[2], args[4], args[8], programme, contextualStockPolicy, stockRouter);
 			StockCombatTrainingCapture.requireDatabaseFree();
 		}
 		finally { ThreadPool.shutdown(); }
@@ -936,7 +939,7 @@ public final class AcademyInitialCurriculum072
 	}
 
 	private void compile(Path catalogue, List<String> original, List<String> source, String cataloguePin, String wavePin,
-		String feedbackPin, Path programme, boolean contextualStockPolicy) throws IOException
+		String feedbackPin, Path programme, boolean contextualStockPolicy, boolean stockRouter) throws IOException
 	{
 		Files.createDirectory(out);
 		try (var in = reader(table(catalogue, original, "drivers.tsv.gz"));
@@ -1060,6 +1063,7 @@ public final class AcademyInitialCurriculum072
 			}
 			row(summary, "policyContract", "NATIVE_PAIRED_UTILITY_AND_INDEPENDENT_FROZEN_POLICY_REQUIRED");
 			if (contextualStockPolicy) { row(summary, STOCK_POLICY_FIELD, CONTEXTUAL_STOCK_POLICY); }
+			if (stockRouter) { row(summary, AcademyStockRoleRouter072.FIELD, AcademyStockRoleRouter072.SCHEMA); }
 			row(summary, POLICY_AGENDA_FIELD, POLICY_AGENDA);
 			row(summary, "projectedPolicyDirection", PROJECTED_POLICY_DIRECTION);
 			row(summary, POLICY_EQUIVALENCE_ROW);

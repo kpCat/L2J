@@ -44,7 +44,7 @@ final class AcademyInitialRemainingWork072
 
 	private record Input(Path root, String plan, String index, String trainer, String orders,
 		Map<String, AcademyInitialEvidence072.Issue> issued, boolean directionalPolicy, boolean directionalProjection,
-		boolean policyEquivalence) { }
+		boolean policyEquivalence, boolean stockRouter) { }
 	private record Phase(String unit, Stage stage) implements Comparable<Phase>
 	{
 		@Override
@@ -87,7 +87,8 @@ final class AcademyInitialRemainingWork072
 		final Path orders = table(reduction, reduced, ORDERS);
 		final var input = new Input(root, args[3], index, field(initial, "compiler"), digest(orders), AcademyInitialEvidence072.issued(root),
 			AcademyInitialCurriculum072.POLICY_AGENDA.equals(AcademyInitialCurriculum072.policyAgenda(initial)),
-			AcademyInitialCurriculum072.directionalProjection(initial), initial.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW));
+			AcademyInitialCurriculum072.directionalProjection(initial), initial.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW),
+			AcademyStockRoleRouter072.declared(initial));
 		final var units = units(table(plan, initial, "initial-units.tsv"));
 		final var accepted = new TreeMap<Phase, String>();
 		final var replays = new HashSet<String>();
@@ -190,6 +191,7 @@ final class AcademyInitialRemainingWork072
 				: "stage\tboundary\tfreshAttempts\tproof\tproofSha256"), "same native family and phase codec");
 		String fit = "-", qual = "-";
 		int direction = 0;
+		var router = java.util.Optional.<AcademyStockRoleRouter072.Rule>empty();
 		for (int n = 2; n < lines.size(); n++)
 		{
 			final var stage = Stage.values()[n - 2];
@@ -208,7 +210,17 @@ final class AcademyInitialRemainingWork072
 				"native phase proof from the owned bank");
 			final var proof = exact(input.root().resolve(link), pin, 128 * 1024);
 			final boolean stock = work.contract().startsWith("STOCK_POLICY/");
-			if (policy && (stock ? input.directionalPolicy() : input.directionalProjection()))
+			if (policy && stock && input.stockRouter())
+			{
+				final var frozen = AcademyStockRoleRouter072.frozen(proof);
+				require(stage == Stage.FIT || frozen.equals(router), "QUAL and BLIND keep the frozen stock role rule");
+				router = frozen;
+				require(router.isEmpty() ? input.policyEquivalence() && proof.contains(AcademyInitialCurriculum072.POLICY_EQUIVALENCE_ROW)
+					: proof.stream().anyMatch(line -> line.startsWith("referenceArmPreference\t") && line.endsWith("\tcandidate\tROUTED_STOCK_ROLE_POLICY")),
+					"issued stock role comparison or equivalence");
+				direction = router.isPresent() ? 1 : 0;
+			}
+			else if (policy && (stock ? input.directionalPolicy() : input.directionalProjection()))
 			{
 				final int proven = stock ? AcademyInitialCurriculumFit072.stockDirection(proof) : AcademyInitialCurriculumFit072.projectedDirection(proof);
 				require(proven != 0 || input.policyEquivalence(), "neutral policy needs the frozen equivalence contract");

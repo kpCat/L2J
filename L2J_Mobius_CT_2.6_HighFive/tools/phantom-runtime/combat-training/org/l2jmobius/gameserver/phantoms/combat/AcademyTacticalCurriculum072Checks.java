@@ -35,6 +35,7 @@ public final class AcademyTacticalCurriculum072Checks
 			else if (args.length == 1 && args[0].equals("--projected-policy-direction")) { projectedPolicyDirection(); }
 			else if (args.length == 1 && args[0].equals("--policy-equivalence")) { policyEquivalence(); }
 			else if (args.length == 1 && args[0].equals("--stock-challenger")) { stockChallenger(); }
+			else if (args.length == 1 && args[0].equals("--stock-role-router")) { stockRoleRouter(); }
 			else { run(args); }
 			exit = 0;
 		}
@@ -44,6 +45,36 @@ public final class AcademyTacticalCurriculum072Checks
 			ThreadPool.shutdown();
 			System.exit(exit);
 		}
+	}
+
+	private static void stockRoleRouter() throws Exception
+	{
+		final var pressure = new AcademyStockRoleRouter072.Frame(true, false);
+		final var even = new AcademyStockRoleRouter072.Frame(false, false);
+		final var rule = AcademyStockRoleRouter072.Rule.CHALLENGER_WHEN_OUTNUMBERED;
+		final var frames = java.util.Set.of(pressure, even);
+		final var menu = AcademyStockRoleRouter072.supported(List.of(frames, frames, frames));
+		require(AcademyStockRoleRouter072.FIT_WINS == 20 && menu.contains(rule)
+			&& !AcademyStockRoleRouter072.supported(List.of(frames, frames, java.util.Set.of(even))).contains(rule),
+			"bounded FIT selection and availability in every independent phase");
+		final var pairs = java.util.stream.IntStream.range(0, 24)
+			.mapToObj(i -> new AcademyStockRoleRouter072.Pair(i % 2 == 0 ? pressure : even, i % 2 == 0 ? .10 : -.10)).toList();
+		require(AcademyAdaptivePlanner.stockPolicyFitDirection(pairs.stream().map(AcademyStockRoleRouter072.Pair::nativeDelta).toList()) == 0
+			&& AcademyStockRoleRouter072.fit(menu, pairs).orElseThrow() == rule, "one state rule replaces two failed uniform choices");
+		final var shortSample = new java.util.ArrayList<>(pairs);
+		for (int i = 0; i < 5; i++) { shortSample.set(i, new AcademyStockRoleRouter072.Pair(pairs.get(i).frame(), 0)); }
+		require(AcademyStockRoleRouter072.fit(menu, shortSample).isEmpty()
+			&& !AcademyStockRoleRouter072.reachable(menu, shortSample), "nineteen wins cannot pass the expanded FIT selection");
+		final String decision = AcademyStockRoleRouter072.FIELD + "\t" + AcademyStockRoleRouter072.SCHEMA + "\t" + rule.name();
+		require(AcademyStockRoleRouter072.frozen(List.of(decision)).orElseThrow() == rule, "same frozen rule in later phases");
+		try
+		{
+			AcademyStockRoleRouter072.frozen(List.of(decision, AcademyStockRoleRouter072.READ_ONLY + "\tFIT_HYPOTHESIS_ONLY"));
+			throw new AssertionError("archived FIT replay was accepted as a native phase proof");
+		}
+		catch (java.io.IOException expected)
+		{ require(expected.getMessage().contains("issued stock role router"), "read-only FIT replay cannot qualify"); }
+		System.out.println("ACADEMY_STOCK_ROLE_ROUTER/1 FIXED_MENU MATCHED_PAIR_DIRECTION INDEPENDENT_COVERAGE READ_ONLY_REFUSED");
 	}
 
 	private static void stockChallenger() throws Exception

@@ -320,7 +320,7 @@
       2496
     ]
   },
-  "currentPlanEvidence": "contextualStockRolePolicy",
+  "currentPlanEvidence": "stockRoleRouter",
   "guardedRaidNativePanel": {
     "unit": "752199ae2cd20b5ff9a7ab8c269559629fb327313885e63632740d53cdf9e4de",
     "contract": "STOCK_POLICY/RAID_WITH_GUARDS/PARTY",
@@ -436,6 +436,183 @@
       "retainedModelInputs": 310397,
       "primaryPhysicalArmsClaimedRemaining": 21049,
       "settledMainArmsCredited": 0
+    }
+  },
+  "stockRoleRouter": {
+    "schema": "ACADEMY_STOCK_ROLE_ROUTER/1",
+    "status": "MODEL_READY_BUDGET_NOT_PROVEN",
+    "profileOptIn": "--contextual-stock-router",
+    "currentPlan": {
+      "pins": {
+        "build/AcademyStockRoleRouterTrainer.jar": "6032c102b38009debf1dab9799b99873d8012e155e4017def237b7fd3c45f256",
+        "stock-role-router-course/summary.tsv": "e0cb520f23205006d82271dc26c9c9b82c48917096cf4d104c5c1349d6125434",
+        "stock-role-router-cost/summary.tsv": "e69b917fe7938a34a1527f81389d1f61198f0fdfc9f16e6882725fb89da6792d",
+        "stock-role-router-agenda/summary.tsv": "cefd3c559da780ca02dbb41a14e134e7785e5f1014077bfc2047dfc390cdd000",
+        "stock-role-router-agenda/initial-orders.tsv": "25272e576809799958b37ec1957d750d6649bb2c607a4143a40725d0ee49c4f6",
+        "stock-role-router-reader/family-agenda.tsv": "925955cab41d87bc3b3c00bea2a591703a77c68abed7a1d417b52dbf6ba9467d",
+        "stock-role-router-course/initial-members.tsv.gz": "10604b365198a9d592c3bf64570680ccb0b68087311ff8c016ad9bda9cf65325",
+        "stock-role-router-course/retained-native-fit.tsv": "44c7bab14fbe30b57ede68e14756ea44fc2c3035ae40e8489c7ec5ce2cc9e7ab",
+        "stock-role-router-course/original-blind.tsv": "04d768d2fd87c1e1200748a06839be85b405b49103f917f3c0866c19019337b9",
+        "stock-router-guarded-raid-fit": "82d2beffdfbcc3cfad90de6a682e5b72bf609068b4fd991913276a1bf2120881"
+      },
+      "primaryPhysicalArms": 21049,
+      "qualifiedEta": null
+    },
+    "scope": {
+      "drivers": 319108,
+      "modelInputs": 310397,
+      "originalComparisons": 8711,
+      "actualClosures": 40,
+      "independentOriginalBlind": 26,
+      "retainedFitRecords": 67,
+      "uniqueStockRoleMembers": 74122,
+      "previousIssuedFixtures": 1175,
+      "currentIssuedFixtures": 1186,
+      "issuedPhaseConflicts": 0
+    },
+    "fit": {
+      "sample": 24,
+      "menuSize": 6,
+      "minimumWins": 20,
+      "familySelectionErrorUpperUnderBinomialNull": 0.004631638526916504,
+      "priorSingleDirectionTail": 0.011327922344207764,
+      "bothChoicesDesignCoverageEachPhase": true,
+      "positiveContrastEachUsedBranchInIndependentPhase": true,
+      "controllerComparedAgainstOppositeAction": true
+    },
+    "familyCoverage": [
+      {
+        "contract": "STOCK_POLICY/PVE/PARTY",
+        "members": 36256,
+        "outnumberedBranchInEveryPhase": true,
+        "higherOpposingLevelBranchInEveryPhase": true,
+        "panelRead": "stock-router-pve-party",
+        "sha256": "4319c5cce73e8fdd5e35279aa24874291711b3d3f0e6cbd56e71c6dac8ade137",
+        "physicalArmsIssued": 0
+      },
+      {
+        "contract": "STOCK_POLICY/PVE/SOLO",
+        "members": 1233,
+        "outnumberedBranchInEveryPhase": true,
+        "higherOpposingLevelBranchInEveryPhase": true,
+        "panelRead": "stock-router-pve-solo",
+        "sha256": "39489485787d74f6e45c443858ca0ddf88dfee87edba4a3404d65b7b6ec81974",
+        "physicalArmsIssued": 0
+      },
+      {
+        "contract": "STOCK_POLICY/PVP/PARTY",
+        "members": 35278,
+        "outnumberedBranchInEveryPhase": true,
+        "higherOpposingLevelBranchInEveryPhase": true,
+        "panelRead": "stock-router-pvp-party",
+        "sha256": "88c699a584b1fe5adfd17c62e3279e1ce034a6249bb03cae8995f409954e29f6",
+        "physicalArmsIssued": 0
+      },
+      {
+        "contract": "STOCK_POLICY/PVP/SOLO",
+        "members": 1225,
+        "outnumberedBranchInEveryPhase": true,
+        "higherOpposingLevelBranchInEveryPhase": false,
+        "panelRead": "stock-router-pvp-solo",
+        "sha256": "ff66dc9919132fbf88e2039f355a121b87d0b9ebae3dbad44c65b07dfa3fa707",
+        "physicalArmsIssued": 0
+      },
+      {
+        "contract": "STOCK_POLICY/RAID_UNGUARDED/PARTY",
+        "members": 67,
+        "outnumberedBranchInEveryPhase": false,
+        "higherOpposingLevelBranchInEveryPhase": true,
+        "panelRead": "stock-router-raid-unguarded-party",
+        "sha256": "45e0f23ef256ea1d3294d813ec374df552970551b71095546f20130a8cff2098",
+        "physicalArmsIssued": 0
+      },
+      {
+        "contract": "STOCK_POLICY/RAID_WITH_GUARDS/PARTY",
+        "members": 63,
+        "outnumberedBranchInEveryPhase": false,
+        "higherOpposingLevelBranchInEveryPhase": true,
+        "panelRead": "stock-router-raid-with-guards-party",
+        "sha256": "5e147301a077a6b52274b90367215beb4a196e8385583536ee33bafb6d394837",
+        "physicalArmsIssued": 0
+      }
+    ],
+    "archivedGuardedRaid": {
+      "sourcePlan": "3f23667cbe3f85ce2ae48e610e953a6bd34c667d4b3d7acdc3f73a8b23e614f0",
+      "sourceTrainer": "1be6899af91e3ec6e149dcb60c598f82310db501ea6f426574351549719919f7",
+      "sourceTerminalFit": "5b96fef732403013730b0e60acbdaa4a67495ea7499ce928a4373950f7fdee53",
+      "availableRules": 4,
+      "attemptedArchivePairsRead": 10,
+      "matchedArchivePairsRead": 9,
+      "pendingNamedWitnesses": 0,
+      "maximumPossibleWins": 19,
+      "minimumWins": 20,
+      "nativeArmsIssued": 0,
+      "boundary": "FIXED_SAMPLE_CANNOT_PASS",
+      "candidate": "UNFIT_FALLBACK",
+      "readOnly": true,
+      "newNativePhaseProofs": 0,
+      "qualifiedFullCourseEta": null
+    },
+    "projection": {
+      "shared": [
+        30158,
+        50034
+      ],
+      "separate": [
+        33590,
+        53466
+      ],
+      "days": [
+        7.624898867313916,
+        12.65018203883495
+      ],
+      "separateDays": [
+        8.492617313915858,
+        13.517900485436892
+      ],
+      "historicalAttemptsPerHour": 206,
+      "utilization": 0.8,
+      "readerAdditionalArms": [
+        562,
+        3994
+      ],
+      "physicalMainArms": 21049,
+      "mainArmsRoutedAutomatically": 20997,
+      "stockApplicationArms": 52,
+      "stockRolePrimaryArms": 864,
+      "stockRoleRecoveryArms": 864,
+      "fullCourseMixVerified": false,
+      "unpriced": "ACTION_OPPORTUNITY_APPLICABILITY_AND_REQUALIFICATION_AFTER_TERMINAL_FAILURE"
+    },
+    "timing": {
+      "exportWallMs": 146028,
+      "exportCpuMs": 142250,
+      "costWallMs": 8396,
+      "reductionWallMs": 3720,
+      "wholeReaderWallMs": 24626,
+      "archiveReaderWallMs": 9294,
+      "sixPanelReadersWallMs": 69967,
+      "maxWorkers": 1,
+      "logicalCpus": 1,
+      "priority": "BelowNormal"
+    },
+    "operational": {
+      "selectedRelease": 71,
+      "state": "COURSE_NATIVE_QUARANTINE_LIMIT",
+      "owner": "OWNER_UNPROVEN",
+      "activePid": null,
+      "newCourseReceipts": 0,
+      "newVerifiedRows": 0,
+      "qualifiedEta": null,
+      "handoff": false
+    },
+    "scratch": {
+      "retainedFiles": 94,
+      "retainedBytes": 102697483,
+      "removedBuildFiles": 95,
+      "removedBuildBytes": 5720233,
+      "backupCreated": false,
+      "testWritersRemaining": 0
     }
   },
   "contextualStockRolePolicy": {
