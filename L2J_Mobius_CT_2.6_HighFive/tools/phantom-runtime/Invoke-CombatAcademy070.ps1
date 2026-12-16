@@ -239,7 +239,7 @@ function Accepted-Gates071([string]$Report, [string]$Trainer, [string]$Benchmark
     return $true
 }
 
-if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) {
+function Test-AcademyOperator {
     if (!(Can-StopSupervisor $true $false $true $true) -or (Can-StopSupervisor $false $false $true $true)) {
         throw 'An independent predecessor writer controlled the supervisor stop'
     }
@@ -370,6 +370,16 @@ if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) {
     $mixedFields[0] = 'ACADEMY_RELEASE_INITIAL_PLAN/2'
     $mixedPlan = Read-ReleaseExecution @($trainingRecord,($mixedFields -join [char]9),($successor -join [char]9)) '-' ('e' * 64)
     if (!(Render-ReleaseModelPlan $mixedPlan.modelPlan).Contains('180 попыток/ч')) { throw 'Потеряна цена фазовой пробы.' }
+    $script:releasePlan = $mixedPlan.modelPlan
+    $script:releasePlan.initialJobs = 100
+    $script:familyProgress = @{phase='FIT'; attempts=12L}
+    $example = @{baseTotal=319108; direct=41; jobs=103; lastSegment=3}
+    $page = Write-Progress 'FAMILY_RUNNING' 'FIT' 'families' @{} $example $null 10 0 -PreviewOnly
+    if (!$page.Contains("Осталось разобрать</dt><dd>$(Display-Number 319067)</dd>") -or
+        !$page.Contains('В раздельном резерве осталось 1385 попыток.') -or (Display-Number 0L) -cne '0') {
+        throw 'Перепутаны остаток исходных целей и резерв нативных попыток.'
+    }
+    'ACADEMY_072_FAMILY_PROGRESS_OK remaining=319067 reserve=1385 writes=0'
     $mixedFields[23] = '9'
     $stalePrice = $false
     try { $null = Read-ReleaseExecution @($trainingRecord,($mixedFields -join [char]9),($successor -join [char]9)) '-' ('e' * 64) }
@@ -420,7 +430,6 @@ $task = 'PHANTOM-ACADEMY-AUTONOMOUS-FULL-CURRICULUM-070'
 $oldTask = 'PHANTOM-ACADEMY-FIRST-FULL-SCOPE-COURSE-069'
 $module = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $moduleName = Split-Path -Leaf $module
-if ($module -cne 'D:\Codex\repos\L2J-phantom-world\L2J_Mobius_CT_2.6_HighFive') { throw 'Неизвестный checkout Академии 070.' }
 $scratch = "D:\Temp\Codex\PhantomWorld\$task"
 $run = Join-Path $scratch 'run070'
 $oldBase = "D:\Temp\Codex\PhantomWorld\$oldTask"
@@ -1955,7 +1964,7 @@ function Segment-Name([long]$Number) {
 }
 
 function Display-Number($Value) {
-    if ($null -eq $Value -or $Value -eq '') { return '—' }
+    if ([string]::IsNullOrEmpty([string]$Value)) { return '—' }
     ([long]$Value).ToString('N0', [Globalization.CultureInfo]::GetCultureInfo('ru-RU'))
 }
 
@@ -1970,7 +1979,7 @@ $script:releasePlan = $null
 $script:familyProgress = $null
 $script:familyUse = $null
 
-function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount) {
+function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount, [switch]$PreviewOnly) {
     $script:progressState = $State
     $script:progressReason = $Reason
     $now = [DateTimeOffset]::Now
@@ -1990,7 +1999,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     while ($script:timeline.Count -gt 0 -and $script:timeline[0].at -lt $epoch - 86410) { $script:timeline.RemoveAt(0) }
     if ($null -ne $worldJobs -and ($script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240)) {
         $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']})
-        Write-Json (Join-Path $program 'rates.json') @($script:timeline.ToArray())
+        if (!$PreviewOnly) { Write-Json (Join-Path $program 'rates.json') @($script:timeline.ToArray()) }
     }
     $speeds = foreach ($window in 3600,86400) {
         $first = $script:timeline | Where-Object { $_.at -ge $epoch - $window } | Select-Object -First 1
@@ -2057,12 +2066,12 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
         $eta = "Ориентир на принятой границе плана $($script:releasePlan.etaLow)–$($script:releasePlan.etaHigh) ч. Текущий сквозной темп требует измерений."
         if ($script:releasePlan.phaseHigh) {
             $eta = "Первый проход по смете $($script:releasePlan.etaLow)–$($script:releasePlan.etaHigh) ч. Срок полной квалификации неизвестен."
-            $remaining = 'Остаток резерва неизвестен.'
+            $reserveText = 'Остаток резерва неизвестен.'
             if ($script:releasePlan.initialJobs -and [long]$Index['jobs'] -ge $script:releasePlan.initialJobs) {
                 $unused = [long]$script:releasePlan.nativeHigh - $script:familyProgress.attempts - [long]$script:familyUse.charged - ([long]$Index['jobs'] - $script:releasePlan.initialJobs)
-                $remaining = if ($unused -ge 0) { "В раздельном резерве осталось $unused попыток." } else { 'Раздельный резерв исчерпан.' }
+                $reserveText = if ($unused -ge 0) { "В раздельном резерве осталось $unused попыток." } else { 'Раздельный резерв исчерпан.' }
             }
-            $modelPlan += "<p>$remaining Запланировано $($script:releasePlan.modelHigh) модельных входов. Остаток пересчётов без подтверждённого снимка неизвестен.</p>"
+            $modelPlan += "<p>$reserveText Запланировано $($script:releasePlan.modelHigh) модельных входов. Остаток пересчётов без подтверждённого снимка неизвестен.</p>"
         }
 
     }
@@ -2118,12 +2127,13 @@ $modelPlan
 </main><script>
 const state = document.getElementById('state');
 const beat = Number(document.getElementById('beat').dataset.epoch);
-if (/^(WAITING|RUNNING|VERIFY|EVALUATE|ADOPT|PAUSED_RESOURCES|STARTING|STOPPING)/.test(state.dataset.state) && Date.now()/1000-beat > 90) {
+if (/^(WAITING|RUNNING|FAMILY_RUNNING|VERIFY|EVALUATE|ADOPT|PAUSED_RESOURCES|STARTING|STOPPING)/.test(state.dataset.state) && Date.now()/1000-beat > 90) {
   state.dataset.state='STALE'; state.textContent='STALE · монитор давно не обновлял файл';
 }
 
 </script></body></html>
 "@
+    if ($PreviewOnly) { return $page }
     if ([IO.File]::Exists($html) -and (Read-Text $html 131072) -notmatch '<!-- PhantomWorld Academy 070 -->') {
         throw 'Путь прогресса занят чужим HTML.'
     }
@@ -2467,6 +2477,8 @@ function Run-Supervisor($Launch) {
     } finally { $lock.Dispose() }
 }
 
+if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) { Test-AcademyOperator; return }
+if ($module -cne 'D:\Codex\repos\L2J-phantom-world\L2J_Mobius_CT_2.6_HighFive') { throw 'Неизвестный checkout Академии 070.' }
 if ($Action -eq 'Prepare') { Prepare-Run; return }
 if ($Action -ceq 'CheckFamilyBoundary') { Test-FamilyBoundary $CandidateStage; return }
 
