@@ -17,4 +17,20 @@
         <zip destfile="${academy.run}/PhantomCombatTrainer.jar" basedir="${academy.run}/classes"
              update="true" duplicate="fail" />
     </target>
+    <!-- The instrumentation probe and its two standalone QA entry points belong to the
+         isolated family VM. The historical native executor retains its package boundary. -->
+    <target name="package-successor">
+        <fail unless="academy.run" />
+        <fail unless="academy.output" />
+        <fail message="Refusing to overwrite a release candidate">
+            <condition><available file="${academy.output}" /></condition>
+        </fail>
+        <zip destfile="${academy.output}" duplicate="fail">
+            <zipfileset src="${academy.run}/PhantomCombatTrainer.jar">
+                <exclude name="org/l2jmobius/gameserver/model/actor/AcademyBasicAuditBoundaryProbe*.class" />
+                <exclude name="org/l2jmobius/gameserver/phantoms/combat/AcademyBasicAttackChecks*.class" />
+                <exclude name="org/l2jmobius/gameserver/phantoms/combat/AcademyOwnerMpChecks*.class" />
+            </zipfileset>
+        </zip>
+    </target>
 </project>

@@ -749,11 +749,17 @@ final class AcademyProgram070
 
 	private static void displayIndex(Path program, Index index) throws IOException
 	{
+		displayIndex(program, index, null);
+	}
+
+	private static void displayIndex(Path program, Index index, AcademyInitialNativeLane072.Prepared initial) throws IOException
+	{
+		final int next = initial == null ? index.next() : nextNativeLane(program, index, initial);
 		final long[] counts = totals(index);
 		final var baseline = AcademyBaseline070.summary(program.resolve("baselines"), index.baseline(), BASELINE_SCOPE, STOCK);
 		final var display = new StringBuilder("lastSegment\t").append(index.last()).append("\nverifiedProof\t")
-			.append(index.terminal()).append("\nnextShard\t").append(index.next()).append('\n');
-		display.append("disposition\t").append(index.next() >= 0 ? "READY_SEGMENT"
+			.append(index.terminal()).append("\nnextShard\t").append(next).append('\n');
+		display.append("disposition\t").append(next >= 0 ? "READY_SEGMENT" : initial != null ? "INITIAL_RESERVATIONS_EXHAUSTED"
 			: counts[DIRECT] + counts[TRANSFER] + counts[NEUTRAL] + counts[EXACT_STOCK] == DRIVER_COUNT && counts[16] == HOLDOUT_COUNT
 				&& counts[14] == 0 && baseline.conflicts() == 0 ? "FULL" : "BLOCKED_REQUIRED_GAP").append('\n');
 		display.append("baselineRows\t").append(baseline.rows()).append("\nbaselineConflicts\t").append(baseline.conflicts()).append('\n');
@@ -815,6 +821,13 @@ final class AcademyProgram070
 			entry -> entry.endsWith(".class") && (entry.startsWith(COMBAT_PACKAGE) || entry.startsWith(PLAYER_PACKAGE)) && approved.contains(entry), true);
 		if (changes.isEmpty() || !Set.copyOf(changes).equals(approved)) { throw new IOException("ACADEMY_SUCCESSOR_DELTA_MISMATCH"); }
 		return changes;
+	}
+
+	/** Inventory for review only. Never feed this result into the approval reader. */
+	static List<String> releaseInventory(Path original, Path current) throws IOException
+	{
+		return compareArchives(original, current,
+			entry -> entry.endsWith(".class") && (entry.startsWith(COMBAT_PACKAGE) || entry.startsWith(PLAYER_PACKAGE)), true);
 	}
 
 	private static boolean classIn(String entry, String prefix, Set<String> classes)
@@ -972,7 +985,15 @@ final class AcademyProgram070
 		if (!cataloguePin(catalogue).equals(manifest.catalogue()) || selection.length != 3 || !acceptance.predecessor().equals(selection[1]))
 		{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_SELECTION"); }
 		final var ledger = new CombatTrainingCourseLedger(course, manifestPin, manifest.limits().episodes(), false, true);
-		if (ledger.active() != null || ledger.terminal() != null || ledger.cursor() != acceptance.jobs() || !ledger.proof().equals(acceptance.checkpoint()))
+		if (ledger.terminal() != null)
+		{
+			final String status = read(AcademyCampaign.plain(course.resolve("status.tsv")), AcademyCampaign.STATUS_LIMIT);
+			if (!AcademyHistoricalPartial.retiredQuarantine(expectedTrainer, ledger.terminal(), status)
+				|| !ledger.terminal().equals(AcademyHistoricalPartial.field(status, "state"))
+				|| !ledger.proof().equals(AcademyHistoricalPartial.field(status, "checkpoint")))
+			{ throw new IOException("ACADEMY_RELEASE_QUARANTINE_TERMINAL"); }
+		}
+		if (ledger.active() != null || ledger.cursor() != acceptance.jobs() || !ledger.proof().equals(acceptance.checkpoint()))
 		{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_FRONTIER"); }
 		return readPartialPayload(acceptance,
 			read(AcademyCampaign.plain(partialPath(program, index.terminal(), ".contribution")), HEAD_BYTES),
@@ -1088,6 +1109,36 @@ final class AcademyProgram070
 		return new AcademyReleaseLineage.Boundary(expectedIndex, digest(raw), checkpoint, retained.terminal(), cumulative, digest(continuation.toString()));
 	}
 
+	/** Reuse only the immutable catalogue across a fully replayed one-step projection. */
+	static AcademyHistoricalPartial.Prefix requireCurriculumSuccessor(Path worker, Path projection, String source, String successor) throws IOException
+	{
+		final Path root = AcademyCampaign.owned(worker);
+		final var before = pinnedIndex(programme(root), source);
+		final var after = pinnedIndex(projection, successor);
+		final var proof = PartialAcceptance.parse(read(AcademyCampaign.plain(partialPath(projection, after.terminal(), ".tsv")), 4096));
+		if (!pin(projection.resolve(PARTIAL_PREDECESSOR_INDEX)).equals(source) || !proof.predecessor().equals(digest(before.encode()))
+			|| before.last() + 1 != after.last() || !before.source().equals(after.source())
+			|| !before.slots().stream().map(Slot::catalogue).toList().equals(after.slots().stream().map(Slot::catalogue).toList())
+			|| totals(before)[JOBS] + proof.jobs() != totals(after)[JOBS])
+		{ throw new IOException("ACADEMY_RELEASE_CURRICULUM_ANCESTRY"); }
+		// The family VM has a different engine pin. Verify the historical evaluator's sealed output here.
+		// Full generation reconstruction belongs to acceptedReleaseBoundary in the original course VM.
+		final Path stage = projection.getParent();
+		final Path prefix = stage.resolve("historical-prefix-" + proof.checkpoint()).resolve("prefix.tsv");
+		final var replay = AcademyHistoricalPartial.readResult(stage, proof.checkpoint(), pin(prefix));
+		final Path course = academy(root).resolve("courses/070-" + releaseSegment(after.last()));
+		final String manifest = read(AcademyCampaign.plain(course.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT);
+		if (!replay.segment().equals(releaseSegment(after.last())) || !replay.manifest().equals(digest(manifest))
+			|| !Manifest.parse(manifest).stockPin().equals(STOCK) || !Manifest.parse(manifest).engine().equals(ENGINE)
+			|| !replay.evaluator().equals(Manifest.parse(manifest).trainer()) || !replay.status().equals(pin(course.resolve("status.tsv")))
+			|| !proof.manifest().equals(replay.manifest()) || proof.jobs() != replay.jobs()
+			|| !proof.fit().equals(digest(replay.fit().encode())) || !proof.contribution().equals(digest(replay.contribution().encode()))
+			|| !proof.projection().equals(digest(after.withProof(proof.checkpoint()).encode()))
+			|| !after.terminal().equals(digest(proof.encode())))
+		{ throw new IOException("ACADEMY_RELEASE_CURRICULUM_REPLAY"); }
+		return replay;
+	}
+
 	static void inspectAcceptedRelease(Path worker, String verifier, String expectedIndex) throws IOException
 	{
 		final Path root = AcademyCampaign.owned(worker);
@@ -1101,12 +1152,33 @@ final class AcademyProgram070
 
 		String segment(Path program) throws IOException
 		{
-			if (!hash(stop) || !hash(launch) || !hash(runtime) || !snapshotMatches(program.resolve("STOP.flag"), stop)
+			return segment(program, false);
+		}
+
+		String segment(Path program, boolean retiredPreview) throws IOException
+		{
+			if (!(retiredPreview ? stop.equals("-") : hash(stop)) || !hash(launch) || !hash(runtime) || !snapshotMatches(program.resolve("STOP.flag"), stop)
 				|| !snapshotMatches(program.resolve("launch.json"), launch) || !snapshotMatches(program.resolve("supervisor.json"), runtime)
 				|| !snapshotMatches(program.resolve("active.json"), active)
-				|| !AcademyCourseStorage.markerValue(read(program.resolve("supervisor.json"), 65536), "state").equals("STOPPED")
 				|| !AcademyCourseStorage.markerValue(read(program.resolve("handoff.json"), 65536), "phase").equals("done"))
 			{ throw new IOException("ACADEMY_RELEASE_APPLY_STOP"); }
+			final String supervisor = read(program.resolve("supervisor.json"), 65536);
+			final String state = AcademyCourseStorage.markerValue(supervisor, "state");
+			if (!digest(supervisor).equals(runtime)) { throw new IOException("ACADEMY_RELEASE_SUPERVISOR_MOVED"); }
+			if (state.equals("BLOCKED_ERROR") && hash(active))
+			{
+				final String name = AcademyCourseStorage.markerValue(supervisor, "segment");
+				if (!segmentName(name) || !name.equals(AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "segment")))
+				{ throw new IOException("ACADEMY_RELEASE_QUARANTINE_SEGMENT"); }
+				final Path course = AcademyCampaign.plain(program.getParent().getParent().resolve("courses/070-" + name));
+				final String status = read(AcademyCampaign.plain(course.resolve("status.tsv")), AcademyCampaign.STATUS_LIMIT);
+				final var manifest = Manifest.parse(read(AcademyCampaign.plain(course.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT));
+				if (!AcademyHistoricalPartial.retiredQuarantine(manifest.trainer(), AcademyHistoricalPartial.field(status, "state"), status)
+					|| !pin(course.resolve("terminal.tsv")).equals(AcademyHistoricalPartial.field(status, "checkpoint")))
+				{ throw new IOException("ACADEMY_RELEASE_QUARANTINE_TERMINAL"); }
+				return name;
+			}
+			if (retiredPreview || !state.equals("STOPPED")) { throw new IOException("ACADEMY_RELEASE_APPLY_STOP"); }
 			if (active.equals("-")) { return "-"; }
 			final String segment = AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "segment");
 			if (!segmentName(segment)) { throw new IOException("ACADEMY_RELEASE_PARTIAL_SEGMENT"); }
@@ -1115,7 +1187,7 @@ final class AcademyProgram070
 	}
 
 	private record PausedSegment(String name, Path course, Path control, Manifest manifest, String manifestPin, String statusPin,
-		String checkpoint, int jobs, int actions)
+		String checkpoint, int jobs, int actions, boolean quarantine)
 	{
 		static PausedSegment readSource(Path worker, Path courses, String segment) throws IOException
 		{
@@ -1129,12 +1201,13 @@ final class AcademyProgram070
 			final String proof = AcademyHistoricalPartial.field(status, "checkpoint");
 			final String count = AcademyHistoricalPartial.field(status, "completed");
 			final String actions = AcademyHistoricalPartial.field(status, "nativeActions");
+			final boolean quarantine = AcademyHistoricalPartial.retiredQuarantine(manifest.trainer(), state, status);
 			if (!manifest.course().equals(course) || !manifest.engine().equals(ENGINE) || !manifest.stockPin().equals(STOCK)
-				|| !Set.of("PAUSED_STOP", "PAUSED_DRAIN").contains(state) || !AcademyHistoricalPartial.field(status, "inFlight").equals("0")
+				|| !quarantine && !Set.of("PAUSED_STOP", "PAUSED_DRAIN").contains(state) || !AcademyHistoricalPartial.field(status, "inFlight").equals("0")
 				|| !hash(proof) || !count.matches("[1-9][0-9]{0,4}") || !actions.matches("0|[1-9][0-9]{0,8}")
-				|| Files.exists(course.resolve("terminal.tsv"), NOFOLLOW_LINKS) || Files.exists(course.resolve("frontier.tsv"), NOFOLLOW_LINKS))
+				|| !snapshotMatches(course.resolve("terminal.tsv"), quarantine ? proof : "-") || Files.exists(course.resolve("frontier.tsv"), NOFOLLOW_LINKS))
 			{ throw new IOException("ACADEMY_RELEASE_PARTIAL_STATE"); }
-			return new PausedSegment(segment, course, control, manifest, digest(raw), digest(status), proof, Integer.parseInt(count), Integer.parseInt(actions));
+			return new PausedSegment(segment, course, control, manifest, digest(raw), digest(status), proof, Integer.parseInt(count), Integer.parseInt(actions), quarantine);
 		}
 
 		void confirmSettled() throws IOException
@@ -1143,7 +1216,7 @@ final class AcademyProgram070
 				|| !snapshotMatches(control.resolve("manifest.tsv"), manifestPin)
 				|| AcademyCampaignWorker.alive(read(AcademyCampaign.plain(control.resolve("lease.tsv")), 256).strip().split("\t", -1)))
 			{ throw new IOException("ACADEMY_RELEASE_PARTIAL_SOURCE_MOVED"); }
-			AcademyCampaign.requireSettledPartial(course, control, manifestPin, jobs, manifest.limits().episodes(), checkpoint, manifest.limits().workers());
+			AcademyCampaign.requireSettledPartial(course, control, manifestPin, jobs, manifest.limits().episodes(), checkpoint, manifest.limits().workers(), quarantine);
 		}
 	}
 
@@ -1174,7 +1247,12 @@ final class AcademyProgram070
 	static void inspectPartialRelease(Path worker, String verifier, String authority, ReleaseStop stop, String geo, String dependencies,
 		Path scratch) throws IOException
 	{
-		final Path root = AcademyCampaign.owned(worker), program = programme(root), versions = requireReleaseVerifier(root, verifier);
+		final Path root = AcademyCampaign.owned(worker), program = programme(root);
+		final boolean preview = stop.stop().equals("-");
+		final Path versions = preview ? AcademyCampaign.plain(root.resolve("versions")) : requireReleaseVerifier(root, verifier);
+		if (preview && (!verifier.equals(AcademyCampaign.trainerPin())
+			|| !PhantomSimCompatibility052.strictLoadedJar(AcademyCampaign.class).startsWith(AcademyFactorizedPlan.ownedRun(scratch))))
+		{ throw new IOException("ACADEMY_RELEASE_OFFLINE_PREVIEW_PIN"); }
 		final String prior = pin(program.resolve("index.tsv"));
 		final Path output = preparePartialRelease(root, program, versions, authority, stop, geo, dependencies, scratch, prior, false);
 		final var boundary = acceptedReleaseBoundary(root, output, pin(output.resolve("index.tsv")));
@@ -1189,17 +1267,20 @@ final class AcademyProgram070
 			var supervisor = AcademyReleaseLineage.lockChannel(program, "supervisor.lock"); var supervisorLease = AcademyReleaseLineage.exclusive(supervisor))
 		{
 			requireReadyRelease(program);
-			final String segment = stop.segment(program);
+			final boolean retiredPreview = !recheck && stop.stop().equals("-");
+			final String segment = stop.segment(program, retiredPreview);
 			if (!pin(indexPath).equals(prior)) { throw new IOException("ACADEMY_RELEASE_PARTIAL_PREDECESSOR"); }
 			final Index before = index(program);
 			if (!segment.equals(releaseSegment(before.last() + 1))) { throw new IOException("ACADEMY_RELEASE_PARTIAL_PREDECESSOR"); }
 			final Path courses = AcademyCampaign.plain(academy(root).resolve("courses"));
 			final var source = PausedSegment.readSource(root, courses, segment);
+			if (retiredPreview && !source.quarantine()) { throw new IOException("ACADEMY_RELEASE_OFFLINE_PREVIEW_TERMINAL"); }
+			source.confirmSettled();
 			final var evaluator = replayEvaluator(root, program, versions, courses, before, source, authority, geo, dependencies);
 			final Path output = recheck ? Files.createTempDirectory(stage, "release-recheck-") : Files.createDirectory(stage.resolve("release-partial"));
 			startPartialEvaluator(root, versions, stage, output, source, evaluator, dependencies);
 			source.confirmSettled();
-			if (!segment.equals(stop.segment(program))) { throw new IOException("ACADEMY_RELEASE_PARTIAL_SOURCE_MOVED"); }
+			if (!segment.equals(stop.segment(program, retiredPreview))) { throw new IOException("ACADEMY_RELEASE_PARTIAL_SOURCE_MOVED"); }
 			final Path report = output.resolve("historical-prefix-" + source.checkpoint()).resolve("prefix.tsv");
 			final var prefix = AcademyHistoricalPartial.readResult(output, source.checkpoint(), pin(report));
 			if (!prefix.segment().equals(segment) || !prefix.evaluator().equals(evaluator.pin()) || !prefix.manifest().equals(source.manifestPin())
@@ -1458,7 +1539,7 @@ final class AcademyProgram070
 		System.out.println(String.join("\t", "ACADEMY_RELEASE_EXECUTION/3", Long.toString(history.selection().revision()),
 			release.pin(), release.trainer(), evaluator, history.selection().index(), expectedIndex, segment, Long.toString(rotations),
 			digest(history.selection().encode()), Long.toString(release.ordinal())));
-		if (admitted != null && admitted.model() != null) { System.out.println(admitted.model().record()); }
+		if (admitted != null && admitted.model() != null) { System.out.println(admitted.display()); }
 		if (admitted != null && admitted.family() != null) { System.out.println(admitted.family()); }
 	}
 
@@ -1951,11 +2032,13 @@ final class AcademyProgram070
 		final var contribution = contribution(manifest, manifestPin, terminal, generation, fit, coverage, witnesses);
 		final Path raw = course.resolve("programme-contribution.tsv");
 		final String encoded = contribution.encode();
+		final String attachment = AcademyInitialNativeLane072.snapshot(course.resolve(manifest.catalogue()));
+		final var initial = AcademyInitialNativeLane072.historical(program, attachment);
 		if (segment == index.last())
 		{
 			if (!index.terminal().equals(terminal) || !read(raw, HEAD_BYTES).equals(encoded))
 			{ throw new IOException("ACADEMY_070_REPLAY_CONFLICT"); }
-			displayIndex(program, index);
+			displayIndex(program, index, initial);
 			return;
 		}
 		final var projection = projection(program, index, manifest, segment, archive, contribution, jobs, actions);
@@ -1966,7 +2049,7 @@ final class AcademyProgram070
 		if (jobs <= 0) { throw new IOException("ACADEMY_070_NONPRODUCTIVE"); }
 		final Index next = projectedIndex(program, program, index, contribution, segment, terminal, projection);
 		switchIndex(program.resolve("index.tsv"), index, next);
-		displayIndex(program, next);
+		displayIndex(program, next, initial);
 		System.out.printf("ACADEMY_070_EVALUATED segment=%d shard=%d jobs=%d rows=%d terminal=%s%n", segment, projection.shard(), jobs, contribution.rows().size(), reason);
 	}
 

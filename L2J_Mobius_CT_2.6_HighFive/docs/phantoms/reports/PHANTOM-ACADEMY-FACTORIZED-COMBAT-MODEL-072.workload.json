@@ -1,5 +1,332 @@
 {
   "schema": "ACADEMY_INITIAL_FULL_CATALOGUE_WORKLOAD/1",
+  "successorProjection": {
+    "status": "MODEL_READY_BUDGET_NOT_PROVEN",
+    "trainingReleaseSelected": 71,
+    "trainingRunning": false,
+    "scope": {
+      "catalogue": 319108,
+      "professions": 103,
+      "classLevelPairs": 4271,
+      "levels": [
+        1,
+        85
+      ],
+      "discoveryModelInputs": 310397,
+      "comparisons": 8711,
+      "originalIndependentBlind": 26,
+      "memberAndSourcePins": "stockRoleIntervention.pins",
+      "modes": [
+        "PVE_SOLO",
+        "PVE_PARTY",
+        "PVP_SOLO",
+        "PVP_PARTY",
+        "RAID_UNGUARDED_PARTY",
+        "RAID_WITH_GUARDS_PARTY"
+      ],
+      "ordinaryRaidPartySizes": [
+        6,
+        7,
+        8,
+        9
+      ],
+      "excluded": [
+        "EPIC",
+        "PK",
+        "OLYMPIAD"
+      ]
+    },
+    "actual": {
+      "acceptedSegments": 2,
+      "acceptedJobs": 11507,
+      "closed": 40,
+      "partial": 98,
+      "rows": 424,
+      "conflicts": 14,
+      "selectedTrainer": "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06",
+      "manifest": "47efd8a20eace2059a93a74356825b57027ff92824c461ada467ed847e1be64f",
+      "status": "c60ea0e1fa47c7ccb88974b538344b9b6edcdfbe87f78f2d7b4e168bb58cf1fe",
+      "executor": "263371a8be0abfdf5340da1573b29a7a83093472f365cfa2e6a90d6413f8e070",
+      "html": "2435d91e3833c65e79153eaa295f4008dd2ebdc4d65eff141377c774d3cf7b5e"
+    },
+    "historicalProjection": {
+      "applied": false,
+      "quarantineRetained": true,
+      "segment": 3,
+      "events": 3069,
+      "measured": 2702,
+      "nativeCleanupAborts": 2,
+      "workerTimeoutAborts": 4,
+      "contributedRows": 102,
+      "replayedStates": 275,
+      "projectedJobs": 14576,
+      "closed": 41,
+      "openOrUnresolved": 319067,
+      "baselineRows": 526,
+      "conflicts": 21,
+      "trialHeads": 1107,
+      "terminalHeads": 1043,
+      "active": {
+        "FIT": 63,
+        "QUALIFICATION": 1,
+        "BLIND": 0
+      },
+      "unreachableCurrentMinimum": 8,
+      "activeWithoutState": 0,
+      "additionalHistoricalDrivers": 19,
+      "historicalDrivers": 200,
+      "projectedIndex": "87d6a0a86168a40f14bb6878e0d0c1477a9917ea988d5c5ae400c716204d5f7a",
+      "historicalProof": "0f3837a54a364f9e44b93a2c0ddc636fa20f098b80b8bd93474d31d451181534",
+      "acceptance": "3b37e8380e44699603adf947fa9470aa60d65fd99e8c4ef1dc2245e93ab7dd66",
+      "cumulative": "d78b790ea4f2305d3fd190924cb641aca3c76ae643efbae2bce505192ae68f04",
+      "continuation": "28ab35254d0b756d050a19ebc06739b4a9a85afdc2201c9e56ba8b105ea60fca"
+    },
+    "plan": {
+      "schema": "ACADEMY_FACTORIZED_PLAN/26",
+      "model": "ACADEMY_MECHANISTIC_MODEL/20",
+      "catalogue": "9db6fc148ba5cfa5d3e070b356990a326a297b2fa8c0a08a1ff2cd47a94c1fe1",
+      "work": "2393135fb55714416e5f938bc02c3d592e6f8b6e93c365eb33cb3d8e779d8e34",
+      "recipeIndex": "93c6ad2de909d2556d7bfa186092d031d52c4b350ccbfaad21cbcf27416ead7f",
+      "releasePlan": "0195ee2bed70dabe6171de0274cc45a049b7952232bcf7384179eb6b21ae334c",
+      "bank": "successor-plan-072/admissions",
+      "orders": "25272e576809799958b37ec1957d750d6649bb2c607a4143a40725d0ee49c4f6",
+      "nativeLanes": "994ee30180b5f01db4d5d17b7bef9921b0cac3a2b09130479b17eceea06aab12",
+      "schedule": "46fb47228a9ec189fc9c9d79694b4edeaf4cb1c25e387fbf170aa85654d22591",
+      "familyEngine": "eb096de00967455ee52ee4330ed8b26c00b086358c9503dfc0026659593b51ea",
+      "familyTrainer": "8300797098d3d4529cb4766d261e8e495072f7140063a56df27591ddab10f8c4",
+      "previousSingleIdQueue": 318972,
+      "scheduledSingleIdQueue": 90,
+      "eligibleNativeShards": 10,
+      "catalogueShards": 1247,
+      "primitiveFamilies": 586,
+      "independentFamilies": 30,
+      "automaticFamilies": 616,
+      "stockApplicationIncluded": 52,
+      "unroutedMainArms": 0,
+      "pairedPolicyRetainedFallbacks": 34,
+      "policyFallbackBudgetAlreadyIncluded": [
+        4828,
+        9572
+      ],
+      "modelWorkAtBoundary": 310397,
+      "verifiedModelClosures": 0,
+      "predictedClosed": null,
+      "measuredModelWorkRemaining": null
+    },
+    "nativeCost": {
+      "mainByExecutionBeforeAdditionalFit": {
+        "POLICY_EPISODE": {
+          "seconds": 10296,
+          "max": 24,
+          "arms": 864
+        },
+        "PVP_COMPARISON": {
+          "seconds": 3600,
+          "max": 12,
+          "arms": 300
+        },
+        "PRIMITIVE": {
+          "seconds": 241774,
+          "max": 68,
+          "arms": 17170
+        },
+        "COMPARISON": {
+          "seconds": 31104,
+          "max": 12,
+          "arms": 2592
+        },
+        "EFFECT_OBSERVATION": {
+          "seconds": 1476,
+          "max": 12,
+          "arms": 123
+        }
+      },
+      "additionalFit": 144,
+      "primary": 21193,
+      "separatePostFit": {
+        "observedLaw": 3922,
+        "basic": 56,
+        "numeric": 16
+      },
+      "recovery": 3888,
+      "pvpPreparations": 86,
+      "history": [
+        5499,
+        11343
+      ],
+      "ordinaryHoldout": [
+        3744,
+        7488
+      ],
+      "incumbentHoldout": [
+        1248,
+        2496
+      ],
+      "separateReserveSum": 50488,
+      "previousSharedScenario": [
+        30302,
+        50322
+      ],
+      "sharedScenario": [
+        28193,
+        47045
+      ],
+      "separateScenario": [
+        31625,
+        50488
+      ],
+      "sharedReductionFromHistory": [
+        2109,
+        3277
+      ],
+      "savingOnlyIfEarlierPhaseSealed": 3432,
+      "sharedHistorySaving": 11,
+      "conditionalCompressionVsOneAttemptPerUnresolvedId": [
+        6.3196601172555855,
+        11.31724186854893
+      ],
+      "realizedFullCourseCompression": null
+    },
+    "performance": {
+      "historicalRate": 206,
+      "availability": 0.8,
+      "sevenDayWholeJobs": 27686,
+      "fourteenDayWholeJobs": 55372,
+      "upperSeparateHeadroom": 4884,
+      "upperSeparateRequiredPerActiveHour": 187.82738095238093,
+      "sharedDays": [
+        7.1280845469255665,
+        11.894468042071198
+      ],
+      "separateDays": [
+        7.995802993527509,
+        12.764967637540453
+      ],
+      "referenceActiveSeconds": [
+        492693.2038834951,
+        882314.5631067961
+      ],
+      "sustainedWholeMixVerified": false,
+      "qualifiedFullCourseEta": null,
+      "unpriced": [
+        "REFUSALS_BEYOND_RESERVES",
+        "NEW_COMPONENTS",
+        "REOPENED_TRIALS",
+        "UNAVAILABLE_ROUTES",
+        "EXTRA_RECOVERY",
+        "MODEL_REEVALUATION"
+      ]
+    },
+    "measurements": {
+      "priority": "BelowNormal",
+      "workers": 1,
+      "logicalCpu": 1,
+      "projectionWallCpuSeconds": [
+        61.357,
+        60.406
+      ],
+      "packagingWallCpuSeconds": [
+        8.177,
+        7.8125
+      ],
+      "selectionWallCpuSeconds": [
+        45.2084486,
+        44.640625
+      ],
+      "boundaryCheck": {
+        "firstPin": "1ad217c9b71add021d2198f14ab5156ed3a61be966a0242e4a820965440df2d1",
+        "secondPin": "e3128d0ae1cfe28356d20fcf4e1c9c462c4c26c41c91dfc434dd25e00bba394e",
+        "attempts": [
+          16,
+          10
+        ],
+        "fitCursor": [
+          0,
+          8,
+          16
+        ],
+        "coldWallSeconds": [
+          136.0153243,
+          167.6610492
+        ],
+        "coldCpuSeconds": [
+          53.453125,
+          52.859375
+        ],
+        "pageWallSeconds": [
+          88.507,
+          121.193
+        ],
+        "visitedFamilies": 16,
+        "fitOnlyProofs": 7,
+        "waiting": 8,
+        "notAdmitted": 1,
+        "changedBudgetRejected": true,
+        "zeroIssueRead": "1af8dc6a3571ad23ced33f28471a0eb78bdc7d4ddf811b40feb6f8cfc437a122",
+        "remainingProof": "f4a85c72a31d898459254e9026360e5c193e5379ba487347b1d5922c01e63102",
+        "readerWallCpuSeconds": [
+          19.868,
+          19.219
+        ],
+        "remainingWallCpuSeconds": [
+          2.818,
+          2.734
+        ],
+        "settledPrimaryArms": 3,
+        "stillShared": 11,
+        "remainingPrimaryAtReadBeforeMixedBatch": 21190
+      },
+      "mixedFit": {
+        "path": "adaptive-discovery-admission/successor-budget-phased",
+        "batchSha": "de264930378bcaa717a667e86fea1168516a3266c4e203c088413f4ebe042ac2",
+        "benchmark": "0627bbec4990f65a07f7eab89d3ac394a89a0cc19054d45dd79e879941f864f3",
+        "mode": "--advance-initial-batch",
+        "routes": {
+          "PRIMITIVE": 3,
+          "EFFECT_OBSERVATION": 1,
+          "COMPARISON": 4,
+          "PVP_COMPARISON": 2,
+          "POLICY_EPISODE": 3
+        },
+        "nativeAttempts": 13,
+        "pvpFitPreparations": 2,
+        "measuredUnits": 15,
+        "matchedBlocks": 4,
+        "conditionExhausted": 1,
+        "processWallSeconds": 226.7789123,
+        "processCpuSeconds": 49.765625,
+        "innerWallSeconds": 226.436,
+        "innerCpuSeconds": 49.468,
+        "processNativeAttemptsPerHour": 206.36839433328564,
+        "processUnitsPerHour": 238.11737807686805,
+        "credit": "NONE"
+      },
+      "newVerifiedRows": 0,
+      "newCourseReceipts": 0,
+      "newClosures": 0
+    },
+    "handoff": {
+      "candidate": "retired-boundary-072/successor.jar",
+      "sha256": "d03406e4b95615b61c74cf392bcf0e73ff9fa9d8efdf1c1bb8756b6f873de17b",
+      "classDeltaCount": 791,
+      "reviewInventory": "0201e5a60f952a2e4e6ffdc21df4fb35f24a5aef9b6e69b5a4b3a37be665c8d2",
+      "authorizedDelta": false,
+      "operatorDecision": null,
+      "firstShard": 0,
+      "firstShardPreviewOnly": true,
+      "trainingAdmissionSchema": "ACADEMY_RELEASE_ADMISSION/3",
+      "familyTerminalRequired": true,
+      "leaseTransferred": false,
+      "liveWrites": 0,
+      "consumerEnabled": false,
+      "unresolved": [
+        "K4_INDEPENDENT_POLICY_TO_CONSUMER_ADMISSION",
+        "K5_EXACT_DELTA_AUTHORITY",
+        "K6_SUSTAINED_PHASE_MIX_UNKNOWN",
+        "K7_LIVE_QUARANTINE_BOUNDARY_NOT_APPLIED"
+      ]
+    }
+  },
   "operationalCheckpoint": {
     "selectedAcademyRelease": 71,
     "segment": "seg000003",
@@ -320,7 +647,8 @@
       2496
     ]
   },
-  "currentPlanEvidence": "stockRoleIntervention",
+  "currentPlanEvidence": "successorProjection",
+  "previousPlanEvidence": "stockRoleIntervention",
   "stockRoleIntervention": {
     "schema": "ACADEMY_STOCK_ROLE_INTERVENTION_FIT/1",
     "status": "MODEL_READY_BUDGET_NOT_PROVEN",

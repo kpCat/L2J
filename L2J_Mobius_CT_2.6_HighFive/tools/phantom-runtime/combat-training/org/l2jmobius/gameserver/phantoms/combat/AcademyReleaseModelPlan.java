@@ -17,7 +17,8 @@ import java.util.jar.JarFile;
 
 /** The model export has its own engine and trainer. Its files are never read as native evidence. */
 record AcademyReleaseModelPlan(String plan, String engine, String trainer, String stock, String index, String model,
-	long diagnosticCandidates, long acceptedDrivers, long modelDrivers, long jobsPerHour, long utilizationPercent, Bounds bounds)
+	long diagnosticCandidates, long acceptedDrivers, long modelDrivers, long jobsPerHour, long utilizationPercent, Bounds bounds,
+	Reservations reservations)
 {
 	private static final String PREFIX = "ACADEMY_FACTORIZED_PLAN/";
 	private static final String WORKLOAD = "workload.tsv", HOLDOUTS = "holdout-references.tsv";
@@ -33,8 +34,22 @@ record AcademyReleaseModelPlan(String plan, String engine, String trainer, Strin
 		}
 	}
 
+	/** Cost of the initial reserved work, independent of convergence or admission. */
+	record Reservations(long sharedSuccess, long sharedAttempts, long separateAttempts, long modelInputs) { }
+
 	String record()
 	{
+		if (reservations != null)
+		{
+			final long rate = jobsPerHour * utilizationPercent;
+			return String.join("\t", "ACADEMY_RELEASE_INITIAL_PLAN/1", plan, engine, trainer, stock, index, model,
+				Long.toString(diagnosticCandidates), Long.toString(acceptedDrivers), Long.toString(modelDrivers),
+				Long.toString(jobsPerHour), Long.toString(utilizationPercent), Long.toString(reservations.sharedSuccess()),
+				Long.toString(reservations.separateAttempts()), Long.toString(reservations.modelInputs()),
+				Long.toString(Math.ceilDiv(100 * reservations.sharedSuccess(), rate)),
+				Long.toString(Math.ceilDiv(100 * reservations.separateAttempts(), rate)),
+				Long.toString(reservations.sharedAttempts()), "QUALIFIED_ETA_UNAVAILABLE");
+		}
 		return String.join("\t", "ACADEMY_RELEASE_MODEL_PLAN/1", plan, engine, trainer, stock, index, model,
 			Long.toString(diagnosticCandidates), Long.toString(acceptedDrivers), Long.toString(modelDrivers),
 			Long.toString(jobsPerHour), Long.toString(utilizationPercent), bounds == null ? "-\t-\t-\t-\t-" : bounds.fields());
@@ -48,6 +63,8 @@ record AcademyReleaseModelPlan(String plan, String engine, String trainer, Strin
 		if (!digest(summary).equals(plan)) { throw new IOException("ACADEMY_MODEL_PLAN_PIN"); }
 		final var lines = summary.lines().toList();
 		if (lines.isEmpty() || !lines.getFirst().matches(PREFIX + "[1-9][0-9]{0,7}")) { throw new IOException("ACADEMY_MODEL_PLAN_SCHEMA"); }
+		if (lines.getFirst().equals(AcademyInitialReleaseWork072.PLAN))
+		{ return AcademyInitialReleaseWork072.inspect(directory, lines, plan, stock, index); }
 		final var fields = scalarFields(lines.subList(1, lines.size()));
 		final String engine = fieldPin(fields, "engine"), trainer = fieldPin(fields, "trainer"), model = fields.getOrDefault("model", "");
 		if (!stock.equals(fieldPin(fields, "stock")) || !model.matches("ACADEMY_MECHANISTIC_MODEL/[1-9][0-9]{0,7}")
@@ -89,7 +106,7 @@ record AcademyReleaseModelPlan(String plan, String engine, String trainer, Strin
 		{ throw new IOException("ACADEMY_MODEL_PLAN_BASELINE"); }
 		verifyBudget(fields, work, rate, utilization);
 		return new AcademyReleaseModelPlan(plan, engine, trainer, stock, index, model, candidates, closed, modelClosed,
-			rate, utilization, bounds(work, rate, utilization, number(fields, "provenNativeJobsSaved", Long.MAX_VALUE)));
+			rate, utilization, bounds(work, rate, utilization, number(fields, "provenNativeJobsSaved", Long.MAX_VALUE)), null);
 	}
 
 	private static void verifyPvpControls(String schema, Map<String, String> fields, Map<String, String> work,

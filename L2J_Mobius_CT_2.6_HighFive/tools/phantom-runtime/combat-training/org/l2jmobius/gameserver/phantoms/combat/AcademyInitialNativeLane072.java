@@ -45,16 +45,18 @@ public final class AcademyInitialNativeLane072
 	}
 
 	private final String index;
+	private final String recipeIndex;
 	private final String initial;
 	private final String environment;
 	private final String compiler;
 	private final String sourceWave;
 	private final Map<String, Member> members;
 
-	private AcademyInitialNativeLane072(String index, String initial, String environment, String compiler, String sourceWave,
+	private AcademyInitialNativeLane072(String index, String recipeIndex, String initial, String environment, String compiler, String sourceWave,
 		Map<String, Member> members)
 	{
 		this.index = index;
+		this.recipeIndex = recipeIndex;
 		this.initial = initial;
 		this.environment = environment;
 		this.compiler = compiler;
@@ -102,8 +104,16 @@ public final class AcademyInitialNativeLane072
 			}
 		}
 		require(members.size() == AcademyProgram070.DRIVER_COUNT, "complete initial native and family partition");
-		return new AcademyInitialNativeLane072(acceptedIndex, initialPin, environment, compiler, sourceWave, Map.copyOf(members));
+		return new AcademyInitialNativeLane072(acceptedIndex, acceptedIndex, initialPin, environment, compiler, sourceWave, Map.copyOf(members));
 	}
+
+	private AcademyInitialNativeLane072 successor(String accepted) throws IOException
+	{
+		require(pin(accepted) && !accepted.equals(index) && recipeIndex.equals(index), "one pinned continuation of a frozen family catalogue");
+		return new AcademyInitialNativeLane072(accepted, recipeIndex, initial, environment, compiler, sourceWave, members);
+	}
+
+	String recipeIndex() { return recipeIndex; }
 
 	private static boolean pin(String value) { return value.matches("[a-f0-9]{64}"); }
 
@@ -127,11 +137,20 @@ public final class AcademyInitialNativeLane072
 		require(item.length == 4 && item[0].equals(ADMISSION) && pin(item[1]) && pin(item[2])
 			&& item[3].matches("[a-f0-9]{64}\n") && (expectedIndex == null || expectedIndex.equals(item[1])),
 			"accepted source index, initial curriculum and native frontier metadata");
-		final var lane = read(directory.resolve("initial-curriculum"), item[2], item[1]);
 		final Path output = AcademyCampaign.plain(directory.resolve("initial-native-lane"));
 		final Path summary = AcademyCampaign.plain(output.resolve("summary.tsv"));
 		final String projection = PhantomCombatTrainingCampaign.read(summary, 8192);
 		final var metadata = projection.lines().toList();
+		final boolean continuation = metadata.stream().anyMatch(line -> line.startsWith("recipeIndex\t"));
+		final String origin = continuation ? field(metadata, "recipeIndex") : item[1];
+		final var original = read(directory.resolve("initial-curriculum"), item[2], origin);
+		final var lane = continuation ? original.successor(item[1]) : original;
+		if (continuation)
+		{
+			require(origin.equals(digest(AcademyCampaign.plain(output.resolve("family-origin/index.tsv"))))
+				&& field(metadata, "successorWork").equals(digest(AcademyCampaign.plain(directory.resolve("initial-work/summary.tsv")))),
+				"frozen seed source and priced successor workload");
+		}
 		final boolean stockProvenance = projection.startsWith(PROVENANCE_SCHEMA + "\t");
 		final String schema = stockProvenance ? PROVENANCE_SCHEMA : SCHEMA;
 		require(PhantomCombatScenarioGenerator.digest(projection).equals(item[3].strip())
@@ -141,7 +160,7 @@ public final class AcademyInitialNativeLane072
 		if (stockProvenance)
 		{
 			AcademyInitialStockObligations072.verify(table(output, metadata, AcademyInitialStockObligations072.FILE),
-				lane.index, lane.initial, lane.sourceWave, lane.stockMembers());
+				lane.recipeIndex, lane.initial, lane.sourceWave, lane.stockMembers());
 		}
 		final var shards = new TreeMap<Integer, String>();
 		try (var in = reader(table(output, metadata, "shards.tsv")))
@@ -267,12 +286,28 @@ public final class AcademyInitialNativeLane072
 
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length > 0 && args[0].equals("--price-successor"))
+		{
+			AcademyInitialReleaseWork072.price(args);
+			return;
+		}
+		if (args.length > 0 && args[0].equals("--stage-successor"))
+		{
+			AcademyInitialReleaseWork072.stage(args);
+			return;
+		}
+		if (args.length > 0 && args[0].equals("--project-successor"))
+		{
+			try { AcademyInitialReleaseWork072.project(args); }
+			finally { ThreadPool.shutdown(); }
+			return;
+		}
 		if (args.length == 6 && args[0].equals("--inspect-family-admission"))
 		{
 			inspectFamilyAdmission(args);
 			return;
 		}
-		if (args.length == 6 && args[0].equals("--inspect-admission"))
+		if (args.length == 6 && args[0].equals("--inspect-admission") || args.length == 7 && args[0].equals("--inspect-successor"))
 		{
 			inspectAdmission(args);
 			return;
@@ -326,16 +361,54 @@ public final class AcademyInitialNativeLane072
 			"standalone native lane admission inspection");
 		final var root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 		final var staged = AcademyCampaign.plain(Path.of(args[2]));
-		require(staged.startsWith(root) && !staged.equals(root), "owned native lane admission fixture");
+		final boolean successor = args[0].equals("--inspect-successor");
+		final Path projected = AcademyCampaign.plain(Path.of(args[4]));
+		if (successor)
+		{
+			require(!staged.equals(root) && AcademyFactorizedPlan.ownedRun(staged).getParent().equals(root.getParent())
+				&& projected.endsWith(Path.of("release-partial", "projection"))
+				&& AcademyFactorizedPlan.ownedRun(projected.getParent().getParent()).getParent().equals(root.getParent()),
+				"independent owned successor plan and projection");
+		}
+		else { require(staged.startsWith(root) && !staged.equals(root), "owned native lane admission fixture"); }
 		final var prepared = approved(staged, args[3], args[5]);
 		require(prepared != null, "admitted native lane fixture");
+		if (successor)
+		{
+			final var bank = staged.resolve("admissions");
+			final var body = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(bank.resolve(args[3] + ".plan.tsv")), 65536);
+			final String source = digest(projected.resolve("predecessor-index.tsv"));
+			final Path worker = AcademyCampaign.owned(Path.of(args[6]));
+			final var replay = AcademyProgram070.requireCurriculumSuccessor(worker, projected, source, args[5]);
+			final String stock = AcademyCampaign.Manifest.parse(PhantomCombatTrainingCampaign.read(
+				AcademyCampaign.plain(worker.resolve("academy-campaign-" + replay.segment()).resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT)).stockPin();
+			final var model = AcademyReleaseModelPlan.inspect(bank.resolve(args[3]), body, args[3], stock, args[5]);
+			require(model.bounds() == null && model.reservations() != null, "separate initial work from unbounded time to qualification");
+			final var family = AcademyReleaseAdmission.family(bank.resolve(args[3]), body, prepared, staged.resolve("versions"));
+			require(family != null && !prepared.lane().recipeIndex.equals(args[5])
+				&& prepared.lane().recipeIndex.equals(digest(projected.resolve("predecessor-index.tsv"))), "successor family seed and native index");
+			try
+			{
+				AcademyReleaseAdmission.requireFamilyComplete(root, staged, args[3], family);
+				throw new AssertionError("unexecuted family work enabled the native continuation");
+			}
+			catch (IOException refused) { require(refused.getMessage().equals("ACADEMY_RELEASE_FAMILY_TERMINAL_REQUIRED"), "missing family terminal"); }
+			System.out.println("ACADEMY_SUCCESSOR_PREVIEW_ONLY familyTerminalRequired=true");
+			final Path previous = AcademyProgram070.pinnedTrainer(worker.resolve("versions"), replay.evaluator());
+			final var changes = AcademyProgram070.releaseInventory(previous, PhantomSimCompatibility052.strictLoadedJar(AcademyCampaign.class));
+			final String inventory = String.join("\n", changes) + "\n";
+			final String trainer = AcademyCampaign.trainerPin();
+			AcademyCourseStorage.seal(staged.resolve("review-" + trainer + ".txt"), inventory, 256 * 1024);
+			System.out.printf("ACADEMY_SUCCESSOR_REVIEW trainer=%s changed=%d inventory=%s approved=false%n", trainer, changes.size(),
+				PhantomCombatScenarioGenerator.digest(inventory));
+		}
 		final var replayed = historical(staged, prepared.segment());
 		require(replayed != null && prepared.segment().equals(replayed.segment()) && prepared.shards().equals(replayed.shards()),
 			"historical segment reopens the same admitted shard list");
 		try
 		{
 			prepared.lane().loadStock(root);
-			final int shard = AcademyProgram070.inspectInitialNativeSelection(AcademyCampaign.plain(Path.of(args[4])), args[5], prepared);
+			final int shard = AcademyProgram070.inspectInitialNativeSelection(projected, args[5], prepared);
 			StockCombatTrainingCapture.requireDatabaseFree();
 			System.out.printf("ACADEMY_INITIAL_NATIVE_LANE_SELECTION_OK shard=%d nativeShards=%d index=%s%n", shard, prepared.shards().size(), args[5]);
 		}
@@ -350,7 +423,19 @@ public final class AcademyInitialNativeLane072
 		AcademyCampaign.loadCatalogueStock(stock, true);
 	}
 
+	void exportSuccessor(Path root, Path program, String accepted, Path output, String work, List<String> source, String[] origins) throws Exception
+	{
+		loadStock(root);
+		final var stock = AcademyInitialStockObligations072.readOrigins(root, source, initial, origins, stockMembers());
+		successor(accepted).export(program, output, stock, work);
+	}
+
 	private void export(Path program, Path output, AcademyInitialStockObligations072 stock) throws IOException
+	{
+		export(program, output, stock, null);
+	}
+
+	private void export(Path program, Path output, AcademyInitialStockObligations072 stock, String work) throws IOException
 	{
 		final var catalogue = AcademyProgram070.candidateCatalogue(program, index);
 		final var seen = new HashSet<String>();
@@ -358,6 +443,12 @@ public final class AcademyInitialNativeLane072
 		int ready = 0;
 		final String schema = stock == null ? SCHEMA : PROVENANCE_SCHEMA;
 		Files.createDirectory(output);
+		if (work != null)
+		{
+			final Path source = AcademyCampaign.plain(program.resolve("predecessor-index.tsv"));
+			require(pin(work) && recipeIndex.equals(digest(source)), "exact seed source from the projected predecessor");
+			Files.copy(source, Files.createDirectory(output.resolve("family-origin")).resolve("index.tsv"));
+		}
 		try (var out = writer(output.resolve("native-lanes.tsv")); var shards = writer(output.resolve("shards.tsv")))
 		{
 			row(out, schema, index, initial, "SCHEDULING_ONLY", "NO_COURSE_CREDIT");
@@ -398,13 +489,18 @@ public final class AcademyInitialNativeLane072
 		if (stock != null)
 		{
 			stock.write(obligations);
-			AcademyInitialStockObligations072.verify(obligations, index, initial, sourceWave, stockMembers());
+			AcademyInitialStockObligations072.verify(obligations, recipeIndex, initial, sourceWave, stockMembers());
 		}
 		try (var out = writer(output.resolve("summary.tsv")))
 		{
 			row(out, schema, index, initial, "NO_COURSE_CREDIT");
 			row(out, "environment", environment);
 			row(out, "decoderTrainer", AcademyCampaign.trainerPin());
+			if (work != null)
+			{
+				row(out, "recipeIndex", recipeIndex);
+				row(out, "successorWork", work);
+			}
 			row(out, "driverCount", members.size());
 			row(out, "originalBlind", AcademyProgram070.HOLDOUT_COUNT);
 			row(out, "eligibleNativeLegacyAndInitial", before, after);

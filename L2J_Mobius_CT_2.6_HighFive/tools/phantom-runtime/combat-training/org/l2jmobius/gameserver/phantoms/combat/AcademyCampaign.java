@@ -777,8 +777,15 @@ public final class AcademyCampaign
 	static void requireSettledPartial(Path course, Path control, String manifest, int completed, int limit, String checkpoint,
 		int slots) throws IOException
 	{
+		requireSettledPartial(course, control, manifest, completed, limit, checkpoint, slots, false);
+	}
+
+	static void requireSettledPartial(Path course, Path control, String manifest, int completed, int limit, String checkpoint,
+		int slots, boolean retiredQuarantine) throws IOException
+	{
 		final var ledger = new CombatTrainingCourseLedger(course, manifest, limit, false, true);
-		if (ledger.terminal() != null || ledger.active() != null || ledger.cursor() != completed || !ledger.proof().equals(checkpoint))
+		if (!java.util.Objects.equals(ledger.terminal(), retiredQuarantine ? AcademyHistoricalPartial.QUARANTINE : null)
+			|| ledger.active() != null || ledger.cursor() != completed || !ledger.proof().equals(checkpoint))
 		{ throw new IOException("ACADEMY_071_PARTIAL_UNCOMMITTED_FRONTIER"); }
 		AcademyWarmWorker.requireRetired(control, slots);
 		final var store = new AcademyCourseStorage(course, false);

@@ -36,7 +36,7 @@ public final class AcademyInitialContinuations072
 	static final String FILE = "initial-retained-continuations.tsv";
 	static final String SCENES = "initial-retained-scenes.tsv";
 	static final String ROUTING = "initial-retained-routing.tsv";
-	private static final String VERSION = "ACADEMY_INITIAL_RETAINED_CONTINUATIONS/1";
+	static final String VERSION = "ACADEMY_INITIAL_RETAINED_CONTINUATIONS/1";
 	private static final String ROUTING_VERSION = "ACADEMY_RETAINED_INITIAL_ROUTING/1";
 	private static final String[] ROUTING_COLUMNS = { "driver", "trial", "acceptedProof", "phase", "initialRoute",
 		"pairedPolicyObligations", "exactSuccessfulJobs", "exactAttemptCap" };
@@ -416,7 +416,7 @@ public final class AcademyInitialContinuations072
 		}
 	}
 
-	private static Map<String, List<String>> historyDrivers(Path members, Set<String> pairedPolicies) throws IOException
+	static Map<String, List<String>> historyDrivers(Path members, Set<String> pairedPolicies) throws IOException
 	{
 		final var drivers = new HashMap<String, List<String>>();
 		try (var in = reader(members))
@@ -497,11 +497,23 @@ public final class AcademyInitialContinuations072
 
 	static Work write(Path program, String index, Path wave, List<String> source, Map<String, List<String>> drivers, Path output) throws IOException
 	{
+		return write(program, index, wave, source, drivers, output, false);
+	}
+
+	static Work successor(Path program, String index, Map<String, List<String>> drivers, Path output) throws IOException
+	{
+		// Every head comes from the successor. No first order from the previous wave may advance it.
+		return write(program, index, null, List.of(), drivers, output, true);
+	}
+
+	private static Work write(Path program, String index, Path wave, List<String> source, Map<String, List<String>> drivers, Path output,
+		boolean successor) throws IOException
+	{
 		final var trials = new TreeMap<>(AcademyProgram070.historicalTrialsAt(program, index, drivers.keySet()));
 		final var enrolled = new HashSet<String>();
 		for (String trial : trials.keySet()) { enrolled.add(AcademyProgram070.driver(trial)); }
 		require(enrolled.equals(drivers.keySet()), "every protected historical driver still has accepted provenance");
-		final var enqueued = firstOrders(wave, source, trials);
+		final var enqueued = successor ? Map.<String, Integer>of() : firstOrders(wave, source, trials);
 		final var componentHeads = new TreeMap<String, List<Retained>>();
 		int active = 0, missing = 0, terminal = 0, impossible = 0, policyFirst = 0;
 		long successful = 0, capped = 0, policySuccess = 0, policyCap = 0;
@@ -556,7 +568,7 @@ public final class AcademyInitialContinuations072
 			}
 		}
 		// Original independent holdouts own their records and cannot be absorbed by this work inventory.
-		require(active <= Integer.parseInt(field(source, "retainedPartial")), "accepted continuation count within the source wave");
+		if (!successor) { require(active <= Integer.parseInt(field(source, "retainedPartial")), "accepted continuation count within the source wave"); }
 		return new Work(trials.size(), active, missing, enqueued.values().stream().mapToInt(Integer::intValue).sum(),
 			successful, capped, impossible, terminal, sharedAttemptCap(program, index, componentHeads, output.resolve(SCENES)),
 			policyFirst, policySuccess, policyCap);

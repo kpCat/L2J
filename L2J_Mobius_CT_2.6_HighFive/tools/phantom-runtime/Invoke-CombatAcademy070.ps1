@@ -134,7 +134,10 @@ function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Ind
     $execution = @{record=$Output[0]; release=$fields[2]; trainer=$fields[3]; evaluator=$fields[4]; selection=$fields[9]; ordinal=$fields[10]; modelPlan=$null; familySchedule=$null}
     if ($Output.Count -ge 2) {
         $model = $Output[1].Split([char]9)
-        if ($Segment -cne '-' -or $model.Count -ne 17 -or $model[0] -cne 'ACADEMY_RELEASE_MODEL_PLAN/1' -or
+        $measured = $model.Count -eq 24 -and $model[0] -ceq 'ACADEMY_RELEASE_INITIAL_PLAN/2'
+        $initial = $measured -or ($model.Count -eq 19 -and $model[0] -ceq 'ACADEMY_RELEASE_INITIAL_PLAN/1')
+        if ($Segment -cne '-' -or (!$initial -and ($model.Count -ne 17 -or $model[0] -cne 'ACADEMY_RELEASE_MODEL_PLAN/1')) -or
+            ($initial -and ($Output.Count -ne 3 -or $model[17] -cnotmatch '^[1-9][0-9]{0,7}$' -or $model[18] -cne 'QUALIFIED_ETA_UNAVAILABLE')) -or
             @($model[1..5] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count -or
             $model[6] -cnotmatch '^ACADEMY_MECHANISTIC_MODEL/[1-9][0-9]{0,7}$' -or
             @($model[7..16] | Where-Object {$_ -cnotmatch '^(0|[1-9][0-9]{0,18})$'}).Count) {
@@ -148,9 +151,24 @@ function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Ind
         $execution.modelPlan = @{pin=$model[1]; engine=$model[2]; trainer=$model[3]; stock=$model[4]; baseline=$model[5]; schema=$model[6];
             candidates=$values[0]; acceptedAtPlan=$values[1]; modelCovered=$values[2]; rate=$values[3]; utilization=$values[4];
             nativeLow=$values[5]; nativeHigh=$values[6]; modelHigh=$values[7]; etaLow=$values[8]; etaHigh=$values[9]}
+        if ($initial) {
+            if ($values[7] -ne 310397 -or $values[5] -gt [long]$model[17] -or [long]$model[17] -gt $values[6]) {
+                throw 'Нарушен охват или бюджет начального прохода.'
+            }
+            $execution.modelPlan.phaseHigh = [long]$model[17]
+            if ($measured) {
+                if (@($model[19..23] | Where-Object {$_ -cnotmatch '^[1-9][0-9]{0,8}$'}).Count -or
+                    [int]$model[19] -gt 24 -or [long]$model[22] -ne [Math]::Min($values[3],[long][Math]::Floor(3600000.0 * [int]$model[19] / [int]$model[20])) -or
+                    [long]$model[23] -ne [Math]::Ceiling(100.0 * $values[6] / $values[4] / [long]$model[22])) {
+                    throw 'Стоимость фазовой пробы не согласуется с резервом.'
+                }
+                $execution.modelPlan.sample = @{attempts=$model[19]; wall=$model[20]; cpu=$model[21]; rate=$model[22]; hours=$model[23]}
+            }
+        }
     }
     if ($Output.Count -eq 3) {
         $execution.familySchedule = Read-FamilySchedule $Output[2]
+        if ($initial -ne ($execution.familySchedule.recipeIndex -cne $execution.familySchedule.index)) { throw 'Не совпадает версия плана и очередь.' }
         if ($execution.familySchedule.index -cne $execution.modelPlan.baseline) { throw 'Семейная очередь закреплена за другой границей плана.' }
     }
     $execution
@@ -158,12 +176,14 @@ function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Ind
 
 function Read-FamilySchedule([string]$Record) {
     $f = $Record.Split([char]9)
-    if ($f.Count -ne 12 -or $f[0] -cne 'ACADEMY_RELEASE_FAMILY_EXECUTION/1' -or
+    $successor = $f.Count -eq 13 -and $f[0] -ceq 'ACADEMY_RELEASE_FAMILY_EXECUTION/2'
+    if ((!$successor -and ($f.Count -ne 12 -or $f[0] -cne 'ACADEMY_RELEASE_FAMILY_EXECUTION/1')) -or
+        ($successor -and ($f[12] -cnotmatch '^[a-f0-9]{64}$' -or $f[12] -ceq $f[1])) -or
         @($f[1..6] | Where-Object { $_ -cnotmatch '^[a-f0-9]{64}$' }).Count -or
         @($f[7..9] | Where-Object { $_ -cnotmatch '^[a-z][a-z0-9-]{0,39}$' }).Count -or $f[8] -ceq $f[9] -or
         $f[10] -cnotmatch '^(?:[2-9]|1[0-9]|2[0-4])$' -or $f[11] -cnotmatch '^[1-9][0-9]{0,3}$') { throw 'Некорректная запись запуска семейной очереди.' }
     @{index=$f[1]; plan=$f[2]; agenda=$f[3]; orders=$f[4]; engine=$f[5]; trainer=$f[6]; owner=$f[7]; planDir=$f[8]; agendaDir=$f[9];
-        page=[int]$f[10]; budget=[int]$f[11]}
+        page=[int]$f[10]; budget=[int]$f[11]; recipeIndex=if ($successor) { $f[12] } else { $f[1] }}
 }
 
 function Render-ReleaseModelPlan($Plan) {
@@ -172,6 +192,13 @@ function Render-ReleaseModelPlan($Plan) {
     $baseline = [Net.WebUtility]::HtmlEncode([string]$Plan.baseline)
     $engine = [Net.WebUtility]::HtmlEncode([string]$Plan.engine)
     $pin = [Net.WebUtility]::HtmlEncode([string]$Plan.pin)
+    $scope = if ($Plan.phaseHigh) {
+        "<p>Сценарий совместных фаз до $($Plan.phaseHigh) попыток. Верхняя смета включает раздельные фазы и все резервы. Повторные открытия и новые компоненты считаются отдельно. Срок полной квалификации неизвестен.</p>"
+    } else { '' }
+    if ($Plan.sample) {
+        $sample = $Plan.sample
+        $scope += "<p>Смешанная проба FIT с загрузкой выполнила $($sample.attempts) попыток за $($sample.wall) мс, CPU $($sample.cpu) мс. При темпе $($sample.rate) попыток/ч и том же запасе времени раздельный сценарий займёт около $($sample.hours) ч. Длительный темп всех фаз пока неизвестен.</p>"
+    }
     @"
 <article id="model-plan"><h2>План модели</h2>
 <dl><dt>Версия модели</dt><dd>$model</dd>
@@ -181,6 +208,7 @@ function Render-ReleaseModelPlan($Plan) {
 <dt>Оценка модельной работы на границе плана</dt><dd>до $($Plan.modelHigh) проверок</dd>
 <dt>Оценка времени на границе плана</dt><dd>$($Plan.etaLow)–$($Plan.etaHigh) ч</dd></dl>
 <p>Расчёт использует $($Plan.rate) нативных заданий в час и $($Plan.utilization)% полезного времени.</p>
+$scope
 <p><small>Индекс плана <code>$baseline</code><br>Движок модели <code>$engine</code><br>SHA плана <code>$pin</code></small></p></article>
 "@
 }
@@ -327,6 +355,30 @@ if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) {
     'ACADEMY_072_MODEL_PROGRESS_CHECK_OK exactRoles=3 boundedPlan=true openPlanRejected=true'
     $declaredFamily = @('ACADEMY_RELEASE_FAMILY_EXECUTION/1',('5' * 64),('6' * 64),('7' * 64),('8' * 64),('2' * 64),('3' * 64),
         'owned-family','initial-plan','reduced-agenda','12','48')
+    $successor = $declaredFamily + @('9' * 64)
+    $successor[0] = 'ACADEMY_RELEASE_FAMILY_EXECUTION/2'
+    if ((Read-FamilySchedule ($successor -join [char]9)).recipeIndex -cne ('9' * 64)) { throw 'Потеряна граница рецептов.' }
+    $initialFields = $modelFields + @('1200', 'QUALIFIED_ETA_UNAVAILABLE')
+    $initialFields[0] = 'ACADEMY_RELEASE_INITIAL_PLAN/1'
+    $initialFields[14] = '310397'
+    $initialPlan = Read-ReleaseExecution @($trainingRecord,($initialFields -join [char]9),($successor -join [char]9)) '-' ('e' * 64)
+    $initialHtml = Render-ReleaseModelPlan $initialPlan.modelPlan
+    if (!$initialHtml.Contains('1200 попыток') -or !$initialHtml.Contains('Срок полной квалификации неизвестен.')) {
+        throw 'Сценарий первого прохода потерял границу применимости.'
+    }
+    $mixedFields = $initialFields + @('10','200000','50000','180','10')
+    $mixedFields[0] = 'ACADEMY_RELEASE_INITIAL_PLAN/2'
+    $mixedPlan = Read-ReleaseExecution @($trainingRecord,($mixedFields -join [char]9),($successor -join [char]9)) '-' ('e' * 64)
+    if (!(Render-ReleaseModelPlan $mixedPlan.modelPlan).Contains('180 попыток/ч')) { throw 'Потеряна цена фазовой пробы.' }
+    $mixedFields[23] = '9'
+    $stalePrice = $false
+    try { $null = Read-ReleaseExecution @($trainingRecord,($mixedFields -join [char]9),($successor -join [char]9)) '-' ('e' * 64) }
+    catch { $stalePrice = $_.Exception.Message -ceq 'Стоимость фазовой пробы не согласуется с резервом.' }
+    if (!$stalePrice) { throw 'Принята заниженная стоимость пробы.' }
+    $successor[12] = $successor[1]
+    $sameRejected = $false
+    try { $null = Read-FamilySchedule ($successor -join [char]9) } catch { $sameRejected = $true }
+    if (!$sameRejected) { throw 'Версия с продолжением требует отдельной границы рецептов.' }
     $familyExecution = Read-ReleaseExecution @($trainingRecord,($modelFields -join "`t"),($declaredFamily -join "`t")) '-' ('e' * 64)
     $declaredFamily[1] = 'd' * 64
     $rejectedFamily = $false
@@ -906,22 +958,29 @@ function Inspect-Boundary071 {
     $result
 }
 
-function Confirm-BenchmarkQuiet071([switch]$LeasesHeld) {
+function Confirm-BenchmarkQuiet071([switch]$LeasesHeld, [switch]$ReleaseRecovery) {
     $launch = Read-Document $launchPath
     $status = Read-Document $runtimeFile
     $operation = Read-Document $operationFile
-    if (!$launch -or !$status -or $status.state -cne 'STOPPED' -or
+    $retired = $ReleaseRecovery -and $status.state -ceq 'BLOCKED_ERROR'
+    if (!$launch -or !$status -or (!$retired -and $status.state -cne 'STOPPED') -or
         $launch.identity.pid -ne $status.identity.pid -or $launch.identity.started -ne $status.identity.started -or
         ![IO.File]::Exists($stopFile) -or (Live-Process $launch.identity) -or (!$LeasesHeld -and (Has-Lock $programLock)) -or
         ($operation -and (!$operation.finished -or $operation.pending -or (Live-Process $operation.identity)))) {
         throw 'Benchmark 071 ожидает штатно остановленную 070 со свободным lease.'
     }
     $active = Read-Document (Join-Path $program 'active.json')
+    if ($retired -and (!$active -or $active.segment -cne $status.segment -or !$operation -or
+        $operation.segment -cne $active.segment -or $operation.exit -ne 0)) { throw 'Не подтверждено завершение прежнего процесса Академии.' }
     if ($active) {
         if ($active.segment -cnotmatch '^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$') { throw 'Не подтверждён текущий сегмент 070.' }
         $control = Join-Path $run "academy-campaign-$($active.segment)"
         $course = Join-Path $academy "courses/070-$($active.segment)"
         $checkpoint = Read-Tsv (Join-Path $course 'status.tsv')
+        if ($retired -and ($checkpoint['state'] -cne 'COURSE_NATIVE_QUARANTINE_LIMIT' -or
+            $checkpoint['checkpoint'] -cne (Sha (Join-Path $course 'terminal.tsv')))) {
+            throw 'Для восстановления требуется закреплённый завершённый журнал карантина.'
+        }
         if ((Live-Process (Native-Lease $control)) -or (!$LeasesHeld -and (Has-Lock (Join-Path $control 'writer.lock'))) -or $checkpoint['inFlight'] -cne '0') {
             throw 'Остались активные задания 070.'
         }
@@ -1361,6 +1420,12 @@ function Resolve-ReleaseExecution($Prepared, [string]$Segment, $Pins, [switch]$F
 function Get-FamilyRuntime($Prepared, $Execution) {
     $spec = $Execution.familySchedule
     if (!$spec) { return $null }
+    if ($Execution.modelPlan.phaseHigh -and (Sha (Join-Path $program 'index.tsv')) -ceq $spec.index) {
+        $initial = Read-Tsv (Join-Path $program 'progress.tsv')
+        if ($initial['jobs'] -cmatch '^[1-9][0-9]{0,17}$' -and (Sha (Join-Path $program 'index.tsv')) -ceq $spec.index) {
+            $Execution.modelPlan.initialJobs = [long]$initial['jobs']
+        }
+    }
     $familyTask = 'PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072'
     $owner = Plain (Join-Path (Join-Path (Split-Path -Parent $scratch) $familyTask) $spec.owner)
     Confirm-Owner $owner $familyTask $spec.owner @{}
@@ -1368,6 +1433,11 @@ function Get-FamilyRuntime($Prepared, $Execution) {
     $geo = Plain (Join-Path $owner 'geo')
     $plan = Plain (Join-Path $owner $spec.planDir)
     $agenda = Plain (Join-Path $owner $spec.agendaDir)
+    $recipes = $program
+    if ($spec.recipeIndex -cne $spec.index) {
+        $recipes = Plain (Join-Path $program "admissions/$($Execution.modelPlan.pin)/initial-native-lane/family-origin")
+        if ((Sha (Join-Path $recipes 'index.tsv')) -cne $spec.recipeIndex) { throw 'Изменена исходная граница рецептов.' }
+    }
     $engine = Plain (Join-Path $run "versions/$($spec.engine)/GameServer.jar")
     $trainer = Trainer-Path (Release-Verifier $Prepared $spec.trainer)
     if ((Sha $engine) -cne $spec.engine -or (Sha (Join-Path $plan 'summary.tsv')) -cne $spec.plan -or
@@ -1376,7 +1446,7 @@ function Get-FamilyRuntime($Prepared, $Execution) {
     }
     $paths = @($trainer, $engine)
     foreach ($name in $Prepared.dependencies.Keys) { $paths += Join-Path $run "academy-deps/$name" }
-    @{spec=$spec; owner=$owner; game=$game; geo=$geo; plan=$plan; agenda=$agenda; selection=$Execution.selection;
+    @{spec=$spec; owner=$owner; game=$game; geo=$geo; plan=$plan; agenda=$agenda; selection=$Execution.selection; recipes=$recipes;
         cursor=Join-Path $program "family-cursor-$($Execution.selection).json";
         terminal=Join-Path $program "family-terminal-$($Execution.selection).tsv";
         jvm=@('-Xmx2g','-XX:-UsePerfData',"-Djava.io.tmpdir=$run\child-temp",'-Dphantom.academy.standalone=true',
@@ -1396,7 +1466,7 @@ function Read-FamilyBoundary($Family, [string]$Slice) {
     $spec = $Family.spec
     $schema = if ($Family.legacyFixture) { 'ACADEMY_INITIAL_FAMILY_BOUNDARY/1' } else { 'ACADEMY_INITIAL_FAMILY_BOUNDARY/2' }
     if ($h.Count -ne 12 -or $h[0] -cne $schema -or $h[1] -cne $spec.plan -or
-        $h[2] -cne $spec.index -or $h[3] -cne $spec.trainer -or $h[4] -cne $spec.orders -or $h[5] -cne [string]$spec.page -or
+        $h[2] -cne $spec.recipeIndex -or $h[3] -cne $spec.trainer -or $h[4] -cne $spec.orders -or $h[5] -cne [string]$spec.page -or
         $h[6] -cnotin 'FIT','QUALIFICATION','BLIND','INDEPENDENT','STOCK_APPLICATION','COMPLETE' -or
         $h[7] -cnotmatch '^(0|[1-9][0-9]{0,8})$' -or $h[8] -cnotmatch '^(0|[1-9][0-9]{0,17})$' -or
         $h[9] -cnotmatch '^(0|[1-9][0-9]{0,4})$' -or $h[11] -cne 'NO_COURSE_CREDIT' -or
@@ -1419,7 +1489,94 @@ function Read-FamilyCursor($Family) {
     if ($saved.selection -cne $Family.selection) { throw 'Курсор семейной очереди принадлежит другому релизу.' }
     $boundary = Read-FamilyBoundary $Family $saved.slice
     if ($boundary.pin -cne $saved.pin) { throw 'Закреплённый курсор семейной очереди изменился.' }
+    if ($Family.spec.recipeIndex -cne $Family.spec.index) {
+        $file = Family-JournalPath $Family $boundary.slice
+        if ($saved.journal -cnotmatch '^[a-f0-9]{64}$' -or (Sha $file) -cne $saved.journal) { throw 'Изменился журнал семейств.' }
+        $journal = Read-Text $file 2097152 | ConvertFrom-Json -AsHashtable
+        if ($journal.selection -cne $Family.selection -or $journal.boundary -cne $boundary.pin -or
+            $journal.attempts -ne $boundary.attempts -or $journal.credit -cne 'NONE') { throw 'Журнал относится к другой выдаче.' }
+        $boundary.journal = $saved.journal
+        $boundary.panels = $journal.panels
+    }
     $boundary
+}
+
+function Family-JournalPath($Family, [string]$Slice) {
+    if ($Slice -cnotmatch '^family-[a-f0-9]{32}$') { throw 'Некорректная выдача журнала семейств.' }
+    Join-Path (Split-Path -Parent $Family.cursor) "$Slice.outcomes.json"
+}
+
+# The latest native phase dispositions are observations only. Promotion needs the independent proof reader.
+function Save-FamilyOutcomes($Family, $Before, $After) {
+    $spec = $Family.spec
+    if ($spec.recipeIndex -ceq $spec.index) { return }
+    $panels = if ($Before.panels) { $Before.panels.Clone() } else { @{} }
+    $root = Family-SlicePath $Family $After.slice
+    $used = 0L
+    foreach ($phase in 'FIT','QUALIFICATION','BLIND','INDEPENDENT') {
+        $path = Join-Path $root $phase
+        if (![IO.Directory]::Exists($path)) { continue }
+        $sweep = (Read-Text (Join-Path $path 'summary.tsv') 1024).TrimEnd([char]10).Split([char]9)
+        $stage = if ($phase -ceq 'INDEPENDENT') { 'INDEPENDENT_FAMILY_GATES' } else { $phase }
+        if ($sweep.Count -ne 11 -or $sweep[0] -cne 'ACADEMY_INITIAL_SWEEP_BOUNDARY/1' -or $sweep[1] -cne $spec.plan -or
+            $sweep[2] -cne $spec.recipeIndex -or $sweep[3] -cne $spec.trainer -or $sweep[4] -cne $spec.orders -or
+            $sweep[5] -cne $stage -or $sweep[7] -cnotmatch '^[0-9]{1,7}$' -or $sweep[10] -cne 'NO_COURSE_CREDIT') {
+            throw 'Не совпадает граница фазового прохода.'
+        }
+        $start = $used
+        for ($number = 0; $number -lt [int]$sweep[7]; $number++) {
+            $page = Join-Path $path "page-$number"
+            $position = (Read-Text (Join-Path $page 'position.tsv') 1024).TrimEnd([char]10).Split([char]9)
+            $table = Join-Path $page 'summary.tsv'
+            if ($position.Count -ne 10 -or $position[0] -cne 'ACADEMY_INITIAL_SWEEP_PAGE/1' -or $position[1] -cne $spec.plan -or
+                $position[2] -cne $spec.orders -or $position[3] -cne $stage -or $position[4] -cne [string]$number -or
+                $position[9] -cne (Sha $table)) { throw 'Не совпадает контрольная сумма страницы.' }
+            $fresh = 0
+            $entries = (Read-Text $table 65536).Split([char]10)
+            if ($entries[0] -cne (@('ACADEMY_INITIAL_BATCH/2',$spec.plan,$spec.recipeIndex,$spec.trainer,'NO_COURSE_CREDIT') -join [char]9)) {
+                throw 'Страница относится к другому плану.'
+            }
+            foreach ($line in $entries | Select-Object -Skip 2) {
+                $item = $line.Split([char]9)
+                if ($item[0] -ceq 'totals') { break }
+                if ($item.Count -ne 5 -or $item[0] -cnotmatch '^[a-f0-9]{64}$' -or $item[2] -cnotmatch '^[0-9]{1,2}$' -or
+                    $item[3] -cne "$($item[0]).tsv") { throw 'Повреждена строка семейства.' }
+                $file = Join-Path $page $item[3]
+                if ((Sha $file) -cne $item[4]) { throw 'Повреждено свидетельство семейства.' }
+                $result = (Read-Text $file 131072).TrimEnd([char]10).Split([char]10)
+                $outcome = $result[-1].Split([char]9)
+                if ($result.Count -lt 3 -or $outcome[0] -cnotin 'FIT','QUALIFICATION','BLIND' -or
+                    $outcome[1] -cnotmatch '^[A-Z_0-9]{1,96}$') { throw 'Нет результата нативной фазы.' }
+                $panels[$item[0]] = @($outcome[0],$outcome[1],$item[4],$After.slice,$phase,$number)
+                $fresh += [int]$item[2]
+            }
+            if ($fresh -ne [int]$position[7]) { throw 'Нарушен счётчик страницы.' }
+            $used += $fresh
+        }
+        if (($used - $start) -ne [long]$sweep[8]) { throw 'Нарушен счётчик фазы.' }
+    }
+    $stock = Join-Path $root 'STOCK_APPLICATION/roll-reservations.tsv'
+    if ([IO.File]::Exists($stock)) {
+        $rolls = (Read-Text $stock 524288).TrimEnd([char]10).Split([char]10)
+        $end = $rolls[-1].Split([char]9)
+        if ($end.Count -ne 9 -or $end[6] -cne 'freshArms' -or $end[8] -cne 'NO_COURSE_CREDIT') { throw 'Нарушен счётчик штатных бросков.' }
+        $used += [int]$end[7]
+    }
+    if ($used -ne $After.used) { throw 'Сумма физических попыток расходится с границей выдачи.' }
+    $record = [ordered]@{selection=$Family.selection; boundary=$After.pin; previous=$Before.pin; previousJournal=$Before.journal;
+        attempts=$After.attempts; panels=$panels; credit='NONE'}
+    $file = Family-JournalPath $Family $After.slice
+    if ([IO.File]::Exists($file)) {
+        $saved = Read-Text $file 2097152 | ConvertFrom-Json -AsHashtable
+        if ($saved.boundary -cne $After.pin -or $saved.previous -cne $Before.pin -or $saved.previousJournal -cne $Before.journal -or
+            $saved.selection -cne $Family.selection -or $saved.credit -cne 'NONE' -or $saved.attempts -ne $After.attempts -or
+            $saved.panels.Count -ne $panels.Count) { throw 'Конфликт журнала семейств.' }
+        foreach ($key in $panels.Keys) {
+            if (($saved.panels[$key] -join [char]9) -cne ($panels[$key] -join [char]9)) { throw 'Конфликт статуса семейства.' }
+        }
+    } else { Write-Json $file $record }
+    $After.journal = Sha $file
+    $After.panels = $panels
 }
 
 function Seal-FamilyTerminal($Family, $Boundary) {
@@ -1434,19 +1591,23 @@ function Seal-FamilyTerminal($Family, $Boundary) {
 }
 
 function Accept-FamilySlice($Family, $Operation) {
+    if ($Family.recipes -and ((Sha (Join-Path $program 'index.tsv')) -cne $Family.spec.index -or
+        (Sha (Join-Path $Family.recipes 'index.tsv')) -cne $Family.spec.recipeIndex -or
+        (Sha (Join-Path $program 'executor-selection.tsv')) -cne $Family.selection)) { throw 'Изменились входы семейной выдачи.' }
     if (!$Family -or !$Operation.family -or $Operation.operation -cne 'family072' -or $Operation.releaseSelection -cne $Family.selection -or
         $Operation.family.previous -cnotmatch '^(?:-|[a-f0-9]{64})$') { throw 'Семейная выдача принадлежит другому выбору версии.' }
     $after = Read-FamilyBoundary $Family $Operation.family.slice
     $before = Read-FamilyCursor $Family
-    if ($after.pin -ceq $before.pin) { Seal-FamilyTerminal $Family $after; return $after }
+    if ($after.pin -ceq $before.pin) { Seal-FamilyTerminal $Family $before; return $before }
     $phases = @('FIT','QUALIFICATION','BLIND','INDEPENDENT','STOCK_APPLICATION','COMPLETE')
     if ($before.complete -or $before.pin -cne $Operation.family.previous -or
         $after.attempts -ne ($before.attempts + $after.used) -or
         [array]::IndexOf($phases, $after.phase) -lt [array]::IndexOf($phases, $before.phase)) {
         throw 'Семейная выдача расходится с предыдущей долговечной границей.'
     }
+    Save-FamilyOutcomes $Family $before $after
+    Write-Json $Family.cursor @{selection=$Family.selection; slice=$after.slice; pin=$after.pin; journal=$after.journal}
     Seal-FamilyTerminal $Family $after
-    Write-Json $Family.cursor @{selection=$Family.selection; slice=$after.slice; pin=$after.pin}
     $after
 }
 
@@ -1464,11 +1625,12 @@ function Request-FamilyStop($Family, $Operation) {
 function Start-FamilySlice([string]$Java, $Family, $Cursor) {
     $spec = $Family.spec
     if ($Cursor.complete -or (Sha (Join-Path $program 'index.tsv')) -cne $spec.index -or
+        (Sha (Join-Path $Family.recipes 'index.tsv')) -cne $spec.recipeIndex -or
         (Sha (Join-Path $program 'executor-selection.tsv')) -cne $Family.selection -or
         (Has-Lock (Join-Path $Family.owner 'initial-fit.lock'))) { throw 'Потеряна точная граница или исключительное владение семейной очередью.' }
     $slice = 'family-' + [Guid]::NewGuid().ToString('N')
     $arguments = $Family.jvm + @("$package.AcademyInitialCurriculumFit072",'--advance-initial-batch',$Family.owner,$Family.plan,$spec.plan,
-        $program,$Family.geo,$spec.trainer,'AUTO','0',[string]$spec.page,$slice,
+        $Family.recipes,$Family.geo,$spec.trainer,'AUTO','0',[string]$spec.page,$slice,
         '--reduced-agenda',$Family.agenda,$spec.agenda,'--warm-family-curriculum',[string]$spec.budget,$Cursor.path,$Cursor.pin)
     Start-Child $Java $arguments $Family.game 'family072' 'families' @{slice=$slice; previous=$Cursor.pin}
 }
@@ -1484,6 +1646,28 @@ function Test-FamilyBoundary([string]$Stage) {
         selection=('e' * 64)}
     $first = @{operation='family072'; releaseSelection=$test.selection; family=@{slice=('family-' + 'a' * 32); previous='-'}}
     $second = @{operation='family072'; releaseSelection=$test.selection; family=@{slice=('family-' + 'b' * 32); previous='-'}}
+    if ($spec.recipeIndex -cne $spec.index) {
+        # The two measured slices used different physical budgets. Reopen each with its own exact limit.
+        $spec.budget = 16
+        $a = Accept-FamilySlice $test $first
+        $restored = Read-FamilyCursor $test
+        if ($restored.pin -cne $a.pin -or $restored.journal -cne $a.journal) { throw 'Не восстановлена первая граница.' }
+        $refused = $false
+        try { $null = Read-FamilyBoundary $test $second.family.slice } catch { $refused = $true }
+        if (!$refused) { throw 'Принята выдача с изменившимся бюджетом.' }
+        $spec.budget = 10
+        $b = Read-FamilyBoundary $test $second.family.slice
+        Save-FamilyOutcomes $test $restored $b
+        $again = Read-FamilyBoundary $test $second.family.slice
+        Save-FamilyOutcomes $test $restored $again
+        $failed = @($again.panels.Values | Where-Object { $_[1] -ceq 'PANEL_NOT_ADMITTED' }).Count
+        if ($a.used -le 0 -or $b.used -le 0 -or $b.attempts -ne ($a.used + $b.used) -or $b.journal -cne $again.journal -or
+            !$failed -or $again.panels.Count -le $a.panels.Count -or $again.complete -or [IO.File]::Exists($test.terminal)) {
+            throw 'Не подтверждено продолжение после отклонённой гипотезы.'
+        }
+        "ACADEMY_072_FAMILY_RECOVERY_OK attempts=$($again.attempts) panels=$($again.panels.Count) failed=$failed changedBudgetRejected=true credit=NONE"
+        return
+    }
     $legacyRejected = $false
     try { $null = Read-FamilyBoundary $test $first.family.slice }
     catch { $legacyRejected = $_.Exception.Message -ceq 'Граница семейной очереди расходится с допуском или форматом доказательств.' }
@@ -1541,7 +1725,7 @@ function Get-ReleaseStopArguments($Prepared) {
     $runtime = Sha $runtimeFile
     $activePath = Join-Path $program 'active.json'
     $active = if (Test-Path -LiteralPath $activePath) { Sha $activePath } else { '-' }
-    Confirm-BenchmarkQuiet071
+    Confirm-BenchmarkQuiet071 -ReleaseRecovery:([bool]$ReleasePartialStage)
     if (!$ExpectedStopSha -or (Sha $stopFile) -cne $ExpectedStopSha) { throw 'Изменился подтверждённый STOP Академии.' }
     @($ExpectedStopSha,$launch,$runtime,$active,(Prepared-FileListPin $Prepared.tiles),(Prepared-FileListPin $Prepared.dependencies))
 }
@@ -1765,7 +1949,26 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     if ($script:familyProgress) {
         $familyPhase = Display-Text $script:familyProgress.phase
         $modelPlan += "<p>Семейная очередь $familyPhase · выполнено физических попыток $($script:familyProgress.attempts).</p>"
+        if ($script:familyProgress.panels) {
+            $observations = $script:familyProgress.panels
+            $last = foreach ($panel in $observations.Values) { "$($panel[0]) · $($panel[1])" }
+            $modelPlan += "<h3>Последнее решение по каждому из $($observations.Count) посещённых семейств</h3><ul>"
+            foreach ($group in $last | Group-Object | Sort-Object Name) {
+                $modelPlan += "<li>$(Display-Text $group.Name) — $($group.Count)</li>"
+            }
+            $modelPlan += '</ul><p>Отклонённые гипотезы сохраняют штатное поведение. Закрытие цели требует проверки всех обязательств.</p>'
+        }
         $eta = "Ориентир на принятой границе плана $($script:releasePlan.etaLow)–$($script:releasePlan.etaHigh) ч. Текущий сквозной темп требует измерений."
+        if ($script:releasePlan.phaseHigh) {
+            $eta = "Первый проход по смете $($script:releasePlan.etaLow)–$($script:releasePlan.etaHigh) ч. Срок полной квалификации неизвестен."
+            $remaining = 'Остаток резерва неизвестен.'
+            if ($script:releasePlan.initialJobs -and [long]$Index['jobs'] -ge $script:releasePlan.initialJobs) {
+                $unused = [long]$script:releasePlan.nativeHigh - $script:familyProgress.attempts - ([long]$Index['jobs'] - $script:releasePlan.initialJobs)
+                $remaining = if ($unused -ge 0) { "В раздельном резерве осталось $unused попыток." } else { 'Раздельный резерв исчерпан.' }
+            }
+            $modelPlan += "<p>$remaining Запланировано $($script:releasePlan.modelHigh) модельных входов. Остаток пересчётов без подтверждённого снимка неизвестен.</p>"
+        }
+
     }
     $axes = @('class/','level/','pveTeam/','pvpTeam/','domain/','loadout/' | ForEach-Object {
         $prefix = $_
@@ -2033,6 +2236,10 @@ function Run-Supervisor($Launch) {
             } elseif (!$active -and !$child) {
                 if ($index['disposition'] -ceq 'FULL') {
                     Write-Progress 'FULL' 'Все обязательные цели закрыты проверенными свидетельствами.' $segment $status $index $null $cpu $pauseCount
+                    return
+                }
+                if ($family -and $script:familyProgress.complete -and $index['disposition'] -ceq 'INITIAL_RESERVATIONS_EXHAUSTED') {
+                    Write-Progress 'INITIAL_RESERVATIONS_EXHAUSTED' 'Начальный проход завершён. Не прошедшие проверку гипотезы и конфликты сохранены. Для них действует штатное поведение.' $segment $status $index $null $cpu $pauseCount
                     return
                 }
                 if ($index['disposition'] -cne 'READY_SEGMENT') {

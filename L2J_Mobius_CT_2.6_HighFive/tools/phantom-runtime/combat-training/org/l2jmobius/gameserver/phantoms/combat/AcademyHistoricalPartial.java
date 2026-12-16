@@ -25,6 +25,17 @@ public final class AcademyHistoricalPartial
 	private static final String LEGACY_070 = "54e0d39ff8e6b14dbc9e7992108d61ccc586f3355c6e811291a523ea6ac72711";
 	private static final String LEGACY_071 = "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06";
 	private static final String SCHEMA = "ACADEMY_HISTORICAL_PREFIX/1";
+	static final String QUARANTINE = "COURSE_NATIVE_QUARANTINE_LIMIT";
+
+	/** A cleanup abort terminates this ledger. It never makes it eligible for normal rotation. */
+	static boolean retiredQuarantine(String evaluator, String state, String status) throws IOException
+	{
+		if (!QUARANTINE.equals(state)) { return false; }
+		if (!LEGACY_071.equals(evaluator) || !"2".equals(field(status, "outcome/ABORTED_NATIVE_CLEANUP"))
+			|| !"0".equals(field(status, "inFlight")))
+		{ throw new IOException("ACADEMY_HISTORICAL_QUARANTINE_CONTEXT"); }
+		return true;
+	}
 
 	record Replay(CombatTrainingCourseLedger ledger, int battles, int actions, List<String> rows, AcademyContinuation.Archive fit,
 		Map<String, Integer> coverage, List<AcademyRepository.Witness> witnesses) { }
@@ -89,7 +100,9 @@ public final class AcademyHistoricalPartial
 		final Path course = AcademyCampaign.plain(AcademyProgram070.course(worker));
 		final Path control = AcademyCampaign.plain(worker.resolve("academy-campaign-" + segment));
 		final String status = read(course.resolve("status.tsv"), AcademyCampaign.STATUS_LIMIT);
-		if (!digest(status).equals(statusPin) || !List.of("PAUSED_DRAIN", "PAUSED_STOP").contains(field(status, "state"))
+		final String state = field(status, "state");
+		final boolean quarantine = retiredQuarantine(evaluator, state, status);
+		if (!digest(status).equals(statusPin) || !quarantine && !List.of("PAUSED_DRAIN", "PAUSED_STOP").contains(state)
 			|| !field(status, "inFlight").equals("0"))
 		{ throw new IOException("ACADEMY_HISTORICAL_PREFIX_PAUSE"); }
 		try (var channel = FileChannel.open(AcademyCampaign.plain(control.resolve("writer.lock")),
@@ -112,19 +125,29 @@ public final class AcademyHistoricalPartial
 			final String checkpoint = field(status, "checkpoint");
 			if (jobs <= 0 || jobs > manifest.limits().episodes() || !checkpoint.matches("[0-9a-f]{64}"))
 			{ throw new IOException("ACADEMY_HISTORICAL_PREFIX_CHECKPOINT"); }
-			if (!evaluator.equals(LEGACY_070))
+			if (!evaluator.equals(LEGACY_070) && !quarantine)
 			{ AcademyCampaign.requireSettledPartial(course, control, manifestPin, jobs, manifest.limits().episodes(), checkpoint, manifest.limits().workers()); }
 
 			AcademyCampaign.loadCatalogueStock(manifest.stock(), true);
 			ChampionMonstersConfig.load();
 			final Replay replay = legacy ? legacy(control, manifest, manifestPin, evaluator) : AcademyCampaign.replayRetiredPrefix(control, manifest, manifestPin);
 			final var ledger = replay.ledger();
-			if (ledger.active() != null || ledger.terminal() != null || ledger.cursor() != jobs || !checkpoint.equals(ledger.proof())
+			if (ledger.active() != null || !java.util.Objects.equals(ledger.terminal(), quarantine ? QUARANTINE : null)
+				|| ledger.cursor() != jobs || !checkpoint.equals(ledger.proof())
 				|| replay.battles() != Integer.parseInt(field(status, "actualBattles"))
 				|| replay.actions() != Integer.parseInt(field(status, "nativeActions"))
 				|| replay.rows().size() != Integer.parseInt(field(status, "qualified"))
 				|| !status.equals(read(course.resolve("status.tsv"), AcademyCampaign.STATUS_LIMIT)))
 			{ throw new IOException("ACADEMY_HISTORICAL_PREFIX_REPLAY"); }
+			if (quarantine)
+			{
+				final String generation = AcademyCampaignLearning.render(manifestPin, checkpoint, manifest.stockPin(), replay.rows(), AcademyKnowledge.PRODUCT_SCHEMA);
+				final String name = digest(generation) + ".academy";
+				if (replay.coverage().getOrDefault("outcome/ABORTED_NATIVE_CLEANUP", 0) != 2
+					|| !name.equals(read(AcademyCampaign.plain(course.resolve("staged.tsv")), 128).strip())
+					|| !generation.equals(read(AcademyCampaign.plain(course.resolve("generations").resolve(name)), AcademyKnowledge.CURRICULUM_MAX_BYTES)))
+				{ throw new IOException("ACADEMY_HISTORICAL_QUARANTINE_GENERATION"); }
+			}
 			write(stage, segment, evaluator, manifestPin, statusPin, manifest, checkpoint, jobs, replay);
 		}
 	}

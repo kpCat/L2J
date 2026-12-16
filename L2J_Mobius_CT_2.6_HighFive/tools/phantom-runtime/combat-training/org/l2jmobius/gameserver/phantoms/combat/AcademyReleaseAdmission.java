@@ -15,13 +15,25 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Release;
 final class AcademyReleaseAdmission
 {
 	private static final String SCHEMA = "ACADEMY_RELEASE_ADMISSION/1", MODEL_SCHEMA = "ACADEMY_RELEASE_ADMISSION/2";
+	private static final String INITIAL_SCHEMA = "ACADEMY_RELEASE_ADMISSION/3";
+	private static final String INITIAL_ONLY = "INITIAL_RESERVATIONS_ONLY\tNO_FAMILY_COURSE_CREDIT\tQUALIFIED_ETA_UNAVAILABLE";
 	private static final String GATES = "K0=PASS\tK1=PASS\tK2=PASS\tK3=PASS\tK4=PASS\tK5=PASS\tK6=PASS";
 	private static final int ARTIFACT_LIMIT = 4 * 1024 * 1024;
 	private static final String FAMILY_FILE = "initial-family-schedule.tsv";
 	private static final String FAMILY_SCHEMA = "ACADEMY_RELEASE_FAMILY_EXECUTION/1";
+	private static final String SUCCESSOR_SCHEMA = "ACADEMY_RELEASE_FAMILY_EXECUTION/2";
 	private static final String FAMILY_TERMINAL = "ACADEMY_RELEASE_FAMILY_TERMINAL/1";
 
-	record Admitted(AcademyReleaseModelPlan model, String family) { }
+	record Admitted(AcademyReleaseModelPlan model, String family, String measured)
+	{
+		String display()
+		{
+			if (measured == null) { return model.record(); }
+			final String[] price = measured.split("\t", -1);
+			return "ACADEMY_RELEASE_INITIAL_PLAN/2" + model.record().substring("ACADEMY_RELEASE_INITIAL_PLAN/1".length())
+				+ "\t" + String.join("\t", price[5], price[6], price[7], price[8], price[9]);
+		}
+	}
 
 	static AcademyReleaseModelPlan require(Path program, Release release, Path versions) throws IOException
 	{
@@ -35,27 +47,39 @@ final class AcademyReleaseAdmission
 		if (!digest(raw).equals(release.admission())) { throw new IOException("ACADEMY_RELEASE_ADMISSION_PIN"); }
 		final String body = CombatTrainingCourseLedger.checked(raw);
 		final String[] fields = body.split("\t", -1);
-		final boolean factorized = fields[0].equals(MODEL_SCHEMA);
-		if (fields.length != 15 || !hash(fields[6]) || !hash(fields[7])
-			|| !body.equals(decision(release.programme(), release.ordinal(), release.trainer(), release.evaluator(),
-				release.plan(), fields[6], fields[7], factorized)))
+		final boolean initial = fields[0].equals(INITIAL_SCHEMA);
+		final boolean factorized = initial || fields[0].equals(MODEL_SCHEMA);
+		if (fields.length != (initial ? 18 : 15) || !hash(fields[6]) || !hash(fields[7])
+			|| !body.equals(initial ? initialDecision(release, fields[6], fields[7])
+				: decision(release.programme(), release.ordinal(), release.trainer(), release.evaluator(),
+					release.plan(), fields[6], fields[7], factorized)))
 		{ throw new IOException("ACADEMY_RELEASE_ADMISSION_GATES"); }
 		final String summary = read(requireArtifact(bank, release.plan(), ".plan.tsv"), ARTIFACT_LIMIT);
 		if (!digest(summary).equals(release.plan()) || factorized != AcademyReleaseModelPlan.isFactorized(summary))
 		{ throw new IOException("ACADEMY_RELEASE_ADMISSION_PLAN_SCHEMA"); }
-		requireArtifact(bank, fields[6], ".benchmark.tsv");
+		final Path benchmark = requireArtifact(bank, fields[6], ".benchmark.tsv");
 		requireArtifact(bank, fields[7], ".report.md");
 		final AcademyReleaseModelPlan model;
 		final AcademyInitialNativeLane072.Prepared nativeLane;
 		if (factorized)
 		{
 			model = AcademyReleaseModelPlan.inspect(bank.resolve(release.plan()), summary, release.plan(), release.inputs().stock(), release.boundary().index());
-			if (model.bounds() == null) { throw new IOException("ACADEMY_RELEASE_ADMISSION_OPEN_MODEL_WORKLOAD"); }
+			if (initial ? model.reservations() == null || model.bounds() != null : model.bounds() == null)
+			{ throw new IOException("ACADEMY_RELEASE_ADMISSION_OPEN_MODEL_WORKLOAD"); }
 			model.verifyBinaries(versions.resolve(model.engine()).resolve("GameServer.jar"), AcademyProgram070.pinnedTrainer(versions, model.trainer()));
 			nativeLane = AcademyInitialNativeLane072.approved(program, release.plan(), release.boundary().index());
 		}
 		else { model = null; nativeLane = null; }
 		final String family = family(bank.resolve(release.plan()), summary, nativeLane, versions);
+		String measured = null;
+		if (initial)
+		{
+			if (family == null || !family.startsWith(SUCCESSOR_SCHEMA + "\t") || !summary.startsWith(AcademyInitialReleaseWork072.PLAN + "\n"))
+			{ throw new IOException("ACADEMY_RELEASE_INITIAL_SCHEDULE_REQUIRED"); }
+			final String artifact = read(benchmark, 131072);
+			AcademyInitialReleaseWork072.verifyPrice(bank.resolve(release.plan()), model, family, artifact);
+			measured = artifact.lines().findFirst().orElseThrow();
+		}
 		for (String binary : List.of(release.trainer(), release.evaluator()).stream().distinct().toList())
 		{
 			final Path jar = AcademyProgram070.pinnedTrainer(versions, binary);
@@ -68,7 +92,7 @@ final class AcademyReleaseAdmission
 				{ throw new IOException("ACADEMY_RELEASE_ADMISSION_EXECUTOR"); }
 			}
 		}
-		return new Admitted(model, family);
+		return new Admitted(model, family, measured);
 	}
 
 	static String family(Path directory, String summary, AcademyInitialNativeLane072.Prepared nativeLane, Path versions) throws IOException
@@ -81,8 +105,11 @@ final class AcademyReleaseAdmission
 		final String pin = declarations.getFirst().substring(prefix.length());
 		final String raw = read(AcademyCampaign.plain(directory.resolve(FAMILY_FILE)), 1024);
 		final String[] fields = raw.stripTrailing().split("\t", -1);
+		final boolean continuation = fields.length == 13 && fields[0].equals(SUCCESSOR_SCHEMA);
 		if (!hash(pin) || !digest(raw).equals(pin) || !raw.equals(String.join("\t", fields) + "\n")
-			|| fields.length != 12 || !fields[0].equals(FAMILY_SCHEMA)
+			|| !continuation && (fields.length != 12 || !fields[0].equals(FAMILY_SCHEMA))
+			|| continuation && (!hash(fields[12]) || fields[12].equals(fields[1]))
+			|| !nativeLane.lane().recipeIndex().equals(continuation ? fields[12] : fields[1])
 			|| !java.util.Arrays.stream(fields, 1, 7).allMatch(AcademyReleaseAdmission::hash)
 			|| !fields[7].matches("[a-z][a-z0-9-]{0,39}") || !fields[8].matches("[a-z][a-z0-9-]{0,39}")
 			|| !fields[9].matches("[a-z][a-z0-9-]{0,39}") || fields[8].equals(fields[9])
@@ -117,12 +144,19 @@ final class AcademyReleaseAdmission
 		final String boundary = read(AcademyCampaign.plain(owner.resolve(closed[2]).resolve("summary.tsv")), 1024);
 		final String[] fields = CombatTrainingCourseLedger.checked(boundary).stripTrailing().split("\t", -1);
 		if (!digest(boundary).equals(closed[3]) || fields.length != 12 || !fields[0].equals("ACADEMY_INITIAL_FAMILY_BOUNDARY/2")
-			|| !fields[1].equals(schedule[2]) || !fields[2].equals(schedule[1]) || !fields[3].equals(schedule[6])
+			|| !fields[1].equals(schedule[2]) || !fields[2].equals(schedule.length == 13 ? schedule[12] : schedule[1]) || !fields[3].equals(schedule[6])
 			|| !fields[4].equals(schedule[4]) || !fields[5].equals(schedule[10]) || !fields[6].equals("COMPLETE") || !fields[7].equals("0")
 			|| !fields[8].matches("0|[1-9][0-9]{0,17}") || !fields[9].matches("0|[1-9][0-9]{0,4}")
 			|| Integer.parseInt(fields[9]) > Integer.parseInt(schedule[11])
 			|| !fields[10].equals("FAMILY_RESERVATIONS_TRAVERSED_OPEN_GATES_RETAINED") || !fields[11].equals("NO_COURSE_CREDIT"))
 		{ throw new IOException("ACADEMY_RELEASE_FAMILY_TERMINAL_BOUNDARY"); }
+	}
+
+	// A separate operator decision may authorize only the bounded first sweep. All seven release gates still apply.
+	private static String initialDecision(Release release, String benchmark, String report)
+	{
+		return String.join("\t", INITIAL_SCHEMA, release.programme(), Long.toString(release.ordinal()), release.trainer(),
+			release.evaluator(), release.plan(), benchmark, report, INITIAL_ONLY, GATES) + "\n";
 	}
 
 	static String decision(String programme, long ordinal, String trainer, String evaluator, String plan, String benchmark, String report)
