@@ -112,7 +112,16 @@ public final class PhantomTestDatabaseGuard
 		final String url = require(properties, "URL");
 		final String login = require(properties, "Login");
 		final String password = require(properties, "Password");
-		if (!TARGET_USER.equals(login))
+		final boolean isolated = PhantomIsolatedTestDatabase.USER.equals(login);
+		if (isolated)
+		{
+			if (!canonicalConfig.equals(localRoot.resolve(LOCAL_CONFIG_FILE)) || !PhantomIsolatedTestDatabase.URL.equals(url)
+				|| !"com.mysql.cj.jdbc.Driver".equals(driver))
+			{
+				throw new GuardException("Isolated TEST requires its exact local path, driver and JDBC URL.");
+			}
+		}
+		else if (!TARGET_USER.equals(login))
 		{
 			throw new GuardException("Dedicated test database username is required.");
 		}
@@ -134,11 +143,17 @@ public final class PhantomTestDatabaseGuard
 
 		requireFalse(properties, "TestDatabaseConnections");
 		requireFalse(properties, "BackupDatabase");
-		validateJdbcUrl(url);
+		// The isolated URL above must also contain exactly the two pinned Connector/J interceptors.
+		validateJdbcUrl(isolated ? PhantomIsolatedTestDatabase.BASE_URL : url, isolated ? PhantomIsolatedTestDatabase.DATABASE : TARGET_DATABASE);
 		return new ValidatedSettings(canonicalConfig, driver, url, login, password, maximumConnections);
 	}
 
 	public static JdbcTarget validateJdbcUrl(String jdbcUrl) throws GuardException
+	{
+		return validateJdbcUrl(jdbcUrl, TARGET_DATABASE);
+	}
+
+	private static JdbcTarget validateJdbcUrl(String jdbcUrl, String database) throws GuardException
 	{
 		if ((jdbcUrl == null) || jdbcUrl.isBlank())
 		{
@@ -202,7 +217,7 @@ public final class PhantomTestDatabaseGuard
 			throw new GuardException("Test database path encoding is invalid.", e);
 		}
 
-		final String expectedPath = "/" + TARGET_DATABASE;
+		final String expectedPath = "/" + database;
 		if ((rawPath == null) || rawPath.contains("%") || !expectedPath.equals(decodedPath) || !expectedPath.equals(rawPath))
 		{
 			throw new GuardException("JDBC URL must name the exact allowlisted test database.");
@@ -214,7 +229,7 @@ public final class PhantomTestDatabaseGuard
 		}
 
 		validateQuery(uri.getRawQuery());
-		return new JdbcTarget(transport, host, uri.getPort(), TARGET_DATABASE);
+		return new JdbcTarget(transport, host, uri.getPort(), database);
 	}
 
 	private static void validateQuery(String rawQuery) throws GuardException

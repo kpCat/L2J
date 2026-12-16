@@ -43,6 +43,20 @@ public final class PhantomJourney073Scenario
 {
 	private PhantomJourney073Scenario() { }
 
+	/** The paid fixture uses a real component row, the same legacy codec and one controlled Trainer spawn. */
+	public static void seedPaidJourney(long id, PhantomGoal root, Player player, PhantomProfileRepository profiles, L2jPhantomLearningJourney journey,
+		org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeSnapshot snapshot, Trainer trainer) throws Exception
+	{
+		final int npc = trainer.getId();
+		final var spawn = new SpawnFact(npc, 0, 0, trainer.getX(), trainer.getY(), trainer.getZ(), 1, 0, SpawnPointKind.EXACT, null, null, PhantomGameKnowledgeAuthority.SERVER_LOADER_FACT);
+		bind(snapshot, "_spawnFactsByNpc", Map.of(npc, List.of(spawn)));
+		check(journey.start(), "Paid journey did not start");
+		final var values = Map.of("class.id", (long) player.getActiveClass(), "class.index", 0L, "owner.object", (long) player.getObjectId(),
+			"owner.revision", root.revision(), "field.x", (long) player.getX(), "field.y", (long) player.getY(), "field.z", (long) player.getZ(), "field.instance", 0L,
+			"retry.after", System.currentTimeMillis() - 1000, "route.context", journey.routeContext(player, root));
+		profiles.insertComponent(id, PhantomAutonomousLearning.COMPONENT, 1, new PhantomGoalStateCodec().encode(failed(root, values, "learning.route.deadline")));
+	}
+
 	public static void run(long id, PhantomGoal root, Player player, Player elf, PhantomProfileRepository profiles, PhantomMaterializationService actors,
 		PhantomProgressionService progression, PhantomNavigationService navigation, L2jPhantomLearningJourney journey) throws Exception
 	{
@@ -230,7 +244,7 @@ public final class PhantomJourney073Scenario
 			1, 0, null, List.of(), null, "learning.autonomous", 600, 0, 0, 1, constraints, reason, 9);
 	}
 
-	private static void bind(L2jPhantomLearningJourney journey, String name, Object value) throws Exception
+	private static void bind(Object journey, String name, Object value) throws Exception
 	{
 		final var field = journey.getClass().getDeclaredField(name);
 		field.setAccessible(true);

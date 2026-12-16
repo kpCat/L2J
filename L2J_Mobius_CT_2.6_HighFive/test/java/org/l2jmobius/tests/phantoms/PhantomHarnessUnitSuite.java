@@ -98,6 +98,28 @@ public final class PhantomHarnessUnitSuite implements PhantomTestSuite
 			PhantomAssertions.assertFalse(settings.toString().contains(settings.password()), "Validated settings string leaked password.");
 		});
 		registry.add("config-wrong-user", context -> assertConfigRejected(context, "wrong-user", property("Login", "root")));
+		registry.add("isolated-test-exact-pair", _ ->
+		{
+			final Path local = Files.createDirectories(_unitDirectory.resolve(".phantom-local"));
+			final Path file = local.resolve("Database.test.ini");
+			final var properties = validProperties();
+			properties.setProperty("Login", PhantomIsolatedTestDatabase.USER);
+			properties.setProperty("URL", PhantomIsolatedTestDatabase.URL);
+			final var checked = PhantomTestDatabaseGuard.validate(_unitDirectory, writeProperties(file, properties));
+			PhantomAssertions.assertEquals(PhantomIsolatedTestDatabase.USER, checked.login(), "Isolated user mismatch");
+			assertUrlRejected(PhantomIsolatedTestDatabase.URL);
+			for (String url : List.of(PhantomIsolatedTestDatabase.BASE_URL, validProperties().getProperty("URL"),
+				PhantomIsolatedTestDatabase.URL.replace("073j", "131"), PhantomIsolatedTestDatabase.URL.replace("3308", "33331")))
+			{
+				properties.setProperty("URL", url);
+				writeProperties(file, properties);
+				PhantomAssertions.assertThrows(GuardException.class, () -> PhantomTestDatabaseGuard.validate(_unitDirectory, file), "Unpinned TEST destination accepted.");
+			}
+			properties.setProperty("URL", PhantomIsolatedTestDatabase.URL);
+			properties.setProperty("Login", PhantomTestDatabaseGuard.TARGET_USER);
+			writeProperties(file, properties);
+			PhantomAssertions.assertThrows(GuardException.class, () -> PhantomTestDatabaseGuard.validate(_unitDirectory, file), "Mixed TEST identities accepted.");
+		});
 		registry.add("exit-code-contract", _ ->
 		{
 			PhantomAssertions.assertEquals(1, PhantomTestLauncher.exitCodeFor(new AssertionError("failure")), "Assertion exit code mismatch.");

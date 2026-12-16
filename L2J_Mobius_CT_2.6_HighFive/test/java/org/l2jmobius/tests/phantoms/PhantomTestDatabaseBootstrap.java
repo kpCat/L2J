@@ -52,6 +52,10 @@ public final class PhantomTestDatabaseBootstrap
 		}
 		final Snapshot local = PhantomTestSchemaManifest.read(manifestFile);
 		PhantomTestSchemaManifest.requireExact(current, local);
+		if (PhantomIsolatedTestDatabase.USER.equals(settings.login()))
+		{
+			PhantomIsolatedTestDatabase.verify(settings, current);
+		}
 		DatabaseFactory.initFromConfig(settings.configFile().toString());
 		return new BootstrapResult(settings, current);
 	}

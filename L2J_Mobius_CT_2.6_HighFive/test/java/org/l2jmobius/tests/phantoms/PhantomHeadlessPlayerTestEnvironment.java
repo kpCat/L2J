@@ -144,6 +144,8 @@ public final class PhantomHeadlessPlayerTestEnvironment
 	private PhantomHeadlessPlayerFixture _primary;
 	private PhantomHeadlessPlayerFixture _observer;
 	private String _accountName;
+	private boolean _isolatedTest;
+	private boolean _insertedAccount;
 	private final Set<Integer> _ownedObjectIds = new HashSet<>();
 	private final Set<Integer> _additional058FixtureSlots = new HashSet<>();
 	private Set<Long> _environmentThreadIds = Set.of();
@@ -384,7 +386,8 @@ public final class PhantomHeadlessPlayerTestEnvironment
 		else
 		{
 			bootstrap = PhantomTestDatabaseBootstrap.initialize(context.moduleRoot(), Path.of(configProperty));
-			PhantomAssertions.assertEquals(PhantomTestDatabaseGuard.TARGET_USER, bootstrap.settings().login(), "Headless suite does not use the dedicated allowlisted user.");
+			final String expected = PhantomIsolatedTestDatabase.URL.equals(bootstrap.settings().url()) ? PhantomIsolatedTestDatabase.USER : PhantomTestDatabaseGuard.TARGET_USER;
+			PhantomAssertions.assertEquals(expected, bootstrap.settings().login(), "Headless suite does not use the dedicated allowlisted user.");
 		}
 
 		initializeOwnedPlayerInfrastructure();
@@ -454,6 +457,7 @@ public final class PhantomHeadlessPlayerTestEnvironment
 		}
 		final BootstrapResult bootstrap = initializeNativeInfrastructure(context, minimumSevenSignsFestivalManagerStartMillis);
 		_accountName = "phantom_t004_" + context.seed();
+		_isolatedTest = bootstrap != null && PhantomIsolatedTestDatabase.USER.equals(bootstrap.settings().login());
 		if (PhantomTask070Lane.enabled())
 		{
 			PhantomTask070Lane.validate(context.moduleRoot(), Path.of(System.getProperty("phantom.test.config", "")));
@@ -466,16 +470,29 @@ public final class PhantomHeadlessPlayerTestEnvironment
 				try (var rows = query.executeQuery()) { rows.next(); PhantomAssertions.assertEquals(0L, rows.getLong(1), "Own069 preserves an existing failed fixture; no implicit reseed."); }
 			}
 		}
-		cleanupOwnedFixtures();
+		if (_isolatedTest)
+		{
+			try (var connection = DatabaseFactory.getConnection())
+			{
+				PhantomAssertions.assertEquals(0L, count(connection, "SELECT COUNT(*) FROM accounts WHERE login=?", _accountName), "Existing TEST account");
+				PhantomAssertions.assertEquals(0L, count(connection, "SELECT COUNT(*) FROM characters WHERE account_name=?", _accountName), "Existing TEST characters");
+				for (String prefix : List.of("PhT004A", "PhT004B"))
+				{
+					PhantomAssertions.assertEquals(0L, count(connection, "SELECT COUNT(*) FROM characters WHERE char_name=?", prefix + stableSuffix(context.seed())), "Existing TEST name");
+				}
+			}
+		}
+		else { cleanupOwnedFixtures(); }
 		if (Boolean.getBoolean("phantom.test.freshIdentities059")) { reserveFreshFixtureIds059(context); }
 		insertOwnedAccount();
+		_insertedAccount = true;
 		_primary = createFixture("PhT004A" + stableSuffix(context.seed()), PRIMARY_ITEM_BASELINE);
 		_observer = createFixture("PhT004B" + stableSuffix(context.seed()), OBSERVER_ITEM_BASELINE);
 
 		stabilizeInfrastructureThreads();
 		_environmentThreadIds = liveNonDaemonThreadIds();
 		context.record("headless.database", owned026Enabled() ? System.getProperty("phantom.contract040.manifest") != null ? "l2jmobiush5_phantom_test_040t" : System.getProperty("phantom.contract039.manifest") != null ? "l2jmobiush5_localplay_contract039t" : System.getProperty("phantom.contract038.manifest") != null ? "l2jmobiush5_localplay_contract038t" : System.getProperty("phantom.contract037.manifest") != null ? "l2jmobiush5_localplay_contract037t" : System.getProperty("phantom.contract036.manifest") != null ? "l2jmobiush5_localplay_contract036t" : System.getProperty("phantom.contract035.manifest") != null ? "l2jmobiush5_localplay_contract035t" : System.getProperty("phantom.travel033r.manifest") != null ? "l2jmobiush5_localplay_travel033rt" : System.getProperty("phantom.contract032.manifest") != null ? "l2jmobiush5_localplay_contract032t" : System.getProperty("phantom.contract031.manifest") != null ? "l2jmobiush5_localplay_contract031t" : "l2jmobiush5_localplay_contract" + (System.getProperty("phantom.contract027.manifest") != null ? "027" : "026") + "a" : PhantomContracts025DatabaseLane.enabled() ? "l2jmobiush5_localplay_contract025b" : PhantomContracts024DatabaseLane.enabled()
-			? "l2jmobiush5_localplay_contract024a" : PhantomTestDatabaseGuard.TARGET_DATABASE);
+			? "l2jmobiush5_localplay_contract024a" : _isolatedTest ? PhantomIsolatedTestDatabase.DATABASE : PhantomTestDatabaseGuard.TARGET_DATABASE);
 		if (System.getProperty("phantom.contract041.manifest") != null)
 		{
 			context.record("headless.database", "l2jmobiush5_phantom_test_041t");
@@ -1007,6 +1024,7 @@ public final class PhantomHeadlessPlayerTestEnvironment
 
 	private void cleanupOwnedFixtures() throws Exception
 	{
+		if (_isolatedTest && !_insertedAccount) { return; }
 		final List<Integer> objectIds = new ArrayList<>();
 		try (Connection connection = DatabaseFactory.getConnection();
 			PreparedStatement statement = connection.prepareStatement(PhantomCampaign058DatabaseLane.enabled() ? "SELECT charId FROM characters c WHERE account_name=? AND NOT EXISTS (SELECT 1 FROM phantom_profiles p WHERE p.character_object_id=c.charId)" : "SELECT charId FROM characters WHERE account_name=?"))
@@ -1017,6 +1035,7 @@ public final class PhantomHeadlessPlayerTestEnvironment
 				while (result.next())
 				{
 					final int objectId = result.getInt(1);
+					if (_isolatedTest && !_ownedObjectIds.contains(objectId)) { throw new IllegalStateException("Unowned TEST character"); }
 					objectIds.add(objectId);
 					_ownedObjectIds.add(objectId);
 				}

@@ -72,6 +72,10 @@ public final class PhantomTestDatabaseProvisioner
 			Files.createDirectories(localDirectory);
 			try (PhantomProvisioningLock lock = PhantomProvisioningLock.acquire(lockFile))
 			{
+				if (Files.exists(configFile) && Files.readString(configFile).contains(PhantomIsolatedTestDatabase.USER))
+				{
+					throw new IllegalStateException("This checkout owns an isolated TEST. Destructive provisioning is disabled.");
+				}
 				AdminSettings admin = null;
 				boolean destructiveStarted = false;
 				boolean success = false;
