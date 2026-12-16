@@ -348,6 +348,18 @@
         882314.5631067961
       ],
       "sustainedWholeMixVerified": false,
+      "separateSensitivity": {
+        "mode": "INITIAL_RESERVATIONS_ONLY_NO_OVERRUN_OR_QUALIFICATION_ETA",
+        "retainedAndControlsUpper": 21327,
+        "familyWithRecoveryUpper": 29161,
+        "historyAndControlsJobsPerActiveHourAssumed": 206,
+        "activeHoursForFamiliesOverFourteenDays": 165.27087378640778,
+        "familyJobsPerActiveHourNeeded": 176.44367293469384,
+        "activeHoursSpareAtUniformHistoricalRate": 23.712621359223306,
+        "daysAtFamilyRate180": 13.829931342143116,
+        "daysAtFamilyRate160": 14.884655011124597,
+        "maxDaysSavedBySealedReuseAtHistoricalRate": 0.8704995954692557
+      },
       "qualifiedFullCourseEta": null,
       "unpriced": [
         "REFUSALS_BEYOND_RESERVES",
@@ -447,8 +459,8 @@
       "newClosures": 0
     },
     "handoff": {
-      "candidate": "role-application-072/pass2/PhantomCombatTrainer.jar",
-      "sha256": "15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c",
+      "candidate": "family-runtime-072/review/PhantomCombatTrainer.jar",
+      "sha256": "908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451",
       "classDeltaCount": 796,
       "reviewInventory": "c1d5f470f3c8b1bc76e854ccf2b5e113aac8cff37447d216a6d106c3e70f7d12",
       "compatibilityReview": {
@@ -466,9 +478,9 @@
           ],
           "stderrSHA256": "684ea4276d09c624def3a00d2d2fe3b515c9e40bcef8741f61f5b15b74001a03"
         },
-        "nameList": "successor-plan-072/review-15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c.txt",
+        "nameList": "successor-plan-072/review-908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451.txt",
         "deltaTable": "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.compatibility.tsv",
-        "deltaTableUtf8LfSHA256": "739731271b5d78f89aca07bd0a4cf38d356b7b84498572d02ef9a61e98b6f223",
+        "deltaTableUtf8LfSHA256": "0e84693050b2bb9cf61ebbfb7f1f1076b0d495354719f3ef4ee0b7b0654f44eb",
         "assignment": "BY_CLASS_NAME_EXACT_AND_JAR_SHA256",
         "unchangedEntries": 383,
         "addedClasses": 757,
@@ -478,7 +490,8 @@
         "player": 25,
         "changedFromRejected": [
           "org/l2jmobius/gameserver/phantoms/player/AcademyActors$7.class",
-          "org/l2jmobius/gameserver/phantoms/combat/AcademyTransientInventory072Checks.class"
+          "org/l2jmobius/gameserver/phantoms/combat/AcademyTransientInventory072Checks.class",
+          "org/l2jmobius/gameserver/phantoms/combat/AcademyFamilyOutcome072.class"
         ],
         "mixedClasspathAllowed": false,
         "dropInAbiExit": 1,
@@ -498,6 +511,7 @@
         "distinctDirectReferencesToFamilyDeclarations": 218,
         "fullRouteLinkageVerified": false,
         "courseReward": {
+          "trainer": "15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c",
           "nativeExit": 0,
           "wallCpuSeconds": [
             50.4565823,
@@ -512,16 +526,17 @@
         "successorPreview": {
           "exit": 0,
           "wallCpuSeconds": [
-            50.2080457,
-            48.546875
+            45.9590368,
+            45.34375
           ],
-          "stdoutSHA256": "fc7db9a033e39d70412fa333d0d0e877a899bf587188190caa0d178f373d947a",
+          "stdoutSHA256": "24b58c10c9fbd4ce741333f6cd8a318bca4f4f9176972966e56d334d087ed921",
           "approved": false
         },
         "releasePin": null,
         "authorityPin": null,
         "admissionPin": null,
         "familyReward": {
+          "trainer": "15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c",
           "nativeExit": 0,
           "wallCpuSeconds": [
             75.7378144,
@@ -533,8 +548,124 @@
           "courseReceipts": 0,
           "stdoutSHA256": "c150114d70979649bdb86294c80fc916da86b0d9222ff59cc905f14601a01077"
         },
-        "directReferenceEvidence": "role-application-072/audit/compare.log",
-        "directReferenceSHA256": "b2b44651eb4ebc453657003850e7c28bcc57deba1148bd011623deaf7793007e"
+        "directReferenceEvidence": "family-runtime-072/audit/trace.log",
+        "directReferenceSHA256": "87842086105c43a76d4540a3fed5d1d7cd063ab00242f3dfd9ea4591c03c6d7f",
+        "guardedCandidate": {
+          "file": "role-application-072/pass2/PhantomCombatTrainer.jar",
+          "sha256": "15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c",
+          "problem": "GUARDED_REWARD_PREVENTED_FAMILY_DISPATCH_BYTE_MATCH",
+          "deltaTableUtf8LfSHA256": "739731271b5d78f89aca07bd0a4cf38d356b7b84498572d02ef9a61e98b6f223",
+          "successorPreview": {
+            "exit": 0,
+            "wallCpuSeconds": [
+              50.2080457,
+              48.546875
+            ],
+            "stdoutSHA256": "fc7db9a033e39d70412fa333d0d0e877a899bf587188190caa0d178f373d947a",
+            "approved": false
+          }
+        },
+        "staticCourseReview": {
+          "entryPoints": [
+            "AcademyCampaign.main",
+            "AcademyProgram070.inspectReleaseExecution",
+            "AcademyProgram070.applyRelease"
+          ],
+          "methods": 15360,
+          "reached": 5847,
+          "possibleFamilyReferences": 60,
+          "groups": {
+            "rollFit": 10,
+            "activeStats": 3,
+            "reflection": 2,
+            "auditRead": 3,
+            "continuous": 1,
+            "other": 6,
+            "actors": 2,
+            "projection": 20,
+            "castTiming": 5,
+            "initial": 6,
+            "opening": 2
+          },
+          "runtimeCoverage": "REPRESENTATIVE_ONLY"
+        },
+        "dispatcherReview": {
+          "checked": 149,
+          "byteIdentical": 148,
+          "guardOnly": "AcademyActors$7.calculateRewards",
+          "familyOnlyOptIn": true,
+          "disabledRejected": true,
+          "reversedRejected": true,
+          "exit": 0,
+          "wallCpuSeconds": [
+            11.2002542,
+            10.859375
+          ],
+          "stdoutSHA256": "ddf12520086c5e9699afd47686483c03899e448d6a81a37741d499b575c0ac5f",
+          "fitReplayActions": 233,
+          "qualifiedRoles": 0,
+          "issued": 0
+        },
+        "familyPractice": {
+          "fixture": "2660a627553127c20169ed96a4be91de0c73072c2f7a5eb33e4dec3063d1fe47",
+          "role": "STOCK",
+          "result": "TIMEOUT",
+          "actions": 47,
+          "dispatches": 55,
+          "candidateDispatches": 0,
+          "elapsedMs": 12093,
+          "credit": "NONE",
+          "nativeExit": 0,
+          "wallCpuSeconds": [
+            70.4379209,
+            49.671875
+          ],
+          "stdoutSHA256": "1ea1352bcb21f35f2e3b61b94ed6733f4cadce803b6aecec58a63975951252be"
+        },
+        "courseRuntime": {
+          "scheduleOnly": true,
+          "classpath": "COURSE_ENGINE_CANDIDATE_QA_DEPENDENCIES_GAME",
+          "queuedShards": 10,
+          "retainedContinuations": 64,
+          "independentControls": 26,
+          "controlEpisodes": 0,
+          "firstAttempt": "REJECTED_MISSING_STATUS_ACQUISITION",
+          "firstStdoutSHA256": "5b9775a269c7301253d3b10228dfd55f15e4e006f0b488d9fbad37b696901fe8",
+          "nativeExit": 0,
+          "wallCpuSeconds": [
+            65.767965,
+            53.53125
+          ],
+          "stdoutSHA256": "06d8ecb5c3024afa4d5b0a77b8e2f576e8c0f459b6675a1b36bfdc5c3c627a57",
+          "scenes": [
+            {
+              "fixture": "aca646b122688a0b61d444f3a4f816832b56d4797dcbfbb3b5b795302d69394d",
+              "outcome": "TIMEOUT",
+              "actions": 14,
+              "atoms": 0,
+              "ms": 12028
+            },
+            {
+              "fixture": "935fa864488ab361b8acdc573c1465a2bbbddca3b00dc4a2f3a05d3577cd0272",
+              "outcome": "UNSUPPORTED_EXACT_STATUS_ACQUISITION_NO_MATERIALIZED_ACQUISITION_SOURCE",
+              "actions": 0,
+              "atoms": 0,
+              "ms": 0
+            },
+            {
+              "fixture": "67c515936acbc49a94a9dd5220f06d4148a63b0c3482bdb9f88153ae9bb0d935",
+              "outcome": "MEASURED",
+              "actions": 0,
+              "atoms": 4,
+              "ms": 25
+            }
+          ],
+          "idleAfterEach": true,
+          "dbFree": true,
+          "courseReceipts": 0,
+          "verifiedRows": 0,
+          "closures": 0
+        }
       },
       "previousReaderPreviewOnly": {
         "candidate": "family-outcomes-072/PhantomCombatTrainer.jar",

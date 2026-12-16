@@ -1,6 +1,153 @@
 # PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072
 
-## Проверка двух кандидатов и применение обученной роли
+## Материалы для отдельного решения о совместимости 072
+
+**Выбрана 071, курс остановлен на COURSE_NATIVE_QUARANTINE_LIMIT. Запуска и переключения нет.** Статус `MODEL_READY_BUDGET_NOT_PROVEN`. Проверена возможность работы двух изолированных профилей. Смешивание классов между выпусками исключено. Приведённые ниже материалы не содержат разрешения оператора.
+
+### D1–D3. Объём и бюджет первого прохода
+
+[Машинный план](./PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.workload.json) содержит разделы `successorProjection.plan`, `nativeCost`, `performance.separateSensitivity` и `handoff.compatibilityReview`. Сохранены 319 108 ID, в том числе 310 397 входов модели и 8 711 сравнений, 103 профессии, 4 271 пара класса и уровня от 1 до 85, весь перечень механизмов и режимов 068 из следующего раздела отчёта. Результат проверки планировщика на историческом движке совпал с проекцией во всех десяти разделах. Вместо 318 972 индивидуальных назначений получены 64 продолжения и 26 неизменённых независимых BLIND. Для основной работы предусмотрено 616 семейных маршрутов. Сокращение очереди не даёт автоматического закрытия ни одного ID.
+
+При 206 работах за активный час и доступности 80% первый проход с раздельными резервами стоит 31 625–50 488 работ или 8,00–12,76 суток. При допустимом повторном использовании закреплённых доказательств это 28 193–47 045 или 7,13–11,89 суток. Разница верхних оценок составляет 3 443 работы или около 20,9 календарного часа. Независимые наблюдения и исходные контроли сохраняются. До нижней оценки за семь суток не хватает 507 работ.
+
+Из 268,8 активного часа за 14 суток до 103,53 часа займут 21 327 работ по продолжениям и контролям при прежнем темпе. Для оставшихся 29 161 семейных работ с подготовкой и восстановлением требуется не менее 176,45 работы в час с учётом округления вверх. При темпе семейной части 180 получается 13,83 суток, при 160 уже 14,88. Если обе части выдерживают 206, запас составляет 23,71 активного часа. Это проверка чувствительности к темпу. Смешанный FIT показал 13 нативных попыток за 226,779 с с холодным запуском и двумя дополнительными подготовками, 206,37 попытки в час. Полный темп QUAL и BLIND, дополнительные отказы сверх резервов, повторное открытие задач и переоценка модели не измерены. Срок полной квалификации и фактическое ускорение всего курса пока неизвестны.
+
+### D4. Перенос квалифицированной роли
+
+Первое предложение `c25feef5` исключено из рассмотрения из-за воспроизведённого `NoSuchMethodError` на историческом движке. Промежуточный `15720c90` исправил вызов награды, но добавленная проверка в `AcademyActors$7.calculateRewards` нарушила побайтовое сравнение с закреплённым семейным evaluator. Даже квалифицированная роль всегда получала бы STOCK.
+
+В новом кандидате изменён только `AcademyFamilyOutcome072.class` относительно 15720c90. Проверка охватывает 149 классов с учётом вложенных, акторов, выбора действий, вариантов ролей и оценки вместо прежних 98. У 148 классов совпадают байты. Для единственного отличия в подклассе Monster проверяется весь класс, полученный добавлением раннего выхода при выключенном временном инвентаре к исходному обработчику. JDK 25 приводит константы обеих сторон к одному порядку. Полученные для сравнения байты не загружаются и не публикуются. Этот переход разрешён внутри диспетчера только для изолированного профиля с включённым временным инвентарём. Отдельно проверены отказ при выключенном флаге и отказ при обратной замене. Точные привязки движка, данных, геометрии, профиля, оценщика, контекста и независимых фаз обязательны.
+
+| Проверка на 908f6c63, один CPU BelowNormal | Wall / CPU, с | Наблюдение |
+| --- | ---: | --- |
+| Чтение и применение на неполном банке | 11,200 / 10,859 | 22 из 616 семейств в прочитанном фрагменте, 7 FIT, 6 ролей для 74 122 ID, 223 входа FIT. Повторно прочитаны 233 действия в двух рейдах с охраной и без. Дубликат и исчерпанный резерв отклонены. Выдано 0 ролей. |
+| Отдельная нативная практика FIT | 70,438 / 49,672 | Обычный рейд без охраны, вызван призыв. Штатная роль, 47 действий, 55 вызовов стороны, 0 вызовов кандидата. Штатное окончание по таймеру через 12 093 мс. |
+| Предварительное чтение преемника | 45,959 / 45,344 | Первый раздел 0, всего 10. Требуется терминал семейной очереди перед точными продолжениями. Получено `approved=false`. |
+| Исторический движок, три сцены после восстановления очереди | 65,768 / 53,531 | Групповой бой по таймеру с 14 действиями. Отказ подготовки статуса без измерений. Следом получен MEASURED с четырьмя наблюдениями эффекта. Проверены освобождение акторов после каждой сцены и отсутствие БД. |
+
+Все четыре процесса завершились с кодом 0. Начальная проба с ошибочным ожиданием измерения для `935fa864…` отклонена. Нативный ответ `UNSUPPORTED_EXACT_STATUS_ACQUISITION_NO_MATERIALIZED_ACQUISITION_SOURCE` воспроизведён в отдельной проверке с требованием нулевых наблюдений. Условие остаётся нерешённым. Для следующей сцены `67c51593…` проверены именно эффекты, поскольку Scenario066 не записывает журнал действий для компонентного результата. Это проверка в одной JVM, без записи результата через рабочий координатор. Исходные BLIND не исполнялись. Новых квитанций, verified rows, квалифицированных ролей и закрытий нет.
+
+### D5. Точные материалы для оператора
+
+[Поимённая таблица](./PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.compatibility.tsv) содержит операцию, путь и SHA каждого класса для четырёх JAR. В `entry` перечислены 796 элементов по порядку. Добавлено 757, изменено 39, удалено 0. Вне дельты 383 побайтовых совпадения. Полный перечень с одним именем на строку и конечным LF независимо совпал с выводом `--inspect-successor`. Классы предыдущих предложений приведены для диагностики.
+
+| Что проверено | SHA-256 |
+| --- | --- |
+| Выбранный trainer и evaluator 071 | `c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06` |
+| Отклонённый c25feef5 | `c25feef5c7844d904cb4695f5060f1536df8ddc0867b941546d0d1785549d682` |
+| Промежуточный 15720c90, исключён из предлагаемого перехода | `15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c` |
+| **Кандидат 072 для отдельного решения** | `908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451` |
+| Перечень 796 имён, UTF-8 LF | `c1d5f470f3c8b1bc76e854ccf2b5e113aac8cff37447d216a6d106c3e70f7d12` |
+| TSV с четырьмя столбцами хешей, UTF-8 LF | `0e84693050b2bb9cf61ebbfb7f1f1076b0d495354719f3ef4ee0b7b0654f44eb` |
+| План начальных резервов | `0195ee2bed70dabe6171de0274cc45a049b7952232bcf7384179eb6b21ae334c` |
+| Индекс проекции, в рабочую программу не установлен | `87d6a0a86168a40f14bb6878e0d0c1477a9917ea988d5c5ae400c716204d5f7a` |
+
+Для **обеих** ролей при переходе с c3ea6d9e на 908f6c63 отдельно рассматриваются одинаковые множества из 796 имён. Для истории сохраняется старый evaluator. Разные JAR имеют один перечень имён, поэтому существенна пара из полного SHA JAR и SHA списка. В `AcademyReleaseAuthority` проверяются отдельные `trainerDelta` и `evaluatorDelta`, а также точные `Release.pin()` предшественника и преемника. SHA JAR не заменяет эти pins. Подтверждение совместимости не разрешает установку. Полная запись зависит от принятой границы, manifest, плана и независимого допуска K0–K6. Код authority не менялся. Release, authority, admission и намерение переключения не создавались.
+
+**Ограничение совместимости.** У строгой проверки взаимозаменяемости код 1. Из 463 прежних неприватных членов изменились две сигнатуры уровня пакета, `AcademyNpcSupport068.measure` и `AcademyProgram070.prepareSegment`. Вызывающие классы обновлены. Ссылок на 60 удалённых дескрипторов, включая приватные, не обнаружено. У полного JAR на движке семейного обучения jdeps не нашёл отсутствующих типов, на движке 071 осталось 28 ссылок на 7 отсутствующих типов. Проверены две отдельные JVM с исходными наборами данных. Передавать старому движку семейные флаги нельзя.
+
+При анализе 218 прямых пар метода и символа отдельный обход от `AcademyCampaign.main`, `inspectReleaseExecution` и `applyRelease` достиг 5 847 из 15 360 методов. Учтены инициализация классов, ссылки из invokedynamic и возможные обратные вызовы созданных объектов, включая награду. Проверены следующие группы из 60 возможных путей к новым объявлениям движка.
+
+| Путей | Условие на историческом профиле |
+| ---: | --- |
+| 10 | В закреплённом плане отсутствует roll-fit.tsv. |
+| 20 | В обычном вызове эпизода отсутствуют контексты тактической проекции и подготовки. |
+| 11 | Проверки доступности функций статистик, отражения, длительности и времени каста возвращают отказ или пустой прогноз, если метода нет. |
+| 3 | Без префикса basicAudit проверка аудита пропускается. |
+| 2 | Временный инвентарь у исторического актора выключен. |
+| 6 | Начальный семейный курс и расширенный аудит не включены в историческом процессе. |
+| 2 | Консервативный обход включает evaluate при чтении статистик открывающего действия. |
+| 6 | Остальные обращения зависят от аудита, доступности модели статистик, длительности, численного прогноза или временного инвентаря. |
+
+Обход учитывает обе ветви условий, возможны неучтённые динамические вызовы. Он не доказывает исполнимость каждого варианта сцены. Конкретные пути сохранены в `family-runtime-072/audit/trace.log`, контрольные суммы и результаты проверок находятся в JSON.
+
+### D6. Готовность и сохранность
+
+| Gate | Состояние на момент проверки |
+| --- | --- |
+| K0 | Локальный 1c826d6f9d36dabad14b530357a1ea68088e561d совпал с FETCH_HEAD. Предок 1bfcaea подтверждён. Не изменены рабочие index, executor071, manifest, status, terminal и ACADEMY-PROGRESS.html. |
+| K1 | Карта всего каталога сохранена. Ни один из 26 исходных BLIND не использовался в пробах. |
+| K2 | Использованы прежние доказательства формул и читателя. Для текущего кандидата добавлена проверка условий переноса и отказа на двух профилях. Неизвестное остаётся на штатной политике. |
+| K3 | Проверена полная сумма резервов и её чувствительность к двум темпам. На 14 суток расчёт первого прохода укладывается при указанных предпосылках. |
+| K4 | Подтверждены чтение неполного банка, отказ без выдачи роли и следующая нативная сцена. Положительного применения роли, прошедшей FIT, QUAL и BLIND, пока не наблюдалось. Итог 616 семейств должен накопиться в самом обучении. |
+| K5 | Проверены очередь проекции и привязки. Материалы для оператора готовы. Самостоятельное подтверждение совместимости и допуск к переходу отсутствуют. |
+| K6 | JDK 25, изолированная сборка Ant, jar --validate, один worker и один логический CPU BelowNormal. Сохранён governor. Сценарный бюджет отличается от подтверждённого срока всей квалификации. |
+| K7 | BLOCKED. Передачи lease, STOP, записи в learned и запуска 072 нет. Игровой потребитель OFF, NO_DEPLOY. Серверы и SQL не запускались. Bartz061, георазведка, V1 и V2 не затронуты. 073 не начата. |
+
+В двух принятых сегментах остаются 11 507 работ, 40 закрытий, 98 частичных состояний, 424 строки и 14 конфликтов. Проекция с 3 069 событиями карантинного сегмента даёт 41 закрытие, 63 FIT и 1 QUAL, 526 строк и 21 конфликт. Активных BLIND в проекции 0. Результат проекции нельзя выдавать за рабочий индекс. Историческая причина остановки связана с двумя прерываниями очистки. Отказ в получении статуса в пробе не является таким прерыванием.
+
+### Воспроизведение и публикация
+
+Использованы только маркированные каталоги. Для сборки в отдельном `review` взяты приватные копии GameServer.jar и academy-deps и один файл AcademyFamilyOutcome072.java. Для проверки очереди в отдельном scratch находились копии game, geo из 070 и 10 файлов catalogue из программы строго по `shards.tsv` плана. Проверочный класс очереди не входит в JAR. Ниже приведены параметры процессов без обёртки приоритета, измерения времени и перенаправления журналов. Сборку воспроизводят в новом свободном каталоге.
+
+```powershell
+$runtime = 'L2J_Mobius_CT_2.6_HighFive/tools/phantom-runtime'
+$combat = "$runtime/combat-training/org/l2jmobius/gameserver/phantoms/combat"
+$report = 'L2J_Mobius_CT_2.6_HighFive/docs/phantoms/reports/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.md'
+$base = 'D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072'
+$shadow = "$base/family-runtime-072"
+$fix = "$shadow/review"
+$familyRoot = "$base/adaptive-discovery-admission"
+$engine = "$familyRoot/inventory-transaction-proof/GameServer.jar"
+$worker = 'D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-AUTONOMOUS-FULL-CURRICULUM-070/run070'
+$previous = "$worker/versions/c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06/PhantomCombatTrainer.jar"
+$rejected = "$base/role-application-072/PhantomCombatTrainer.jar"
+$sourceJar = "$base/role-application-072/pass2/PhantomCombatTrainer.jar"
+$candidate = "$fix/PhantomCombatTrainer.jar"
+$list = "$base/successor-plan-072/review-15720c90585854fd665018813dab2940b85d33118191d9509d9d3b089656937c.txt"
+$package = 'org.l2jmobius.gameserver.phantoms.combat'
+ant -f "$runtime/Academy070Build.xml" "-Dacademy.run=$fix" "-Dacademy.oldTrainer=$sourceJar" compile
+jar --validate --file $candidate
+javac -J-XX:ActiveProcessorCount=1 -encoding UTF-8 --release 25 -d "$shadow/audit" "$runtime/AcademyCompatibilityReview072.java"
+java -XX:ActiveProcessorCount=1 -XX:-UsePerfData "-Djava.io.tmpdir=$shadow" -cp "$shadow/audit" AcademyCompatibilityReview072 $previous $rejected $sourceJar $list "$worker/GameServer.jar" $engine $candidate
+foreach ($j in @("$worker/GameServer.jar",$engine)) {
+    jdeps -J-XX:ActiveProcessorCount=1 --multi-release 25 --missing-deps -cp "$j;$worker/academy-deps/*" $candidate
+}
+javac -J-XX:ActiveProcessorCount=1 -encoding UTF-8 --release 25 -d "$shadow/checks" -classpath "$worker/GameServer.jar;$candidate;$worker/academy-deps/*" "$runtime/AcademyCourseRuntime072Checks.java"
+$common = @('-XX:ActiveProcessorCount=1','-XX:-UsePerfData','-Xmx2g',"-Djava.io.tmpdir=$shadow",'-Dphantom.academy.standalone=true')
+$family = $common + @('-Dphantom.academy.basicAudit=true','-Dphantom.academy.componentTrace=true','-Dphantom.academy.transientInventory=true','-cp',"$candidate;$engine;$familyRoot/academy-deps/*;$familyRoot/game")
+Push-Location "$familyRoot/game"
+java @family "$package.AcademyFamilyOutcome072" --review-application $familyRoot $familyRoot/retired-successor-v2/initial-family-schedule.tsv 46fb47228a9ec189fc9c9d79694b4edeaf4cb1c25e387fbf170aa85654d22591 $familyRoot/release-restart-reader 1af8dc6a3571ad23ced33f28471a0eb78bdc7d4ddf811b40feb6f8cfc437a122 $familyRoot/successor-roles-read 2a5a6c307e3af853106d31950bc56296387952db80265ba53e03a81505f8c1b6
+java @family "$package.AcademyFamilyOutcome072" --exercise-fit $familyRoot $familyRoot/retired-successor-v2/initial-family-schedule.tsv 46fb47228a9ec189fc9c9d79694b4edeaf4cb1c25e387fbf170aa85654d22591 $familyRoot/release-restart-reader 1af8dc6a3571ad23ced33f28471a0eb78bdc7d4ddf811b40feb6f8cfc437a122 $familyRoot/successor-roles-read 2a5a6c307e3af853106d31950bc56296387952db80265ba53e03a81505f8c1b6
+java @family "$package.AcademyInitialNativeLane072" --inspect-successor $familyRoot D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/successor-plan-072 0195ee2bed70dabe6171de0274cc45a049b7952232bcf7384179eb6b21ae334c D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/retired-boundary-072/release-partial/projection 87d6a0a86168a40f14bb6878e0d0c1477a9917ea988d5c5ae400c716204d5f7a $worker
+Pop-Location
+Push-Location "$shadow/game"
+java @common -cp "$worker/GameServer.jar;$candidate;$shadow/checks;$worker/academy-deps/*;$shadow/game" "$package.AcademyCourseRuntime072Checks" $shadow D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/successor-plan-072 D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/retired-boundary-072 908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451
+Pop-Location
+```
+
+Проверены SHA 21 файла доказательств и рабочих привязок, отдельно проверены JAR, перечень имён и согласованность бюджета. В `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/` создано около 259 МБ за этот срез. После сверки канонических путей, маркеров, отсутствия reparse points, процессов Java и открытых файлов удалено 254 623 155 байт. В `family-runtime-072` оставлено 4 216 991 байт с кандидатом, трассой зависимостей, исходными отказами и короткими доказательствами. В `successor-plan-072` оставлен новый перечень 63 875 байт. Остальные ранее накопленные данные сохранены. Тестовые процессы завершены. Замены живых данных не было, backup не требовался, блокеров уборки нет.
+
+Mojibake-маркеры в изменённых файлах проверены.
+
+Escaped Cyrillic в изменённых файлах проверены отдельно, включая XML.
+
+Git разрешён владельцем и LIVE_AND_GIT.md только для адресного контроля и обычной публикации в feature/phantom-world. Итоговый SHA сверяется отдельным ls-remote и сообщается после публикации.
+
+```powershell
+$files = @("$combat/AcademyFamilyOutcome072.java","$runtime/AcademyCompatibilityReview072.java","$runtime/AcademyCourseRuntime072Checks.java",$report.Replace('.md','.compatibility.tsv'),$report,$report.Replace('.md','.workload.json'))
+git symbolic-ref --short HEAD
+git rev-parse HEAD
+git status --short -- $combat "$runtime/Invoke-CombatAcademy070.ps1" $report $report.Replace('.md','.workload.json') "$runtime/AcademyCompatibilityReview072.java"
+git status --short -- $files
+git diff --no-renames --cached --name-only
+git diff -- "$combat/AcademyFamilyOutcome072.java"
+git fetch --no-tags origin refs/heads/feature/phantom-world
+git rev-parse HEAD FETCH_HEAD
+git merge-base --is-ancestor 1bfcaea1108fe6e52cac8805c52bd90731e06b32 FETCH_HEAD
+git -c core.whitespace=cr-at-eol diff --stat -- $files
+git -c core.whitespace=cr-at-eol diff --check -- $files
+git -c core.safecrlf=false add -- $files
+git -c core.whitespace=cr-at-eol diff --cached --check -- $files
+git diff --no-renames --cached --name-only
+git -c core.safecrlf=false commit --only -m 'Academy 072: verify the guarded family dispatcher and historical native queue' -- $files
+git push origin HEAD:feature/phantom-world
+git ls-remote --exit-code origin refs/heads/feature/phantom-world
+git rev-parse HEAD
+git status --short -- $files
+```
+
+## Историческая проверка двух кандидатов и применения роли до 908f6c63
 
 **MODEL_READY_BUDGET_NOT_PROVEN. Выбрана 071. Обучение остановлено на COURSE_NATIVE_QUARANTINE_LIMIT.** На входе этого среза работавшего владельца 071 уже не было. Перезапуск перебора, STOP, установка проекции, передача lease и запуск 072 не выполнялись. Для решения оператора подготовлены [поимённое сравнение классов](./PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.compatibility.tsv) и [машинный план](./PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.workload.json), разделы `successorProjection.handoff.compatibilityReview` и `familyDelivery`. Предыдущие срезы ниже исторические.
 
