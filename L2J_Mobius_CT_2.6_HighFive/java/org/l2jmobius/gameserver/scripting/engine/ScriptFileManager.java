@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Set;
 
 import javax.tools.FileObject;
+import javax.tools.ForwardingJavaFileManager;
 import javax.tools.JavaFileObject;
 import javax.tools.JavaFileObject.Kind;
 import javax.tools.StandardJavaFileManager;
@@ -37,13 +38,14 @@ import javax.tools.StandardJavaFileManager;
 /**
  * @author HorridoJoho, Mobius
  */
-public class ScriptFileManager implements StandardJavaFileManager
+public class ScriptFileManager extends ForwardingJavaFileManager<StandardJavaFileManager> implements StandardJavaFileManager
 {
 	private final StandardJavaFileManager _wrapped;
 	private final List<ScriptClassData> _classOutputs = new LinkedList<>();
 	
 	public ScriptFileManager(StandardJavaFileManager wrapped)
 	{
+		super(wrapped);
 		_wrapped = wrapped;
 	}
 	
