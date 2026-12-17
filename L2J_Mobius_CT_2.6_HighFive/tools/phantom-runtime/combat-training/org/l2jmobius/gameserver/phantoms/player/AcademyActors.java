@@ -1941,7 +1941,19 @@ public final class AcademyActors implements AutoCloseable
 		final var scope = owner.scope;
 		try
 		{
-			scope.drainAndSeal(drainDeadline);
+			try { scope.drainAndSeal(drainDeadline); }
+			catch (RuntimeException failure)
+			{
+				// A failed owner has already stopped accepting work. Keep its first incident ahead
+				// of secondary world/instance failures in the bounded quarantine diagnostic.
+				final var incident = scope.firstNativeIncident();
+				if (incident == null) { throw failure; }
+				final var summon = player.getSummon();
+				final String detail = incident.detail();
+				throw new CleanupFailure("ACADEMY_NATIVE_INCIDENT owner=" + player.getObjectId()
+					+ " summon=" + (summon == null ? "-" : summon.getId()) + " "
+					+ detail.substring(0, Math.min(1200, detail.length())), failure);
+			}
 			if (!scope.sealed() || scope.outstanding() != 0 || scope.pendingTimers() != 0) { throw new IllegalStateException("ACADEMY_NATIVE_WORK_REMAINS"); }
 			// A cast already executing at abortAttack/abortCast may have published its summon during the drain.
 			if (player.getSummon() != null) { retireSummon(player); }

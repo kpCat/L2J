@@ -139,7 +139,7 @@ function Segment-TrainerPin([string]$Manifest, $Expected) {
 }
 
 function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Index) {
-    if ($Output.Count -lt 1 -or $Output.Count -gt 3) { throw 'Проверяющий процесс вернул неизвестный набор записей запуска.' }
+    if ($Output.Count -lt 1 -or $Output.Count -gt 4) { throw 'Проверяющий процесс вернул неизвестный набор записей запуска.' }
     $fields = $Output[0].Split([char]9)
     if ($fields.Count -ne 11 -or $fields[0] -cne 'ACADEMY_RELEASE_EXECUTION/3' -or $fields[6] -cne $Index -or
         $fields[7] -cne $Segment -or $fields[10] -cnotmatch '^[1-9][0-9]{0,18}$' -or
@@ -153,7 +153,7 @@ function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Ind
         $measured = $model.Count -eq 24 -and $model[0] -ceq 'ACADEMY_RELEASE_INITIAL_PLAN/2'
         $initial = $measured -or ($model.Count -eq 19 -and $model[0] -ceq 'ACADEMY_RELEASE_INITIAL_PLAN/1')
         if ($Segment -cne '-' -or (!$initial -and ($model.Count -ne 17 -or $model[0] -cne 'ACADEMY_RELEASE_MODEL_PLAN/1')) -or
-            ($initial -and ($Output.Count -ne 3 -or $model[17] -cnotmatch '^[1-9][0-9]{0,7}$' -or $model[18] -cne 'QUALIFIED_ETA_UNAVAILABLE')) -or
+            ($initial -and ($Output.Count -lt 3 -or $model[17] -cnotmatch '^[1-9][0-9]{0,7}$' -or $model[18] -cne 'QUALIFIED_ETA_UNAVAILABLE')) -or
             @($model[1..5] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count -or
             $model[6] -cnotmatch '^ACADEMY_MECHANISTIC_MODEL/[1-9][0-9]{0,7}$' -or
             @($model[7..16] | Where-Object {$_ -cnotmatch '^(0|[1-9][0-9]{0,18})$'}).Count) {
@@ -182,10 +182,19 @@ function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Ind
             }
         }
     }
-    if ($Output.Count -eq 3) {
+    if ($Output.Count -ge 3) {
         $execution.familySchedule = Read-FamilySchedule $Output[2]
         if ($initial -ne ($execution.familySchedule.recipeIndex -cne $execution.familySchedule.index)) { throw 'Не совпадает версия плана и очередь.' }
         if ($execution.familySchedule.index -cne $execution.modelPlan.baseline) { throw 'Семейная очередь закреплена за другой границей плана.' }
+    }
+    if ($Output.Count -eq 4) {
+        $origin = $Output[3].Split([char]9)
+        if (!$measured -or $origin.Count -ne 3 -or $origin[0] -cne 'ACADEMY_COMPLETED_FAMILY/1' -or
+            $origin[1] -cnotmatch '^[a-f0-9]{64}$' -or $origin[2] -cnotmatch '^[a-f0-9]{64}$' -or
+            $origin[1] -ceq $execution.selection -or $origin[2] -ceq $execution.trainer) {
+            throw 'Не подтверждён источник завершённой семейной очереди.'
+        }
+        $execution.completedFamily = @{selection=$origin[1]; consumer=$origin[2]}
     }
     $execution
 }
@@ -385,6 +394,17 @@ function Test-AcademyOperator {
     $mixedFields = $initialFields + @('10','200000','50000','180','10')
     $mixedFields[0] = 'ACADEMY_RELEASE_INITIAL_PLAN/2'
     $mixedPlan = Read-ReleaseExecution @($trainingRecord,($mixedFields -join [char]9),($successor -join [char]9)) '-' ('e' * 64)
+    $previous = @('ACADEMY_COMPLETED_FAMILY/1',('1' * 64),('2' * 64)) -join [char]9
+    $carried = Read-ReleaseExecution @($trainingRecord,($mixedFields -join [char]9),($successor -join [char]9),$previous) '-' ('e' * 64)
+    if ($carried.completedFamily.selection -cne ('1' * 64) -or $carried.selection -cne $mixedPlan.selection) {
+        throw 'Выбор исходной семейной очереди изменил исполнителя курса.'
+    }
+    $rejected = $false
+    try {
+        $self = @('ACADEMY_COMPLETED_FAMILY/1',$mixedPlan.selection,('2' * 64)) -join [char]9
+        $null = Read-ReleaseExecution @($trainingRecord,($mixedFields -join [char]9),($successor -join [char]9),$self) '-' ('e' * 64)
+    } catch { $rejected = $true }
+    if (!$rejected) { throw 'Новый исполнитель не может ссылаться на себя как на прежнего владельца.' }
     if (!(Render-ReleaseModelPlan $mixedPlan.modelPlan).Contains('180 попыток/ч')) { throw 'Потеряна цена фазовой пробы.' }
     $script:releasePlan = $mixedPlan.modelPlan
     $script:releasePlan.initialJobs = 100
@@ -1509,13 +1529,19 @@ function Get-FamilyRuntime($Prepared, $Execution) {
             '-Dphantom.academy.basicAudit=true','-Dphantom.academy.componentTrace=true','-Dphantom.academy.transientInventory=true',
             '-cp',($usePaths -join [IO.Path]::PathSeparator))
     }
-    @{spec=$spec; owner=$owner; game=$game; geo=$geo; plan=$plan; agenda=$agenda; selection=$Execution.selection; recipes=$recipes;
-        useJvm=$useJvm; consumer=$Execution.trainer; delivery=Join-Path $program "family-use-$($Execution.selection).tsv";
-        cursor=Join-Path $program "family-cursor-$($Execution.selection).json";
-        terminal=Join-Path $program "family-terminal-$($Execution.selection).tsv";
+    $selection = if ($Execution.completedFamily) { $Execution.completedFamily.selection } else { $Execution.selection }
+    $consumer = if ($Execution.completedFamily) { $Execution.completedFamily.consumer } else { $Execution.trainer }
+    $family = @{spec=$spec; owner=$owner; game=$game; geo=$geo; plan=$plan; agenda=$agenda; selection=$selection; recipes=$recipes;
+        useJvm=$useJvm; consumer=$consumer; delivery=Join-Path $program "family-use-$selection.tsv";
+        cursor=Join-Path $program "family-cursor-$selection.json";
+        terminal=Join-Path $program "family-terminal-$selection.tsv";
         jvm=@('-Xmx2g','-XX:-UsePerfData',"-Djava.io.tmpdir=$run\child-temp",'-Dphantom.academy.standalone=true',
             '-Dphantom.academy.basicAudit=true','-Dphantom.academy.componentTrace=true','-Dphantom.academy.transientInventory=true',
             '-cp',($paths -join [IO.Path]::PathSeparator))}
+    if ($Execution.completedFamily -and (!(Read-FamilyCursor $family).complete -or !(Read-FamilyUse $family))) {
+        throw 'Отсутствует подтверждение завершённого семейного этапа 072. Повторная выдача запрещена.'
+    }
+    $family
 }
 
 function Family-SlicePath($Family, [string]$Slice) {

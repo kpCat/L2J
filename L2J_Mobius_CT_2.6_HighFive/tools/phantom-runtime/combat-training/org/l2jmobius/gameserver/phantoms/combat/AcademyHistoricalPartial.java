@@ -18,23 +18,18 @@ import java.util.stream.Collectors;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyHistoricalPartial.Replay;
 
 /** Runs in a standalone, separately pinned evaluator JVM. Outputs are projections in owned scratch. */
 public final class AcademyHistoricalPartial
 {
-	private static final String LEGACY_070 = "54e0d39ff8e6b14dbc9e7992108d61ccc586f3355c6e811291a523ea6ac72711";
-	private static final String LEGACY_071 = "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06";
-	private static final String SCHEMA = "ACADEMY_HISTORICAL_PREFIX/1";
+	static final String SCHEMA = "ACADEMY_HISTORICAL_PREFIX/1";
 	static final String QUARANTINE = "COURSE_NATIVE_QUARANTINE_LIMIT";
 
 	/** A cleanup abort terminates this ledger. It never makes it eligible for normal rotation. */
 	static boolean retiredQuarantine(String evaluator, String state, String status) throws IOException
 	{
-		if (!QUARANTINE.equals(state)) { return false; }
-		if (!LEGACY_071.equals(evaluator) || !"2".equals(field(status, "outcome/ABORTED_NATIVE_CLEANUP"))
-			|| !"0".equals(field(status, "inFlight")))
-		{ throw new IOException("ACADEMY_HISTORICAL_QUARANTINE_CONTEXT"); }
-		return true;
+		return AcademyPrefixReader072.retiredQuarantine(evaluator, state, status);
 	}
 
 	record Replay(CombatTrainingCourseLedger ledger, int battles, int actions, List<String> rows, AcademyContinuation.Archive fit,
@@ -67,6 +62,34 @@ public final class AcademyHistoricalPartial
 		{ throw new IOException("ACADEMY_HISTORICAL_PREFIX_PAYLOAD"); }
 		return new Prefix(f[1], f[2], f[3], f[4], checkpoint, Integer.parseInt(f[6]), Integer.parseInt(f[7]),
 			AcademyContinuation.Archive.parse(fit), contribution);
+	}
+
+	public static void main(String[] args) throws Throwable { AcademyPrefixReader072.main(args); }
+
+	static String field(String status, String name) throws IOException
+	{
+		final String prefix = name + "\t";
+		final var values = status.lines().filter(line -> line.startsWith(prefix)).toList();
+		if (values.size() != 1) { throw new IOException("ACADEMY_HISTORICAL_PREFIX_STATUS " + name); }
+		return values.getFirst().substring(prefix.length());
+	}
+}
+
+// This entry name is absent from the original 072 JAR. The historical campaign and all
+// evidence types still load first from that exact JAR, using its typed replay API.
+final class AcademyPrefixReader072
+{
+	private static final String LEGACY_070 = "54e0d39ff8e6b14dbc9e7992108d61ccc586f3355c6e811291a523ea6ac72711";
+	private static final String LEGACY_071 = "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06";
+	static final String ORIGINAL_072 = "908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451";
+
+	static boolean retiredQuarantine(String evaluator, String state, String status) throws IOException
+	{
+		if (!AcademyHistoricalPartial.QUARANTINE.equals(state)) { return false; }
+		if (!(LEGACY_071.equals(evaluator) || ORIGINAL_072.equals(evaluator)) || !"2".equals(field(status, "outcome/ABORTED_NATIVE_CLEANUP"))
+			|| !"0".equals(field(status, "inFlight")))
+		{ throw new IOException("ACADEMY_HISTORICAL_QUARANTINE_CONTEXT"); }
+		return true;
 	}
 
 	public static void main(String[] args) throws Throwable
@@ -132,7 +155,7 @@ public final class AcademyHistoricalPartial
 			ChampionMonstersConfig.load();
 			final Replay replay = legacy ? legacy(control, manifest, manifestPin, evaluator) : AcademyCampaign.replayRetiredPrefix(control, manifest, manifestPin);
 			final var ledger = replay.ledger();
-			if (ledger.active() != null || !java.util.Objects.equals(ledger.terminal(), quarantine ? QUARANTINE : null)
+			if (ledger.active() != null || !java.util.Objects.equals(ledger.terminal(), quarantine ? AcademyHistoricalPartial.QUARANTINE : null)
 				|| ledger.cursor() != jobs || !checkpoint.equals(ledger.proof())
 				|| replay.battles() != Integer.parseInt(field(status, "actualBattles"))
 				|| replay.actions() != Integer.parseInt(field(status, "nativeActions"))
@@ -198,18 +221,12 @@ public final class AcademyHistoricalPartial
 		final Path out = Files.createDirectory(stage.resolve("historical-prefix-" + checkpoint));
 		AcademyCourseStorage.seal(out.resolve("prefix.fit"), fit, AcademyFitHistory.LIMIT);
 		AcademyCourseStorage.seal(out.resolve("prefix.contribution"), encoded, 32 * 1048576);
-		final String certificate = String.join("\t", SCHEMA, segment, evaluator, manifestPin, statusPin, checkpoint,
+		final String certificate = String.join("\t", AcademyHistoricalPartial.SCHEMA, segment, evaluator, manifestPin, statusPin, checkpoint,
 			Integer.toString(jobs), Integer.toString(replay.actions()), digest(fit), digest(encoded)) + "\n";
 		AcademyCourseStorage.seal(out.resolve("prefix.tsv"), CombatTrainingCourseLedger.seal(certificate), 4096);
 		System.out.printf("ACADEMY_HISTORICAL_PREFIX segment=%s checkpoint=%s jobs=%d rows=%d states=%d proof=%s%n", segment, checkpoint, jobs,
 			rows.size(), replay.fit().states().size(), digest(CombatTrainingCourseLedger.seal(certificate)));
 	}
 
-	static String field(String status, String name) throws IOException
-	{
-		final String prefix = name + "\t";
-		final var values = status.lines().filter(line -> line.startsWith(prefix)).toList();
-		if (values.size() != 1) { throw new IOException("ACADEMY_HISTORICAL_PREFIX_STATUS " + name); }
-		return values.getFirst().substring(prefix.length());
-	}
+	private static String field(String status, String name) throws IOException { return AcademyHistoricalPartial.field(status, name); }
 }

@@ -93,6 +93,41 @@ public final class AcademyNative062Checks
 				AcademyActors.bootstrap(game, geo);
 				checkPrivateInventoryRetire();
 			}
+			else if (args[2].equals("servitor-quarantine"))
+			{
+				AcademyActors.bootstrap(game, geo);
+				try (var scene = AcademyActors.open("coliseum", new int[] { 96 }, new int[0], 80, 1, 64, "ordinary",
+					0, 0, null, "ordinary", true))
+				{
+					final var owner = scene.left().getFirst();
+					if (owner.getSummon() == null) { throw new AssertionError("Expected native servitor"); }
+					owner.getNativeWorkOwner().recordFailure(new IllegalStateException("servitor-test-incident"));
+				}
+				catch (AcademyActors.CleanupFailure failure)
+				{
+					if (!"ACADEMY_WORKER_QUARANTINED".equals(failure.getMessage()) || failure.getCause() == null
+						|| !failure.getCause().getMessage().contains("servitor-test-incident") || DatabaseFactory.isInitialized())
+					{ throw new AssertionError("First native failure lost during quarantine", failure); }
+					System.out.println("ACADEMY_SERVITOR_QUARANTINED firstIncident=true");
+					return;
+				}
+				throw new AssertionError("A failed owner must quarantine this worker");
+			}
+			else if (args.length == 4 && args[2].equals("servitor-cleanup"))
+			{
+				final var lines = java.nio.file.Files.readAllLines(Path.of(args[3]));
+				final var job = AcademyCampaignPlan.Job.decode(lines.getLast());
+				if (lines.size() != 2 || job.phase() != AcademyObjectivePlan.Phase.FIT || job.baseline())
+				{ throw new IllegalArgumentException("Expected a private FIT scene"); }
+				final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+				AcademyActors.bootstrap(game, geo);
+				final var idle = AcademyActors.idleBaseline();
+				final var result = AcademyNativeEpisode.runBootstrapped(job.recipe(), false, AcademyKnowledge.empty(), () -> false, objective,
+					objective.arm(objective.firstArm(job.phase(), false)));
+				AcademyActors.requireIdle(idle);
+				checkOffline();
+				System.out.println("ACADEMY_SERVITOR_CLEANUP job=" + job.index() + " outcome=" + result.outcome());
+			}
 			else if (args[2].equals("exact-private-ranks"))
 			{
 				AcademyActors.bootstrap(game, geo);

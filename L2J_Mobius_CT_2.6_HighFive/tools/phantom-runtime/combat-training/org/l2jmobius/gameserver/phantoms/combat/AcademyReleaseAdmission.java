@@ -40,6 +40,25 @@ final class AcademyReleaseAdmission
 		return inspect(program, release, versions).model();
 	}
 
+	// The maintenance executor continues the completed 072 plan. Its own accepted index
+	// includes the interrupted segment, while the immutable plan predates that segment.
+	static Release planOrigin(Path program, Release release) throws IOException
+	{
+		if (!release.predecessor().equals("e989ea2d6b59d4c5c4a99410f75689d2d2ac7946c526c2376cfcc6847350c175")) { return release; }
+		final var original = AcademyReleaseLineage.readRelease(program.resolve("records"), release.predecessor());
+		if (!original.plan().equals(release.plan())) { return release; }
+		if (release.ordinal() != original.ordinal() + 1 || !release.inputs().equals(original.inputs())
+			|| !release.preparation().equals(original.preparation()) || !release.evidenceSchema().equals(original.evidenceSchema())
+			|| !original.trainer().equals(AcademyPrefixReader072.ORIGINAL_072))
+		{ throw new IOException("ACADEMY_RELEASE_PLAN_ORIGIN"); }
+		return original;
+	}
+
+	static String completedSelection(Release original)
+	{
+		return digest(new AcademyReleaseLineage.Selection(1, original.pin(), original.boundary().index()).encode());
+	}
+
 	static Admitted inspect(Path program, Release release, Path versions) throws IOException
 	{
 		final Path bank = AcademyCampaign.plain(program.resolve("admissions"));
@@ -63,11 +82,12 @@ final class AcademyReleaseAdmission
 		final AcademyInitialNativeLane072.Prepared nativeLane;
 		if (factorized)
 		{
-			model = AcademyReleaseModelPlan.inspect(bank.resolve(release.plan()), summary, release.plan(), release.inputs().stock(), release.boundary().index());
+			final var origin = planOrigin(program, release);
+			model = AcademyReleaseModelPlan.inspect(bank.resolve(release.plan()), summary, release.plan(), release.inputs().stock(), origin.boundary().index());
 			if (initial ? model.reservations() == null || model.bounds() != null : model.bounds() == null)
 			{ throw new IOException("ACADEMY_RELEASE_ADMISSION_OPEN_MODEL_WORKLOAD"); }
 			model.verifyBinaries(versions.resolve(model.engine()).resolve("GameServer.jar"), AcademyProgram070.pinnedTrainer(versions, model.trainer()));
-			nativeLane = AcademyInitialNativeLane072.approved(program, release.plan(), release.boundary().index());
+			nativeLane = AcademyInitialNativeLane072.approved(program, release.plan(), origin.boundary().index());
 		}
 		else { model = null; nativeLane = null; }
 		final String family = family(bank.resolve(release.plan()), summary, nativeLane, versions);

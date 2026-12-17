@@ -1326,7 +1326,9 @@ final class AcademyProgram070
 			command.add("-Dphantom.academy.releaseAuthority=" + evaluator.authority());
 			command.add("-Dphantom.academy.releaseSelection=" + evaluator.selection());
 		}
-		command.addAll(List.of("-cp", String.join(java.io.File.pathSeparator, jars), AcademyHistoricalPartial.class.getName(), stage.toString(),
+		final Class<?> reader = source.quarantine() && evaluator.pin().equals(AcademyPrefixReader072.ORIGINAL_072)
+			? AcademyPrefixReader072.class : AcademyHistoricalPartial.class;
+		command.addAll(List.of("-cp", String.join(java.io.File.pathSeparator, jars), reader.getName(), stage.toString(),
 			root.toString(), source.name(), evaluator.pin(), source.manifestPin(), source.statusPin(), output.getFileName().toString()));
 		final Process process = new ProcessBuilder(command).directory(source.manifest().stock().toFile()).inheritIO().start();
 		try
@@ -1540,7 +1542,17 @@ final class AcademyProgram070
 			release.pin(), release.trainer(), evaluator, history.selection().index(), expectedIndex, segment, Long.toString(rotations),
 			digest(history.selection().encode()), Long.toString(release.ordinal())));
 		if (admitted != null && admitted.model() != null) { System.out.println(admitted.display()); }
-		if (admitted != null && admitted.family() != null) { System.out.println(admitted.family()); }
+		if (admitted != null && admitted.family() != null)
+		{
+			System.out.println(admitted.family());
+			final var origin = AcademyReleaseAdmission.planOrigin(program, release);
+			if (!origin.equals(release))
+			{
+				final String selection = AcademyReleaseAdmission.completedSelection(origin);
+				AcademyReleaseAdmission.requireFamilyComplete(root, program, selection, admitted.family());
+				System.out.println(String.join("\t", "ACADEMY_COMPLETED_FAMILY/1", selection, origin.trainer()));
+			}
+		}
 	}
 
 	record ReleaseExecution(AcademyReleaseLineage.History history, Path versions, String family)
@@ -1943,11 +1955,15 @@ final class AcademyProgram070
 		final Path program = programme(root);
 		requireReadyRelease(program);
 		final Index index = index(program);
-		final var selectedRelease = release == null ? null : release.history().release();
+		final var selectedRelease = release == null ? null : AcademyReleaseAdmission.planOrigin(program, release.history().release());
 		final var initial = selectedRelease == null ? null
 			: AcademyInitialNativeLane072.approved(program, selectedRelease.plan(), selectedRelease.boundary().index());
 		if (initial != null)
-		{ AcademyReleaseAdmission.requireFamilyComplete(root, program, digest(release.history().selection().encode()), release.family()); }
+		{
+			final String selection = selectedRelease.equals(release.history().release()) ? digest(release.history().selection().encode())
+				: AcademyReleaseAdmission.completedSelection(selectedRelease);
+			AcademyReleaseAdmission.requireFamilyComplete(root, program, selection, release.family());
+		}
 		if (number(course.getFileName().toString().substring(4)) != index.last() + 1 || initial == null && index.next() < 0)
 		{ throw new IOException("ACADEMY_070_SEGMENT_LINEAGE"); }
 		requireIndexedPredecessor(program, course.getParent(), index, root.resolve("versions"));
