@@ -29,6 +29,19 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 /** A coordinator never retries an issued native episode whose outcome was lost. */
 final class AcademyCampaignWorker
 {
+	// Only native worker JVMs use this engine. The coordinator, historical evaluators
+	// and their immutable manifests continue to use the original stock engine.
+	static final String SERVITOR_ENGINE = "b120da9599aa02e166679728fcef995f5bb8c6a8f463b21e89e5039f1b344ff0";
+
+	static Path privateEngine(Path root, String source) throws IOException
+	{
+		final Path engine = AcademyCampaign.plain(root.resolve("versions").resolve(SERVITOR_ENGINE).resolve("GameServer.jar"));
+		if (!AcademyProgram070.authorizedRoot(root) || !source.equals("98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce")
+			|| !SERVITOR_ENGINE.equals(PhantomSimCompatibility052.fileFingerprint(engine)))
+		{ throw new IOException("ACADEMY_PRIVATE_SERVITOR_ENGINE"); }
+		return engine;
+	}
+
 	static Path jobDir(Path dir, int index) { return dir.resolve("jobs").resolve(String.format(Locale.ROOT, "%05d", index)); }
 
 	static boolean alive(String[] identity)
@@ -160,7 +173,7 @@ final class AcademyCampaignWorker
 			"-Dphantom.academy.arenas=" + manifest.arenaMap(),
 			"-Dphantom.academy.encounter=" + manifest.encounter(), "-Dphantom.academy.servitors=" + manifest.servitors(),
 			"-Dphantom.academy.petControl=" + manifest.petControl(), "-XX:-UsePerfData",
-			"-cp", classpath(), AcademyCampaign.class.getName(), operation, dir.getParent().toString()));
+			"-cp", classpath(dir.getParent(), manifest), AcademyCampaign.class.getName(), operation, dir.getParent().toString()));
 		command.addAll(List.of(arguments));
 		return new ProcessBuilder(command).directory(manifest.stock().toFile()).redirectErrorStream(true);
 	}
@@ -201,11 +214,17 @@ final class AcademyCampaignWorker
 		return null;
 	}
 
-	private static String classpath() throws IOException
+	private static String classpath(Path root, Manifest manifest) throws IOException
 	{
 		final var entries = new ArrayList<String>();
 		for (String path : System.getProperty("java.class.path").split(Pattern.quote(java.io.File.pathSeparator)))
 		{ entries.add(AcademyCampaign.plain(Path.of(path)).toString()); }
+		if (AcademyProgram070.authorizedRoot(root))
+		{
+			if (!entries.getFirst().equals(root.resolve("GameServer.jar").toString()) || !manifest.engine().equals(AcademyKnowledge.enginePin()))
+			{ throw new IOException("ACADEMY_WORKER_ENGINE_SOURCE"); }
+			entries.set(0, privateEngine(root, manifest.engine()).toString());
+		}
 		return String.join(java.io.File.pathSeparator, entries);
 	}
 
@@ -218,7 +237,7 @@ final class AcademyCampaignWorker
 		{
 			final String text = read(dir.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT), pin = PhantomCombatScenarioGenerator.digest(text);
 			final Manifest m = Manifest.parse(text);
-			AcademyCampaign.paths(root, dir, m);
+			AcademyCampaign.workerPaths(root, dir, m);
 			episode(dir, m, pin, index, args[3], session);
 		}
 	}

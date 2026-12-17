@@ -1326,8 +1326,8 @@ final class AcademyProgram070
 			command.add("-Dphantom.academy.releaseAuthority=" + evaluator.authority());
 			command.add("-Dphantom.academy.releaseSelection=" + evaluator.selection());
 		}
-		final Class<?> reader = source.quarantine() && evaluator.pin().equals(AcademyPrefixReader072.ORIGINAL_072)
-			? AcademyPrefixReader072.class : AcademyHistoricalPartial.class;
+		final Class<?> reader = source.quarantine() && (evaluator.pin().equals(AcademyPrefixReader074.ORIGINAL_072)
+			|| evaluator.pin().equals(AcademyPrefixReader074.ORIGINAL_074)) ? AcademyPrefixReader074.class : AcademyHistoricalPartial.class;
 		command.addAll(List.of("-cp", String.join(java.io.File.pathSeparator, jars), reader.getName(), stage.toString(),
 			root.toString(), source.name(), evaluator.pin(), source.manifestPin(), source.statusPin(), output.getFileName().toString()));
 		final Process process = new ProcessBuilder(command).directory(source.manifest().stock().toFile()).inheritIO().start();
@@ -1405,7 +1405,7 @@ final class AcademyProgram070
 			final Path course = AcademyCampaign.plain(courses.resolve("070-" + segment));
 			final String status = read(AcademyCampaign.plain(course.resolve("status.tsv")), AcademyCampaign.STATUS_LIMIT);
 			if (!status.lines().anyMatch("inFlight\t0"::equals)) { throw new IOException("ACADEMY_RELEASE_APPLY_WRITERS"); }
-			AcademyWarmWorker.requireRetired(control, 4);
+			AcademyWarmWorker.requireRetired(control, 8);
 			if (partial)
 			{
 				if (!paused.manifestPin().equals(handoff.accepted().manifest()) || !paused.checkpoint().equals(handoff.accepted().checkpoint()))

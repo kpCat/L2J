@@ -970,7 +970,10 @@ function Native-Args([string]$Operation, [string]$Segment, $Prepared) {
     if ($Prepared.trainingRelease -and $selected.trainer -cne $Prepared.trainer) { throw 'Открытый сегмент принадлежит другому trainer.' }
     $arguments = @("-Dphantom.academy.campaign=$Segment","-Dphantom.academy.$property=$course") +
         (Java-Arguments $selected) + @("$package.AcademyCampaign",$Operation,$run)
-    if ($Operation -ceq 'start') { $arguments += @($stock,'4096','4','600','86400','8192','1536','64','70070','coliseum,giran','ordinary,budget','coverage','auto') }
+    if ($Operation -ceq 'start') {
+        $workers = if ($Prepared.courseWorkers) { [string]$Prepared.courseWorkers } else { '4' }
+        $arguments += @($stock,'4096',$workers,'600','86400','8192','1536','64','70070','coliseum,giran','ordinary,budget','coverage','auto')
+    }
     $arguments
 }
 
@@ -2515,6 +2518,7 @@ function Run-Supervisor($Launch) {
             $prepared.releaseAuthority = $ready.release.authority
             $prepared.releaseSelection = $execution.selection
             $prepared.trainingRelease = $ready.release
+            if ($execution.ordinal -eq 75) { $prepared.courseWorkers = 8 }
             $prepared.persistent071 = $true
             $script:releaseSelection = $execution.selection
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"

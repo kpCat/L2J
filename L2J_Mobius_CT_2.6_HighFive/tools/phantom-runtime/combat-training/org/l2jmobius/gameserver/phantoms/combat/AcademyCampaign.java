@@ -444,7 +444,7 @@ public final class AcademyCampaign
 	{
 		if (AcademyProgram070.authorizedRoot(root))
 		{
-			if (limits.seconds() != 600 || limits.workers() > 4 || limits.deadlineSeconds() > 86400
+			if (limits.seconds() != 600 || limits.workers() > (limits.adaptive() && limits.coverage() ? 8 : 4) || limits.deadlineSeconds() > 86400
 				|| limits.heapMiB() < 1536 || limits.heapMiB() > 2048 || limits.strata() > 64)
 			{ throw new IOException("ACADEMY_070_SEGMENT_BUDGET"); }
 			return;
@@ -620,9 +620,24 @@ public final class AcademyCampaign
 
 	private static void paths(Path root, Path dir, Manifest m, String trainer) throws IOException
 	{
+		paths(root, dir, m, trainer, m.engine());
+	}
+
+	static void workerPaths(Path root, Path dir, Manifest m) throws IOException
+	{
+		if (!AcademyProgram070.authorizedRoot(root)) { paths(root, dir, m); return; }
+		final Path engine = AcademyCampaignWorker.privateEngine(root, m.engine());
+		if (!engine.equals(PhantomSimCompatibility052.strictLoadedJar(AcademyKnowledge.class))
+			|| !engine.equals(PhantomSimCompatibility052.strictLoadedJar(org.l2jmobius.gameserver.model.actor.instance.Servitor.class)))
+		{ throw new IOException("ACADEMY_WORKER_ENGINE_BINDING"); }
+		paths(root, dir, m, trainerPin(), AcademyCampaignWorker.SERVITOR_ENGINE);
+	}
+
+	private static void paths(Path root, Path dir, Manifest m, String trainer, String expectedEngine) throws IOException
+	{
 		if (!plain(m.stock()).startsWith(root) || m.stock().equals(root) || dir.startsWith(m.stock()) || m.stock().startsWith(dir)
 			|| !Files.isDirectory(plain(m.stock().resolve("config")), NOFOLLOW_LINKS) || !Files.isDirectory(plain(m.stock().resolve("data")), NOFOLLOW_LINKS)
-			|| dir.startsWith(plain(m.geo())) || m.geo().startsWith(dir) || !m.engine().equals(AcademyKnowledge.enginePin()) || !m.trainer().equals(trainer))
+			|| dir.startsWith(plain(m.geo())) || m.geo().startsWith(dir) || !expectedEngine.equals(AcademyKnowledge.enginePin()) || !m.trainer().equals(trainer))
 		{ throw new IOException("ACADEMY_ISOLATION_OR_ENGINE_BINDING"); }
 		if (AcademyBenchmark071.privateRun(root)) { AcademyBenchmark071.validateWorker(root, dir, m); return; }
 		if ((root.getParent().endsWith(AcademyCourseStorage.FULL_COURSE) || AcademyProgram070.authorizedRoot(root)) != m.limits().coverage())
@@ -655,6 +670,7 @@ public final class AcademyCampaign
 	private final Map<String, Double> totals = new TreeMap<>();
 	private int battles, receipts, processed;
 	private final boolean rolling;
+	private final AcademyScoutBudget scoutBudget = new AcademyScoutBudget();
 	private long evidenceBytes, measuredStorage, measuredEvidence, nextStorageScan;
 
 	private AcademyCampaign(Path dir, Manifest manifest, String pin, boolean create) throws Exception
@@ -932,7 +948,8 @@ public final class AcademyCampaign
 				ledger.cursor(), battles, receipts, publicationRows().size(), ledger.terminal());
 			return;
 		}
-		AcademyWarmWorker.requireRetired(dir, Math.min(4, limits.workers()));
+		AcademyWarmWorker.requireRetired(dir, limits.workers());
+		if (rolling) { AcademyCampaignWorker.privateEngine(dir.getParent(), manifest.engine()); }
 		final String lease = UUID.randomUUID() + "\t" + ProcessHandle.current().pid() + "\t" + ProcessHandle.current().info().startInstant().orElseThrow().toEpochMilli() + "\n";
 		atomicWrite(dir.resolve("lease.tsv"), lease, 256, true);
 		if (rolling)
@@ -1182,12 +1199,14 @@ public final class AcademyCampaign
 
 	private int availableSlots(Limits limits)
 	{
-		return availableSlots(limits.workers(), limits.heapMiB(), limits.curriculum(), rolling);
+		final int available = availableSlots(limits.workers(), limits.heapMiB(), limits.curriculum(), rolling);
+		return rolling && limits.workers() > 4 ? Math.min(available, scoutBudget.limit(store, available)) : available;
 	}
 
 	static int availableSlots(int workers, long heapMiB, boolean curriculum, boolean rolling)
 	{
-		final int cpu = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
+		final int processors = Runtime.getRuntime().availableProcessors();
+		final int cpu = rolling && workers > 4 ? Math.min(8, processors) : Math.max(1, processors / 2);
 		if (java.lang.management.ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os)
 		{
 			final int memory = (int) Math.max(0, (os.getFreeMemorySize() - 2048L * 1024 * 1024) / ((heapMiB + 384L) * 1024 * 1024));
@@ -1232,6 +1251,11 @@ public final class AcademyCampaign
 			.append("\ninFlight\t").append(inFlight).append("\nactualBattles\t").append(battles).append("\nnativeActions\t").append(receipts)
 			.append("\nqualified\t").append(publicationRows().size()).append("\nevidenceBytes\t").append(evidenceBytes).append("\ndeadlineEpoch\t")
 			.append(manifest.start() + manifest.limits().deadlineSeconds()).append("\ncheckpoint\t").append(ledger.proof()).append('\n');
+		if (rolling && manifest.limits().workers() > 4)
+		{
+			t.append("workerLimit\t").append(scoutBudget.current()).append("\nworkerEngine\t")
+				.append(AcademyCampaignWorker.SERVITOR_ENGINE).append('\n');
+		}
 		final Map<String, Integer> states = new TreeMap<>();
 		final int count = plan.objectives() == null ? manifest.limits().strata() : plan.objectives().objectiveCount();
 		for (int i = 0; i < count; i++)

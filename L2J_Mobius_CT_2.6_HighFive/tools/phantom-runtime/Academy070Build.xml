@@ -1,5 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="Academy070" default="compile">
+    <!-- Build the DB-free worker engine separately. Never update the coordinator or historical engine. -->
+    <target name="private-servitor">
+        <fail unless="academy.run" />
+        <fail unless="academy.engine" />
+        <fail message="Worker engine already exists">
+            <condition><available file="${academy.run}/GameServer.jar" /></condition>
+        </fail>
+        <mkdir dir="${academy.run}/engine" />
+        <javac srcdir="../../java" destdir="${academy.run}/engine" release="25" sourcepath=""
+               encoding="UTF-8" includeantruntime="false" includes="org/l2jmobius/gameserver/model/actor/instance/Servitor.java">
+            <classpath>
+                <pathelement location="${academy.engine}" />
+                <fileset dir="${academy.run}/build/academy-deps" includes="*.jar" />
+            </classpath>
+        </javac>
+        <copy file="${academy.engine}" tofile="${academy.run}/GameServer.jar" />
+        <exec executable="${java.home}/bin/jar" failonerror="true">
+            <arg value="--update" /><arg value="--file" /><arg file="${academy.run}/GameServer.jar" />
+            <arg value="--date=2026-12-18T00:00:00Z" />
+            <arg value="-C" /><arg file="${academy.run}/engine" />
+            <arg value="org/l2jmobius/gameserver/model/actor/instance/Servitor.class" />
+        </exec>
+    </target>
     <!-- The operator stages these exact inputs in a physically isolated run. -->
     <target name="compile">
         <fail unless="academy.run" />

@@ -40,14 +40,15 @@ final class AcademyReleaseAdmission
 		return inspect(program, release, versions).model();
 	}
 
-	// The two maintenance releases keep the original family selection. Each link
+	// The maintenance releases keep the original family selection. Each link
 	// must preserve the plan and inputs even though its accepted index has advanced.
 	static Release planOrigin(Path program, Release release) throws IOException
 	{
 		final String origin = "e989ea2d6b59d4c5c4a99410f75689d2d2ac7946c526c2376cfcc6847350c175";
 		final String maintenance = "b59e95d53026d15d057de9b01708d8a3b08ba2eab96f3ad0a3f6599b0cfe3301";
+		final String positioning = "e6569f01f6b647054901d79c9460249d80b48957cc2ba0264e245fde4bd12ad4";
 		Release current = release;
-		while (current.predecessor().equals(maintenance) || current.predecessor().equals(origin))
+		while (current.predecessor().equals(positioning) || current.predecessor().equals(maintenance) || current.predecessor().equals(origin))
 		{
 			final var previous = AcademyReleaseLineage.readRelease(program.resolve("records"), current.predecessor());
 			if (!previous.plan().equals(release.plan())) { return release; }
@@ -57,7 +58,7 @@ final class AcademyReleaseAdmission
 			{ throw new IOException("ACADEMY_RELEASE_PLAN_ORIGIN"); }
 			current = previous;
 		}
-		if (current != release && (!current.pin().equals(origin) || !current.trainer().equals(AcademyPrefixReader072.ORIGINAL_072)))
+		if (current != release && (!current.pin().equals(origin) || !current.trainer().equals(AcademyPrefixReader074.ORIGINAL_072)))
 		{ throw new IOException("ACADEMY_RELEASE_PLAN_ORIGIN"); }
 		return current;
 	}

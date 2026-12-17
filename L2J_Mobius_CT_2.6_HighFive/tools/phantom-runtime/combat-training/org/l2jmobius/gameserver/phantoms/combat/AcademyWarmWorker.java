@@ -93,7 +93,7 @@ final class AcademyWarmWorker implements AutoCloseable
 		Group(Path dir, Manifest manifest)
 		{
 			final boolean enabled = Boolean.getBoolean("phantom.academy.persistent071") && manifest.limits().adaptive()
-				&& manifest.limits().workers() <= 4;
+				&& manifest.limits().workers() <= 8;
 			lanes = new AcademyWarmWorker[enabled ? manifest.limits().workers() : 0];
 			for (int i = 0; i < lanes.length; i++) { lanes[i] = new AcademyWarmWorker(dir, i); }
 		}
@@ -331,7 +331,7 @@ final class AcademyWarmWorker implements AutoCloseable
 
 	static void run(Path root, Path dir, String[] args) throws Exception
 	{
-		if (args.length != 5 || !args[2].matches("[0-3]") || !args[3].matches("[a-f0-9-]{36}") || !args[4].matches("0|[1-9][0-9]{0,4}"))
+		if (args.length != 5 || !args[2].matches("[0-7]") || !args[3].matches("[a-f0-9-]{36}") || !args[4].matches("0|[1-9][0-9]{0,4}"))
 		{ throw new IOException("ACADEMY_071_WORKER_ARGUMENTS"); }
 		final int slot = Integer.parseInt(args[2]);
 		final String epoch = args[3];
@@ -344,11 +344,11 @@ final class AcademyWarmWorker implements AutoCloseable
 		final String text = read(dir.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
 		final String pin = PhantomCombatScenarioGenerator.digest(text);
 		final Manifest manifest = Manifest.parse(text);
-		AcademyCampaign.paths(root, dir, manifest);
+		AcademyCampaign.workerPaths(root, dir, manifest);
 		final Path leaseFile = dir.resolve("lease.tsv");
 		final String lease = read(leaseFile, READY_LIMIT);
 		final String[] owner = lease.strip().split("\t");
-		if (!manifest.limits().adaptive() || manifest.limits().workers() > 4 || first >= manifest.limits().episodes()
+		if (!manifest.limits().adaptive() || manifest.limits().workers() > 8 || first >= manifest.limits().episodes()
 			|| slot >= manifest.limits().workers() || !owner[0].equals(epoch) || !AcademyCampaignWorker.alive(owner)
 			|| ProcessHandle.current().parent().orElseThrow().pid() != Long.parseLong(owner[1]))
 		{ throw new IOException("ACADEMY_071_LANE_AUTHORITY"); }

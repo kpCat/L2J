@@ -16,6 +16,7 @@ public final class AcademyScenario066Checks
 {
 	public static void main(String[] args)
 	{
+		if (args.length == 1 && args[0].equals("scout-budget")) { scoutBudget(); return; }
 		int status = 0;
 		try
 		{
@@ -24,7 +25,8 @@ public final class AcademyScenario066Checks
 			AcademyActors.bootstrap(game, geo);
 			if (args.length == 3 && args[2].equals("specialized")) { specialized(); }
 			else if (args.length == 3 && args[2].equals("linked")) { linkedBasics(); }
-			else if (args.length == 3 && args[2].equals("private-servitor-exit")) { privateServitorExit(); }
+			else if (args.length == 3 && args[2].equals("private-servitor-exit")) { privateServitorExit(39, 20, 1128, 1, 14479); }
+			else if (args.length == 3 && args[2].equals("private-servitor-14128")) { privateServitorExit(96, 80, 1111, 18, 14128); }
 			else { run(); }
 		}
 		catch (Throwable failure) { failure.printStackTrace(); status = 1; }
@@ -185,21 +187,43 @@ public final class AcademyScenario066Checks
 		}
 	}
 
-	private static void privateServitorExit() throws Exception
+	private static void scoutBudget()
+	{
+		final var budget = new AcademyScoutBudget();
+		final var sample = new java.util.HashMap<>(java.util.Map.of("server_session", "test", "state", "PHYSICAL_SCOUTS_RUNNING",
+			"active", "32", "moving", "25", "pressure_samples", "0", "path_queue", "0", "native_legs_completed", "0",
+			"walked_units", "0", "last_progress", "2026-01-01T00:00:00Z"));
+		final long start = java.time.Instant.parse(sample.get("last_progress")).getEpochSecond();
+		check(budget.sample(sample, start, 8) == 6, "start at six");
+		sample.put("last_progress", "2026-01-01T00:02:29Z");
+		sample.put("native_legs_completed", "330");
+		sample.put("walked_units", "300000");
+		check(budget.sample(sample, start + 149, 8) == 6, "observe before increasing");
+		sample.put("last_progress", "2026-01-01T00:02:30Z");
+		check(budget.sample(sample, start + 150, 8) == 8, "healthy progress");
+		sample.put("pressure_samples", "4");
+		check(budget.sample(sample, start + 151, 8) == 4, "back off at scout pressure");
+		sample.put("pressure_samples", "0");
+		check(budget.sample(sample, start + 152, 8) == 6, "restart observation");
+		check(budget.sample(sample, start + 181, 8) == 4, "stale report");
+		System.out.println("ACADEMY_SCOUT_BUDGET_OK");
+	}
+
+	private static void privateServitorExit(int ownerClass, int level, int skill, int skillLevel, int npc) throws Exception
 	{
 		final var world = AcademyActors.idleBaseline();
-		final var rank = AcademyMechanisticModel.rank(1128, 1);
+		final var rank = AcademyMechanisticModel.rank(skill, skillLevel);
 		check(rank != null, "stock servitor rank");
 		for (boolean death : List.of(true, false))
 		{
-			final var recipe = new AcademyCampaign.Recipe("coliseum", new int[] { 39 }, new int[0], 20, 1,
+			final var recipe = new AcademyCampaign.Recipe("coliseum", new int[] { ownerClass }, new int[0], level, 1,
 				death ? 76121 : 76122, "good", 8, false);
 			try (var scene = AcademyActors.open(recipe, 0, 22, null, "ordinary", true, null, false, rank))
 			{
 				final var owner = scene.left().getFirst();
 				check(AcademyEffectTrace.privateOwner(owner) && owner.getSummon() instanceof Servitor, "private stock servitor");
 				final var servitor = (Servitor) owner.getSummon();
-				check(servitor.isSpawned() && scene.contains(servitor) && !servitor.isDead(), "live servitor in the native roster");
+				check(servitor.getId() == npc && servitor.isSpawned() && scene.contains(servitor) && !servitor.isDead(), "live servitor in the native roster");
 				final var killer = scene.monsters().getFirst();
 				PlayerNativeWork.run(owner, List.of(servitor, killer), "ACADEMY_PRIVATE_SERVITOR_EXIT", () ->
 				{

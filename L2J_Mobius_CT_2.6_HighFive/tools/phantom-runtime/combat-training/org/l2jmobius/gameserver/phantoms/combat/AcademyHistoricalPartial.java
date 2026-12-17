@@ -29,7 +29,7 @@ public final class AcademyHistoricalPartial
 	/** A cleanup abort terminates this ledger. It never makes it eligible for normal rotation. */
 	static boolean retiredQuarantine(String evaluator, String state, String status) throws IOException
 	{
-		return AcademyPrefixReader072.retiredQuarantine(evaluator, state, status);
+		return AcademyPrefixReader074.retiredQuarantine(evaluator, state, status);
 	}
 
 	record Replay(CombatTrainingCourseLedger ledger, int battles, int actions, List<String> rows, AcademyContinuation.Archive fit,
@@ -64,7 +64,7 @@ public final class AcademyHistoricalPartial
 			AcademyContinuation.Archive.parse(fit), contribution);
 	}
 
-	public static void main(String[] args) throws Throwable { AcademyPrefixReader072.main(args); }
+	public static void main(String[] args) throws Throwable { AcademyPrefixReader074.main(args); }
 
 	static String field(String status, String name) throws IOException
 	{
@@ -75,18 +75,20 @@ public final class AcademyHistoricalPartial
 	}
 }
 
-// This entry name is absent from the original 072 JAR. The historical campaign and all
-// evidence types still load first from that exact JAR, using its typed replay API.
-final class AcademyPrefixReader072
+// 074 already contains the 072 reader. Keep the evaluator first on the classpath
+// and give the new entry point a name absent from both historical executors.
+final class AcademyPrefixReader074
 {
 	private static final String LEGACY_070 = "54e0d39ff8e6b14dbc9e7992108d61ccc586f3355c6e811291a523ea6ac72711";
 	private static final String LEGACY_071 = "c3ea6d9e735d031bb5aa9714212f6aa5ab3f8b5405883192bf4ee4e3b5ffed06";
 	static final String ORIGINAL_072 = "908f6c6335bb9a37c75a97013f10b20d5529a1c512680a90e616c17f5a0b2451";
+	static final String ORIGINAL_074 = "b384a682027d736411bad92c74b5d7643d6cb18b5be7517d64ed0c2ad2f494b1";
 
 	static boolean retiredQuarantine(String evaluator, String state, String status) throws IOException
 	{
 		if (!AcademyHistoricalPartial.QUARANTINE.equals(state)) { return false; }
-		if (!(LEGACY_071.equals(evaluator) || ORIGINAL_072.equals(evaluator)) || !"2".equals(field(status, "outcome/ABORTED_NATIVE_CLEANUP"))
+		if (!(LEGACY_071.equals(evaluator) || ORIGINAL_072.equals(evaluator) || ORIGINAL_074.equals(evaluator))
+			|| !"2".equals(field(status, "outcome/ABORTED_NATIVE_CLEANUP"))
 			|| !"0".equals(field(status, "inFlight")))
 		{ throw new IOException("ACADEMY_HISTORICAL_QUARANTINE_CONTEXT"); }
 		return true;
