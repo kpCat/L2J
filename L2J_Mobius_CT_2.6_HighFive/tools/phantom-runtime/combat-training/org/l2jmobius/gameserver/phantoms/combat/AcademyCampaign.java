@@ -653,7 +653,8 @@ public final class AcademyCampaign
 		if (m.generation() != null)
 		{
 			if (!plain(m.generation()).startsWith(root) || m.generation().startsWith(dir)) { throw new IOException("ACADEMY_STAGED_GENERATION"); }
-			AcademyKnowledge.load(m.generation(), m.stockPin());
+			if (expectedEngine.equals(m.engine())) { AcademyKnowledge.load(m.generation(), m.stockPin()); }
+			else { AcademyCampaignWorker.loadWorkerGeneration(m.generation(), m.stockPin(), false); }
 		}
 	}
 

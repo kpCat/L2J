@@ -32,11 +32,12 @@ final class AcademyCampaignWorker
 	// Only native worker JVMs use this engine. The coordinator, historical evaluators
 	// and their immutable manifests continue to use the original stock engine.
 	static final String SERVITOR_ENGINE = "b120da9599aa02e166679728fcef995f5bb8c6a8f463b21e89e5039f1b344ff0";
+	private static final String SOURCE_ENGINE = "98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce";
 
 	static Path privateEngine(Path root, String source) throws IOException
 	{
 		final Path engine = AcademyCampaign.plain(root.resolve("versions").resolve(SERVITOR_ENGINE).resolve("GameServer.jar"));
-		if (!AcademyProgram070.authorizedRoot(root) || !source.equals("98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce")
+		if (!AcademyProgram070.authorizedRoot(root) || !source.equals(SOURCE_ENGINE)
 			|| !SERVITOR_ENGINE.equals(PhantomSimCompatibility052.fileFingerprint(engine)))
 		{ throw new IOException("ACADEMY_PRIVATE_SERVITOR_ENGINE"); }
 		return engine;
@@ -340,7 +341,7 @@ final class AcademyCampaignWorker
 				final Integer forced = objective == null || job.phase().policyEvaluation() ? null
 					: objective.arm(objective.firstArm(job.phase(), job.baseline()));
 				final var model = m.limits().adaptive() && job.phase().policyEvaluation() && job.baseline()
-					? job.phase() == AcademyObjectivePlan.Phase.PREVIOUS_CHOICE ? AcademyKnowledge.load(m.generation(), m.stockPin()) : null : knowledge;
+					? job.phase() == AcademyObjectivePlan.Phase.PREVIOUS_CHOICE ? loadWorkerGeneration(m.generation(), m.stockPin(), false) : null : knowledge;
 				final boolean basicAudit = Boolean.getBoolean("phantom.academy.basicAudit") && AcademyBasicAudit072.eligible(job, objective)
 					&& AcademyBasicAttackModel.plan(objective, job.recipe()).scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL;
 				try (var profile = AcademyProfile071.span(Stage.SCENE, index);
@@ -388,6 +389,33 @@ final class AcademyCampaignWorker
 		}
 	}
 
+	static AcademyKnowledge loadWorkerGeneration(Path path, String stock, boolean blind) throws IOException
+	{
+		if (!SERVITOR_ENGINE.equals(AcademyKnowledge.enginePin()))
+		{ return blind ? AcademyKnowledge.loadBlind(path, stock) : AcademyKnowledge.load(path, stock); }
+
+		// The coordinator owns the original generation. Only this exact private engine
+		// may read a transient copy with the same rows, stock, partition and evidence.
+		final String body = read(AcademyCampaign.plain(path), AcademyKnowledge.CURRICULUM_MAX_BYTES);
+		final String schema = blind ? AcademyKnowledge.PRODUCT_BLIND_SCHEMA : AcademyKnowledge.PRODUCT_SCHEMA;
+		final String prefix = schema + "\t" + SOURCE_ENGINE + "\t";
+		if (!path.getFileName().toString().equals(PhantomCombatScenarioGenerator.digest(body) + ".academy")
+			|| !body.startsWith(prefix)) { throw new IOException("ACADEMY_WORKER_GENERATION_SOURCE"); }
+		final String copy = schema + "\t" + SERVITOR_ENGINE + "\t" + body.substring(prefix.length());
+		final Path scratch = Files.createTempDirectory(AcademyCampaign.plain(Path.of(System.getProperty("java.io.tmpdir"))), "knowledge-");
+		final Path file = scratch.resolve(PhantomCombatScenarioGenerator.digest(copy) + ".academy");
+		try
+		{
+			AcademyCourseStorage.atomicWrite(file, copy, AcademyKnowledge.CURRICULUM_MAX_BYTES, false);
+			return blind ? AcademyKnowledge.loadBlind(file, stock) : AcademyKnowledge.load(file, stock);
+		}
+		finally
+		{
+			Files.deleteIfExists(file);
+			Files.delete(scratch);
+		}
+	}
+
 	private static AcademyKnowledge knowledge(Path dir, Path lane, Job job, Manifest manifest) throws IOException
 	{
 		if (job.phase() != null && job.phase().blind())
@@ -395,11 +423,10 @@ final class AcademyCampaignWorker
 			final String name = read(lane.resolve("blind.tsv"), 128).strip();
 			if (!name.matches("[a-f0-9]{64}\\.academy")) { throw new IOException("ACADEMY_BLIND_POINTER"); }
 			final var generation = dir.resolve(manifest.limits().curriculum() ? "blind-generations" : "generations").resolve(name);
-			return manifest.limits().curriculum() ? AcademyKnowledge.loadBlind(generation, manifest.stockPin())
-				: AcademyKnowledge.load(generation, manifest.stockPin());
+			return loadWorkerGeneration(generation, manifest.stockPin(), manifest.limits().curriculum());
 		}
 		return job.phase() != null || job.baseline() || manifest.generation() == null ? AcademyKnowledge.empty()
-			: AcademyKnowledge.load(manifest.generation(), manifest.stockPin());
+			: loadWorkerGeneration(manifest.generation(), manifest.stockPin(), false);
 	}
 
 	static void verifyFrontier(Path dir, String pin, String frontier) throws IOException

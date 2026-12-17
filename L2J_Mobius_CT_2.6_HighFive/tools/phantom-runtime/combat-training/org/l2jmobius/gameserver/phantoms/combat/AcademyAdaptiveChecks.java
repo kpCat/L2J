@@ -7,6 +7,11 @@ public final class AcademyAdaptiveChecks
 {
 	public static void main(String[] args) throws java.io.IOException
 	{
+		if (args.length == 4 && args[0].equals("worker-generation"))
+		{
+			checkWorkerGeneration(java.nio.file.Path.of(args[1]), java.nio.file.Path.of(args[2]), args[3]);
+			return;
+		}
 		checkAdaptiveProducts();
 		checkAdaptiveComponent();
 		checkLateFitComponent();
@@ -19,6 +24,26 @@ public final class AcademyAdaptiveChecks
 		checkGuaranteedStockPolicyPrefix();
 		checkDirectionalStockPolicy();
 		checkFirstArmScreen();
+	}
+
+	private static void checkWorkerGeneration(java.nio.file.Path accepted, java.nio.file.Path frozen, String stock) throws java.io.IOException
+	{
+		final var model = AcademyCampaignWorker.loadWorkerGeneration(accepted, stock, false);
+		final var blind = AcademyCampaignWorker.loadWorkerGeneration(frozen, stock, true);
+		final var components = new java.util.ArrayList<AcademyKnowledge.ComponentEstimate>();
+		model.forEachComponent(components::add);
+		final var rows = java.nio.file.Files.readAllLines(accepted);
+		final long count = rows.stream().filter(row -> row.startsWith("COMPONENT\t")).count();
+		final String key = java.nio.file.Files.readAllLines(frozen).get(1).split("\t")[1];
+		if (count == 0 || count != components.size() || model.relation(key) == null || blind.relation(key) == null)
+		{ throw new AssertionError("The worker lost a component or the shared group relation"); }
+		for (int i = 0; i < 3; i++)
+		{
+			try { AcademyCampaignWorker.loadWorkerGeneration(i == 0 ? frozen : accepted, i == 2 ? "0".repeat(64) : stock, i == 1); }
+			catch (java.io.IOException expected) { continue; }
+			throw new AssertionError("Crossed generation roles or a wrong stock pin were accepted");
+		}
+		System.out.println("ACADEMY_WORKER_GENERATION_OK components=" + count + " group=true blind=true rejected=3");
 	}
 
 	private static void checkDirectionalStockPolicy() throws java.io.IOException
