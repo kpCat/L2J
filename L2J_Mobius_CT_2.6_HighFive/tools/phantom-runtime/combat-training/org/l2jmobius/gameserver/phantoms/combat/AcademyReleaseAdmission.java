@@ -40,18 +40,26 @@ final class AcademyReleaseAdmission
 		return inspect(program, release, versions).model();
 	}
 
-	// The maintenance executor continues the completed 072 plan. Its own accepted index
-	// includes the interrupted segment, while the immutable plan predates that segment.
+	// The two maintenance releases keep the original family selection. Each link
+	// must preserve the plan and inputs even though its accepted index has advanced.
 	static Release planOrigin(Path program, Release release) throws IOException
 	{
-		if (!release.predecessor().equals("e989ea2d6b59d4c5c4a99410f75689d2d2ac7946c526c2376cfcc6847350c175")) { return release; }
-		final var original = AcademyReleaseLineage.readRelease(program.resolve("records"), release.predecessor());
-		if (!original.plan().equals(release.plan())) { return release; }
-		if (release.ordinal() != original.ordinal() + 1 || !release.inputs().equals(original.inputs())
-			|| !release.preparation().equals(original.preparation()) || !release.evidenceSchema().equals(original.evidenceSchema())
-			|| !original.trainer().equals(AcademyPrefixReader072.ORIGINAL_072))
+		final String origin = "e989ea2d6b59d4c5c4a99410f75689d2d2ac7946c526c2376cfcc6847350c175";
+		final String maintenance = "b59e95d53026d15d057de9b01708d8a3b08ba2eab96f3ad0a3f6599b0cfe3301";
+		Release current = release;
+		while (current.predecessor().equals(maintenance) || current.predecessor().equals(origin))
+		{
+			final var previous = AcademyReleaseLineage.readRelease(program.resolve("records"), current.predecessor());
+			if (!previous.plan().equals(release.plan())) { return release; }
+			if (current.ordinal() != previous.ordinal() + 1 || !current.programme().equals(previous.programme())
+				|| !current.inputs().equals(previous.inputs()) || !current.preparation().equals(previous.preparation())
+				|| !current.evidenceSchema().equals(previous.evidenceSchema()))
+			{ throw new IOException("ACADEMY_RELEASE_PLAN_ORIGIN"); }
+			current = previous;
+		}
+		if (current != release && (!current.pin().equals(origin) || !current.trainer().equals(AcademyPrefixReader072.ORIGINAL_072)))
 		{ throw new IOException("ACADEMY_RELEASE_PLAN_ORIGIN"); }
-		return original;
+		return current;
 	}
 
 	static String completedSelection(Release original)

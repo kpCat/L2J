@@ -593,10 +593,15 @@ public final class AcademyNativeEpisode
 				final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
 				org.l2jmobius.gameserver.model.actor.PlayerNativeWork.run(focal, List.of(enemy), "ACADEMY_FARM_GROUP_APPROACH",
 					() -> focal.moveToLocation(enemy.getX(), enemy.getY(), enemy.getZ(), 16));
-				while (focal.isMoving() && focal.calculateDistance3D(enemy) > 28 && System.nanoTime() < until)
+				// Both arms must reach the native destination before hashing the opening.
+				// Stopping on the first in-range tick gives identical fixtures different positions.
+				while (focal.isMoving() && System.nanoTime() < until)
 				{ AcademyNpcScenario068.pause(cancelled); }
-				focal.stopMove(null);
-				if (focal.calculateDistance3D(enemy) > 28) { throw new AcademyActors.Unsupported("EXACT_GROUP_FARM_APPROACH"); }
+				if (focal.isMoving() || focal.calculateDistance3D(enemy) > 28)
+				{
+					focal.stopMove(null);
+					throw new AcademyActors.Unsupported("EXACT_GROUP_FARM_APPROACH");
+				}
 			}
 			if (objective.product() == AcademyKnowledge.Product.GROUP && (raidAssist || secondOwner.getPlayerClass() != focal.getPlayerClass()))
 			{

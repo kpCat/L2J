@@ -265,6 +265,20 @@ function Accepted-Gates071([string]$Report, [string]$Trainer, [string]$Benchmark
 }
 
 function Test-AcademyOperator {
+    foreach ($operation in 'start070','resume070','verify070','evaluate070','family072','adopt') {
+        $options = @{ArgumentList='"example.Main"'}
+        Set-CourseWorkerJit $options $operation $true $false
+        if ($operation -cin 'start070','resume070') {
+            if ($options.Environment.JDK_JAVA_OPTIONS -cne '-XX:TieredStopAtLevel=1' -or
+                $options.ArgumentList -cne '-XX:TieredStopAtLevel=4 "example.Main"') { throw 'Course worker JIT scope' }
+        } elseif ($options.ContainsKey('Environment') -or $options.ArgumentList -cne '"example.Main"') {
+            throw 'Non-training JVM options changed'
+        }
+    }
+    $untouched = @{ArgumentList='"example.Main"'}
+    Set-CourseWorkerJit $untouched 'resume070' $false $false
+    Set-CourseWorkerJit $untouched 'resume070' $true $true
+    if ($untouched.ContainsKey('Environment') -or $untouched.ArgumentList -cne '"example.Main"') { throw 'Inherited JVM configuration changed' }
     if (!(Can-StopSupervisor $true $false $true $true) -or (Can-StopSupervisor $false $false $true $true)) {
         throw 'An independent predecessor writer controlled the supervisor stop'
     }
@@ -907,6 +921,14 @@ function Read-Cpu {
     $null
 }
 
+function Set-CourseWorkerJit([hashtable]$Options, [string]$Operation, [bool]$Versioned, [bool]$Configured) {
+    if (!$Versioned -or $Configured -or $Operation -cnotin 'start070','resume070') { return }
+    # The launcher prepends JDK_JAVA_OPTIONS. Keep full tiering on the coordinator only.
+    # Each short-lived worker inherits C1 without changing the supervisor or the machine.
+    $Options.Environment = @{JDK_JAVA_OPTIONS='-XX:TieredStopAtLevel=1'}
+    $Options.ArgumentList = '-XX:TieredStopAtLevel=4 ' + $Options.ArgumentList
+}
+
 function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [string]$Operation, [string]$Segment, $Family = $null) {
     if ($Arguments -match '["\r\n]') { throw 'Недопустимый аргумент процесса Академии.' }
     $token = [Guid]::NewGuid().ToString('N')
@@ -919,6 +941,7 @@ function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirecto
     $commandLine = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $options = @{FilePath=$Exe; ArgumentList=$commandLine; WorkingDirectory=(Plain $WorkingDirectory); WindowStyle='Hidden';
         RedirectStandardOutput=$out; RedirectStandardError=$err; PassThru=$true}
+    Set-CourseWorkerJit $options $Operation ([bool]$script:releaseSelection) ([bool]($env:JDK_JAVA_OPTIONS -or $env:JAVA_TOOL_OPTIONS -or $env:_JAVA_OPTIONS))
     $process = Start-Process @options
     $record.identity = Process-Identity $process
     $record.pending = $false
