@@ -438,6 +438,36 @@ function Test-AcademyOperator {
     if (!$speedCheck.Contains('300 / ч') -or !$speedCheck.Contains('≈ 5 ч') -or !$speedCheck.Contains('1,43%')) {
         throw 'Темп, доля работы или прогноз расходятся с фактическим приростом.'
     }
+    $script:releasePlan = $carried.modelPlan
+    $starting = Write-Progress 'STARTING' 'Сверка' '' $null $null $null $null 0 -PreviewOnly
+    if (!$starting.Contains('<progress') -or $starting.Contains('<progress value=')) { throw 'Нет сводки при загрузке снимков.' }
+    $script:familyProgress = @{phase='COMPLETE'; complete=$true; attempts=12L}
+    $unknown = Write-Progress 'RUNNING' 'Сверка' 'seg000005' @{} $example $null 10 0 -PreviewOnly
+    if (!$unknown.Contains('<progress') -or !$unknown.Contains('Текущий темп') -or !$unknown.Contains('Прогноз первого прохода') -or
+        $unknown.Contains('<progress value=') -or $unknown.Contains('≈ ')) { throw 'При сверке исчезла сводка или показан неподтверждённый прогноз.' }
+    $spec = $carried.familySchedule
+    $slot = @('0') * 26
+    $slot[17] = '40'
+    $row = "shard`t-`t$($slot -join ',')`n"
+    $origin = @{pin=$spec.recipeIndex; bodyPin='a'*64; header=@('ACADEMY_070_INDEX/2','2',('b'*64),'-',('c'*64))
+        body="header`n$row$row"}
+    $edge = @('ACADEMY_INDEX_EDGE/1','3',$origin.pin,$spec.index,$origin.bodyPin,('d'*64),$origin.header[2],('e'*64),$origin.header[4])
+    $receipt = @{pin=$edge[7]; header=@('ACADEMY_071_PARTIAL_ACCEPTANCE/1','3','20',$origin.bodyPin) + @(('f'*64)) * 5}
+    $script:releasePlan.initialJobs = Get-InitialJobCount $spec $origin $edge $receipt
+    $current = @{baseTotal=319108; direct=41; jobs=103; lastSegment=4}
+    $activePage = Write-Progress 'RUNNING' 'Идёт обучение' 'seg000005' @{completed=4} $current $null 10 0 -PreviewOnly
+    $current.jobs = 107
+    $current.lastSegment = 5
+    $acceptedPage = Write-Progress 'VERIFY070' 'Проверка' 'seg000005' @{completed=4} $current $null 10 0 -PreviewOnly
+    foreach ($previewPage in $activePage,$acceptedPage) {
+        if (!$previewPage.Contains('<progress value="19" max="1400"') -or !$previewPage.Contains('1,36%') -or
+            !$previewPage.Contains("19 / $(Display-Number 1400)") -or $previewPage.IndexOf('<progress') -gt $previewPage.IndexOf('Удовлетворено исходных')) {
+            throw 'После смены исполнителя или приёмки сегмента изменён счётчик первого прохода.'
+        }
+    }
+    $receipt.pin = '0'*64
+    if ($null -ne (Get-InitialJobCount $spec $origin $edge $receipt)) { throw 'Учтена чужая квитанция.' }
+    'ACADEMY_072_PROGRESS_RESUME_OK initial=100 attempts=19 duplicate=0 unverified=indeterminate'
     $mixedFields[23] = '9'
     $stalePrice = $false
     try { $null = Read-ReleaseExecution @($trainingRecord,($mixedFields -join [char]9),($successor -join [char]9)) '-' ('e' * 64) }
@@ -1490,6 +1520,45 @@ function Resolve-ReleaseExecution($Prepared, [string]$Segment, $Pins, [switch]$F
     $execution
 }
 
+function Get-InitialJobCount($Spec, $Origin, $Edge, $Receipt) {
+    # AcademyProgram070 stores JOBS at offset 17 per shard. The plan begins after
+    # the partial acceptance immediately following its frozen recipe index.
+    $h = $Origin.header
+    $r = $Receipt.header
+    if ($Origin.pin -cne $Spec.recipeIndex -or $h.Count -ne 5 -or $h[0] -cnotin 'ACADEMY_070_INDEX/1','ACADEMY_070_INDEX/2' -or
+        $Edge.Count -ne 9 -or $Edge[0] -cne 'ACADEMY_INDEX_EDGE/1' -or $Edge[1] -cne [string]([long]$h[1] + 1) -or
+        $Edge[2] -cne $Origin.pin -or $Edge[3] -cne $Spec.index -or $Edge[4] -cne $Origin.bodyPin -or
+        $Edge[6] -cne $h[2] -or $Edge[8] -cne $h[4] -or $Receipt.pin -cne $Edge[7] -or
+        $r.Count -ne 9 -or $r[0] -cne 'ACADEMY_071_PARTIAL_ACCEPTANCE/1' -or $r[1] -cne $Edge[1] -or
+        $r[2] -cnotmatch '^[1-9][0-9]{0,4}$' -or $r[3] -cne $Origin.bodyPin) { return $null }
+    $jobs = [long]$r[2]
+    $width = if ($h[0] -ceq 'ACADEMY_070_INDEX/2') { 26 } else { 24 }
+    $lines = $Origin.body.TrimEnd([char]10).Split([char]10)
+    if ($lines.Count -lt 2) { return $null }
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $fields = $lines[$i].Split([char]9)
+        if ($fields.Count -ne 3) { return $null }
+        $counts = $fields[2].Split(',')
+        if ($counts.Count -ne $width -or $counts[17] -cnotmatch '^[0-9]{1,18}$') { return $null }
+        $jobs += [long]$counts[17]
+    }
+    $jobs
+}
+
+function Read-InitialJobCount($Spec, $Recipes) {
+    try {
+        $origin = Read-Sealed071 (Join-Path $Recipes 'index.tsv') 1048576
+        $edge = (Read-Sealed071 (Join-Path $program "index-lineage/$($Spec.index).tsv") 1024).header
+        if ($edge.Count -ne 9 -or $edge[7] -cnotmatch '^[a-f0-9]{64}$') { return $null }
+        $receipt = Read-Sealed071 (Join-Path $program "partial-acceptances/$($edge[7]).tsv") 4096
+        Get-InitialJobCount $Spec $origin $edge $receipt
+    } catch {
+        # Display-only evidence must never interrupt the coordinator.
+        Write-Warning "Не удалось сверить начальный счётчик прогресса. $($_.Exception.Message)"
+        return $null
+    }
+}
+
 function Get-FamilyRuntime($Prepared, $Execution) {
     $spec = $Execution.familySchedule
     if (!$spec) { return $null }
@@ -1510,6 +1579,9 @@ function Get-FamilyRuntime($Prepared, $Execution) {
     if ($spec.recipeIndex -cne $spec.index) {
         $recipes = Plain (Join-Path $program "admissions/$($Execution.modelPlan.pin)/initial-native-lane/family-origin")
         if ((Sha (Join-Path $recipes 'index.tsv')) -cne $spec.recipeIndex) { throw 'Изменена исходная граница рецептов.' }
+        if ($Execution.modelPlan.phaseHigh -and $null -eq $Execution.modelPlan.initialJobs) {
+            $Execution.modelPlan.initialJobs = Read-InitialJobCount $spec $recipes
+        }
     }
     $engine = Plain (Join-Path $run "versions/$($spec.engine)/GameServer.jar")
     $trainer = Trainer-Path (Release-Verifier $Prepared $spec.trainer)
@@ -2158,24 +2230,36 @@ $script:releasePlan = $null
 $script:familyProgress = $null
 $script:familyUse = $null
 
-function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History) {
-    if (!$Boundary -or !$Plan.initialJobs -or !$Plan.nativeHigh -or $Jobs -lt $Plan.initialJobs) { return '' }
-    $accepted = [long]$Boundary.attempts + [long]$script:familyUse.charged + ($Jobs - $Plan.initialJobs)
-    $done = $accepted + [long]$Live.attempts
-    $budget = [long]$Plan.nativeHigh
-    $left = [Math]::Max(0L, $budget - $done)
-    $percent = ($done * 100.0 / $budget).ToString('F2',[Globalization.CultureInfo]::GetCultureInfo('ru-RU'))
+function Get-FirstPassAttempts($Jobs,$Plan,$Boundary,$Live) {
+    if (!$Boundary -or $null -eq $Plan.initialJobs -or !$Plan.nativeHigh -or $null -eq $Jobs -or $Jobs -lt $Plan.initialJobs) { return $null }
+    [long]$Boundary.attempts + [long]$script:familyUse.charged + [long]$Live.attempts + ($Jobs - $Plan.initialJobs)
+}
+
+function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,$Segment) {
+    $done = Get-FirstPassAttempts $Jobs $Plan $Boundary $Live
+    $budget = $Plan.nativeHigh
+    $left = $null
+    $percent = '—'
+    $bar = ''
+    if ($null -ne $done) {
+        $left = [Math]::Max(0L, [long]$budget - $done)
+        $percent = ($done * 100.0 / $budget).ToString('F2',[Globalization.CultureInfo]::GetCultureInfo('ru-RU')) + '%'
+        $bar = ' value="' + [Math]::Min([long]$budget,[long]$done) + '" max="' + $budget + '"'
+    }
     $running = $State -cin 'FAMILY_RUNNING','RUNNING'
     $speed = if ($running) { 'Сбор данных' } else { '0 / ч' }
     $forecast = if ($running) { 'Сбор данных' } else { 'Прогноз приостановлен' }
     $epoch = $Now.ToUnixTimeSeconds()
     $rates = foreach ($window in 900,3600,86400) {
         $first = $History | Where-Object { $_.at -ge $epoch - $window -and $_.plan -ceq $Plan.pin -and $null -ne $_.native } | Select-Object -First 1
-        if ($first -and $epoch - $first.at -ge 60 -and $done -ge $first.native) {
+        if ($null -ne $done -and $first -and $epoch - $first.at -ge 60 -and $done -ge $first.native) {
             [Math]::Round(3600.0 * ($done - $first.native) / ($epoch - $first.at),1)
         } else { '—' }
     }
-    if ($running -and $rates[0] -ne '—') {
+    if ($running -and $null -eq $done) {
+        $speed = 'Нет данных'
+        $forecast = 'Ожидание данных'
+    } elseif ($running -and $rates[0] -ne '—') {
         $speed = "$($rates[0]) / ч"
         if ($rates[0] -gt 0 -and $left -gt 0) {
             $hours = $left / $rates[0]
@@ -2183,19 +2267,22 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History)
         } elseif (!$left) { $forecast = 'Смета исчерпана' }
         else { $forecast = 'Нет прироста' }
     }
-    $phase = if ($Live) { $Live.phase } else { $Boundary.phase }
-    $position = if ($Live) { $Live.cursor } else { $Boundary.cursor }
-    $detail = if ($Live) {
-        "В выдаче $($Live.attempts) попыток, из них измерено $($Live.measured), прервано $($Live.aborted). JVM занято $($Live.active) из $($Live.workers)."
-    } else { '' }
+    $stage = if ($Segment -cmatch '^seg([0-9]+)$') { "СЕГМЕНТ $([long]$Matches[1])" }
+        elseif ($Live) { "$(Display-Text $Live.phase) · КУРСОР $(Display-Number $Live.cursor)" }
+        elseif ($Boundary -and !$Boundary.complete) { "$(Display-Text $Boundary.phase) · КУРСОР $(Display-Number $Boundary.cursor)" }
+    $detail = if ($null -eq $done) {
+        'Для расчёта прогресса требуется подтверждение исходного счётчика и текущих результатов.'
+    } elseif ($Live) {
+        "Принято $(Display-Number ($done - [long]$Live.attempts)). В выдаче $($Live.attempts) попыток, из них измерено $($Live.measured), прервано $($Live.aborted). JVM занято $($Live.active) из $($Live.workers)."
+    } else { "На семейном этапе выполнено $(Display-Number $Boundary.attempts) попыток." }
     @"
-<article class="summary"><small>ПЕРВЫЙ ПРОХОД · $(Display-Text $phase) · КУРСОР $(Display-Number $position)</small>
-<h2>Нативная работа <b>$percent%</b></h2>
-<progress value="$([Math]::Min($budget,$done))" max="$budget" aria-label="Расход сметы первого прохода"></progress>
+<article class="summary"><small>ПЕРВЫЙ ПРОХОД$(if ($stage) { " · $stage" }) · Нативная работа</small>
+<h2>Общий прогресс <b>$percent</b></h2>
+<progress$bar aria-label="Расход сметы первого прохода"></progress>
 <section><div>Попыток по смете<b>$(Display-Number $done) / $(Display-Number $budget)</b></div>
 <div>Осталось<b>$(Display-Number $left)</b></div>
 <div>Текущий темп<b id="rate">$speed</b></div><div>Прогноз первого прохода<b id="forecast">$forecast</b></div></section>
-<p>Принято $(Display-Number $accepted). $detail</p>
+<p>$detail</p>
 <small>Попыток в час за 15 мин / 1 ч / 24 ч · $($rates -join ' / ')<br>
 Процент показывает расход верхней сметы. Прогноз по последним 15 минутам включает паузы. Квалификация знаний учитывается отдельно.</small></article>
 "@
@@ -2204,6 +2291,8 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History)
 function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount, [switch]$PreviewOnly) {
     $script:progressState = $State
     $script:progressReason = $Reason
+    if ($null -eq $Index) { $Index = @{} }
+    if ($null -eq $Status) { $Status = @{} }
     $now = [DateTimeOffset]::Now
     $resolved = $null
     $remaining = $null
@@ -2219,9 +2308,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     } elseif ($old -and $Status.Count -gt 0) { $worldJobs = [long]$Status['completed'] }
     $epoch = $now.ToUnixTimeSeconds()
     while ($script:timeline.Count -gt 0 -and $script:timeline[0].at -lt $epoch - 86410) { $script:timeline.RemoveAt(0) }
-    $native = if ($script:familyProgress -and $script:releasePlan.initialJobs -and $worldJobs -ge $script:releasePlan.initialJobs) {
-        [long]$script:familyProgress.attempts + [long]$script:familyUse.charged + [long]$script:familyActivity.attempts + ($worldJobs - $script:releasePlan.initialJobs)
-    }
+    $native = Get-FirstPassAttempts $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity
     if ($null -ne $worldJobs -and ($script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240 -or
         ($null -ne $native -and ($null -eq $script:timeline[-1].native -or $epoch - $script:timeline[-1].at -ge 60)))) {
         $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin})
@@ -2305,7 +2392,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
         $prefix = $_
         @($Status.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) }).Count
     })
-    $summary = Render-FamilyProgress $State $now $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity $script:timeline
+    $summary = Render-FamilyProgress $State $now $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity $script:timeline $Segment
     $workerMask = if ($script:familyActivity.limit -gt 8) { '0xFFFF' } else { '0xFF' }
     $workerText = if ($script:familyActivity) { "$($script:familyActivity.active) / $($script:familyActivity.limit)" }
         else { "$(Display-Number $Status['inFlight']) / 4" }
