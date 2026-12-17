@@ -48,6 +48,7 @@ final class AcademyAdaptivePlanner
 	private final Map<String, List<Trial>> components = new TreeMap<>();
 	private int frontierCursor;
 	private int usefulScenes, reusedScenes, assignedBlocks;
+	private int creditedPairs, pairsWithTimeout;
 	private AcademyStockDebit071.Rules exactDebit = AcademyStockDebit071.Rules.NONE;
 	private AcademyHitFamilyFit072 hitFamilies = AcademyHitFamilyFit072.NONE;
 	private AcademyFamilyTransfer071 familyTransfer;
@@ -355,6 +356,12 @@ final class AcademyAdaptivePlanner
 			|| trial.observations.values().stream().anyMatch(samples -> samples.size() >= SAMPLE || samples.stream().anyMatch(v -> !Double.isFinite(v)))
 			|| !trial.membership.keySet().containsAll(trial.blind.keySet()) || !trial.membership.keySet().containsAll(trial.previousBlind.keySet()))
 		{ throw new IllegalArgumentException("ACADEMY_CONTINUATION_MEMBERSHIP"); }
+		// Through 075 only component scenes maintained this scheduling counter.
+		// Reconstruct it from credited blocks after validating the original, sealed state.
+		if (!trial.objective.component() && trial.eligibleBlocks == 0)
+		{
+			trial.eligibleBlocks = (int) trial.membership.values().stream().filter(block -> !block.endsWith("/-")).count();
+		}
 		// A single arm has no evidentiary value; continue with a fresh pair from the new course seed.
 		if (orphan) { trial.refuse("ABANDONED_INCOMPLETE_PAIR"); }
 	}
@@ -497,6 +504,7 @@ final class AcademyAdaptivePlanner
 			t.observedLevel = submitted.recipe().level();
 			t.observedGear = submitted.recipe().loadout();
 		}
+		if (!t.objective.component() && !t.creditedFeature.isEmpty()) { t.eligibleBlocks++; }
 		final String block = t.phase + "/" + source + "/" + submitted.index() + "/" + resultPin
 			+ "/" + (t.creditedFeature.isEmpty() ? "-" : t.creditedFeature);
 		t.creditedFeature = "";
@@ -808,7 +816,7 @@ final class AcademyAdaptivePlanner
 		return opening.skillId() == expected ? "" : "WRONG_INTERVENTION";
 	}
 
-	private static void compare(Trial t, Result stock, Result other)
+	private void compare(Trial t, Result stock, Result other)
 	{
 		if (!settledArm(stock) || !settledArm(other))
 		{ t.refuse("UNSETTLED_PAIR"); return; }
@@ -829,6 +837,11 @@ final class AcademyAdaptivePlanner
 		if (!t.phase.blind() && t.objective.trajectory() && (!trajectory(t.objective, stock) || !trajectory(t.objective, other)))
 		{ t.refuse("INCOMPLETE_TRAJECTORY"); return; }
 		t.record(t.objective.product() + "\t" + a.relation(), utility(t.objective, other) - utility(t.objective, stock));
+		if (!t.creditedFeature.isEmpty())
+		{
+			creditedPairs++;
+			if (stock.outcome().equals("TIMEOUT") || other.outcome().equals("TIMEOUT")) { pairsWithTimeout++; }
+		}
 	}
 
 	static boolean trajectory(Objective o, Result r)
@@ -1163,7 +1176,8 @@ final class AcademyAdaptivePlanner
 		out.append("frontier/open\t").append(frontier.size()).append("\nfrontier/activated\t").append(trials.size())
 			.append("\nfrontier/discovered\t").append(discovered.size())
 			.append("\ncomponents/usefulScenes\t").append(usefulScenes).append("\ncomponents/reusedScenes\t").append(reusedScenes)
-			.append("\ncomponents/assignedBlocks\t").append(assignedBlocks).append('\n');
+			.append("\ncomponents/assignedBlocks\t").append(assignedBlocks)
+			.append("\npairs/credited\t").append(creditedPairs).append("\npairs/withTimeout\t").append(pairsWithTimeout).append('\n');
 		for (int index = 0; index < trials.size(); index++)
 		{
 			final var t = trials.get(index);

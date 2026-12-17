@@ -469,7 +469,11 @@ function Test-AcademyOperator {
     $receipt = @{pin=$edge[7]; header=@('ACADEMY_071_PARTIAL_ACCEPTANCE/1','3','20',$origin.bodyPin) + @(('f'*64)) * 5}
     $script:releasePlan.initialJobs = Get-InitialJobCount $spec $origin $edge $receipt
     $current = @{baseTotal=319108; direct=41; jobs=103; lastSegment=4}
-    $activePage = Write-Progress 'RUNNING' 'Идёт обучение' 'seg000005' @{completed=4} $current $null 10 0 -PreviewOnly
+    $sampleStatus = @{completed=4; inFlight=8; workerLimit=8; qualified=0; 'outcome/TIMEOUT'=3; 'pairs/credited'=2; 'pairs/withTimeout'=1}
+    $activePage = Write-Progress 'RUNNING' 'Идёт обучение' 'seg000005' $sampleStatus $current $null 10 0 -PreviewOnly
+    if (!$activePage.Contains('<dd>8 / 8</dd>') -or !$activePage.Contains('TIMEOUT</dt><dd>3</dd>') -or
+        !$activePage.Contains('из них с TIMEOUT</dt><dd>2 / 1</dd>') -or
+        !$activePage.Contains('сегмента после BLIND</dt><dd>0</dd>')) { throw 'Потеряна статистика текущего сегмента.' }
     $current.jobs = 107
     $current.lastSegment = 5
     $acceptedPage = Write-Progress 'VERIFY070' 'Проверка' 'seg000005' @{completed=4} $current $null 10 0 -PreviewOnly
@@ -2421,7 +2425,18 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     $summary = Render-FamilyProgress $State $now $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity $script:timeline $Segment
     $workerMask = if ($script:familyActivity.limit -gt 8) { '0xFFFF' } else { '0xFF' }
     $workerText = if ($script:familyActivity) { "$($script:familyActivity.active) / $($script:familyActivity.limit)" }
-        else { "$(Display-Number $Status['inFlight']) / 4" }
+        else { "$(Display-Number $Status['inFlight']) / $(Display-Number ($Status['workerLimit'] ?? 4))" }
+    $evidence = ''
+    if ($Segment -match '^seg[0-9]+$' -and $null -ne $Status['qualified']) {
+        $evidence = @"
+<article><h2>Результаты сегмента $(Display-Text $Segment)</h2><dl>
+<dt>Бои до конца отведённого времени · TIMEOUT</dt><dd>$(Display-Number ($Status['outcome/TIMEOUT'] ?? 0))</dd>
+<dt>Зачтено пар для сравнения / из них с TIMEOUT</dt><dd>$(Display-Number $Status['pairs/credited']) / $(Display-Number $Status['pairs/withTimeout'])</dd>
+<dt>Строк знания сегмента после BLIND</dt><dd>$(Display-Number $Status['qualified'])</dd>
+<dt>Строк знания в принятой базе</dt><dd>$(Display-Number $Index['baselineRows'])</dd></dl>
+<small>TIMEOUT означает, что бой дошёл до конца окна наблюдения. Пара может дать полезное сравнение, даже если победителя нет. Для зачёта знания нужны обучение, квалификация и независимая проверка. Счётчики сегмента и принятой базы не суммируются.</small></article>
+"@
+    }
     $page = @"
 <!doctype html>
 <!-- PhantomWorld Academy 070 -->
@@ -2443,6 +2458,7 @@ section b{display:block;font-size:1.12rem;color:#123e35}details>summary{cursor:p
 <strong id="state" data-state="$(Display-Text $State)">$(Display-Text $State)</strong>
 <p>$(Display-Text $Reason)</p><small id="beat" data-epoch="$epoch">Обновлено $stamp · $($now.UtcDateTime.ToString('HH:mm:ss')) UTC · программа 070 · $(Display-Text $Segment)</small>
 $summary
+$evidence
 <article><h2>Удовлетворено исходных обязательств $(Display-Number $resolved) / $(Display-Number $total)$percent</h2>
 <p>Счётчики учитывают подтверждённые результаты после приёмки сегмента. $oldHint</p>
 <dl><dt>Осталось разобрать</dt><dd>$(Display-Number $remaining)</dd>
@@ -2518,7 +2534,7 @@ function Run-Supervisor($Launch) {
             $prepared.releaseAuthority = $ready.release.authority
             $prepared.releaseSelection = $execution.selection
             $prepared.trainingRelease = $ready.release
-            if ($execution.ordinal -eq 75) { $prepared.courseWorkers = 8 }
+            if ($execution.ordinal -in 75,76) { $prepared.courseWorkers = 8 }
             $prepared.persistent071 = $true
             $script:releaseSelection = $execution.selection
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"

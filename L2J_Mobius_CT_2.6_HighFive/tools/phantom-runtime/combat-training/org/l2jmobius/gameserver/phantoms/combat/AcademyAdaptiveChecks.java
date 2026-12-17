@@ -101,6 +101,10 @@ public final class AcademyAdaptiveChecks
 				if (wave.getFirst().phase().blind())
 				{
 					final var policy = planner.frozenRows(wave.getFirst());
+					final var status = new StringBuilder();
+					planner.status(status, false);
+					if (!status.toString().contains("pairs/credited\t48\npairs/withTimeout\t48\n"))
+					{ throw new AssertionError("Only credited pairs may contribute to timeout evidence"); }
 					if (wave.size() != 2 || policy.isEmpty() || enabled && !policy.equals(controlPolicy)
 						|| jobs != (enabled ? 100 : 104) || blocks.size() != 52
 						|| !planner.rows().isEmpty() || !planner.witnesses().isEmpty())
@@ -250,6 +254,41 @@ public final class AcademyAdaptiveChecks
 		System.out.println("ACADEMY_071_QUALIFICATION_FUTILITY_OK control=24 impossible=7 recoverable=24 imported=24 source=FIXTURE_ONLY");
 	}
 
+	private static void checkQualificationPriority(String id, AcademyCampaign.Result evidence) throws java.io.IOException
+	{
+		final String refused = "eb_0_2_2_0_0_0_0_22_sword";
+		final var ids = List.of(refused, id);
+		final var limits = new AcademyCampaignPlan.Limits(128, 2, 8, 300, 64, 512, 2, 76,
+			List.of("giran", "coliseum"), List.of("good"), ids, true, true);
+		final var planner = new AcademyAdaptivePlanner(limits, ids, null);
+		final var missing = new AcademyCampaign.Result("UNSUPPORTED_FIXTURE", List.of(), 0, 0, 0);
+		for (int i = 0; i < 24; i++)
+		{
+			for (var job : planner.next(2 * i, 2))
+			{
+				if (job.stratum() == 1) { planner.accept(job, evidence); }
+				else if (i < 9) { planner.accept(job, missing); }
+			}
+		}
+		final var states = new java.util.HashMap<>(planner.checkpoint());
+		final var fitted = states.get(id);
+		final int end = fitted.data().indexOf('\n');
+		final String[] head = fitted.data().substring(0, end).split("\t", -1);
+		// A 075 continuation has all 24 credited blocks but a zero scheduling counter.
+		head[8] = "0";
+		states.put(id, new AcademyContinuation.State(fitted.parent(), fitted.binding(),
+			String.join("\t", head) + fitted.data().substring(end), fitted.baseline()));
+		final var resumed = new AcademyAdaptivePlanner(limits, ids, null);
+		resumed.restore(states, "b".repeat(64), "-");
+		for (var queue : List.of(planner, resumed))
+		{
+			final var job = queue.next(48, 1).getFirst();
+			if (job.phase() != AcademyObjectivePlan.Phase.QUALIFICATION || job.stratum() != 1 || !queue.rows().isEmpty())
+			{ throw new AssertionError("Credited FIT lost priority to refused blocks or published before blind validation"); }
+		}
+		System.out.println("ACADEMY_QUALIFICATION_PRIORITY_OK credited=24 refused=9 restored=true published=0");
+	}
+
 	private static void checkContinuation()
 	{
 		final String id = "eb_0_1_2_0_0_0_0_22_sword";
@@ -265,6 +304,7 @@ public final class AcademyAdaptiveChecks
 		java.util.Map<String, AcademyContinuation.State> previous = java.util.Map.of();
 		try
 		{
+			checkQualificationPriority(id, evidence);
 			final int[] budgets = { 3, 24, 24, 21 };
 			final var revisions = new java.util.HashMap<String, AcademyContinuation.State>();
 			for (int course = 0; course < budgets.length; course++)
