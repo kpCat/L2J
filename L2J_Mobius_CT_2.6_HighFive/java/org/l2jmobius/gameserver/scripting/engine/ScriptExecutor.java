@@ -57,13 +57,12 @@ public class ScriptExecutor
 	
 	public ScriptExecutor()
 	{
-		// The Java version is hardcoded to "1.8" for both the source and target options in the compiler settings.
-		// This decision is primarily driven by compatibility considerations with the scripting environment.
-		addOptionIfNotNull(OPTIONS, "1.8", "-source");
+		// Keep the script language level in sync with the GameServer build.
+		addOptionIfNotNull(OPTIONS, "25", "-source");
 		addOptionIfNotNull(OPTIONS, "data/scripts", "-sourcepath");
 		addOptionIfNotNull(OPTIONS, "source,lines,vars", "-g:");
 		OPTIONS.add("-target");
-		OPTIONS.add("1.8");
+		OPTIONS.add("25");
 	}
 	
 	private boolean addOptionIfNotNull(List<String> list, String nullChecked, String before)
