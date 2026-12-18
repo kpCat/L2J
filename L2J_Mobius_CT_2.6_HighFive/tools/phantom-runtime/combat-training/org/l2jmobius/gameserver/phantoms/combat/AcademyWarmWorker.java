@@ -153,7 +153,27 @@ final class AcademyWarmWorker implements AutoCloseable
 		if (manifest.petControl() != 0 || job.phase() == null || job.phase().policyEvaluation()
 			|| job.objectiveId().isEmpty()) { return false; }
 		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		if (objective.product() == AcademyKnowledge.Product.GROUP)
+		{
+			return manifest.limits().coverage() && job.phase() == AcademyObjectivePlan.Phase.FIT
+				&& groupFit(objective, job.recipe());
+		}
 		return eligibleObjective(objective) && plainRecipe(job.recipe());
+	}
+
+	// Only unprepared PvE parties comparing a basic attack with a stock attack.
+	// A different blind target, when present, is never run in the FIT process.
+	private static boolean groupFit(AcademyObjectivePlan.Objective objective, Recipe recipe)
+	{
+		final var setup = recipe.setup();
+		if (recipe.holdout() || setup == null || setup.npcs().isEmpty() || !setup.right().isEmpty()
+			|| !objective.transferShape() || objective.first() != 0 || objective.itemId() != 0 || !objective.linkedSource().isEmpty()
+			|| objective.second() != 3 && objective.second() != 19 && objective.second() != 1177
+			|| !setup.encounter().equals(objective.encounter()) || !objective.matchesFixture(recipe)
+			|| !objective.fixturePin().equals(Job.fixturePin(recipe))) { return false; }
+		return setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), List.of()))
+			&& setup.left().stream().allMatch(actor -> actor.equals(new AcademyScenarioSpec.Actor(actor.level(), actor.loadout())))
+			&& setup.npcs().stream().allMatch(npc -> npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level(), 1000, npc.raidFocus())));
 	}
 
 	static boolean eligibleObjective(AcademyObjectivePlan.Objective objective)

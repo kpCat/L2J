@@ -49,8 +49,10 @@ final class AcademyReleaseAdmission
 		final String positioning = "e6569f01f6b647054901d79c9460249d80b48957cc2ba0264e245fde4bd12ad4";
 		final String servitor = "9765cc68bca55bae7cd7001f4c67a95b3b74856ca8e374643c3cd2443c613ff8";
 		final String scheduling = "fc5ae457a226e6528cee314931ecff3d34c9574ed344ea48a1169e14c8e2eb8a";
+		final String workerGeneration = "33ec47dc4fd2ebbbb751d6aa27c18c1ee022e300151d149970699d93512c6758";
 		Release current = release;
-		while (current.predecessor().equals(scheduling) || current.predecessor().equals(servitor) || current.predecessor().equals(positioning)
+		while (current.predecessor().equals(workerGeneration) || current.predecessor().equals(scheduling)
+			|| current.predecessor().equals(servitor) || current.predecessor().equals(positioning)
 			|| current.predecessor().equals(maintenance) || current.predecessor().equals(origin))
 		{
 			final var previous = AcademyReleaseLineage.readRelease(program.resolve("records"), current.predecessor());

@@ -65,6 +65,7 @@ public final class AcademySemantic071Checks
 		{ throw new AssertionError("Independent BLIND must remain distinct from the training recipe"); }
 		final Job warmJob = checkColdFallback();
 		checkPlainWarmRecipe();
+		checkGroupFit();
 		checkWarmAssignments();
 		checkMatchedBenchmarkEvidence();
 		checkReadyIdentity();
@@ -299,6 +300,29 @@ public final class AcademySemantic071Checks
 		if (!java.util.Arrays.equals(mixed.slots(), new int[] { 1, 0, 3, 2 }))
 		{ throw new AssertionError("The two cold jobs must use empty slots, leaving both existing workers for warm jobs"); }
 		System.out.printf("ACADEMY_071_LANE_ASSIGNMENT_OK cases=%d mixedRetained=2 mixedCapacity=4%n", cases);
+	}
+
+	private static void checkGroupFit()
+	{
+		final var actor = new AcademyScenarioSpec.Actor(80, "ordinary");
+		final var setup = new AcademyScenarioSpec(List.of(actor, actor), List.of(), List.of(new AcademyScenarioSpec.Npc(22677, 80)));
+		final var recipe = new AcademyCampaign.Recipe("coliseum", new int[] { 90, 92 }, new int[0], 80, 1, 17, "ordinary", 12, false, 13, setup);
+		final String id = "gb_90_80_80_0_0_3_9_22_sword@o21^" + Job.fixturePin(recipe);
+		final var limits = new AcademyCampaignPlan.Limits(8, 2, 12, 600, 256, 1536, 1, 71L,
+			List.of("coliseum", "giran"), List.of("ordinary", "budget"), List.of(id), true, true, true);
+		final var manifest = new Manifest(Path.of("stock"), Path.of("geo"), null, 1, "", "", "", "", "stock", "auto", 0,
+			limits, Path.of("course"), "a".repeat(64), "b".repeat(64));
+		final var fit = new Job(0, 0, 0, true, recipe, Phase.FIT, id);
+		AcademyObjectivePlan.objective(limits, fit);
+		if (!AcademyWarmWorker.eligible(manifest, fit)) { throw new AssertionError("Exact stock group FIT must reuse the native lane"); }
+		final var buff = new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), "ordinary",
+			List.of(new AcademyScenarioSpec.Status(0, 0, 1068, 1, true)));
+		final var prepared = new AcademyCampaign.Recipe("coliseum", recipe.leftClasses(), new int[0], 80, 1, 17, "ordinary", 12, false, 13, buff);
+		if (AcademyWarmWorker.eligible(manifest, new Job(1, 0, 0, false, recipe, Phase.QUALIFICATION, id))
+			|| AcademyWarmWorker.eligible(manifest, new Job(2, 0, 0, false, Job.schedule(recipe, 17, 12, true, false), Phase.FIT, id))
+			|| AcademyWarmWorker.eligible(manifest, new Job(3, 0, 0, false, prepared, Phase.FIT, id.replace(Job.fixturePin(recipe), Job.fixturePin(prepared))))
+			|| AcademyWarmWorker.eligible(manifest, new Job(4, 0, 0, false, recipe, Phase.FIT, id.replace(Job.fixturePin(recipe), "c".repeat(64)))))
+		{ throw new AssertionError("Group holdouts, prepared scenes and mismatched fixtures must remain cold"); }
 	}
 
 	private static boolean[] flags(int bits, int length)
