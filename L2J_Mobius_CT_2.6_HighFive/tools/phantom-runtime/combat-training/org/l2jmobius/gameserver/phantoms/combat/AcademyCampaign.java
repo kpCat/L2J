@@ -712,6 +712,10 @@ public final class AcademyCampaign
 				plan.objectives().enableFitDiscovery();
 				plan.objectives().enableQualifiedMpReuse();
 				plan.objectives().enableFirstArmScreen();
+				// Retain the original first-arm decisions when replaying historical group receipts.
+				if (rollingInputs.groupPass() && !manifest.trainer().equals("b6ffe743892bb83fe728b517f00e6361089207889b72337b6b871be588477e16")
+					&& !manifest.trainer().equals("b6d1ae5b350a8526edf815cc1fb43f92f44f0f090acbdb3f15efc13b27d5a47e"))
+				{ plan.objectives().enableGroupPairs(); }
 				if (rollFit != null)
 				{
 					plan.objectives().bindHitFamilies(AcademyRollFitBinding072.load(AcademyProgram070.rollFitAdmissions(dir.getParent()),

@@ -423,6 +423,7 @@ final class AcademyObjectivePlan
 	void enableFitDiscovery() { adaptive.enableFitDiscovery(); }
 	void enableQualifiedMpReuse() { adaptive.enableQualifiedMpReuse(); }
 	void enableFirstArmScreen() { adaptive.enableFirstArmScreen(); }
+	void enableGroupPairs() { adaptive.enableGroupPairs(); }
 	void restoreContinuation(Map<String, AcademyContinuation.State> states, String manifest, String baseline) throws java.io.IOException
 	{ adaptive.restore(states, manifest, baseline); }
 	Map<String, AcademyContinuation.State> checkpoint() { return adaptive.checkpoint(); }

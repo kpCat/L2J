@@ -1436,10 +1436,7 @@ final class AcademyProgram070
 		final boolean changed = !partial
 			? AcademyReleaseLineage.applyAccepted(program, versions, control.resolve("writer.lock"), handoff, authority, guard, () ->
 			{
-				if (!AcademyReleaseAdmission.groupRelease(target)) { return; }
-				final var origin = AcademyReleaseAdmission.planOrigin(program, target);
-				final var lane = AcademyInitialNativeLane072.approved(program, origin.plan(), origin.boundary().index());
-				displayIndex(program, pinnedIndex(program, AcademyGroupPass072.INDEX), lane.groupPass(program));
+				if (AcademyReleaseAdmission.groupRelease(target)) { displayGroupBoundary(program, target); }
 			})
 			: AcademyReleaseLineage.applyPartial(program, versions, control.resolve("writer.lock"), handoff, authority, guard, () ->
 			{
@@ -1451,11 +1448,19 @@ final class AcademyProgram070
 						paused.jobs(), paused.actions(), handoff.accepted().acceptance());
 				}
 				requireAcceptedBoundary(root, handoff);
-				displayIndex(program, index(program));
+				if (AcademyReleaseAdmission.groupRelease(target)) { displayGroupBoundary(program, target); }
+				else { displayIndex(program, index(program)); }
 				stop.segment(program);
 			});
 		System.out.printf("ACADEMY_RELEASE_APPLIED selection=%s release=%s index=%s changed=%s%n",
 			digest(handoff.selection().encode()), handoff.target(), handoff.accepted().index(), changed);
+	}
+
+	private static void displayGroupBoundary(Path program, AcademyReleaseLineage.Release target) throws IOException
+	{
+		final var origin = AcademyReleaseAdmission.planOrigin(program, target);
+		final var lane = AcademyInitialNativeLane072.approved(program, origin.plan(), origin.boundary().index());
+		displayIndex(program, pinnedIndex(program, target.boundary().index()), lane.groupPass(program));
 	}
 
 	private static Path partialPreview(Path scratch, ReleaseStop stop, PausedSegment paused) throws IOException
@@ -1857,7 +1862,7 @@ final class AcademyProgram070
 		return catalogueInputs(directory).pin();
 	}
 
-	record CatalogueInputs(String pin, String rollFit) { }
+	record CatalogueInputs(String pin, String rollFit, boolean groupPass) { }
 
 	static CatalogueInputs catalogueInputs(Path directory) throws IOException
 	{
@@ -1873,7 +1878,9 @@ final class AcademyProgram070
 		}
 		if (initialLane != null) { hashes.append(digest(initialLane)).append('\n'); }
 		if (rollFit != null) { hashes.append(digest(rollFit)).append('\n'); }
-		return new CatalogueInputs(digest(hashes.toString()), rollFit);
+		final boolean group = initialLane != null && initialLane.startsWith("ACADEMY_GROUP_PASS_SEGMENT/1\t")
+			&& initialLane.endsWith("\t" + AcademyGroupPass072.PIN + "\n");
+		return new CatalogueInputs(digest(hashes.toString()), rollFit, group);
 	}
 
 	static Path rollFitAdmissions(Path worker) throws IOException { return programme(worker).resolve("admissions"); }

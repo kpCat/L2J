@@ -49,9 +49,9 @@ public final class AcademyNativeTransferCheck
 		int exit = 0;
 		try
 		{
-			if (args.length < 2 || args.length > 4 || args.length == 3 && !List.of("roles", "servitor", "mechanics", "fixture066").contains(args[2])
+			if (args.length < 2 || args.length > 4 || args.length == 3 && !List.of("roles", "sacrifice", "servitor", "mechanics", "fixture066").contains(args[2])
 				|| args.length == 4 && !args[2].equals("blind"))
-			{ throw new IllegalArgumentException("Expected staged game and geodata directories, optional roles, servitor, mechanics, or blind <generation>"); }
+			{ throw new IllegalArgumentException("Expected staged game and geodata directories, optional roles, sacrifice, servitor, mechanics, fixture066 or blind <generation>"); }
 			final Path game = AcademyCampaign.plain(Path.of(args[0])), geo = AcademyCampaign.plain(Path.of(args[1]));
 			if (args.length == 3)
 			{
@@ -60,6 +60,7 @@ public final class AcademyNativeTransferCheck
 				switch (args[2])
 				{
 					case "roles" -> roles();
+					case "sacrifice" -> sacrifice();
 					case "servitor" -> servitor();
 					case "mechanics" -> mechanics();
 					case "fixture066" -> fixture066(game);
@@ -533,6 +534,26 @@ public final class AcademyNativeTransferCheck
 			}
 		}
 		finally { check(World.getInstance().getVisibleObjectsCount() == before, "Native transfer round leaked world objects"); }
+	}
+
+	private static void sacrifice() throws Exception
+	{
+		final int before = World.getInstance().getVisibleObjectsCount();
+		try (var actors = AcademyActors.open(AcademyAdaptiveChecks.sacrificeScene(), 0, 22, WeaponType.SWORD, "ordinary"))
+		{
+			final var leader = actors.left().getFirst();
+			final var enemy = actors.monsters().getFirst();
+			AcademyNativeEpisode.prepareGroupTarget(leader, actors.left().get(1), enemy, 51);
+			final var step = AcademyTactics.groupStep(leader, enemy);
+			check(step != null && step.healing() && step.skillId() == 69 && step.rank() == 3, "Missing Sacrifice fixture");
+			final var opening = AcademyActions.lessonOpening(step.performer(), leader, 69, 3, 69, 3, true, 69,
+				AcademyKnowledge.empty(), AcademyKnowledge.Product.GROUP, null);
+			final var receipt = await(opening.pending(), "HEAL");
+			check(receipt.targetId() == leader.getObjectId() && receipt.mpSpent() == 0
+				&& opening.pending().paidHealHp(receipt) == 1042, "Sacrifice must prove the caster's own HP debit: " + receipt);
+		}
+		check(World.getInstance().getVisibleObjectsCount() == before, "Sacrifice check leaked world objects");
+		System.out.println("ACADEMY_GROUP_SACRIFICE_OK skill=69 rank=3 hp=1042 mp=0 verified=true");
 	}
 
 	private static void roles() throws Exception

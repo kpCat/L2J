@@ -8,6 +8,7 @@ import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.Location;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -385,7 +386,8 @@ public final class AcademyActions
 		if (!GeoEngine.getInstance().canSeeTarget(actor, target)) { return refused("OBJECTIVE_GEOMETRY"); }
 		if (!support) { actor.setTarget(target); }
 		if (first == second)
-		{ return expectedRelation == null ? singleOpening(actor, target, b, support, knowledge) : refused("OBJECTIVE_RELATION_REQUIRED"); }
+		{ return expectedRelation == null ? singleOpening(actor, target, b, support, knowledge, product == AcademyKnowledge.Product.GROUP)
+			: refused("OBJECTIVE_RELATION_REQUIRED"); }
 		final String relation = AcademyTactics.policyKey(product, actor, target, a, b, support);
 		if (relation.isEmpty()) { return refused("OBJECTIVE_NATIVE_CONTEXT"); }
 		if (expectedRelation != null && !expectedRelation.equals(relation))
@@ -479,7 +481,7 @@ public final class AcademyActions
 		return new HealingOpening(relation, scoreA, scoreB, scoreA <= 0 || scoreB <= 0 ? HealingAdmission.UTILITY : HealingAdmission.READY);
 	}
 
-	private static LessonOpening singleOpening(Player actor, Creature target, Skill skill, boolean support, AcademyKnowledge knowledge)
+	private static LessonOpening singleOpening(Player actor, Creature target, Skill skill, boolean support, AcademyKnowledge knowledge, boolean group)
 	{
 		if (target.isInvul() || !target.isTargetable() || actor.getExpertiseWeaponPenalty() != 0)
 		{ return refused("OBJECTIVE_STOCK_CONDITION"); }
@@ -488,7 +490,7 @@ public final class AcademyActions
 			final Player patient = target.asPlayer();
 			if (!ready(actor, target, skill) || PhantomSupportEffectAuthority.partyHealUtility(0, actor, patient, skill, false, knowledge).orElse(0) <= 0)
 			{ return refused("OBJECTIVE_SUPPORT_NOT_READY"); }
-			final var action = dispatchHeal(actor, patient, skill, false, knowledge, false, null);
+			final var action = dispatchHeal(actor, patient, skill, false, knowledge, false, null, group);
 			return action == null ? refused("OBJECTIVE_DISPATCH_REFUSED") : new LessonOpening(action, "", skill.getId(), false,
 				knowledge != null && knowledge.contains("HEAL", action.context), "");
 		}
@@ -560,6 +562,12 @@ public final class AcademyActions
 	private static Pending dispatchHeal(Player actor, Player patient, Skill selected, boolean pvp, AcademyKnowledge knowledge,
 		boolean published, AcademyTactics.Comparison comparison)
 	{
+		return dispatchHeal(actor, patient, selected, pvp, knowledge, published, comparison, false);
+	}
+
+	private static Pending dispatchHeal(Player actor, Player patient, Skill selected, boolean pvp, AcademyKnowledge knowledge,
+		boolean published, AcademyTactics.Comparison comparison, boolean group)
+	{
 		if (comparison != null && !comparison.current(actor, patient)) { return null; }
 		final var action = new Pending(actor, actor, patient, selected, "HEAL", pvp, 0, knowledge);
 		action.comparison = comparison;
@@ -567,11 +575,21 @@ public final class AcademyActions
 		action.continued = comparisonReady ? AcademyFollowup.healProposal(actor, patient, selected, knowledge) : null;
 		if (comparisonReady && action.continued == null) { action.opened = AcademyFollowup.armTrainingHeal(knowledge, comparison, actor, patient, selected); }
 		actor.setTarget(patient);
-		if (selected.getTargetType() == TargetType.ONE) { action.observeImpact(); }
-		if (action.issued(PhantomAreaControl131.castTrainingHeal(actor, selected, patient,
-			() -> action.current() && (!published || AcademyTactics.loaded(knowledge)), action::heal, action.opened))) { return action; }
-		action.close();
-		return null;
+		boolean dispatched = false;
+		try
+		{
+			if (!pvp && (group || action.continued != null) && actor != patient && selected.getId() == 69 && selected.getTargetType() == TargetType.ONE
+				&& selected.getHpConsume() > 0 && selected.getMpConsume() == 0 && selected.getMpInitialConsume() == 0)
+			{
+				action.healCost = AcademyEffectTrace.open(action.owner, actor, patient, selected, java.util.Set.of(actor, patient), (c, l) -> false);
+				action.impact = action.healCost.impact();
+			}
+			else if (selected.getTargetType() == TargetType.ONE) { action.observeImpact(); }
+			dispatched = action.issued(PhantomAreaControl131.castTrainingHeal(actor, selected, patient,
+				() -> action.current() && (!published || AcademyTactics.loaded(knowledge)), action::heal, action.opened));
+			return dispatched ? action : null;
+		}
+		finally { if (!dispatched) { action.close(); } }
 	}
 
 	private static boolean alive(Creature creature) { return creature.isSpawned() && !creature.isAlikeDead(); }
@@ -825,6 +843,7 @@ public final class AcademyActions
 		private final Creature previousHate;
 		private final double opportunity;
 		private AcademyImpact impact;
+		private AcademyEffectTrace healCost;
 		private AcademyFollowup opened, continued;
 		private AcademyTactics.Comparison comparison;
 		private PlayerNativeEvidence.CastIdentity tactical;
@@ -986,9 +1005,23 @@ public final class AcademyActions
 
 		public double unsettledNativeMp() { return impact == null ? 0 : impact.mpSpent(); }
 
+		/** Only the debit made by this cast counts. Damage received while casting cannot pay for a heal. */
+		public double paidHealHp(Receipt receipt)
+		{
+			if (healCost == null || receipt != terminal || receipt == null || !receipt.verified() || receipt.amount() <= 0
+				|| !receipt.reason().equals("exact-native-heal-write") || receipt.targetId() != target.getObjectId()) { return 0; }
+			final var costs = healCost.atoms().stream().filter(a -> a.phase().equals("DEBIT") && a.operation().equals("HP_COST")
+				&& a.skillId() == receipt.skillId() && a.rank() == skill.getLevel() && a.ownerEpoch() == receipt.ownerEpoch()
+				&& a.ownerId() == receipt.ownerId() && a.sourceId() == receipt.actorId() && a.targetId() == receipt.actorId()).toList();
+			if (costs.size() != 1) { return 0; }
+			final var cost = costs.getFirst();
+			return Math.abs(cost.before() - cost.after() - skill.getHpConsume()) <= 1e-6 ? skill.getHpConsume() : 0;
+		}
+
 		@Override public void close()
 		{
-			if (impact != null) { impact.close(); }
+			if (healCost != null) { healCost.close(); }
+			else if (impact != null) { impact.close(); }
 			if ("AGGRO".equals(mechanic)) { AggroWrites.retire(this); }
 			if (terminal == null) { terminal = result(0, 0, false, "retired"); }
 			if (attackCommand && current() && source.hasAI() && source.getAI().getIntention() == Intention.ATTACK && source.getAI().getAttackTarget() == target)

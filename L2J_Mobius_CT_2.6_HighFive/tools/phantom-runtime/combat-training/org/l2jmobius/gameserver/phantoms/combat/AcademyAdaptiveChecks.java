@@ -7,6 +7,26 @@ public final class AcademyAdaptiveChecks
 {
 	public static void main(String[] args) throws java.io.IOException
 	{
+		if (args.length == 4 && args[0].equals("group-lineage"))
+		{
+			final var program = AcademyCampaign.plain(java.nio.file.Path.of(args[1]));
+			final var release = AcademyReleaseLineage.readRelease(program.resolve("records"), args[2]);
+			final var origin = AcademyReleaseAdmission.planOrigin(program, release);
+			final var lane = AcademyInitialNativeLane072.approved(program, origin.plan(), origin.boundary().index()).groupPass(program);
+			final var catalogue = AcademyProgram070.catalogueInputs(AcademyCampaign.plain(java.nio.file.Path.of(args[3])));
+			if (!AcademyReleaseAdmission.groupRelease(release) || !catalogue.groupPass()
+				|| !catalogue.pin().equals(java.nio.file.Path.of(args[3]).getFileName().toString()))
+			{ throw new AssertionError("Expected the pinned group catalogue"); }
+			final var courses = AcademyCampaign.plain(program.getParent().getParent().resolve("courses"));
+			final String raw = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(program.resolve("index.tsv")), 1024 * 1024);
+			final var tip = AcademyProgram070.decodeIndex(CombatTrainingCourseLedger.checked(raw));
+			final long edges = AcademyIndexLineage.verify(program, AcademyGroupPass072.INDEX, tip,
+				edge -> AcademyProgram070.verifyReleaseRollover(program, courses, edge));
+			AcademyProgram070.verifyGroupPass(program, lane.group());
+			if (edges != tip.last() - 19) { throw new AssertionError("Group ancestry"); }
+			System.out.println("ACADEMY_GROUP_LINEAGE_OK origin=" + origin.ordinal() + " last=" + tip.last() + " edges=" + edges);
+			return;
+		}
 		if (args.length == 4 && args[0].equals("worker-generation"))
 		{
 			checkWorkerGeneration(java.nio.file.Path.of(args[1]), java.nio.file.Path.of(args[2]), args[3]);
@@ -24,6 +44,7 @@ public final class AcademyAdaptiveChecks
 		checkGuaranteedStockPolicyPrefix();
 		checkDirectionalStockPolicy();
 		checkFirstArmScreen();
+		checkGroupWaves();
 	}
 
 	private static void checkWorkerGeneration(java.nio.file.Path accepted, java.nio.file.Path frozen, String stock) throws java.io.IOException
@@ -99,6 +120,72 @@ public final class AcademyAdaptiveChecks
 			}
 		}
 		System.out.println("ACADEMY_STOCK_POLICY_PREFIX_OK cases=650 observedWitnessesRequired=18 fixedPanelPairs=24");
+	}
+
+	static AcademyCampaign.Recipe sacrificeScene()
+	{
+		final var setup = AcademyScenarioSpec.decode("51:ordinary,50:partial,51:good,52:ordinary,53:budget,49:partial,50:good,51:ordinary,52:budget;;20237:47,20141:47,20273:47,20562:47;ordinary;");
+		return new AcademyCampaign.Recipe("coliseum", new int[] { 18, 30, 14, 5, 16, 12, 9, 52, 2 }, new int[0],
+			51, 4, 402998612596821856L, "ordinary", 12, false, 356397, setup);
+	}
+
+	private static void checkGroupWaves()
+	{
+		final var recipe = sacrificeScene();
+		final String pin = AcademyCampaignPlan.Job.fixturePin(recipe);
+		final String id = "gb_18_51_51_0_0_3_9_22_sword@o94^" + pin;
+		final var limits = new AcademyCampaignPlan.Limits(192, 8, 12, 3000, 512, 1536, 1, 66,
+			List.of("giran", "coliseum"), List.of("ordinary"), List.of(id), true, true, true);
+		for (String scenario : List.of("PASS", "NO_DEBIT", "REVERSE", "BLIND_ABSTAIN"))
+		{
+			List<String> serial = null;
+			for (int slots : List.of(1, 6, 8))
+			{
+				final var planner = new AcademyAdaptivePlanner(limits, List.of(id), null, java.util.Set.of(), java.util.Map.of(pin, recipe));
+				planner.enableStageBounds();
+				planner.enableFirstArmScreen();
+				planner.enableGroupPairs();
+				final var jobs = new java.util.ArrayList<String>();
+				int waves = 0;
+				while (jobs.size() < limits.episodes())
+				{
+					final var wave = planner.next(jobs.size(), slots);
+					if (wave.isEmpty()) { break; }
+					waves++;
+					for (var job : wave)
+					{
+						if (job.phase() != wave.getFirst().phase() || !planner.state(0).equals("RUNNING"))
+						{ throw new AssertionError("Group wave crossed a decision"); }
+						jobs.add(job.encode());
+						final boolean reverse = scenario.equals("REVERSE") && job.phase() == AcademyObjectivePlan.Phase.QUALIFICATION;
+						final double utility = job.baseline() == reverse ? .9 : .1;
+						final int skill = job.baseline() ? 0 : 3;
+						final var opening = new AcademyCampaign.Opening("G@18:51:30:50:14:51:5:52:16:53:12:49:9:50:52:51:2:52:H3:69:3@FNPMGL:18:51:9|0:0:NONE|3:9:SS|SWORD:C|FRONT|3:3|T0",
+							"a".repeat(64), skill, 0, job.phase().blind() && !job.baseline() && !scenario.equals("BLIND_ABSTAIN"), false);
+						final var heal = new AcademyCampaign.Action("HEAL", "PVE/UNMODELED:T0", 1011.2, 0, 4, 1, 69, 0, 250,
+							false, "exact-native-heal-write", true, 4, 4, 0, 0, 0);
+						final var metrics = new java.util.HashMap<>(java.util.Map.of("leftVitalityFraction", utility,
+							"rightVitalityFraction", 1 - utility, "lessonRemainingMp", utility, "trajectoryReceipt", 1d,
+							"trajectoryRank", 3d, "trajectoryRoleTarget", 1d, "trajectoryRoleOwner", 4d, "trajectoryRoleEpoch", 4d,
+							"trajectoryApplied", 1d));
+						if (!scenario.equals("NO_DEBIT")) { metrics.put("trajectoryHealHpPaid", 1042d); }
+						planner.accept(job, new AcademyCampaign.Result("TIMEOUT", List.of(fixtureAction(1, skill, 50), heal), 9, 4, 500, metrics, opening));
+					}
+				}
+				final String expected = switch (scenario)
+				{
+					case "PASS" -> "BLIND_VERIFIED";
+					case "REVERSE" -> "QUALIFICATION_FUTILE";
+					case "BLIND_ABSTAIN" -> "NO_ELIGIBLE_BLIND_CHOICE";
+					default -> "FIT_UNATTAINABLE";
+				};
+				if (!expected.equals(planner.state(0)) || serial != null && !serial.equals(jobs)
+					|| scenario.equals("PASS") && (jobs.size() != 144 || waves != 144 / slots))
+				{ throw new AssertionError(scenario + " " + planner.state(0) + " jobs=" + jobs.size() + " waves=" + waves); }
+				serial = jobs;
+			}
+		}
+		System.out.println("ACADEMY_GROUP_WAVES_OK fixtureOnly=true slots=1,6,8 jobs=144 decisions=4");
 	}
 
 	private static void checkFirstArmScreen()

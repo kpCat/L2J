@@ -503,6 +503,16 @@ function Test-AcademyOperator {
     $page = Write-Progress 'RUNNING' 'Группа' 'seg000021' @{} $groups $null 10 0 -PreviewOnly
     if (!$page.Contains('Общий прогресс <b>25,00%</b>') -or !$page.Contains('<progress value="8" max="32"') -or
         !$page.Contains('Прогноз прохода') -or $page.Contains('Попыток по смете')) { throw 'Неверный прогресс группового прохода.' }
+    $groups.lastSegment = 20
+    $groups.groupAccepted = 2
+    $live = @{completed=19; 'strata/FIT_UNATTAINABLE'=2; 'strata/BLIND_VERIFIED'=1; 'strata/RUNNING'=1; 'strata/INCONCLUSIVE_BUDGET'=1
+        'objective/gb_example/state'='QUALIFICATION'; 'objective/gb_example/stageEligible'=13; qualified=1}
+    $page = Write-Progress 'RUNNING' 'Группа' 'seg000021' $live $groups $null 10 0 -PreviewOnly
+    if (!$page.Contains('<progress value="11" max="32"') -or !$page.Contains('Отклонено<b>8</b>') -or !$page.Contains('Принято целей<b>2</b>') -or
+        !$page.Contains((Display-Text 'Квалификация · 13 / 24')) -or !$page.Contains('До приёмки<b>1</b>')) { throw 'Потеряны текущие результаты.' }
+    $groups.lastSegment = 21
+    $page = Write-Progress 'RUNNING' 'Группа' 'seg000021' $live $groups $null 10 0 -PreviewOnly
+    if (!$page.Contains('<progress value="8" max="32"') -or $page.Contains((Display-Text 'Квалификация · 13 / 24'))) { throw 'Повторный зачёт сегмента.' }
     'ACADEMY_072_TERMINAL_PROGRESS_OK attempts=19 unused=1381 pending=0 rows=7 withheld=2'
     $receipt.pin = '0'*64
     if ($null -ne (Get-InitialJobCount $spec $origin $edge $receipt)) { throw 'Учтена чужая квитанция.' }
@@ -2299,10 +2309,66 @@ function Get-FirstPassAttempts($Jobs,$Plan,$Boundary,$Live) {
     [long]$Boundary.attempts + [long]$script:familyUse.charged + [long]$Live.attempts + ($Jobs - $Plan.initialJobs)
 }
 
-function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,$Segment,$Index) {
+# Count accepted outcomes only in the originally untouched shards of the selected pass.
+function Read-GroupAccepted($Index) {
+    try {
+        $selection = (Read-Sealed071 (Join-Path $program 'executor-selection.tsv') 4096).header
+        $record = Join-Path $program "records/$($selection[2]).tsv"
+        if ((Sha $record) -cne $selection[2]) { return $null }
+        $release = (Read-Text $record 4096).TrimEnd().Split([char]9)
+        $approval = Read-Sealed071 (Join-Path $program "admissions/$($release[14]).tsv") 4096
+        if ($approval.pin -cne $release[14] -or $approval.header[8] -cne 'GROUP_PASS_072') { return $null }
+        $pin = $approval.header[9]
+        $pass = Join-Path $program "admissions/$pin.pass.tsv"
+        if ($pin -cnotmatch '^[a-f0-9]{64}$' -or (Sha $pass) -cne $pin) { return $null }
+        $snapshot = Read-Sealed071 (Join-Path $program 'index.tsv') 1048576
+        if ($snapshot.header[2] -cne $Index['verifiedProof'] -or $snapshot.header[1] -cne $Index['lastSegment']) { return $null }
+        $slots = $snapshot.body.Split([char]10)
+        $seen = @{}
+        $done = $accepted = 0
+        foreach ($line in (Read-Text $pass 32768).TrimEnd().Split([char]10) | Select-Object -Skip 1) {
+            $shard,$catalogue,$id,$role = $line.Split([char]9)
+            if ($seen[$shard]) { continue }
+            $seen[$shard] = $true
+            $row = $slots[1 + [int]$shard].Split([char]9)
+            if ($row[0] -cne $catalogue) { return $null }
+            $stats = $row[2].Split(',')
+            $done += [int]$stats[0] - [int]$stats[15]
+            $accepted += [int]$stats[4] + [int]$stats[5] + [int]$stats[6]
+        }
+        if ($done -eq [int]$Index['groupDone'] -and $accepted -le $done) { return $accepted }
+    } catch { return $null } # A concurrent index handoff must never stop the course.
+}
+
+function Get-GroupProgress($Index,$Segment,$Status,$Accepted) {
+    $closed = [int]$Index['groupDone']
+    $waiting = 0
+    $phases = @()
+    if ($Segment -cmatch '^seg([0-9]+)$' -and [long]$Matches[1] -eq (1 + [long]$Index['lastSegment'])) {
+        foreach ($key in $Status.Keys) {
+            if ($key -cmatch '^strata/(.+)$' -and $Matches[1] -cnotin 'RUNNING','INCONCLUSIVE_BUDGET') {
+                $closed += [int]$Status[$key]
+                if ($key -ceq 'strata/BLIND_VERIFIED') { $waiting += [int]$Status[$key] }
+            }
+            if ($key -cmatch '^objective/(gb_[^/]+)/state$') {
+                $eligible = [int]$Status["objective/$($Matches[1])/stageEligible"]
+                $label = switch -Regex ($Status[$key]) {
+                    '^FIT$' { 'Обучение' }
+                    '^QUALIFICATION$' { 'Квалификация' }
+                    '^(BLIND|PREVIOUS)_' { 'Слепая проверка' }
+                }
+                if ($label) { $phases += "$label · $eligible / 24" }
+            }
+        }
+    }
+    $rejected = if ($null -ne $Accepted) { $closed - $Accepted - $waiting } else { '—' }
+    @{done=$closed; accepted=($Accepted ?? '—'); waiting=$waiting; rejected=$rejected; phases=($phases | Sort-Object) -join ' · '}
+}
+
+function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,$Segment,$Index,$Group) {
     if ($Index -and $Index['groupTotal']) {
         $total = [int]$Index['groupTotal']
-        $closed = [int]$Index['groupDone']
+        $closed = $Group.done
         $percent = ($closed * 100.0 / $total).ToString('F2',[Globalization.CultureInfo]::GetCultureInfo('ru-RU')) + '%'
         $attempts = [long]$Index['groupJobs'] + $Jobs - [long]$Index['jobs']
         $speed = '0 / ч'
@@ -2316,18 +2382,23 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,
                 $speed = "$([Math]::Round(3600.0 * ($Jobs - $first.jobs) / ($epoch - $first.at),1)) / ч"
             }
             $base = $History | Where-Object { $null -ne $_.groupDone } | Select-Object -First 1
+            if ($closed -eq $total) { $forecast = 'Приёмка сегмента' }
             if ($base -and $closed -gt $base.groupDone -and $closed -lt $total) {
                 $seconds = ($total - $closed) * ($epoch - $base.at) / ($closed - $base.groupDone)
                 $forecast = '≈ ' + $Now.AddSeconds($seconds).ToString('dd.MM.yyyy HH:mm')
             }
         }
+        $phases = if ($Group.phases) { "<p>Зачтённые пары по активным целям<br>$(Display-Text $Group.phases)</p>" }
         return @"
 <article class="summary"><small>ВТОРОЙ ПРОХОД · ГРУППОВЫЕ БОИ PvE · $(Display-Text $Segment)</small>
 <h2>Общий прогресс <b>$percent</b></h2>
 <progress value="$closed" max="$total" aria-label="Закрытые цели второго прохода"></progress>
 <section><div>Закрыто целей<b>$closed / $total</b></div><div>Выполнено заданий<b>$(Display-Number $attempts)</b></div>
 <div>Текущий темп<b id="rate">$speed</b></div><div>Прогноз прохода<b id="forecast">$forecast</b></div></section>
-<small>Темп в заданиях за час по последним 15 минутам. Прогноз по закрытым целям обновляется после приёмки сегмента. Учитываются и отказы. Принятых строк знания во всей базе — $(Display-Number $Index['baselineRows']).</small></article>
+<section><div>Принято целей<b>$($Group.accepted)</b></div><div>Отклонено<b>$($Group.rejected)</b></div>
+<div>До приёмки<b>$($Group.waiting)</b></div><div>Строк знаний в базе<b>$(Display-Number $Index['baselineRows'])</b></div></section>
+$phases
+<small>Полоса учитывает завершённые проверки текущего сегмента, включая отказы. «До приёмки» — цели, прошедшие BLIND. Темп за 15 минут, прогноз по закрытым целям.</small></article>
 "@
     }
     $done = Get-FirstPassAttempts $Jobs $Plan $Boundary $Live
@@ -2428,9 +2499,13 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     $epoch = $now.ToUnixTimeSeconds()
     while ($script:timeline.Count -gt 0 -and $script:timeline[0].at -lt $epoch - 86410) { $script:timeline.RemoveAt(0) }
     $native = Get-FirstPassAttempts $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity
+    $passProgress = if ($Index['groupTotal']) {
+        $accepted = if ($PreviewOnly) { $Index['groupAccepted'] } else { Read-GroupAccepted $Index }
+        Get-GroupProgress $Index $Segment $Status $accepted
+    }
     if ($null -ne $worldJobs -and ($script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240 -or
         ($null -ne $native -and ($null -eq $script:timeline[-1].native -or $epoch - $script:timeline[-1].at -ge 60)))) {
-        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin; groupDone=$Index['groupDone']})
+        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin; groupDone=$passProgress.done})
         if (!$PreviewOnly) { Write-Json (Join-Path $program 'rates.json') @($script:timeline.ToArray()) }
     }
     $speeds = foreach ($window in 3600,86400) {
@@ -2511,7 +2586,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
         $prefix = $_
         @($Status.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) }).Count
     })
-    $summary = Render-FamilyProgress $State $now $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity $script:timeline $Segment $Index
+    $summary = Render-FamilyProgress $State $now $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity $script:timeline $Segment $Index $passProgress
     $workerMask = if ($script:familyActivity.limit -gt 8) { '0xFFFF' } else { '0xFF' }
     $workerText = if ($script:familyActivity) { "$($script:familyActivity.active) / $($script:familyActivity.limit)" }
         else { "$(Display-Number $Status['inFlight']) / $(Display-Number ($Status['workerLimit'] ?? 4))" }
@@ -2629,7 +2704,7 @@ function Run-Supervisor($Launch) {
             $prepared.releaseAuthority = $ready.release.authority
             $prepared.releaseSelection = $execution.selection
             $prepared.trainingRelease = $ready.release
-            if ($execution.ordinal -in 75,76,77,78,79,80,81) { $prepared.courseWorkers = 8 }
+            if ($execution.ordinal -in 75,76,77,78,79,80,81,82) { $prepared.courseWorkers = 8 }
             $prepared.persistent071 = $true
             $script:releaseSelection = $execution.selection
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"

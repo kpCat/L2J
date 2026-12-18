@@ -57,6 +57,7 @@ final class AcademyAdaptivePlanner
 	private boolean discoverDuringFit;
 	private boolean reuseQualifiedMp;
 	private boolean screenPairedArms;
+	private boolean groupPairs;
 	private Map<String, AcademyContinuation.State> imported = Map.of();
 	private final Map<String, List<String>> importedScenes = new TreeMap<>();
 	private String source = "0".repeat(64), binding;
@@ -149,10 +150,17 @@ final class AcademyAdaptivePlanner
 	void enableFitDiscovery() { discoverDuringFit = true; }
 	void enableQualifiedMpReuse() { reuseQualifiedMp = true; }
 	void enableFirstArmScreen() { screenPairedArms = true; }
+	void enableGroupPairs() { groupPairs = true; }
+
+	private boolean parallelGroup(Trial trial)
+	{
+		return groupPairs && trial.objective.product() == Product.GROUP && !trial.objective.fixturePin().isEmpty()
+			&& trial.objective.blindFixturePin().isEmpty();
+	}
 
 	private boolean screenFirstArm(Trial trial)
 	{
-		return screenPairedArms && trial.paired() && !trial.phase.blind() && trial.parent.equals(AcademyContinuation.EMPTY)
+		return screenPairedArms && !parallelGroup(trial) && trial.paired() && !trial.phase.blind() && trial.parent.equals(AcademyContinuation.EMPTY)
 			&& !trial.objective.fixturePin().isEmpty() && trial.objective.blindFixturePin().isEmpty();
 	}
 
@@ -247,7 +255,49 @@ final class AcademyAdaptivePlanner
 				else if (slots > jobs.size()) { jobs.add(job(index, cursor + jobs.size(), !first)); }
 			}
 		}
+		// Finish the first round for every active objective before using spare lanes for independent pairs.
+		if (groupPairs && !fitOnly && deferredMates == 0)
+		{
+			final int capacity = Math.min(slots, limits.episodes() - cursor);
+			for (int extra = 1; jobs.size() + 2 <= capacity; extra++)
+			{
+				final int before = jobs.size();
+				for (int index : ordered)
+				{
+					if (jobs.size() + 2 > capacity) { break; }
+					final var t = trials.get(index);
+					if (!parallelGroup(t) || extra >= safeGroupBlocks(t)) { continue; }
+					final int attempt = t.attempts + extra;
+					final boolean baseline = (seed(index, attempt) & 8) == 0;
+					jobs.add(job(index, cursor + jobs.size(), baseline, attempt));
+					jobs.add(job(index, cursor + jobs.size(), !baseline, attempt));
+				}
+				if (jobs.size() == before) { break; }
+			}
+		}
 		return List.copyOf(jobs);
+	}
+
+	// Reserve through the earliest possible decision, even if every next result disqualifies the hypothesis.
+	private int safeGroupBlocks(Trial t)
+	{
+		final int remaining = ATTEMPTS - t.attempts;
+		final var sample = t.observations.getOrDefault(t.key, List.of());
+		final int size = t.phase == Phase.FIT ? t.observations.values().stream().mapToInt(List::size).max().orElse(0) : sample.size();
+		int count = Math.min(remaining, SAMPLE - size);
+		if (stageBounds && t.parent.equals(AcademyContinuation.EMPTY))
+		{
+			// An unseen FIT context stays reachable until fewer than SAMPLE attempts remain.
+			if (t.phase == Phase.FIT) { count = Math.min(count, remaining - SAMPLE + 1); }
+			if (t.phase == Phase.QUALIFICATION)
+			{
+				if (t.estimate == 0) { return 1; }
+				final int compatible = (int) sample.stream().filter(v -> t.estimate * v > MARGIN).count();
+				count = Math.min(count, size + remaining - SAMPLE + 1);
+				count = Math.min(count, compatible + SAMPLE - size - STOCK_POLICY_POSITIVE_WITNESSES + 1);
+			}
+		}
+		return Math.max(1, count);
 	}
 
 	private double priority(Trial trial)
@@ -269,15 +319,15 @@ final class AcademyAdaptivePlanner
 		return (SAMPLE - current) * (trial.paired() ? 2 : 1) / (yield * products) - 3 * trial.phase.ordinal();
 	}
 
-	private long seed(int index)
+	private long seed(int index, int attempt)
 	{
 		final var t = trials.get(index);
 		final String block = PhantomCombatScenarioGenerator.digest("ACADEMY_BLOCK/067/1\n" + limits.seed() + "\n"
-			+ t.objective.id() + "\n" + t.phase + "\n" + t.attempts);
+			+ t.objective.id() + "\n" + t.phase + "\n" + attempt);
 		final long sample = Long.parseUnsignedLong(block.substring(0, 16), 16);
 		return (sample & ~7L) | t.phase.ordinal();
 	}
-	private boolean firstIsBaseline(int index) { return (seed(index) & 8) == 0; }
+	private boolean firstIsBaseline(int index) { return (seed(index, trials.get(index).attempts) & 8) == 0; }
 	void restore(Map<String, AcademyContinuation.State> states, String manifest, String baseline) throws java.io.IOException
 	{
 		source = manifest;
@@ -399,9 +449,14 @@ final class AcademyAdaptivePlanner
 
 	private Job job(int index, int cursor, boolean baseline)
 	{
+		return job(index, cursor, baseline, trials.get(index).attempts);
+	}
+
+	private Job job(int index, int cursor, boolean baseline, int attempt)
+	{
 		final var t = trials.get(index);
 		final Objective o = t.objective;
-		final long seed = seed(index);
+		final long seed = seed(index, attempt);
 		final String pin = o.fixturePin(t.phase);
 		if (!pin.isEmpty())
 		{
@@ -409,7 +464,7 @@ final class AcademyAdaptivePlanner
 			if (template == null || !o.matchesFixture(template)) { throw new IllegalStateException("ACADEMY_EXACT_FIXTURE_NOT_FROZEN"); }
 			if (template.durationSeconds() > limits.seconds()) { throw new IllegalStateException("ACADEMY_EXACT_FIXTURE_DURATION"); }
 			final Recipe recipe = Job.schedule(template, seed, template.durationSeconds(), t.phase != Phase.FIT, t.transferValidation());
-			final var reserved = new Job(cursor, index, t.attempts, baseline, recipe, t.phase, o.id());
+			final var reserved = new Job(cursor, index, attempt, baseline, recipe, t.phase, o.id());
 			AcademyObjectivePlan.objective(limits, reserved);
 			return reserved;
 		}
@@ -441,7 +496,7 @@ final class AcademyAdaptivePlanner
 		final long setup = t.transferValidation() ? ~fixtureSeed : fixtureSeed;
 		final var recipe = new AcademyCampaign.Recipe(arena, allies, enemies, level, pvp ? 0 : o.rightSize(), seed, gear,
 			limits.seconds(), t.phase != Phase.FIT, setup);
-		return new Job(cursor, index, t.attempts, baseline, recipe, t.phase, o.id());
+		return new Job(cursor, index, attempt, baseline, recipe, t.phase, o.id());
 	}
 
 	private static int[] roster(int size, int lead, int level, int offset)
@@ -875,7 +930,7 @@ final class AcademyAdaptivePlanner
 						&& Set.of("BASIC", "P_DAMAGE", "M_DAMAGE", "CONTROL").contains(second.mechanic()))
 				&& second.skillId() == Integer.parseInt(step[1])
 				&& metrics.getOrDefault("trajectoryRank", -1d) == Integer.parseInt(step[2])
-				&& first.effective() > 0 && (heal ? second.effective() > 0 && second.mpSpent() > 0
+				&& first.effective() > 0 && (heal ? second.effective() > 0 && paidGroupHeal(second, metrics)
 					: second.effective() > 0 || second.reason().equals("native-attack-evaded"));
 		}
 		if (second.learningSide() != left || first.ownerId() <= 0 || second.ownerId() <= 0 || second.ownerEpoch() <= 0
@@ -883,6 +938,14 @@ final class AcademyAdaptivePlanner
 			|| second.skillId() != (first.skillId() == firstSkill ? secondSkill : firstSkill)) { return false; }
 		return product == Product.GROUP ? second.actorId() != first.actorId() && second.ownerId() != first.ownerId()
 			: second.actorId() == first.actorId() && second.ownerId() == first.ownerId() && second.ownerEpoch() == first.ownerEpoch();
+	}
+
+	private static boolean paidGroupHeal(AcademyCampaign.Action heal, Map<String, Double> metrics)
+	{
+		if (heal.skillId() != 69) { return heal.mpSpent() > 0; }
+		final double paid = metrics.getOrDefault("trajectoryHealHpPaid", 0d);
+		return heal.actorId() == heal.ownerId() && heal.mpSpent() == 0 && heal.reason().equals("exact-native-heal-write")
+			&& Double.isFinite(paid) && paid > 0 && paid == Math.rint(paid);
 	}
 
 	static double utility(Objective objective, Result r)

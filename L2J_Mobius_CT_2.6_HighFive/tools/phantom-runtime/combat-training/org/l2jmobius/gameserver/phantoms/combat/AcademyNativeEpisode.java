@@ -833,7 +833,8 @@ public final class AcademyNativeEpisode
 					final int next = groupStep != null ? groupStep.skillId() : useSecond ? objective.second() : objective.first();
 					final int rank = groupStep != null ? groupStep.rank() : useSecond ? objective.secondRank() : objective.firstRank();
 					final var follow = AcademyActions.lessonOpening(secondOwner, groupStep != null ? groupStep.target() : target,
-						next, rank, next, rank, groupStep != null ? groupStep.healing() : objective.support(), next, AcademyKnowledge.empty());
+						next, rank, next, rank, groupStep != null ? groupStep.healing() : objective.support(), next, AcademyKnowledge.empty(),
+						!pvp && groupStep != null ? AcademyKnowledge.Product.GROUP : AcademyKnowledge.Product.CHOICE);
 					_continuation = follow.pending();
 					if (_continuation != null)
 					{
@@ -1012,6 +1013,8 @@ public final class AcademyNativeEpisode
 		{
 			add("trajectoryReceipt", _settled.size());
 			add("trajectoryRank", handle.skillRank());
+			final double paid = handle.paidHealHp(receipt);
+			if (paid > 0) { _metrics.put("trajectoryHealHpPaid", paid); }
 		}
 		_settled.add(AcademyCampaign.Action.from(receipt, elapsedMillis, fighter.learner()));
 		return receipt.amount() > 0 || receipt.reason().equals("native-attack-evaded");
