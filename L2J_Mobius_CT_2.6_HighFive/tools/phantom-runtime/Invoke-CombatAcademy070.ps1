@@ -483,6 +483,20 @@ function Test-AcademyOperator {
             throw 'После смены исполнителя или приёмки сегмента изменён счётчик первого прохода.'
         }
     }
+    $terminalIndex = $current.Clone()
+    $terminalIndex.baselineRows = 7
+    $terminalIndex.baselineConflicts = 2
+    $script:familyProgress.panels = @{a=@('BLIND','ACCEPTED'); b=@('BLIND','COHORT_CALIBRATED'); c=@('FIT','PANEL_NOT_ADMITTED')}
+    $completed = Write-Progress 'INITIAL_RESERVATIONS_EXHAUSTED' 'Готово' '—' @{} $terminalIndex $null 10 0 -PreviewOnly
+    if (!$completed.Contains('Расход верхней сметы <b>1,36%</b>') -or !$completed.Contains('<progress value="19" max="1400"') -or
+        !$completed.Contains("Не использовано<b>$(Display-Number 1381)</b>") -or !$completed.Contains('Очередь первого прохода пуста') -or
+        !$completed.Contains('Принято семейств — 1 из 3. Откалибровано групп — 1.') -or
+        !$completed.Contains('Строк знания в принятой базе — 7. Ключей без принятой строки — 2.') -or
+        $completed.Contains('<div>Осталось') -or $completed.Contains('id="forecast">Прогноз приостановлен') -or
+        $completed.Contains('Спорных ключей') -or $completed.Contains('Первый проход по смете')) {
+        throw 'Итог первого прохода путает резерв с очередью или пропускает результаты.'
+    }
+    'ACADEMY_072_TERMINAL_PROGRESS_OK attempts=19 unused=1381 pending=0 rows=7 withheld=2'
     $receipt.pin = '0'*64
     if ($null -ne (Get-InitialJobCount $spec $origin $edge $receipt)) { throw 'Учтена чужая квитанция.' }
     'ACADEMY_072_PROGRESS_RESUME_OK initial=100 attempts=19 duplicate=0 unverified=indeterminate'
@@ -2265,7 +2279,7 @@ function Get-FirstPassAttempts($Jobs,$Plan,$Boundary,$Live) {
     [long]$Boundary.attempts + [long]$script:familyUse.charged + [long]$Live.attempts + ($Jobs - $Plan.initialJobs)
 }
 
-function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,$Segment) {
+function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,$Segment,$Index) {
     $done = Get-FirstPassAttempts $Jobs $Plan $Boundary $Live
     $budget = $Plan.nativeHigh
     $left = $null
@@ -2275,6 +2289,31 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,
         $left = [Math]::Max(0L, [long]$budget - $done)
         $percent = ($done * 100.0 / $budget).ToString('F2',[Globalization.CultureInfo]::GetCultureInfo('ru-RU')) + '%'
         $bar = ' value="' + [Math]::Min([long]$budget,[long]$done) + '" max="' + $budget + '"'
+    }
+    if ($State -ceq 'INITIAL_RESERVATIONS_EXHAUSTED') {
+        $families = ''
+        if ($Boundary.complete -and $Boundary.panels) {
+            $accepted = 0
+            $calibrated = 0
+            foreach ($panel in $Boundary.panels.Values) {
+                if ($panel[0] -cne 'BLIND') { continue }
+                if ($panel[1] -ceq 'ACCEPTED') { $accepted++ }
+                if ($panel[1] -ceq 'COHORT_CALIBRATED') { $calibrated++ }
+            }
+            $families = "<p>Принято семейств — $accepted из $($Boundary.panels.Count). Откалибровано групп — $calibrated. Эти результаты учитываются отдельно от строк знания.</p>"
+        }
+        return @"
+<article class="summary"><small>ПЕРВЫЙ ПРОХОД · ЗАВЕРШЁН</small>
+<h2>Расход верхней сметы <b>$percent</b></h2>
+<progress$bar aria-label="Расход сметы первого прохода"></progress>
+<section><div>Попыток по смете<b>$(Display-Number $done) / $(Display-Number $budget)</b></div>
+<div>Не использовано<b>$(Display-Number $left)</b></div>
+<div>Текущий темп<b id="rate">0 / ч</b></div><div>Первый проход<b id="forecast">Завершён</b></div></section>
+<p>Очередь первого прохода пуста. Часть проверок завершилась досрочно. Для продолжения нужен новый план проверок.</p>
+<p>Строк знания в принятой базе — $(Display-Number $Index['baselineRows']). Ключей без принятой строки — $(Display-Number $Index['baselineConflicts']).</p>
+<small>Сюда входят и отклонённые гипотезы без альтернатив. После QUALIFICATION требуется независимая проверка BLIND.</small>
+$families</article>
+"@
     }
     $running = $State -cin 'FAMILY_RUNNING','RUNNING'
     $speed = if ($running) { 'Сбор данных' } else { '0 / ч' }
@@ -2310,20 +2349,20 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,
 <h2>Общий прогресс <b>$percent</b></h2>
 <progress$bar aria-label="Расход сметы первого прохода"></progress>
 <section><div>Попыток по смете<b>$(Display-Number $done) / $(Display-Number $budget)</b></div>
-<div>Осталось<b>$(Display-Number $left)</b></div>
+<div>До лимита сметы<b>$(Display-Number $left)</b></div>
 <div>Текущий темп<b id="rate">$speed</b></div><div>Прогноз первого прохода<b id="forecast">$forecast</b></div></section>
 <p>$detail</p>
 <small>Попыток в час за 15 мин / 1 ч / 24 ч · $($rates -join ' / ')<br>
-Процент показывает расход верхней сметы. Прогноз по последним 15 минутам включает паузы. Квалификация знаний учитывается отдельно.</small></article>
+Процент показывает расход верхней сметы. Прогноз до лимита по последним 15 минутам включает паузы. Проверки могут завершиться раньше. Квалификация знаний учитывается отдельно.</small></article>
 "@
 }
 
-function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount, [switch]$PreviewOnly) {
+function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount, [switch]$PreviewOnly, [DateTimeOffset]$PreviewAt) {
     $script:progressState = $State
     $script:progressReason = $Reason
     if ($null -eq $Index) { $Index = @{} }
     if ($null -eq $Status) { $Status = @{} }
-    $now = [DateTimeOffset]::Now
+    $now = if ($PreviewOnly -and $PSBoundParameters.ContainsKey('PreviewAt')) { $PreviewAt } else { [DateTimeOffset]::Now }
     $resolved = $null
     $remaining = $null
     $worldJobs = $null
@@ -2422,10 +2461,16 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
         $prefix = $_
         @($Status.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) }).Count
     })
-    $summary = Render-FamilyProgress $State $now $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity $script:timeline $Segment
+    $summary = Render-FamilyProgress $State $now $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity $script:timeline $Segment $Index
     $workerMask = if ($script:familyActivity.limit -gt 8) { '0xFFFF' } else { '0xFF' }
     $workerText = if ($script:familyActivity) { "$($script:familyActivity.active) / $($script:familyActivity.limit)" }
         else { "$(Display-Number $Status['inFlight']) / $(Display-Number ($Status['workerLimit'] ?? 4))" }
+    $monitorText = $PID
+    if ($State -ceq 'INITIAL_RESERVATIONS_EXHAUSTED') {
+        $eta = 'Первый проход завершён. Срок полной квалификации неизвестен.'
+        $monitorText = 'завершён'
+        $workerText = '0 / —'
+    }
     $evidence = ''
     if ($Segment -match '^seg[0-9]+$' -and $null -ne $Status['qualified']) {
         $evidence = @"
@@ -2474,7 +2519,7 @@ $evidence
 <dt>В текущем сегменте / внутренний предел</dt><dd>$(Display-Number $Status['completed']) / $(Display-Number $Status['workBudget'])</dd>
 <dt>Заданий FIT / QUAL / BLIND</dt><dd>$(Display-Number $fitJobs) / $(Display-Number $qualJobs) / $(Display-Number $blindJobs)</dd>
 <dt>Строк знания по текущей оценке</dt><dd>$(Display-Number $verifiedStage)</dd>
-<dt>Спорных ключей в накопительной базе</dt><dd>$(Display-Number $Index['baselineConflicts'])</dd>
+<dt>Ключей без принятой строки, включая отклонённые без альтернатив</dt><dd>$(Display-Number $Index['baselineConflicts'])</dd>
 <dt>Нативных действий / компонентов</dt><dd>$(Display-Number $actions) / $(Display-Number $components)</dd>
 <dt>Охват текущего сегмента по классам / уровням</dt><dd>$($axes[0]) из 103 / $($axes[1]) из 85</dd>
 <dt>Сочетаний размеров PvE / PvP, доменов и комплектов</dt><dd>$($axes[2]) / $($axes[3]) / $($axes[4]) / $($axes[5])</dd>
@@ -2485,7 +2530,7 @@ $evidence
 $modelPlan
 </details><details><summary>Процессы, ресурсы и контрольная точка</summary><article><dl>
 <dt>Выбранный исполнитель</dt><dd>$(Display-Text $script:releaseLabel)</dd>
-<dt>Монитор / координатор PID</dt><dd>$PID / $coordinatorText</dd>
+<dt>Монитор / координатор PID</dt><dd>$monitorText / $coordinatorText</dd>
 <dt>В работе / предел исполнителей</dt><dd>$workerText</dd>
 <dt>Общий CPU / маска / приоритет</dt><dd>$cpuText / $workerMask / BelowNormal</dd>
 <dt>Свободно на диске D / ресурсных пауз</dt><dd>$drive ГиБ / $PauseCount</dd></dl>
