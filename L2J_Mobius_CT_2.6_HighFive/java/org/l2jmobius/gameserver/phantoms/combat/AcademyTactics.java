@@ -676,6 +676,8 @@ public final class AcademyTactics
 				|| !member.isInsideRadius2D(opener, 600) || !GeoEngine.getInstance().canSeeTarget(member, opener)
 				|| !healing && (observer == null || !member.isInsideRadius2D(observer, 600)
 					|| !GeoEngine.getInstance().canSeeTarget(member, observer) || !validGroupEnemy(member, target))) { continue; }
+			// Do not bind the group key to a healer whose scoped cast would be refused at dispatch.
+			if (healing && !PhantomAreaControl131.supportsScopedCast(member)) { continue; }
 			final boolean ordinaryAttack = !healing && legalFollowup(member, target, null, false);
 			if (ordinaryAttack && !target.announcesMagicCastAt(null))
 			{ return new GroupStep(member, target, null, i + 1, false); }

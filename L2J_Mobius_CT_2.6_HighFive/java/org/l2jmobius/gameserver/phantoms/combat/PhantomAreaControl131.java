@@ -154,6 +154,12 @@ public final class PhantomAreaControl131
 		return castSingleSupport(caster, skill, caster, impactCurrent, recipient -> recipient == caster, launchCurrent, defenseReceipt);
 	}
 
+	static boolean supportsScopedCast(Player caster)
+	{
+		final var weapon = caster.getActiveWeaponItem();
+		return !caster.isTransformed() && (weapon == null || !weapon.hasTriggeredSkills()) && caster.getTriggerSkills().isEmpty();
+	}
+
 	static boolean supportsPartyHeal(Skill skill)
 	{
 		if (!active(skill) || skill.isPvPOnly() || skill.isDamage() || skill.isDebuff() || skill.hasNegativeEffect()
@@ -788,9 +794,8 @@ public final class PhantomAreaControl131
 		private boolean current()
 		{
 			final Player caster = (Player) _actor.target();
-			final var weapon = caster.getActiveWeaponItem();
 			return _actor.current() && _authority.getAsBoolean() && caster.getKnownSkill(_skill.getId()) == _skill
-				&& !caster.isTransformed() && (weapon == null || !weapon.hasTriggeredSkills()) && caster.getTriggerSkills().isEmpty()
+				&& supportsScopedCast(caster)
 				&& (_domain == null || !_skill.isDamage() || !hasDamageRedirect(caster));
 		}
 

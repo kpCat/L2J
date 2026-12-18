@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.zone.type.ArenaZone;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -537,6 +538,27 @@ public final class AcademyNativeTransferCheck
 	private static void roles() throws Exception
 	{
 		final int before = World.getInstance().getVisibleObjectsCount();
+		// The first party healer knows the stronger Heal, but its weapon prevents a scoped cast.
+		final var setup = AcademyScenarioSpec.decode("85:ordinary,84:ordinary,85:budget;;18717:81,18708:81,18710:81;ordinary;");
+		final var recipe = new AcademyCampaign.Recipe("coliseum", new int[] { 90, 97, 94 }, new int[0], 85, 3, 354046,
+			"ordinary", 12, false, 354046, setup);
+		try (var actors = AcademyActors.open(recipe, 0, 22, WeaponType.SWORD, "ordinary"))
+		{
+			final var leader = actors.left().getFirst();
+			final var blocked = actors.left().get(1);
+			final var enemy = actors.monsters().getFirst();
+			leader.setTarget(enemy);
+			leader.setCurrentHp(.35 * leader.getMaxHp());
+			check(blocked.getKnownSkill(1011) != null && blocked.getActiveWeaponItem().hasTriggeredSkills(), "Missing trigger weapon control");
+			final var step = AcademyTactics.groupStep(leader, enemy);
+			check(step != null && step.healing() && step.performer() == actors.left().get(2) && step.target() == leader,
+				"Group must select the next healer eligible for a native cast");
+			final var opening = AcademyActions.lessonOpening(step.performer(), leader, step.skillId(), step.rank(),
+				step.skillId(), step.rank(), true, step.skillId(), AcademyKnowledge.empty());
+			final var receipt = await(opening.pending(), "HEAL");
+			check(receipt.targetId() == leader.getObjectId() && receipt.mpSpent() > 0, "Group follow-up needs a real heal");
+		}
+		check(World.getInstance().getVisibleObjectsCount() == before, "Group healer check leaked world objects");
 		try (var actors = AcademyActors.open("coliseum", new int[] { 4, 0 }, new int[0], 24, 1, 108, "ordinary", 0))
 		{
 			final var tank = actors.left().getFirst();
