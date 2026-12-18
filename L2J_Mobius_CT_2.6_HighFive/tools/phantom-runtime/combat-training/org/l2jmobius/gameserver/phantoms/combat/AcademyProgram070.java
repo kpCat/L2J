@@ -2098,8 +2098,11 @@ final class AcademyProgram070
 		final var slot = index.slots().get(shard);
 		final String selection = shard + "\t" + digest(index.encode()) + "\t" + slot.catalogue() + "\n";
 		if (!frozenSelection.equals(selection)) { throw new IOException("ACADEMY_070_EVAL_PREDECESSOR"); }
-		final var target = target(program, slot);
-		final var drivers = Set.copyOf(target.drivers());
+		// The release verifier has no native handlers. Count the pinned drivers
+		// without constructing unrelated pet or skill scenes from this shard.
+		final var slice = drivers(program, slot);
+		final var drivers = Set.copyOf(slice);
+		if (slice.size() != slot.counts()[0] || drivers.size() != slice.size()) { throw new IOException("ACADEMY_071_SHARD_COUNT"); }
 		final var trials = head(program, slot);
 		final var priorDrivers = initial == null ? Set.<String>of()
 			: trials.keySet().stream().map(AcademyProgram070::driver).collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -2122,7 +2125,7 @@ final class AcademyProgram070
 			}
 			trials.put(id, merged);
 		}
-		final long[] stats = counts(target.drivers(), trials, slot.counts());
+		final long[] stats = counts(slice, trials, slot.counts());
 		metrics(stats, coverage, jobs, actions, coverage.getOrDefault("components/usefulScenes", 0));
 		return new Projection(shard, selection, trials, stats);
 	}
