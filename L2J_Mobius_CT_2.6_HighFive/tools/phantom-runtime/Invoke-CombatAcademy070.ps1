@@ -2534,7 +2534,7 @@ function Run-Supervisor($Launch) {
             $prepared.releaseAuthority = $ready.release.authority
             $prepared.releaseSelection = $execution.selection
             $prepared.trainingRelease = $ready.release
-            if ($execution.ordinal -in 75,76,77,78) { $prepared.courseWorkers = 8 }
+            if ($execution.ordinal -in 75,76,77,78,79) { $prepared.courseWorkers = 8 }
             $prepared.persistent071 = $true
             $script:releaseSelection = $execution.selection
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"

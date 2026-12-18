@@ -50,8 +50,9 @@ final class AcademyReleaseAdmission
 		final String servitor = "9765cc68bca55bae7cd7001f4c67a95b3b74856ca8e374643c3cd2443c613ff8";
 		final String scheduling = "fc5ae457a226e6528cee314931ecff3d34c9574ed344ea48a1169e14c8e2eb8a";
 		final String workerGeneration = "33ec47dc4fd2ebbbb751d6aa27c18c1ee022e300151d149970699d93512c6758";
+		final String warmFit = "00cf3100e68ea2d00438dd7d3d822d403f932ca20b28872eccfa91428aebc3bb";
 		Release current = release;
-		while (current.predecessor().equals(workerGeneration) || current.predecessor().equals(scheduling)
+		while (current.predecessor().equals(warmFit) || current.predecessor().equals(workerGeneration) || current.predecessor().equals(scheduling)
 			|| current.predecessor().equals(servitor) || current.predecessor().equals(positioning)
 			|| current.predecessor().equals(maintenance) || current.predecessor().equals(origin))
 		{

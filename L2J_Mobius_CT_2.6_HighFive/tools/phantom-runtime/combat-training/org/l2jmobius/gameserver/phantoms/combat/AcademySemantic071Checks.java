@@ -263,21 +263,21 @@ public final class AcademySemantic071Checks
 		int cases = 0;
 		for (int existing = 0; existing < 16; existing++)
 		{
-			final boolean[] running = flags(existing, 4);
+			final String[] running = scopes(existing, 4);
 			for (int capacity = 0; capacity <= 4; capacity++)
 			{
 				for (int size = 0; size <= capacity; size++)
 				{
 					for (int work = 0; work < (1 << size); work++)
 					{
-						final boolean[] warm = flags(work, size);
+						final String[] warm = scopes(work, size);
 						final var assignment = AcademyWarmWorker.assign(running, warm, capacity);
 						final boolean[] used = new boolean[4];
 						int reused = 0, idle = 0;
 						for (int job = 0; job < size; job++)
 						{
 							final int slot = assignment.slots()[job];
-							if (used[slot] || assignment.retained()[slot] != (running[slot] && warm[job]))
+							if (used[slot] || assignment.retained()[slot] != (running[slot] != null && warm[job] != null))
 							{ throw new AssertionError("A job must get a unique slot with only its compatible process retained"); }
 							used[slot] = true;
 							if (assignment.retained()[slot]) { reused++; }
@@ -285,7 +285,7 @@ public final class AcademySemantic071Checks
 						for (int slot = 0; slot < used.length; slot++)
 						{
 							if (used[slot] || !assignment.retained()[slot]) { continue; }
-							if (!running[slot]) { throw new AssertionError("An empty slot was retained as idle"); }
+							if (running[slot] == null) { throw new AssertionError("An empty slot was retained as idle"); }
 							idle++;
 						}
 						if (reused != Math.min(Integer.bitCount(existing), Integer.bitCount(work)) || idle + size > capacity)
@@ -295,14 +295,13 @@ public final class AcademySemantic071Checks
 				}
 			}
 		}
-		final var mixed = AcademyWarmWorker.assign(new boolean[] { true, false, true, false },
-			new boolean[] { false, true, false, true }, 4);
+		final var mixed = AcademyWarmWorker.assign(scopes(5, 4), scopes(10, 4), 4);
 		if (!java.util.Arrays.equals(mixed.slots(), new int[] { 1, 0, 3, 2 }))
 		{ throw new AssertionError("The two cold jobs must use empty slots, leaving both existing workers for warm jobs"); }
 		System.out.printf("ACADEMY_071_LANE_ASSIGNMENT_OK cases=%d mixedRetained=2 mixedCapacity=4%n", cases);
 	}
 
-	private static void checkGroupFit()
+	private static void checkGroupFit() throws IOException
 	{
 		final var actor = new AcademyScenarioSpec.Actor(80, "ordinary");
 		final var setup = new AcademyScenarioSpec(List.of(actor, actor), List.of(), List.of(new AcademyScenarioSpec.Npc(22677, 80)));
@@ -322,13 +321,42 @@ public final class AcademySemantic071Checks
 			|| AcademyWarmWorker.eligible(manifest, new Job(2, 0, 0, false, Job.schedule(recipe, 17, 12, true, false), Phase.FIT, id))
 			|| AcademyWarmWorker.eligible(manifest, new Job(3, 0, 0, false, prepared, Phase.FIT, id.replace(Job.fixturePin(recipe), Job.fixturePin(prepared))))
 			|| AcademyWarmWorker.eligible(manifest, new Job(4, 0, 0, false, recipe, Phase.FIT, id.replace(Job.fixturePin(recipe), "c".repeat(64)))))
-		{ throw new AssertionError("Group holdouts, prepared scenes and mismatched fixtures must remain cold"); }
+		{ throw new AssertionError("Invalid holdouts, prepared scenes and mismatched fixtures must remain cold"); }
+		final var target = new AcademyScenarioSpec(setup.left(), setup.right(), List.of(new AcademyScenarioSpec.Npc(22215, 80)));
+		final var blind = new AcademyCampaign.Recipe("coliseum", recipe.leftClasses(), new int[0], 80, 1, 29, "ordinary", 12, true, 13, target);
+		final var qual = Job.schedule(recipe, 23, 12, true, false);
+		final String transfer = id + "^" + Job.fixturePin(blind);
+		final var qualification = new Job(5, 0, 0, false, qual, Phase.QUALIFICATION, transfer);
+		final var choice = new Job(6, 0, 0, false, blind, Phase.BLIND_CHOICE, transfer);
+		if (!AcademyWarmWorker.eligible(manifest, qualification) || !AcademyWarmWorker.eligible(manifest, choice)
+			|| AcademyWarmWorker.eligible(manifest, new Job(7, 0, 0, true, qual, Phase.BLIND_CHOICE, transfer))
+			|| AcademyWarmWorker.eligible(manifest, new Job(8, 0, 0, true, blind, Phase.QUALIFICATION, transfer))
+			|| AcademyWarmWorker.eligible(manifest, new Job(9, 0, 0, true, blind, Phase.BLIND_EFFECT, transfer)))
+		{ throw new AssertionError("Only phase-specific stock fixtures may use isolated holdout lanes"); }
+		final var control = new Job(10, 0, 0, true, blind, Phase.BLIND_CHOICE, transfer);
+		final String a = AcademyWarmWorker.isolation(choice), b = AcademyWarmWorker.isolation(control);
+		final var reversed = AcademyWarmWorker.assign(new String[] { a, b, "FIT" },
+			new String[] { b, a, AcademyWarmWorker.isolation(qualification) }, 3);
+		if (!java.util.Arrays.equals(reversed.slots(), new int[] { 1, 0, 2 }) || reversed.retained()[2])
+		{ throw new AssertionError("Reversed pairs must retain their own arm and displace FIT"); }
+		try (var session = new AcademyCampaignWorker.Session(true))
+		{
+			session.admit(manifest, choice);
+			for (Job wrong : List.of(fit, qualification, control, new Job(11, 1, 1, false, blind, Phase.BLIND_CHOICE, transfer),
+				new Job(12, 0, 1, false, blind, Phase.BLIND_CHOICE, transfer.replace(Job.fixturePin(recipe), "d".repeat(64)))))
+			{
+				try { session.admit(manifest, wrong); throw new AssertionError("Child accepted a different scope"); }
+				catch (IOException expected) { if (!"ACADEMY_071_LANE_ISOLATION".equals(expected.getMessage())) { throw expected; } }
+			}
+			session.admit(manifest, new Job(13, 0, 1, false, Job.schedule(blind, 31, 12, true, false), Phase.BLIND_CHOICE, transfer));
+		}
+		System.out.println("ACADEMY_071_GROUP_ISOLATION_OK rejected=5 reversedPair=1");
 	}
 
-	private static boolean[] flags(int bits, int length)
+	private static String[] scopes(int bits, int length)
 	{
-		final boolean[] values = new boolean[length];
-		for (int i = 0; i < length; i++) { values[i] = (bits & (1 << i)) != 0; }
+		final String[] values = new String[length];
+		for (int i = 0; i < length; i++) { if ((bits & (1 << i)) != 0) { values[i] = "FIT"; } }
 		return values;
 	}
 

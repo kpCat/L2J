@@ -246,11 +246,21 @@ final class AcademyCampaignWorker
 	static final class Session implements AutoCloseable
 	{
 		private final boolean reusable;
+		private String scope;
 		private AcademyActors.WorldBaseline baseline;
 		private boolean bootstrapped;
 		private boolean closed;
 
 		Session(boolean reusable) { this.reusable = reusable; }
+
+		void admit(Manifest manifest, Job job) throws IOException
+		{
+			if (!reusable) { return; }
+			if (!AcademyWarmWorker.eligible(manifest, job)) { throw new IOException("ACADEMY_071_RECIPE_REQUIRES_COLD"); }
+			final String required = AcademyWarmWorker.isolation(job);
+			if (scope == null) { scope = required; }
+			else if (!scope.equals(required)) { throw new IOException("ACADEMY_071_LANE_ISOLATION"); }
+		}
 
 		void bootstrap(Manifest manifest, int index) throws Exception
 		{
@@ -332,7 +342,7 @@ final class AcademyCampaignWorker
 			Result result;
 			try
 			{
-				if (session.reusable && !AcademyWarmWorker.eligible(m, job)) { throw new IOException("ACADEMY_071_RECIPE_REQUIRES_COLD"); }
+				session.admit(m, job);
 				session.requireRestored();
 				final var knowledge = knowledge(dir, lane, job, m);
 				if (cancellation.get() != null) { throw new InterruptedException("Cancelled before bootstrap"); }

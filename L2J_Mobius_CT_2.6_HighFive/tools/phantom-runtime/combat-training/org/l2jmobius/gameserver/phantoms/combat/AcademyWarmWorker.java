@@ -27,6 +27,7 @@ import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyProfile071.Stage;
 
 /** Opt-in serial executor. The existing receipt and reservation codecs remain the authority. */
@@ -41,12 +42,13 @@ final class AcademyWarmWorker implements AutoCloseable
 	private final Path dir;
 	private final int slot;
 	private Process child;
+	private String scope;
 	private BufferedWriter requests;
 	private int episodes;
 
 	record Assignment(int[] slots, boolean[] retained) { }
 
-	static Assignment assign(boolean[] running, boolean[] warmJobs, int capacity)
+	static Assignment assign(String[] running, String[] warmJobs, int capacity)
 	{
 		if (capacity > running.length || warmJobs.length > capacity || capacity < 0)
 		{ throw new IllegalArgumentException("ACADEMY_071_LANE_CAPACITY"); }
@@ -56,10 +58,10 @@ final class AcademyWarmWorker implements AutoCloseable
 		// Match warm jobs before cold jobs can take an already bootstrapped slot.
 		for (int job = 0; job < warmJobs.length; job++)
 		{
-			if (!warmJobs[job]) { continue; }
+			if (warmJobs[job] == null) { continue; }
 			for (int slot = 0; slot < running.length; slot++)
 			{
-				if (!running[slot] || used[slot]) { continue; }
+				if (used[slot] || !warmJobs[job].equals(running[slot])) { continue; }
 				slots[job] = slot;
 				used[slot] = retained[slot] = true;
 				break;
@@ -72,7 +74,7 @@ final class AcademyWarmWorker implements AutoCloseable
 			for (int slot = 0; slot < running.length; slot++)
 			{
 				if (used[slot]) { continue; }
-				if (!running[slot]) { free = slot; break; }
+				if (running[slot] == null) { free = slot; break; }
 				if (free < 0) { free = slot; }
 			}
 			slots[job] = free;
@@ -81,7 +83,7 @@ final class AcademyWarmWorker implements AutoCloseable
 		int spare = capacity - warmJobs.length;
 		for (int slot = 0; slot < running.length && spare > 0; slot++)
 		{
-			if (running[slot] && !used[slot]) { retained[slot] = true; spare--; }
+			if (running[slot] != null && !used[slot]) { retained[slot] = true; spare--; }
 		}
 		return new Assignment(slots, retained);
 	}
@@ -110,13 +112,17 @@ final class AcademyWarmWorker implements AutoCloseable
 		int[] assign(Manifest manifest, List<Job> jobs, int capacity) throws IOException
 		{
 			if (lanes.length == 0) { return java.util.stream.IntStream.range(0, jobs.size()).toArray(); }
-			final boolean[] running = new boolean[lanes.length], warm = new boolean[jobs.size()];
+			final String[] running = new String[lanes.length], warm = new String[jobs.size()];
 			for (int i = 0; i < lanes.length; i++)
 			{
 				final Process process = lanes[i].child;
-				running[i] = process != null && process.isAlive();
+				if (process != null && process.isAlive()) { running[i] = lanes[i].scope; }
 			}
-			for (int i = 0; i < jobs.size(); i++) { warm[i] = eligible(manifest, jobs.get(i)); }
+			for (int i = 0; i < jobs.size(); i++)
+			{
+				final Job job = jobs.get(i);
+				if (eligible(manifest, job)) { warm[i] = isolation(job); }
+			}
 			final var assignment = AcademyWarmWorker.assign(running, warm, capacity);
 			// Retire displaced processes before any worker from the new wave starts.
 			retire(i -> !assignment.retained()[i]);
@@ -148,29 +154,40 @@ final class AcademyWarmWorker implements AutoCloseable
 		this.slot = slot;
 	}
 
+	// Each group belongs to one campaign lease. Never share holdout state between
+	// phases, trials, objectives or arms, even when the next pair reverses order.
+	static String isolation(Job job)
+	{
+		return job.phase() == Phase.FIT ? "FIT"
+			: job.phase() + "\t" + job.stratum() + "\t" + job.baseline() + "\t" + job.objectiveId();
+	}
+
 	static boolean eligible(Manifest manifest, Job job)
 	{
-		if (manifest.petControl() != 0 || job.phase() == null || job.phase().policyEvaluation()
-			|| job.objectiveId().isEmpty()) { return false; }
+		if (manifest.petControl() != 0 || job.phase() == null || job.objectiveId().isEmpty()) { return false; }
 		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
 		if (objective.product() == AcademyKnowledge.Product.GROUP)
 		{
-			return manifest.limits().coverage() && job.phase() == AcademyObjectivePlan.Phase.FIT
-				&& groupFit(objective, job.recipe());
+			final boolean allowed = job.recipe().holdout()
+				? job.phase() == Phase.QUALIFICATION || job.phase() == Phase.BLIND_CHOICE
+					|| job.phase() == Phase.PREVIOUS_CHOICE && manifest.generation() != null
+				: job.phase() == Phase.FIT;
+			return manifest.limits().coverage() && allowed && groupFixture(objective, job);
 		}
-		return eligibleObjective(objective) && plainRecipe(job.recipe());
+		return job.phase() == Phase.FIT && eligibleObjective(objective) && plainRecipe(job.recipe());
 	}
 
 	// Only unprepared PvE parties comparing a basic attack with a stock attack.
 	// A different blind target, when present, is never run in the FIT process.
-	private static boolean groupFit(AcademyObjectivePlan.Objective objective, Recipe recipe)
+	private static boolean groupFixture(AcademyObjectivePlan.Objective objective, Job job)
 	{
+		final Recipe recipe = job.recipe();
 		final var setup = recipe.setup();
-		if (recipe.holdout() || setup == null || setup.npcs().isEmpty() || !setup.right().isEmpty()
+		if (setup == null || setup.npcs().isEmpty() || !setup.right().isEmpty()
 			|| !objective.transferShape() || objective.first() != 0 || objective.itemId() != 0 || !objective.linkedSource().isEmpty()
 			|| objective.second() != 3 && objective.second() != 19 && objective.second() != 1177
 			|| !setup.encounter().equals(objective.encounter()) || !objective.matchesFixture(recipe)
-			|| !objective.fixturePin().equals(Job.fixturePin(recipe))) { return false; }
+			|| !objective.fixturePin(job.phase()).equals(Job.fixturePin(recipe))) { return false; }
 		return setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), List.of()))
 			&& setup.left().stream().allMatch(actor -> actor.equals(new AcademyScenarioSpec.Actor(actor.level(), actor.loadout())))
 			&& setup.npcs().stream().allMatch(npc -> npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level(), 1000, npc.raidFocus())));
@@ -260,10 +277,12 @@ final class AcademyWarmWorker implements AutoCloseable
 			close();
 			return AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job);
 		}
-		if (child != null && !child.isAlive()) { close(); }
+		final String required = isolation(job);
+		if (child != null && (!child.isAlive() || !required.equals(scope))) { close(); }
 		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AcademyCampaignWorker.waitSeconds(manifest, job));
 		if (child == null && !start(manifest, pin, lease, lane, job.index(), deadline))
 		{ return AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job); }
+		scope = required;
 
 		// After the claim, recovery may account for this job exactly once. It must never dispatch it again.
 		atomicWrite(claim, lease, 256, false);
@@ -345,6 +364,7 @@ final class AcademyWarmWorker implements AutoCloseable
 			throw new IOException("ACADEMY_071_LANE_STOP_INTERRUPTED", interrupted);
 		}
 		child = null;
+		scope = null;
 		requests = null;
 		episodes = 0;
 	}
@@ -383,7 +403,8 @@ final class AcademyWarmWorker implements AutoCloseable
 			{ throw new IOException("ACADEMY_071_LANE_READY_REPLAY"); }
 			session.bootstrap(manifest, first);
 			session.requireRestored();
-			if (!eligible(manifest, Job.decode(reserved)) || !lease.equals(read(leaseFile, READY_LIMIT)) || !AcademyCampaignWorker.alive(owner))
+			session.admit(manifest, Job.decode(reserved));
+			if (!lease.equals(read(leaseFile, READY_LIMIT)) || !AcademyCampaignWorker.alive(owner))
 			{ throw new IOException("ACADEMY_071_LANE_NOT_READY"); }
 			final var identity = ProcessHandle.current();
 			atomicWrite(readiness(firstLane, epoch), readyRecord(pin, lease, slot, first,
