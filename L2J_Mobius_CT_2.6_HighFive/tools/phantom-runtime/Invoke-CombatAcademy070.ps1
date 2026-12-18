@@ -496,6 +496,13 @@ function Test-AcademyOperator {
         $completed.Contains('Спорных ключей') -or $completed.Contains('Первый проход по смете')) {
         throw 'Итог первого прохода путает резерв с очередью или пропускает результаты.'
     }
+    $groups = $terminalIndex.Clone()
+    $groups.groupTotal = 32
+    $groups.groupDone = 8
+    $groups.groupJobs = 52
+    $page = Write-Progress 'RUNNING' 'Группа' 'seg000021' @{} $groups $null 10 0 -PreviewOnly
+    if (!$page.Contains('Общий прогресс <b>25,00%</b>') -or !$page.Contains('<progress value="8" max="32"') -or
+        !$page.Contains('Прогноз прохода') -or $page.Contains('Попыток по смете')) { throw 'Неверный прогресс группового прохода.' }
     'ACADEMY_072_TERMINAL_PROGRESS_OK attempts=19 unused=1381 pending=0 rows=7 withheld=2'
     $receipt.pin = '0'*64
     if ($null -ne (Get-InitialJobCount $spec $origin $edge $receipt)) { throw 'Учтена чужая квитанция.' }
@@ -1105,18 +1112,29 @@ function Inspect-Boundary071 {
     $result
 }
 
-function Confirm-BenchmarkQuiet071([switch]$LeasesHeld, [switch]$ReleaseRecovery) {
+function Confirm-BenchmarkQuiet071([switch]$LeasesHeld, [switch]$ReleaseRecovery, [switch]$CompletedRelease) {
     $launch = Read-Document $launchPath
     $status = Read-Document $runtimeFile
     $operation = Read-Document $operationFile
     $retired = $ReleaseRecovery -and $status.state -ceq 'BLOCKED_ERROR'
-    if (!$launch -or !$status -or (!$retired -and $status.state -cne 'STOPPED') -or
+    $completed = $CompletedRelease -and $status.state -ceq 'INITIAL_RESERVATIONS_EXHAUSTED'
+    if (!$launch -or !$status -or (!$retired -and !$completed -and $status.state -cne 'STOPPED') -or
         $launch.identity.pid -ne $status.identity.pid -or $launch.identity.started -ne $status.identity.started -or
         ![IO.File]::Exists($stopFile) -or (Live-Process $launch.identity) -or (!$LeasesHeld -and (Has-Lock $programLock)) -or
         ($operation -and (!$operation.finished -or $operation.pending -or (Live-Process $operation.identity)))) {
         throw 'Benchmark 071 ожидает штатно остановленную 070 со свободным lease.'
     }
     $active = Read-Document (Join-Path $program 'active.json')
+    if ($completed) {
+        $snapshot = Read-Tsv (Join-Path $program 'progress.tsv')
+        if (!$active -or $active.segment -cne 'seg000019' -or !$operation -or $operation.segment -cne $active.segment -or
+            $operation.operation -cne 'evaluate070' -or $operation.exit -ne 0 -or $snapshot['lastSegment'] -cne '19' -or
+            $snapshot['verifiedProof'] -cne $active.verified -or
+            !(($snapshot['disposition'] -ceq 'INITIAL_RESERVATIONS_EXHAUSTED' -and $snapshot['nextShard'] -ceq '-1') -or
+              ($snapshot['disposition'] -ceq 'READY_SEGMENT' -and $snapshot['groupTotal'] -and $snapshot['groupDone'] -ceq '0'))) {
+            throw 'Не подтверждена завершённая граница первого прохода 072.'
+        }
+    }
     if ($retired -and (!$active -or $active.segment -cne $status.segment -or !$operation -or
         $operation.segment -cne $active.segment -or $operation.exit -ne 0)) { throw 'Не подтверждено завершение прежнего процесса Академии.' }
     if ($active) {
@@ -1124,6 +1142,8 @@ function Confirm-BenchmarkQuiet071([switch]$LeasesHeld, [switch]$ReleaseRecovery
         $control = Join-Path $run "academy-campaign-$($active.segment)"
         $course = Join-Path $academy "courses/070-$($active.segment)"
         $checkpoint = Read-Tsv (Join-Path $course 'status.tsv')
+        if ($completed -and ($checkpoint['state'] -cne 'COURSE_CONVERGED' -or $checkpoint['checkpoint'] -cne $active.verified -or
+            $active.verified -cne (Sha (Join-Path $course 'terminal.tsv')))) { throw 'Не подтверждён журнал сегмента 19.' }
         if ($retired -and ($checkpoint['state'] -cne 'COURSE_NATIVE_QUARANTINE_LIMIT' -or
             $checkpoint['checkpoint'] -cne (Sha (Join-Path $course 'terminal.tsv')))) {
             throw 'Для восстановления требуется закреплённый завершённый журнал карантина.'
@@ -2120,7 +2140,7 @@ function Get-ReleaseStopArguments($Prepared) {
     $runtime = Sha $runtimeFile
     $activePath = Join-Path $program 'active.json'
     $active = if (Test-Path -LiteralPath $activePath) { Sha $activePath } else { '-' }
-    Confirm-BenchmarkQuiet071 -ReleaseRecovery:([bool]$ReleasePartialStage)
+    Confirm-BenchmarkQuiet071 -ReleaseRecovery:([bool]$ReleasePartialStage) -CompletedRelease:(!$ReleasePartialStage)
     if (!$ExpectedStopSha -or (Sha $stopFile) -cne $ExpectedStopSha) { throw 'Изменился подтверждённый STOP Академии.' }
     @($ExpectedStopSha,$launch,$runtime,$active,(Prepared-FileListPin $Prepared.tiles),(Prepared-FileListPin $Prepared.dependencies))
 }
@@ -2280,6 +2300,36 @@ function Get-FirstPassAttempts($Jobs,$Plan,$Boundary,$Live) {
 }
 
 function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,$Segment,$Index) {
+    if ($Index -and $Index['groupTotal']) {
+        $total = [int]$Index['groupTotal']
+        $closed = [int]$Index['groupDone']
+        $percent = ($closed * 100.0 / $total).ToString('F2',[Globalization.CultureInfo]::GetCultureInfo('ru-RU')) + '%'
+        $attempts = [long]$Index['groupJobs'] + $Jobs - [long]$Index['jobs']
+        $speed = '0 / ч'
+        $forecast = if ($State -ceq 'GROUP_PASS_EXHAUSTED') { 'Завершён' } else { 'Приостановлен' }
+        if ($State -ceq 'RUNNING') {
+            $speed = 'Сбор данных'
+            $forecast = 'Ожидание закрытых целей'
+            $epoch = $Now.ToUnixTimeSeconds()
+            $first = $History | Where-Object { $null -ne $_.groupDone -and $_.at -ge $epoch - 900 } | Select-Object -First 1
+            if ($first -and $epoch - $first.at -ge 60 -and $Jobs -ge $first.jobs) {
+                $speed = "$([Math]::Round(3600.0 * ($Jobs - $first.jobs) / ($epoch - $first.at),1)) / ч"
+            }
+            $base = $History | Where-Object { $null -ne $_.groupDone } | Select-Object -First 1
+            if ($base -and $closed -gt $base.groupDone -and $closed -lt $total) {
+                $seconds = ($total - $closed) * ($epoch - $base.at) / ($closed - $base.groupDone)
+                $forecast = '≈ ' + $Now.AddSeconds($seconds).ToString('dd.MM.yyyy HH:mm')
+            }
+        }
+        return @"
+<article class="summary"><small>ВТОРОЙ ПРОХОД · ГРУППОВЫЕ БОИ PvE · $(Display-Text $Segment)</small>
+<h2>Общий прогресс <b>$percent</b></h2>
+<progress value="$closed" max="$total" aria-label="Закрытые цели второго прохода"></progress>
+<section><div>Закрыто целей<b>$closed / $total</b></div><div>Выполнено заданий<b>$(Display-Number $attempts)</b></div>
+<div>Текущий темп<b id="rate">$speed</b></div><div>Прогноз прохода<b id="forecast">$forecast</b></div></section>
+<small>Темп в заданиях за час по последним 15 минутам. Прогноз по закрытым целям обновляется после приёмки сегмента. Учитываются и отказы. Принятых строк знания во всей базе — $(Display-Number $Index['baselineRows']).</small></article>
+"@
+    }
     $done = Get-FirstPassAttempts $Jobs $Plan $Boundary $Live
     $budget = $Plan.nativeHigh
     $left = $null
@@ -2380,7 +2430,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     $native = Get-FirstPassAttempts $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity
     if ($null -ne $worldJobs -and ($script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240 -or
         ($null -ne $native -and ($null -eq $script:timeline[-1].native -or $epoch - $script:timeline[-1].at -ge 60)))) {
-        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin})
+        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin; groupDone=$Index['groupDone']})
         if (!$PreviewOnly) { Write-Json (Join-Path $program 'rates.json') @($script:timeline.ToArray()) }
     }
     $speeds = foreach ($window in 3600,86400) {
@@ -2466,7 +2516,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     $workerText = if ($script:familyActivity) { "$($script:familyActivity.active) / $($script:familyActivity.limit)" }
         else { "$(Display-Number $Status['inFlight']) / $(Display-Number ($Status['workerLimit'] ?? 4))" }
     $monitorText = $PID
-    if ($State -ceq 'INITIAL_RESERVATIONS_EXHAUSTED') {
+    if ($State -cin 'INITIAL_RESERVATIONS_EXHAUSTED','GROUP_PASS_EXHAUSTED') {
         $eta = 'Первый проход завершён. Срок полной квалификации неизвестен.'
         $monitorText = 'завершён'
         $workerText = '0 / —'
@@ -2579,7 +2629,7 @@ function Run-Supervisor($Launch) {
             $prepared.releaseAuthority = $ready.release.authority
             $prepared.releaseSelection = $execution.selection
             $prepared.trainingRelease = $ready.release
-            if ($execution.ordinal -in 75,76,77,78,79) { $prepared.courseWorkers = 8 }
+            if ($execution.ordinal -in 75,76,77,78,79,80,81) { $prepared.courseWorkers = 8 }
             $prepared.persistent071 = $true
             $script:releaseSelection = $execution.selection
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"
@@ -2789,6 +2839,10 @@ function Run-Supervisor($Launch) {
             } elseif (!$active -and !$child) {
                 if ($index['disposition'] -ceq 'FULL') {
                     Write-Progress 'FULL' 'Все обязательные цели закрыты проверенными свидетельствами.' $segment $status $index $null $cpu $pauseCount
+                    return
+                }
+                if ($family -and $script:familyProgress.complete -and $index['disposition'] -ceq 'GROUP_PASS_EXHAUSTED') {
+                    Write-Progress 'GROUP_PASS_EXHAUSTED' 'Групповой проход окончен. Результаты проверок сохранены.' $segment $status $index $null $cpu $pauseCount
                     return
                 }
                 if ($family -and $script:familyProgress.complete -and $index['disposition'] -ceq 'INITIAL_RESERVATIONS_EXHAUSTED') {

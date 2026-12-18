@@ -31,7 +31,7 @@ final class AcademyCampaignWorker
 {
 	// Only native worker JVMs use this engine. The coordinator, historical evaluators
 	// and their immutable manifests continue to use the original stock engine.
-	static final String SERVITOR_ENGINE = "b120da9599aa02e166679728fcef995f5bb8c6a8f463b21e89e5039f1b344ff0";
+	static final String SERVITOR_ENGINE = "30a55ffae9b68f5397f2e51238171353ebacca396b100c7cc7d8bb559932aa6e";
 	private static final String SOURCE_ENGINE = "98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce";
 
 	static Path privateEngine(Path root, String source) throws IOException

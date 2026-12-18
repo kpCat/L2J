@@ -294,7 +294,7 @@ public final class AcademyNativeEpisode
 		return new GroupAdmission(opening, AcademyTactics.groupStep(actor, target));
 	}
 
-	private static void prepareGroupTarget(Player leader, Player partner, Creature enemy, int level)
+	static void prepareGroupTarget(Player leader, Player partner, Creature enemy, int level)
 	{
 		leader.setTarget(enemy);
 		partner.setTarget(enemy);

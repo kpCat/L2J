@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +29,84 @@ public final class AcademySemantic071Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 4 && args[0].equals("--group-frontiers"))
+		{
+			final var program = AcademyCampaign.plain(Path.of(args[1]));
+			final var scratch = AcademyFactorizedPlan.ownedRun(Path.of(args[2]));
+			final var manifest = AcademyCampaign.Manifest.parse(read(AcademyCampaign.plain(Path.of(args[3])), AcademyCampaign.MANIFEST_LIMIT));
+			final var previous = AcademyReleaseLineage.readRelease(program.resolve("records"), AcademyGroupPass072.PREVIOUS);
+			final var origin = AcademyReleaseAdmission.planOrigin(program, previous);
+			final var lane = AcademyInitialNativeLane072.approved(program, origin.plan(), origin.boundary().index()).groupPass(program);
+			final var catalogue = AcademyProgram070.candidateCatalogue(program, AcademyGroupPass072.INDEX);
+			try { AcademyCampaign.loadCatalogueStock(manifest.stock(), true); }
+			finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+			final var knowledge = AcademyKnowledge.load(manifest.generation(), manifest.stockPin());
+			final var m = manifest.limits();
+			final var limits = new AcademyCampaignPlan.Limits(m.episodes(), m.workers(), m.seconds(), m.deadlineSeconds(), m.storageMiB(),
+				m.heapMiB(), m.strata(), m.seed(), m.arenas(), m.loadouts(), List.of(), m.curriculum(), m.adaptive(), m.coverage());
+			final var seen = new java.util.HashSet<String>();
+			for (int shard : new java.util.TreeSet<>(lane.shards().keySet()))
+			{
+				final var slice = catalogue.slice(shard);
+				final var plan = lane.schedule(shard, slice, Map.of(), 64);
+				final Path stage = Files.createTempDirectory(scratch, "group-" + shard + "-");
+				AcademyProgram070.writeFrontier(stage, plan);
+				final var front = AcademyCurriculumObjectives.readFrontier(stage.resolve(AcademyCourseStorage.PLAN));
+				final var recipes = AcademyProgram070.fixtures(stage, front.fixtures());
+				if (!front.open().equals(plan.selected()) || recipes.size() != front.open().size()) { throw new AssertionError("Group fixtures"); }
+				new AcademyCampaignPlan(limits.freeze(plan.selected()), front.open(), knowledge, front.closed(), recipes);
+				seen.addAll(front.open());
+			}
+			if (!seen.equals(lane.group().targets().keySet())) { throw new AssertionError("Incomplete pass"); }
+			System.out.println("ACADEMY_GROUP_FRONTIERS_OK shards=" + lane.shards().size() + " targets=" + seen.size());
+			return;
+		}
+		if (args.length == 3 && args[0].equals("--group-boundary"))
+		{
+			final var program = AcademyCampaign.plain(Path.of(args[1]));
+			final var previous = AcademyReleaseLineage.readRelease(program.resolve("records"), AcademyGroupPass072.PREVIOUS);
+			final var origin = AcademyReleaseAdmission.planOrigin(program, previous);
+			final var lane = AcademyInitialNativeLane072.approved(program, origin.plan(), origin.boundary().index());
+			final var pass = AcademyGroupPass072.parse(PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(Path.of(args[2])), 32768),
+				AcademyGroupPass072.INDEX, AcademyCampaignWorker.SERVITOR_ENGINE);
+			AcademyProgram070.verifyGroupPass(program, pass);
+			final var group = lane.groupPass(pass);
+			final int next = AcademyProgram070.inspectInitialNativeSelection(program, AcademyGroupPass072.INDEX, group);
+			for (int shard : pass.shards().keySet())
+			{
+				final var ids = pass.targets().keySet().stream().filter(id -> pass.permits(shard, id)).sorted().toList();
+				final var drivers = new java.util.ArrayList<>(ids);
+				drivers.add("not-admitted");
+				final var target = new AcademyProgram070.Target(drivers, Map.of());
+				final var fresh = new AcademyProgram070.CandidateSlice(target, Map.of(), pass.shards().get(shard));
+				if (!group.schedule(shard, fresh, Map.of(), 64).eligible().equals(ids)) { throw new AssertionError("Unexpected group scope"); }
+				final var trials = new java.util.HashMap<String, AcademyProgram070.Trial>();
+				ids.forEach(id -> trials.put(id, new AcademyProgram070.Trial("REJECTED", true, true, "-", null)));
+				final var closed = new AcademyProgram070.CandidateSlice(target, trials, pass.shards().get(shard));
+				if (!group.schedule(shard, closed, Map.of(), 64).eligible().isEmpty()) { throw new AssertionError("Group replay"); }
+			}
+			System.out.println("ACADEMY_GROUP_BOUNDARY_OK next=" + next + " count=" + pass.targets().size());
+			return;
+		}
+		if (args.length == 1 && args[0].equals("--group-pass"))
+		{
+			final String header = AcademyGroupPass072.header("1".repeat(64), "2".repeat(64));
+			final String id = "gb_90_85_85_0_0_3_9_22_sword@o33^" + "3".repeat(64);
+			final String row = "4\t" + "4".repeat(64) + "\t" + id + "\tH\n";
+			final var pass = AcademyGroupPass072.parse(header + row, "1".repeat(64), "2".repeat(64));
+			if (!pass.permits(4, id) || pass.permits(5, id) || pass.permits(4, id.replace("o33", "o31")))
+			{ throw new AssertionError("Group pass scope"); }
+			for (String invalid : List.of(header, header + row + row, header + row.replace("o33", "p33"),
+				header + row.replace(id, id + "^" + "5".repeat(64)), header + row.replace("\tH\n", "\tUNKNOWN\n"),
+				header.replace("1".repeat(64), "0".repeat(64)) + row, header.replace("2".repeat(64), "0".repeat(64)) + row))
+			{
+				try { AcademyGroupPass072.parse(invalid, "1".repeat(64), "2".repeat(64)); }
+				catch (java.io.IOException expected) { continue; }
+				throw new AssertionError("Accepted invalid group pass");
+			}
+			System.out.println("ACADEMY_GROUP_PASS_CHECK_OK rejected=7");
+			return;
+		}
 		if (args.length == 3 && args[0].equals("--native-recovery"))
 		{
 			checkNativeRecovery(recoveryRoot(args[1]), AcademyCampaign.owned(Path.of(args[2])));

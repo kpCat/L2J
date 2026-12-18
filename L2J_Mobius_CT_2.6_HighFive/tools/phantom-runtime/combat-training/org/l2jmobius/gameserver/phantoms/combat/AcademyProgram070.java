@@ -759,9 +759,22 @@ final class AcademyProgram070
 		final var baseline = AcademyBaseline070.summary(program.resolve("baselines"), index.baseline(), BASELINE_SCOPE, STOCK);
 		final var display = new StringBuilder("lastSegment\t").append(index.last()).append("\nverifiedProof\t")
 			.append(index.terminal()).append("\nnextShard\t").append(next).append('\n');
-		display.append("disposition\t").append(next >= 0 ? "READY_SEGMENT" : initial != null ? "INITIAL_RESERVATIONS_EXHAUSTED"
+		final boolean group = initial != null && initial.group() != null;
+		display.append("disposition\t").append(next >= 0 ? "READY_SEGMENT" : group ? "GROUP_PASS_EXHAUSTED" : initial != null ? "INITIAL_RESERVATIONS_EXHAUSTED"
 			: counts[DIRECT] + counts[TRANSFER] + counts[NEUTRAL] + counts[EXACT_STOCK] == DRIVER_COUNT && counts[16] == HOLDOUT_COUNT
 				&& counts[14] == 0 && baseline.conflicts() == 0 ? "FULL" : "BLOCKED_REQUIRED_GAP").append('\n');
+		if (group)
+		{
+			long done = 0, jobs = 0;
+			for (int shard : initial.shards().keySet())
+			{
+				final long[] stats = index.slots().get(shard).counts();
+				done += stats[0] - stats[OPEN];
+				jobs += stats[JOBS];
+			}
+			display.append("groupTotal\t").append(initial.group().targets().size()).append("\ngroupDone\t").append(done)
+				.append("\ngroupJobs\t").append(jobs).append('\n');
+		}
 		display.append("baselineRows\t").append(baseline.rows()).append("\nbaselineConflicts\t").append(baseline.conflicts()).append('\n');
 		for (int i = 0; i < counts.length; i++) { display.append(METRICS[i]).append('\t').append(counts[i]).append('\n'); }
 		AcademyCourseStorage.atomicWrite(program.resolve("progress.tsv"), display.toString(), 8192, true);
@@ -1178,9 +1191,14 @@ final class AcademyProgram070
 				{ throw new IOException("ACADEMY_RELEASE_QUARANTINE_TERMINAL"); }
 				return name;
 			}
-			if (retiredPreview || !state.equals("STOPPED")) { throw new IOException("ACADEMY_RELEASE_APPLY_STOP"); }
+			final boolean completed = state.equals("INITIAL_RESERVATIONS_EXHAUSTED") && hash(active)
+				&& pin(program.resolve("index.tsv")).equals(AcademyGroupPass072.INDEX);
+			if (retiredPreview || !completed && !state.equals("STOPPED")) { throw new IOException("ACADEMY_RELEASE_APPLY_STOP"); }
 			if (active.equals("-")) { return "-"; }
 			final String segment = AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "segment");
+			if (completed && (!segment.equals("seg000019") || !index(program).terminal().equals(
+				AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "verified"))))
+			{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }
 			if (!segmentName(segment)) { throw new IOException("ACADEMY_RELEASE_PARTIAL_SEGMENT"); }
 			return segment;
 		}
@@ -1416,7 +1434,13 @@ final class AcademyProgram070
 			else { requirePartialProjection(root, projection, handoff); }
 		};
 		final boolean changed = !partial
-			? AcademyReleaseLineage.applyAccepted(program, versions, control.resolve("writer.lock"), handoff, authority, guard)
+			? AcademyReleaseLineage.applyAccepted(program, versions, control.resolve("writer.lock"), handoff, authority, guard, () ->
+			{
+				if (!AcademyReleaseAdmission.groupRelease(target)) { return; }
+				final var origin = AcademyReleaseAdmission.planOrigin(program, target);
+				final var lane = AcademyInitialNativeLane072.approved(program, origin.plan(), origin.boundary().index());
+				displayIndex(program, pinnedIndex(program, AcademyGroupPass072.INDEX), lane.groupPass(program));
+			})
 			: AcademyReleaseLineage.applyPartial(program, versions, control.resolve("writer.lock"), handoff, authority, guard, () ->
 			{
 				paused.confirmSettled();
@@ -1934,6 +1958,24 @@ final class AcademyProgram070
 		return pending;
 	}
 
+	static void verifyGroupPass(Path program, AcademyGroupPass072 group) throws IOException
+	{
+		final var snapshot = index(program);
+		if (snapshot.last() < 19 || snapshot.last() == 19 && !pin(program.resolve("index.tsv")).equals(AcademyGroupPass072.INDEX))
+		{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }
+		for (var entry : group.shards().entrySet())
+		{
+			final int shard = entry.getKey();
+			if (shard >= snapshot.slots().size()) { throw new IOException("ACADEMY_GROUP_PASS_SHARD"); }
+			final Slot slot = snapshot.slots().get(shard);
+			final var ids = drivers(program, slot);
+			if (!slot.catalogue().equals(entry.getValue()) || snapshot.last() == 19 && !slot.head().equals("-")
+				|| group.targets().entrySet().stream().anyMatch(e -> e.getValue() == shard && !ids.contains(e.getKey()))
+				|| head(program, slot).keySet().stream().anyMatch(id -> !group.permits(shard, id)))
+			{ throw new IOException("ACADEMY_GROUP_PASS_SCOPE"); }
+		}
+	}
+
 	private static int nextNativeLane(Path program, Index index, AcademyInitialNativeLane072.Prepared initial) throws IOException
 	{
 		final var ready = new HashSet<Integer>();
@@ -1943,11 +1985,20 @@ final class AcademyProgram070
 			if (shard >= index.slots().size() || !index.slots().get(shard).catalogue().equals(entry.getValue()))
 			{ throw new IOException("ACADEMY_INITIAL_NATIVE_LANE_SHARD_DRIFT"); }
 			final var slot = index.slots().get(shard);
-			final var slice = new CandidateSlice(target(program, slot), head(program, slot), slot.catalogue());
-			final var plan = initial.lane().schedule(slice, pending(slice.trials()), 1);
+			final var catalogue = initial.group() == null ? target(program, slot) : new Target(drivers(program, slot), Map.of());
+			final var slice = new CandidateSlice(catalogue, head(program, slot), slot.catalogue());
+			final var plan = initial.schedule(shard, slice, pending(slice.trials()), 1);
 			if (!plan.eligible().isEmpty()) { ready.add(shard); }
 		}
 		return index.next(ready::contains);
+	}
+
+	static void writeFrontier(Path staging, AcademyCurriculumObjectives.Plan plan) throws IOException
+	{
+		final var durations = new StringBuilder();
+		plan.fixtures().forEach((pin, recipe) -> durations.append(pin).append('\t').append(recipe.durationSeconds()).append('\n'));
+		seal(staging.resolve(TIMING), durations.toString(), CATALOGUE_BYTES);
+		plan.write(staging.resolve(AcademyCourseStorage.PLAN));
 	}
 
 	static Prepared prepareSegment(Path root, Path course, Limits limits, ReleaseExecution release) throws Exception
@@ -1956,8 +2007,9 @@ final class AcademyProgram070
 		requireReadyRelease(program);
 		final Index index = index(program);
 		final var selectedRelease = release == null ? null : AcademyReleaseAdmission.planOrigin(program, release.history().release());
-		final var initial = selectedRelease == null ? null
+		final var original = selectedRelease == null ? null
 			: AcademyInitialNativeLane072.approved(program, selectedRelease.plan(), selectedRelease.boundary().index());
+		final var initial = release != null && AcademyReleaseAdmission.groupRelease(release.history().release()) ? original.groupPass(program) : original;
 		if (initial != null)
 		{
 			final String selection = selectedRelease.equals(release.history().release()) ? digest(release.history().selection().encode())
@@ -1985,15 +2037,18 @@ final class AcademyProgram070
 		pending.values().removeIf(state -> !state.binding().equals(binding));
 		final int window = Math.min(limits.strata(), limits.episodes() / 2);
 		final var plan = initial == null ? nativeFrontier(target, trials, pending, Set.of(), window)
-			: initial.lane().schedule(new CandidateSlice(target, trials, slot.catalogue()), pending, window);
+			: initial.schedule(shard, new CandidateSlice(target, trials, slot.catalogue()), pending, window);
 		if (plan.eligible().isEmpty()) { throw new IOException("ACADEMY_070_NO_OPEN_CANDIDATES"); }
 		final Path staging = Files.createTempDirectory(course, ".preparing-");
 		try
 		{
-			final var durations = new StringBuilder();
-			target.fixtures().forEach((pin, recipe) -> durations.append(pin).append('\t').append(recipe.durationSeconds()).append('\n'));
-			seal(staging.resolve(TIMING), durations.toString(), CATALOGUE_BYTES);
-			plan.write(staging.resolve(AcademyCourseStorage.PLAN));
+			writeFrontier(staging, plan);
+			if (initial != null && initial.group() != null)
+			{
+				final var frozen = AcademyCurriculumObjectives.readFrontier(staging.resolve(AcademyCourseStorage.PLAN));
+				if (!frozen.open().equals(plan.eligible()) || fixtures(staging, frozen.fixtures()).size() != plan.fixtures().size())
+				{ throw new IOException("ACADEMY_GROUP_PASS_FRONTIER"); }
+			}
 			final String history = new AcademyContinuation.Archive(new AcademyFitHistory(), pending).encode();
 			AcademyCourseStorage.seal(staging.resolve(AcademyFitHistory.FILE), history, AcademyFitHistory.LIMIT);
 			seal(staging.resolve(SELECTION), shard + "\t" + digest(index.encode()) + "\t" + slot.catalogue() + "\n", 1024);
@@ -2111,7 +2166,8 @@ final class AcademyProgram070
 		for (String id : touched(archive.states(), coverage))
 		{
 			final String base = driver(id);
-			if (!drivers.contains(base) || initial != null && !priorDrivers.contains(base) && !initial.lane().originalHoldout(base))
+			if (!drivers.contains(base) || initial != null && (initial.group() != null
+				? !initial.group().permits(shard, id) : !priorDrivers.contains(base) && !initial.lane().originalHoldout(base)))
 			{ throw new IOException("ACADEMY_070_CONTRIBUTION_SCOPE " + id); }
 			final var state = archive.states().get(id);
 			final var merged = mergeTrial(trials.get(id), id, state, coverage, contribution.closed());

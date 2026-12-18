@@ -39,9 +39,54 @@ public final class AcademyInitialNativeLane072
 
 	private record Member(String fixture, Route route) { }
 
-	record Prepared(AcademyInitialNativeLane072 lane, Map<Integer, String> shards, String admission, String attachment)
+	private static final String GROUP_SEGMENT = "ACADEMY_GROUP_PASS_SEGMENT/1";
+
+	record Prepared(AcademyInitialNativeLane072 lane, Map<Integer, String> shards, String admission, String attachment, AcademyGroupPass072 group)
 	{
-		String segment() { return String.join("\t", SEGMENT, admission, attachment) + "\n"; }
+		String segment()
+		{
+			return group == null ? String.join("\t", SEGMENT, admission, attachment) + "\n"
+				: String.join("\t", GROUP_SEGMENT, admission, attachment, group.pin()) + "\n";
+		}
+
+		Prepared groupPass(Path program) throws IOException
+		{
+			return groupPass(AcademyGroupPass072.read(program));
+		}
+
+		Prepared groupPass(AcademyGroupPass072 pass) throws IOException
+		{
+			require(pass.pin().equals(AcademyGroupPass072.PIN), "exact screened group selection");
+			for (String id : pass.targets().keySet())
+			{
+				require(lane.member(id).route() == Route.FAMILY, "only previously deferred native groups");
+			}
+			return new Prepared(lane, pass.shards(), admission, attachment, pass);
+		}
+
+		AcademyCurriculumObjectives.Plan schedule(int shard, AcademyProgram070.CandidateSlice slice,
+			Map<String, AcademyContinuation.State> pending, int window) throws IOException
+		{
+			if (group == null) { return lane.schedule(slice, pending, window); }
+			final var selected = slice.target().drivers().stream().filter(id -> group.permits(shard, id)).toList();
+			require(slice.catalogue().equals(shards.get(shard)) && !selected.isEmpty()
+				&& selected.size() == group.targets().values().stream().filter(i -> i == shard).count()
+				&& selected.containsAll(slice.trials().keySet()) && selected.containsAll(pending.keySet()), "exact group pass scope");
+			// The timing table and the frozen frontier must reference exactly the same subset.
+			// Selection-only reads have no fixture payload.
+			final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
+			if (!slice.target().fixtures().isEmpty())
+			{
+				for (String id : selected)
+				{
+					final String pin = lane.member(id).fixture();
+					final var recipe = slice.target().fixtures().get(pin);
+					require(recipe != null && fixtures.putIfAbsent(pin, recipe) == null, "one original scene per group");
+				}
+			}
+			return AcademyProgram070.nativeFrontier(new AcademyProgram070.Target(selected, fixtures),
+				slice.trials(), pending, Set.of(), window);
+		}
 	}
 
 	private final String index;
@@ -178,7 +223,7 @@ public final class AcademyInitialNativeLane072
 		}
 		final String[] counts = field(metadata, "nativeShards").split("\t", -1);
 		require(counts.length == 2 && counts[0].equals(Integer.toString(shards.size())), "complete projected native shard list");
-		return new Prepared(lane, Map.copyOf(shards), admission, attachment);
+		return new Prepared(lane, Map.copyOf(shards), admission, attachment, null);
 	}
 
 	static String snapshot(Path catalogue) throws IOException
@@ -192,8 +237,10 @@ public final class AcademyInitialNativeLane072
 	{
 		if (snapshot == null) { return null; }
 		final String[] fields = snapshot.split("\t", -1);
-		require(fields.length == 3 && fields[0].equals(SEGMENT) && pin(fields[1]), "native lane frozen in the historical segment");
-		final var prepared = approved(program, fields[1], null);
+		final boolean group = fields.length == 4 && fields[0].equals(GROUP_SEGMENT);
+		require((group || fields.length == 3 && fields[0].equals(SEGMENT)) && pin(fields[1]), "native lane frozen in the historical segment");
+		var prepared = approved(program, fields[1], null);
+		if (group && prepared != null) { prepared = prepared.groupPass(program); }
 		require(prepared != null && prepared.segment().equals(snapshot), "replay requires the exact admitted native lane");
 		return prepared;
 	}

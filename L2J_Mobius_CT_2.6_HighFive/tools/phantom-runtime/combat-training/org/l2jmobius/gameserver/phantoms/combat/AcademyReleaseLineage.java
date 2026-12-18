@@ -298,8 +298,14 @@ final class AcademyReleaseLineage
 	static boolean applyAccepted(Path state, Path versions, Path writer, Handoff operation, AcademyReleaseAuthority authority,
 		AcceptanceUpdate check) throws IOException
 	{
+		return applyAccepted(state, versions, writer, operation, authority, check, () -> { });
+	}
+
+	static boolean applyAccepted(Path state, Path versions, Path writer, Handoff operation, AcademyReleaseAuthority authority,
+		AcceptanceUpdate check, AcceptanceUpdate refresh) throws IOException
+	{
 		if (!operation.priorIndex().equals(operation.accepted().index())) { throw new IOException("ACADEMY_RELEASE_NEEDS_ACCEPTED_INDEX"); }
-		return handoff(state, versions, writer, operation, authority.anchor(), authority.approvals(), true, check, () -> { });
+		return handoff(state, versions, writer, operation, authority.anchor(), authority.approvals(), true, check, refresh);
 	}
 
 	static boolean applyPartial(Path state, Path versions, Path writer, Handoff operation, AcademyReleaseAuthority authority,
