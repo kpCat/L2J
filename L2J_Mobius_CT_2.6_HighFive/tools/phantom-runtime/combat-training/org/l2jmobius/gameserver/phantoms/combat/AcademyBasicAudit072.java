@@ -43,17 +43,17 @@ final class AcademyBasicAudit072
 	/** Conditional comparison only. An empty set does not qualify a product or a future launch. */
 	static Set<Difference> compare(Trace trace, AcademyBasicAttackModel.Forecast forecast, boolean shot, boolean cpEligible)
 	{
-		return compare(trace, forecast, shot, cpEligible, false);
+		return compare(trace, forecast, shot, cpEligible, false, 1);
 	}
 
 	/** Equipment reactions may change subsequent impacts. Only the primary write is an opening proof. */
 	static Set<Difference> compareFirst(Trace trace, AcademyBasicAttackModel.Forecast forecast, boolean shot, boolean cpEligible)
 	{
-		return compare(trace, forecast, shot, cpEligible, true);
+		return compare(trace, forecast, shot, cpEligible, true, 1);
 	}
 
-	private static Set<Difference> compare(Trace trace, AcademyBasicAttackModel.Forecast forecast, boolean shot, boolean cpEligible,
-		boolean firstOnly)
+	static Set<Difference> compare(Trace trace, AcademyBasicAttackModel.Forecast forecast, boolean shot, boolean cpEligible,
+		boolean firstOnly, double hpDivisor)
 	{
 		final var differences = EnumSet.noneOf(Difference.class);
 		if (forecast.route() == AcademyBasicAttackModel.Route.NATIVE_ONLY
@@ -76,7 +76,9 @@ final class AcademyBasicAudit072
 			{ differences.add(Difference.DAMAGE_SUPPORT); }
 			final int amount = part.hit() ? part.raw() : 0;
 			if (part.raw() != amount || !same(amount, part.submitted())) { differences.add(Difference.SUBMISSION); }
-			final var predicted = AcademyMechanisticModel.damagePools(part.hpBefore(), part.cpBefore(), amount, cpEligible).orElseThrow();
+			// Creature.reduceCurrentHpNative applies the champion profile after the
+			// submitted attack. It must never alter the roll or its support.
+			final var predicted = AcademyMechanisticModel.damagePools(part.hpBefore(), part.cpBefore(), amount / hpDivisor, cpEligible).orElseThrow();
 			final double hpWritten = part.hpBefore() - predicted.remainingHp(), cpWritten = part.cpBefore() - predicted.remainingCp();
 			final Outcome outcome = !part.hit() ? Outcome.MISS : hpWritten + cpWritten > 0 ? Outcome.EFFECT : Outcome.CONTACT;
 			if (part.outcome() != outcome.ordinal() + 1 || !same(predicted.remainingHp(), part.hpAfter())

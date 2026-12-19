@@ -83,6 +83,12 @@ public final class AcademyActions
 	public static Pending chooseAndDispatch(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean pvp,
 		RolePolicy policy, AcademyKnowledge knowledge)
 	{
+		return chooseAndDispatch(actor, allies, opponents, pvp, policy, knowledge, null);
+	}
+
+	private static Pending chooseAndDispatch(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean pvp,
+		RolePolicy policy, AcademyKnowledge knowledge, Creature groupOpening)
+	{
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (!Boolean.getBoolean("phantom.academy.standalone") || !AcademyActors.current(actor)
 			|| !allies.contains(actor) || allies.size() > 9 || opponents.isEmpty()
@@ -119,7 +125,11 @@ public final class AcademyActions
 		if (!geo.hasGeo(actor.getX(), actor.getY()) || !geo.hasGeo(enemy.getX(), enemy.getY())) { return null; }
 		final Player patient = allies.stream().filter(AcademyActions::alive).min(Comparator.comparingDouble(
 			(Player member) -> member.getCurrentHp() / Math.max(1, member.getMaxHp()))).orElse(actor);
-		if (patient.getCurrentHp() < patient.getMaxHp() * 0.9)
+		// Both arms start with the same deliberately injured leader. Let a ready
+		// designated healer handle that wound. Keep all ordinary offensive choices.
+		final var response = groupOpening == enemy && patient == actor && !pvp ? AcademyTactics.groupHeal(actor, enemy) : null;
+		if (patient.getCurrentHp() < patient.getMaxHp() * 0.9 && (response == null || response.target() != actor
+			|| !allies.contains(response.performer()) || !availableResponder(response.performer())))
 		{
 			final var support = heal(actor, patient, skills, pvp, knowledge, false);
 			if (support != null) { return support; }
@@ -280,7 +290,8 @@ public final class AcademyActions
 				&& s.getTargetList(actor, false, monster).equals(List.of(monster))).sorted(AcademyTactics.AGGRO_ORDER).toList();
 			action = threat(actor, monster, options, knowledge, null);
 		}
-		else { action = chooseAndDispatch(actor, allies, opponents, pvp, 0, knowledge); }
+		else { action = chooseAndDispatch(actor, allies, opponents, pvp, RolePolicy.STOCK, knowledge,
+			!support && product == AcademyKnowledge.Product.GROUP ? target : null); }
 		if (action == null) { return refused("OBJECTIVE_POLICY_ABSTAINED"); }
 		return new LessonOpening(action, relation, action.skill == null ? 0 : action.skill.getId(),
 			action.target == target && action.comparison != null && relation.equals(action.comparison.key()), false, "");

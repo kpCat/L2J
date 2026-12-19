@@ -93,7 +93,13 @@ final class AcademyNumericImpactGate072
 
 	static boolean calibrated(List<Observation> panel)
 	{
-		if (panel.size() != SAMPLE || panel.stream().anyMatch(sample -> !sample.comparable())) { return false; }
+		return calibrated(panel, SAMPLE);
+	}
+
+	static boolean calibrated(List<Observation> panel, int reserved)
+	{
+		if (reserved != SAMPLE && reserved != 4 * SAMPLE || panel.size() != reserved
+			|| panel.stream().anyMatch(sample -> !sample.comparable())) { return false; }
 		for (int i = 0; i < 3; i++)
 		{
 			final int cut = i;

@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','CheckFamilyBoundary','InspectRelease','InspectAcceptedRelease','InspectReleasePartial','ApplyRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','CheckFamilyBoundary','InspectRelease','InspectAcceptedRelease','InspectReleasePartial','ApplyRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer','RefreshCoverage')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [switch]$Standby,
@@ -425,7 +425,7 @@ function Test-AcademyOperator {
     $script:familyProgress = @{phase='FIT'; attempts=12L}
     $example = @{baseTotal=319108; direct=41; jobs=103; lastSegment=3}
     $page = Write-Progress 'FAMILY_RUNNING' 'FIT' 'families' @{} $example $null 10 0 -PreviewOnly
-    if (!$page.Contains("Осталось разобрать</dt><dd>$(Display-Number 319067)</dd>") -or
+    if (!$page.Contains("Комбинаций без полного подтверждения</dt><dd>$(Display-Number 319067)</dd>") -or
         !$page.Contains('В раздельном резерве осталось 1385 попыток.') -or (Display-Number 0L) -cne '0') {
         throw 'Перепутаны остаток исходных целей и резерв нативных попыток.'
     }
@@ -501,8 +501,14 @@ function Test-AcademyOperator {
     $groups.groupDone = 8
     $groups.groupJobs = 52
     $page = Write-Progress 'RUNNING' 'Группа' 'seg000021' @{} $groups $null 10 0 -PreviewOnly
-    if (!$page.Contains('Общий прогресс <b>25,00%</b>') -or !$page.Contains('<progress value="8" max="32"') -or
+    if (!$page.Contains('Прогресс прохода <b>25,00%</b>') -or !$page.Contains('<progress value="8" max="32"') -or
         !$page.Contains('Прогноз прохода') -or $page.Contains('Попыток по смете')) { throw 'Неверный прогресс группового прохода.' }
+    $coverage = Render-Coverage072 @{direct=4; transfer=2; baseTotal=200; baselineRows=7} @{
+        families=10; confirmed=8; partial=130; blocked=100; basic=92; matched=6; sample=6; total=200
+    }
+    if (!$coverage.Contains('8 / 10') -or !$coverage.Contains('130') -or !$coverage.Contains('6 / 200') -or
+        !$coverage.Contains('6 / 6') -or !$coverage.Contains('80,00%') -or
+        (Render-Coverage072 @{baseTotal=201} $null).Contains('80,00%')) { throw 'Перенос компонента ошибочно засчитан как полная проверка.' }
     $groups.lastSegment = 20
     $groups.groupAccepted = 2
     $live = @{completed=19; 'strata/FIT_UNATTAINABLE'=2; 'strata/BLIND_VERIFIED'=1; 'strata/RUNNING'=1; 'strata/INCONCLUSIVE_BUDGET'=1
@@ -2365,6 +2371,52 @@ function Get-GroupProgress($Index,$Segment,$Status,$Accepted) {
     @{done=$closed; accepted=($Accepted ?? '—'); waiting=$waiting; rejected=$rejected; phases=($phases | Sort-Object) -join ' · '}
 }
 
+function Read-Coverage072($Index, [string]$Path) {
+    $proof = Read-Sealed071 $Path 16384
+    $rows = $proof.body.TrimEnd().Split([char]10)
+    $values = $rows[-1].Split([char]9)
+    if ($rows.Count -ne 8 -or $proof.header[0] -cne 'ACADEMY_TRANSFER_RESULT/1' -or $proof.header[1] -cnotmatch '^[0-9a-f]{64}$' -or
+        $values.Count -ne 12 -or $values[0] -cne 'COVERAGE' -or $values[1] -cne (Sha (Join-Path $program 'index.tsv')) -or
+        $values[2] -cne (Sha (Join-Path $program 'family-outcomes-e397409fb472aaf6c0a7a235370dd4885dfbdbf93774b389811e3794e36e11c2.tsv')) -or
+        $values[5] -cne $Index['baseTotal'] -or ($values[3..11] -cnotmatch '^[0-9]{1,8}$').Count -or
+        [int]$values[3] -le 0 -or [int]$values[4] -gt [int]$values[3] -or ([int]$values[6] + [int]$values[7]) -gt [int]$values[5] -or
+        [int]$values[8] -gt [int]$values[5] -or [int]$values[9] -gt [int]$values[8] -or $values[10] -ne '6' -or $values[11] -ne '6') {
+        throw 'Снимок компонентов не соответствует принятому индексу или проверке переноса.'
+    }
+    $receipts = @{}
+    foreach ($row in $rows[1..6]) {
+        if ($row -cnotmatch '^[^\t]+\^([0-9a-f]{64})\t([0-9a-f]{64})\ttrue$' -or $receipts.ContainsKey($Matches[1])) {
+            throw 'Повтор или неверное свидетельство переноса.'
+        }
+        $receipts[$Matches[1]] = $Matches[2]
+    }
+    @{families=$values[3]; confirmed=$values[4]; total=$values[5]; partial=$values[6]; blocked=$values[8]; basic=$values[9]
+        matched=$values[10]; sample=$values[11]; pin=$proof.pin; scope=$proof.header[1]; receipts=$receipts}
+}
+
+function Render-Coverage072($Index,$Coverage) {
+    if (!$Index['baseTotal']) { return '' }
+    $closed = [long]$Index['direct'] + [long]$Index['transfer'] + [long]$Index['neutral'] + [long]$Index['exactStock']
+    $details = '<small>Для текущего индекса ещё нет проверенного снимка переноса.</small>'
+    if ($Coverage -and $Coverage.total -eq $Index['baseTotal']) {
+        $percent = (100.0 * [int]$Coverage.confirmed / [int]$Coverage.families).ToString('F2',[Globalization.CultureInfo]::GetCultureInfo('ru-RU'))
+        $details = @"
+<h2>Подтверждено семейств механик <b>$percent%</b></h2>
+<progress value="$($Coverage.confirmed)" max="$($Coverage.families)" aria-label="Подтверждённые семейства механик"></progress>
+<section><div>Семейства<b>$($Coverage.confirmed) / $($Coverage.families)</b></div><div>Частичное покрытие<b>$(Display-Number $Coverage.partial)</b></div>
+<div>Есть препятствия<b>$(Display-Number $Coverage.blocked)</b></div><div>Из них зависят от урона базовой атаки<b>$(Display-Number $Coverage.basic)</b></div></section>
+<p>Перенос двух правил выполнения атаки на новые сцены подтверждён в $($Coverage.matched) / $($Coverage.sample) проверках PvE и PvP.</p>
+<small>Частичное покрытие означает, что для комбинации есть проверенные компоненты. Другие компоненты могут блокировать её. Эти числа пересекаются.</small>
+"@
+    }
+    return @"
+<article class="summary" id="coverage072"><small>АКАДЕМИЯ 072 · ЧТО ПОДТВЕРЖДЕНО</small>
+$details
+<p>Полностью закрыто комбинаций по индексу <b>$(Display-Number $closed) / $(Display-Number $Index['baseTotal'])</b>. В базе <b>$(Display-Number $Index['baselineRows'])</b> строк знаний.</p>
+<small>Каталог описывает варианты применения знаний. Одно правило можно использовать во многих вариантах. Число комбинаций не задаёт количество боёв.</small></article>
+"@
+}
+
 function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,$Segment,$Index,$Group) {
     if ($Index -and $Index['groupTotal']) {
         $total = [int]$Index['groupTotal']
@@ -2391,7 +2443,7 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,
         $phases = if ($Group.phases) { "<p>Зачтённые пары по активным целям<br>$(Display-Text $Group.phases)</p>" }
         return @"
 <article class="summary"><small>ВТОРОЙ ПРОХОД · ГРУППОВЫЕ БОИ PvE · $(Display-Text $Segment)</small>
-<h2>Общий прогресс <b>$percent</b></h2>
+<h2>Прогресс прохода <b>$percent</b></h2>
 <progress value="$closed" max="$total" aria-label="Закрытые цели второго прохода"></progress>
 <section><div>Закрыто целей<b>$closed / $total</b></div><div>Выполнено заданий<b>$(Display-Number $attempts)</b></div>
 <div>Текущий темп<b id="rate">$speed</b></div><div>Прогноз прохода<b id="forecast">$forecast</b></div></section>
@@ -2586,6 +2638,12 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
         $prefix = $_
         @($Status.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) }).Count
     })
+    $coverage = $null
+    if (!$PreviewOnly -and $Index['baseTotal']) {
+        try { $coverage = Read-Coverage072 $Index (Join-Path $academy 'coverage072.tsv') }
+        catch { $coverage = $null } # A missing or superseded report must never stop a course.
+    }
+    $coveragePanel = Render-Coverage072 $Index $coverage
     $summary = Render-FamilyProgress $State $now $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity $script:timeline $Segment $Index $passProgress
     $workerMask = if ($script:familyActivity.limit -gt 8) { '0xFFFF' } else { '0xFF' }
     $workerText = if ($script:familyActivity) { "$($script:familyActivity.active) / $($script:familyActivity.limit)" }
@@ -2627,11 +2685,12 @@ section b{display:block;font-size:1.12rem;color:#123e35}details>summary{cursor:p
 <body><main><h1>Академия фантомов</h1>
 <strong id="state" data-state="$(Display-Text $State)">$(Display-Text $State)</strong>
 <p>$(Display-Text $Reason)</p><small id="beat" data-epoch="$epoch">Обновлено $stamp · $($now.UtcDateTime.ToString('HH:mm:ss')) UTC · программа 070 · $(Display-Text $Segment)</small>
+$coveragePanel
 $summary
 $evidence
 <article><h2>Удовлетворено исходных обязательств $(Display-Number $resolved) / $(Display-Number $total)$percent</h2>
 <p>Счётчики учитывают подтверждённые результаты после приёмки сегмента. $oldHint</p>
-<dl><dt>Осталось разобрать</dt><dd>$(Display-Number $remaining)</dd>
+<dl><dt>Комбинаций без полного подтверждения</dt><dd>$(Display-Number $remaining)</dd>
 <dt>Попробовано / измерено нативно</dt><dd>$(Display-Number $Index['attempted']) / $(Display-Number $Index['measured'])</dd>
 <dt>Прямое доказательство / подтверждённый перенос</dt><dd>$(Display-Number $Index['direct']) / $(Display-Number $Index['transfer'])</dd>
 <dt>Точные обязательства / компоненты по stock</dt><dd>$(Display-Number $Index['exactStock']) / $(Display-Number $Index['exactStockProducts'])</dd>
@@ -3061,6 +3120,52 @@ if ($Action -ceq 'Inspect071Trainer') {
         throw 'Выбранный сегмент или закреплённая подготовка изменились во время сверки.'
     }
     "ACADEMY_071_SEGMENT_TRAINER segment=$($active.segment) trainer=$($selected.trainer) prepared=$preparation"
+    return
+}
+
+if ($Action -ceq 'RefreshCoverage') {
+    if (!$CandidateStage -or !$CandidateSha) { throw 'Укажите каталог проверки переноса и SHA-256 её результата.' }
+    $guard = Open-Lock $programLock
+    try {
+        $snapshot = Read-Document $runtimeFile
+        $index = Read-Tsv (Join-Path $program 'progress.tsv')
+        $before = Sha $html
+        $old = Read-Text $html 131072
+        if ($snapshot.state -cne 'GROUP_PASS_EXHAUSTED' -or (Live-Process $snapshot.identity) -or
+            $index['disposition'] -cne $snapshot.state -or $index['groupDone'] -cne $index['groupTotal'] -or
+            !$old.Contains('<!-- PhantomWorld Academy 070 -->') -or !$old.Contains('data-state="GROUP_PASS_EXHAUSTED"')) {
+            throw 'Обновление отчёта доступно только после завершения группового прохода.'
+        }
+        $accepted = Read-GroupAccepted $index
+        if ($null -eq $accepted) { throw 'Не подтверждена приёмка группового прохода.' }
+        $result = Join-Path $CandidateStage 'transfer.result.tsv'
+        $report = Read-Coverage072 $index $result
+        if ($report.pin -cne $CandidateSha -or $report.scope -cne (Sha (Join-Path $CandidateStage 'transfer.plan.tsv'))) {
+            throw 'Изменился план или результат переноса.'
+        }
+        foreach ($pair in $report.receipts.GetEnumerator()) {
+            if ($pair.Value -cne (Sha (Join-Path $CandidateStage "transfer-$($pair.Key).tsv"))) { throw 'Изменилась квитанция переноса.' }
+        }
+        $panel = Render-Coverage072 $index $report
+        $group = Get-GroupProgress $index '—' @{} $accepted
+        $summary = Render-FamilyProgress $snapshot.state ([DateTimeOffset]$snapshot.heartbeat) ([long]$index['jobs']) $null $null $null @() '—' $index $group
+        # Preserve the previous heartbeat, resource snapshot, family history and measured rates.
+        $start = $old.IndexOf('<article class="summary"', [StringComparison]::Ordinal)
+        $pass = $old.IndexOf('<article class="summary"><small>ВТОРОЙ ПРОХОД', [StringComparison]::Ordinal)
+        if ($start -lt 0 -or $pass -lt $start) { throw 'Не распознан верхний блок отчёта.' }
+        $last = $old.IndexOf('</article>', $pass, [StringComparison]::Ordinal)
+        if ($last -lt $pass) { throw 'Не найден конец сводки.' }
+        $new = $old.Substring(0,$start) + $panel + "`n" + $summary + $old.Substring($last + '</article>'.Length)
+        $new = $new.Replace('<dt>Осталось разобрать</dt>', '<dt>Комбинаций без полного подтверждения</dt>')
+        $store = Join-Path $academy 'coverage072.tsv'
+        $text = Read-Text $result 16384
+        if ((Sha $result) -cne $CandidateSha -or (Sha $html) -cne $before -or
+            ([IO.File]::Exists($store) -and (Sha $store) -cne $CandidateSha)) { throw 'Конфликт при записи сводки.' }
+        if (![IO.File]::Exists($store)) { Write-Atomic $store $text }
+        if ((Read-Coverage072 $index $store).pin -cne $CandidateSha) { throw 'Не подтверждён снимок отчёта.' }
+        if ($old -cne $new) { Write-Atomic $html $new }
+        "ACADEMY_COVERAGE_OK accepted=$accepted terminal=$($index['groupDone']) html=$(Sha $html)"
+    } finally { $guard.Dispose() }
     return
 }
 

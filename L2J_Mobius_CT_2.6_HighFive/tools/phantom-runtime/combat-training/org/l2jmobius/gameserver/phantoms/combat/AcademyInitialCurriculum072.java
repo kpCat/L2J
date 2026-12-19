@@ -1762,7 +1762,7 @@ public final class AcademyInitialCurriculum072
 		return bindings.isEmpty() ? fallback : bindings;
 	}
 
-	private static List<String> strata(Objective objective)
+	static List<String> strata(Objective objective)
 	{
 		final var values = new ArrayList<String>();
 		values.add("environment=" + objective.domain());

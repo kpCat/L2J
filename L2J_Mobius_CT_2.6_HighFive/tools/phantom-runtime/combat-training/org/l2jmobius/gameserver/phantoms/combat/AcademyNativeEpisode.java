@@ -811,9 +811,16 @@ public final class AcademyNativeEpisode
 				final var f = _fighters.get((turn + i) % _fighters.size());
 				if (f.actor().isDead() || _pending.containsKey(f.actor())) { continue; }
 				if (_projectedGroup != null && f.actor() == _projectedGroup._role.performer() && _projectedGroup.waiting()) { continue; }
-				// Both transfer arms let the designated partner react after the opener's native receipt.
-				if (evaluating && groupStep != null && !objective.blindFixturePin().isEmpty()
+				// Give both arms the same response window, including direct group checks.
+				if (evaluating && groupStep != null && (!objective.blindFixturePin().isEmpty() || !pvp && groupStep.healing())
 					&& f.actor() == secondOwner && _pending.containsKey(focal) && _openingReceipt < 0) { continue; }
+				// A self cast changes the leader's target, invalidating the outstanding
+				// group proposal. Let the healer choose once before a second leader action.
+				if (evaluating && !pvp && groupStep != null && groupStep.healing() && _openingReceipt >= 0 && !secondAttempted)
+				{
+					if (f.actor() == focal && !secondOwner.isAlikeDead()) { continue; }
+					if (f.actor() == secondOwner) { secondAttempted = true; }
+				}
 				// Let the prescribed partners resolve the intervention before free play can
 				// kill its target or spend the same healing opportunity.
 				if (!evaluating && groupStep != null && (!secondAttempted || _continuation != null && _pending.containsKey(secondOwner))

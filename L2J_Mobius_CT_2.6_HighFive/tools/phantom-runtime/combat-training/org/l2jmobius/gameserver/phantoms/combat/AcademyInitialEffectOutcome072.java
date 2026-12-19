@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 
+import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
@@ -183,7 +184,7 @@ final class AcademyInitialEffectOutcome072
 
 	/** The same launch law is evaluated on the actual native actors just before the stock attack. */
 	record Swing(Location from, Location to, double hp, double cp, AcademyBasicAttackModel.Forecast day,
-		AcademyBasicAttackModel.Forecast night, boolean shot)
+		AcademyBasicAttackModel.Forecast night, boolean shot, double divisor)
 	{
 		void record(Map<String, Double> metrics, Map<String, Double> audit, Player actor, Creature target)
 		{
@@ -196,8 +197,8 @@ final class AcademyInitialEffectOutcome072
 				return;
 			}
 			final boolean actualNight = trace.parts().getFirst().night();
-			if (trace.hp() == hp && trace.cp() == cp && trace.parts().stream().allMatch(part -> part.night() == actualNight))
-			{ project(metrics, trace, actualNight ? night : day, shot, target.isPlayer()); }
+			if (trace.hp() == hp && trace.cp() == cp && poolDivisor(target) == divisor && trace.parts().stream().allMatch(part -> part.night() == actualNight))
+			{ project(metrics, trace, actualNight ? night : day, shot, target.isPlayer(), divisor); }
 		}
 	}
 
@@ -217,6 +218,12 @@ final class AcademyInitialEffectOutcome072
 		};
 	}
 
+	private static double poolDivisor(Creature target)
+	{
+		final double hp = target.isChampion() ? ChampionMonstersConfig.profile(target).hp() : 1;
+		return hp == 0 ? 1 : hp;
+	}
+
 	static Swing prepare(Player actor, Creature target)
 	{
 		final boolean shot = actor.isChargedShot(ShotType.SOULSHOTS);
@@ -225,8 +232,9 @@ final class AcademyInitialEffectOutcome072
 			: AcademyBasicAttackModel.launch(actor, target, shot, false, true);
 		final var night = primary ? AcademyBasicAttackModel.primaryLaunch(actor, target, shot, true)
 			: AcademyBasicAttackModel.launch(actor, target, shot, true, true);
-		return day.isEmpty() || night.isEmpty() ? null : new Swing(new Location(actor), new Location(target),
-			target.getCurrentHp(), target.getCurrentCp(), day.get(), night.get(), shot);
+		final double divisor = poolDivisor(target);
+		return day.isEmpty() || night.isEmpty() || !Double.isFinite(divisor) || divisor <= 0 ? null : new Swing(new Location(actor), new Location(target),
+			target.getCurrentHp(), target.getCurrentCp(), day.get(), night.get(), shot, divisor);
 	}
 
 	private static boolean samePosition(Location start, Creature actor)
@@ -271,11 +279,13 @@ final class AcademyInitialEffectOutcome072
 	}
 
 	private static void project(Map<String, Double> metrics, AcademyBasicAudit072.Trace trace, AcademyBasicAttackModel.Forecast model,
-		boolean shot, boolean cpEligible)
+		boolean shot, boolean cpEligible, double divisor)
 	{
-		final var differences = AcademyBasicAudit072.compare(trace, model, shot, cpEligible);
+		final var differences = AcademyBasicAudit072.compare(trace, model, shot, cpEligible, false, divisor);
+		if (divisor != 1) { metrics.put(PREFIX + "hpDivisor", divisor); }
 		if (!differences.isEmpty())
 		{
+			for (var difference : differences) { metrics.put(PREFIX + "mismatch_" + difference.name(), 1d); }
 			if (java.util.Set.of(AcademyBasicAudit072.Difference.DAMAGE_SUPPORT, AcademyBasicAudit072.Difference.SUBMISSION,
 				AcademyBasicAudit072.Difference.POOL_WRITE).containsAll(differences))
 			{

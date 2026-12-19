@@ -3499,7 +3499,7 @@ class AcademyFamilyScheduler072
 			? status : "SHARED_DISPATCH_PATH_NOT_ATTRIBUTED";
 	}
 
-	private static String mechanicalAdmission(Objective objective, Result result)
+	static String mechanicalAdmission(Objective objective, Result result)
 	{
 		if (!result.outcome().equals("MEASURED")) { return result.outcome(); }
 		final var opening = result.opening();
