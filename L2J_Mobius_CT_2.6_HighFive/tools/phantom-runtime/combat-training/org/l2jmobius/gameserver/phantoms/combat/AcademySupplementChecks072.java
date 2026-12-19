@@ -10,7 +10,20 @@ public final class AcademySupplementChecks072
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 4 && args[0].equals("--prefit"))
+		{
+			try { verifyPreFit(java.nio.file.Path.of(args[1]), java.nio.file.Path.of(args[2]), java.nio.file.Path.of(args[3])); }
+			finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+			return;
+		}
 		if (args.length != 0) { reproduce(args); return; }
+		if (!AcademyGroupPass072.selection(84).equals(AcademyGroupPass072.COMPONENT)
+			|| Set.of(AcademyGroupPass072.PIN, AcademyGroupPass072.COMPONENT).contains(AcademyGroupPass072.selection(85)))
+		{ throw new AssertionError("Release 85 must not repeat a completed pass"); }
+		if (!AcademyPreFit085.compatible(.981, .981, 23d / 24) || AcademyPreFit085.compatible(.981, .95, 23d / 24)
+			|| AcademyPreFit085.compatible(.981, .981, .8) || AcademyPreFit085.compatible(.981, .981, 1)
+			|| AcademyPreFit085.compatible(.981, .981, Double.NaN))
+		{ throw new AssertionError("Only stable first-roll estimates with bounded calibration error can transfer"); }
 		final var expected = AcademyMechanisticModel.damagePools(6689, 0, 115, false).orElseThrow();
 		if (AcademyBasicAudit072.poolDifference(expected, 6689, 0, 5820, 0, 115, 0, true) != AcademyBasicAudit072.Difference.POOL_DRIFT
 			|| AcademyBasicAudit072.poolDifference(expected, 6689, 0, 5820, 0, 869, 0, true) != AcademyBasicAudit072.Difference.POOL_WRITE
@@ -45,6 +58,111 @@ public final class AcademySupplementChecks072
 			|| AcademyNumericImpactGate072.calibrated(shortPanel, 1))
 		{ throw new AssertionError("An incomplete or arbitrary reservation was admitted"); }
 		System.out.println("ACADEMY_SUPPLEMENT_CHECKS_OK");
+	}
+
+	private static void verifyPreFit(java.nio.file.Path program, java.nio.file.Path bank, java.nio.file.Path generation) throws Exception
+	{
+		final var stock = java.nio.file.Path.of(".").toRealPath();
+		org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(stock, java.nio.file.Path.of(System.getProperty("phantom.academy.geo")));
+		final var idle = org.l2jmobius.gameserver.phantoms.player.AcademyActors.idleBaseline();
+		final var catalogue = AcademyProgram070.candidateCatalogue(program, AcademyPreFit085.INDEX);
+		final var knowledge = AcademyCampaignWorker.loadWorkerGeneration(generation, AcademyKnowledge.stockPin(stock, true), false);
+		final var frozen = AcademyPreFit085.read(bank, knowledge);
+		final var text = java.nio.file.Files.readString(bank.resolve(AcademyPreFit085.PIN + ".pass.tsv"));
+		final var pass = AcademyGroupPass072.parse(text, AcademyPreFit085.INDEX, AcademyKnowledge.enginePin());
+		final var recipes = new java.util.HashMap<String, AcademyCampaign.Recipe>();
+		final var drivers = new java.util.HashMap<String, String>();
+		for (int shard : List.of(0, 136, 137, 151, 158))
+		{
+			final var slice = catalogue.slice(shard);
+			recipes.putAll(slice.target().fixtures());
+			for (String id : slice.target().drivers())
+			{
+				if (id.startsWith("n-1_") && id.contains("@o11^")) { drivers.put(AcademyObjectivePlan.decode(id).fixturePin(), id); }
+			}
+		}
+		int checks = 0;
+		for (String row : text.lines().skip(1).toList())
+		{
+			final String[] f = row.split("\t"), parts = f[3].split("\\|");
+			final var target = AcademyObjectivePlan.decode(f[2]);
+			if (!pass.permits(Integer.parseInt(f[0]), f[2])) { throw new AssertionError("Wrong shard"); }
+			for (int i = 1; i < parts.length; i += 4)
+			{
+				final String feature = parts[0] + "!" + (i == 1 ? AcademyHitFamilyFit072.COMPONENT : AcademyHitFamilyFit072.CRITICAL);
+				final var proposal = frozen.get(AcademyAdaptivePlanner.discoveredComponent(target, feature));
+				if (checks == 0) { checkFallback(target, recipes.get(target.fixturePin()), knowledge, frozen, proposal); }
+				final var source = AcademyObjectivePlan.decode(drivers.get(parts[i]));
+				for (var objective : List.of(source, target))
+				{
+					final var recipe = recipes.get(objective.fixturePin());
+					if (!objective.matchesFixture(recipe) || !AcademyBasicAttackModel.directDriver(objective)
+						|| !objective.fixturePin().equals(AcademyCampaignPlan.Job.fixturePin(recipe))) { throw new AssertionError("Fixture drift"); }
+					try (var scene = org.l2jmobius.gameserver.phantoms.player.AcademyActors.open(recipe, 0, objective.distance(),
+						objective.weaponFamily(), recipe.setup().encounter(), true, null, false, null))
+					{
+						final var actor = scene.left().getFirst();
+						final var npc = scene.monsters().getFirst();
+						final String context = AcademyTactics.componentKey(actor, npc, null);
+						final double crit = AcademyBasicAttackModel.criticalRolls(
+							org.l2jmobius.gameserver.model.stats.Formulas.physicalCriticalRate(actor, npc)) / 1000d;
+						for (boolean night : List.of(false, true))
+						{
+							final double law = i == 1 ? (org.l2jmobius.gameserver.model.stats.Formulas.physicalHitChance(actor, npc, night) + 1) / 1000d : crit;
+							if (AcademyBasicAttackModel.route(actor.getAttackType()) != AcademyBasicAttackModel.Route.SINGLE
+								|| !(objective == source ? proposal.donor().feature() : feature).startsWith(context + "!")
+								|| law != Double.parseDouble(parts[i + 3])) { throw new AssertionError("Stock probability or actor drift " + f[2]); }
+						}
+					}
+					org.l2jmobius.gameserver.phantoms.player.AcademyActors.requireIdle(idle);
+				}
+				checks++;
+			}
+		}
+		if (checks != 19 || frozen.size() != checks || pass.targets().size() != 16) { throw new AssertionError("Missing proposals"); }
+		final var driver = AcademyObjectivePlan.decode(drivers.get("584f1c9e1bf19f8f27d94438d79bdbafb6d26656d392d010870c9fde0b8e37f3"));
+		final var src = recipes.get(driver.fixturePin());
+		final var families = new AcademyFamilyTransfer071(knowledge, AcademyFamilyTransfer071::stock);
+		for (int npc : List.of(20440, 20120))
+		{
+			final var setup = new AcademyScenarioSpec(src.setup().left(), List.of(), List.of(new AcademyScenarioSpec.Npc(npc, AcademyFamilyTransfer071.stock(npc).level())));
+			final var recipe = new AcademyCampaign.Recipe(src.arena(), src.leftClasses(), src.rightClasses(), src.level(),
+				src.npcCount(), src.seed(), src.loadout(), src.durationSeconds(), false, src.fixtureSeed(), setup);
+			final var objective = AcademyObjectivePlan.decode(driver.id().replace(driver.fixturePin(), AcademyCampaignPlan.Job.fixturePin(recipe)));
+			final var offers = AcademyPreFit085.amounts(objective, recipe, knowledge, families);
+			if (npc == 20440 ? offers.size() != 1 || offers.values().iterator().next().donor().change() != -90 : !offers.isEmpty())
+			{ throw new AssertionError("Wrong transfer between stock profiles"); }
+		}
+		org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture.requireDatabaseFree();
+		System.out.println("PREFIT_CHECK_OK targets=16 rolls=19 skill=20440 rejected=20120");
+	}
+
+	private static void checkFallback(AcademyObjectivePlan.Objective parent, AcademyCampaign.Recipe recipe, AcademyKnowledge knowledge,
+		Map<String, AcademyPreFit085.Proposal> frozen, AcademyPreFit085.Proposal proposal) throws Exception
+	{
+		final String child = AcademyAdaptivePlanner.discoveredComponent(parent, proposal.target());
+		final var limits = new AcademyCampaignPlan.Limits(256, 1, 60, 7200, 256, 2048, 1, 85001,
+			List.of("coliseum", "arena"), List.of(recipe.loadout()), List.of(child), true, true, true);
+		final var fixtures = Map.of(parent.fixturePin(), recipe);
+		final var planner = new AcademyAdaptivePlanner(limits, List.of(child), knowledge, Set.of(), fixtures);
+		final String scope = PhantomCombatScenarioGenerator.digest("PREFIT_CHECK");
+		planner.restore(Map.of(), scope, scope + ".academy");
+		planner.bindPreFit(frozen);
+		final var seeds = new java.util.HashSet<Long>();
+		for (int i = 0; i < 48; i++)
+		{
+			final var job = planner.next(i, 1).getFirst();
+			if (job.phase() != AcademyObjectivePlan.Phase.QUALIFICATION || !seeds.add(job.recipe().seed()))
+			{ throw new AssertionError("Pre-FIT must begin with independent qualification"); }
+			planner.accept(job, new AcademyCampaign.Result("UNSUPPORTED_NO_TARGET", List.of(), 0, 0, 0));
+		}
+		final var next = planner.next(48, 1).getFirst();
+		if (next.phase() != AcademyObjectivePlan.Phase.FIT || !seeds.add(next.recipe().seed()) || !planner.verifiedTransfers().isEmpty()
+			|| !planner.rows(0).isEmpty()) { throw new AssertionError("Failed donor must train locally without credit"); }
+		final var reopened = new AcademyAdaptivePlanner(limits, List.of(child), knowledge, Set.of(), fixtures);
+		reopened.restore(planner.checkpoint(), scope, scope + ".academy");
+		reopened.bindPreFit(frozen);
+		if (!next.encode().equals(reopened.next(48, 1).getFirst().encode())) { throw new AssertionError("Repeated donor after resume"); }
 	}
 
 	private static void reproduce(String[] args) throws Exception

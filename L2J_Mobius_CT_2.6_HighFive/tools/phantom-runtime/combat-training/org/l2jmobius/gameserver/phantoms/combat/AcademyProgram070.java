@@ -1192,12 +1192,14 @@ final class AcademyProgram070
 				return name;
 			}
 			final boolean component = state.equals("GROUP_PASS_EXHAUSTED");
+			final String boundary = pin(program.resolve("index.tsv"));
+			final boolean early = component && AcademyPreFit085.INDEX.equals(boundary);
 			final boolean completed = (component || state.equals("INITIAL_RESERVATIONS_EXHAUSTED")) && hash(active)
-				&& pin(program.resolve("index.tsv")).equals(component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX);
+				&& (early || boundary.equals(component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX));
 			if (retiredPreview || !completed && !state.equals("STOPPED")) { throw new IOException("ACADEMY_RELEASE_APPLY_STOP"); }
 			if (active.equals("-")) { return "-"; }
 			final String segment = AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "segment");
-			if (completed && (!segment.equals(component ? "seg000031" : "seg000019") || !index(program).terminal().equals(
+			if (completed && (!segment.equals(early ? "seg000034" : component ? "seg000031" : "seg000019") || !index(program).terminal().equals(
 				AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "verified"))))
 			{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }
 			if (!segmentName(segment)) { throw new IOException("ACADEMY_RELEASE_PARTIAL_SEGMENT"); }
@@ -1881,7 +1883,8 @@ final class AcademyProgram070
 		if (initialLane != null) { hashes.append(digest(initialLane)).append('\n'); }
 		if (rollFit != null) { hashes.append(digest(rollFit)).append('\n'); }
 		final boolean group = initialLane != null && initialLane.startsWith("ACADEMY_GROUP_PASS_SEGMENT/1\t")
-			&& (initialLane.endsWith("\t" + AcademyGroupPass072.PIN + "\n") || initialLane.endsWith("\t" + AcademyGroupPass072.COMPONENT + "\n"));
+			&& (initialLane.endsWith("\t" + AcademyGroupPass072.PIN + "\n") || initialLane.endsWith("\t" + AcademyGroupPass072.COMPONENT + "\n")
+				|| AcademyPreFit085.selected(initialLane));
 		return new CatalogueInputs(digest(hashes.toString()), rollFit, group);
 	}
 
@@ -1971,9 +1974,10 @@ final class AcademyProgram070
 	{
 		final var snapshot = index(program);
 		final boolean component = group.pin().equals(AcademyGroupPass072.COMPONENT);
-		final int start = component ? 31 : 19;
+		final boolean early = group.pin().equals(AcademyPreFit085.PIN);
+		final int start = early ? 34 : component ? 31 : 19;
 		if (snapshot.last() < start || snapshot.last() == start && !pin(program.resolve("index.tsv")).equals(
-			component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX))
+			early ? AcademyPreFit085.INDEX : component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX))
 		{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }
 		for (var entry : group.shards().entrySet())
 		{

@@ -724,6 +724,10 @@ public final class AcademyCampaign
 			}
 			final var archive = AcademyContinuation.Archive.parse(read(catalogue.resolve(AcademyFitHistory.FILE), AcademyFitHistory.LIMIT));
 			plan.objectives().restoreContinuation(archive.states(), pin, manifest.generation() == null ? "-" : manifest.generation().getFileName().toString());
+			if (rolling && rollingInputs.groupPass() && AcademyPreFit085.selected(AcademyInitialNativeLane072.snapshot(catalogue)))
+			{
+				plan.objectives().bindPreFit(AcademyProgram070.rollFitAdmissions(dir.getParent()));
+			}
 		}
 		for (String entry : ledger.closed()) { apply(entry); }
 	}

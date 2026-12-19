@@ -72,10 +72,18 @@ final class AcademyFamilyTransfer071
 
 	Proposal candidate(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe fit, String target, List<Double> observed)
 	{
+		if (observed.size() != 24 || observed.stream().anyMatch(value -> !Double.isFinite(value))) { return null; }
+		final var candidate = beforeFit(objective, fit, target);
+		if (candidate == null) { return null; }
+		final var ordered = observed.stream().sorted().toList();
+		return candidate.donor().change() < ordered.get(6) || candidate.donor().change() > ordered.get(17) ? null : candidate;
+	}
+
+	Proposal beforeFit(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe fit, String target)
+	{
 		if (donors.isEmpty() || !objective.component() || !objective.single() || objective.domain() != 'o'
 			|| objective.leftSize() != 1 || objective.rightSize() != 1 || objective.itemId() != 0
-			|| !objective.linkedSource().isEmpty() || !objective.blindFixturePin().isEmpty() || fit.holdout()
-			|| observed.size() != 24 || observed.stream().anyMatch(value -> !Double.isFinite(value))) { return null; }
+			|| !objective.linkedSource().isEmpty() || !objective.blindFixturePin().isEmpty() || fit.holdout()) { return null; }
 		final var setup = fit.setup();
 		if (setup == null || !objective.matchesFixture(fit) || !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs())))
 		{ return null; }
@@ -88,8 +96,6 @@ final class AcademyFamilyTransfer071
 		final var donor = donors.get(recipient.family());
 		if (donor == null || donor.feature().equals(target) || baseline.components(context).stream().anyMatch(row -> row.feature().equals(target)))
 		{ return null; }
-		final var ordered = observed.stream().sorted().toList();
-		if (donor.change() < ordered.get(6) || donor.change() > ordered.get(17)) { return null; }
 		return new Proposal(donor, PhantomCombatScenarioGenerator.digest(VERSION + "\n" + recipient.family()));
 	}
 

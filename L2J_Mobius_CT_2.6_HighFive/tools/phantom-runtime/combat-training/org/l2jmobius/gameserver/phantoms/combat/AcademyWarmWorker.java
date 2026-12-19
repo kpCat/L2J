@@ -198,7 +198,7 @@ final class AcademyWarmWorker implements AutoCloseable
 		{
 			final String lane = AcademyInitialNativeLane072.snapshot(manifest.course().resolve(manifest.catalogue()));
 			return lane != null && lane.startsWith("ACADEMY_GROUP_PASS_SEGMENT/1\t")
-				&& lane.endsWith("\t" + AcademyGroupPass072.COMPONENT + "\n");
+				&& (lane.endsWith("\t" + AcademyGroupPass072.COMPONENT + "\n") || AcademyPreFit085.selected(lane));
 		}
 		catch (IOException unavailable) { return false; }
 	}

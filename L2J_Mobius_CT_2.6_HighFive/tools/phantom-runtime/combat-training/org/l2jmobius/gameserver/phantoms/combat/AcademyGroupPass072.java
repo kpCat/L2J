@@ -29,11 +29,11 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 
 	boolean permits(int shard, String id)
 	{
-		final String driver = pin.equals(COMPONENT) ? AcademyProgram070.driver(id) : id;
+		final String driver = pin.equals(PIN) ? id : AcademyProgram070.driver(id);
 		return Integer.valueOf(shard).equals(targets.get(driver));
 	}
 
-	static String selection(long ordinal) { return ordinal == 83 || ordinal == 84 ? COMPONENT : PIN; }
+	static String selection(long ordinal) { return ordinal == 85 ? AcademyPreFit085.PIN : ordinal == 83 || ordinal == 84 ? COMPONENT : PIN; }
 
 	static AcademyGroupPass072 read(Path program) throws IOException
 	{
@@ -43,10 +43,12 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 	static AcademyGroupPass072 read(Path program, String selected) throws IOException
 	{
 		final boolean component = selected.equals(COMPONENT);
-		require(component || selected.equals(PIN), "known pass");
+		final boolean early = selected.equals(AcademyPreFit085.PIN);
+		require(early || component || selected.equals(PIN), "known pass");
 		final Path bank = AcademyCampaign.plain(program.resolve("admissions"));
 		final String text = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(bank.resolve(selected + ".pass.tsv")), 32768);
-		final var pass = parse(text, component ? AcademySupplementTransfer072.BOUNDARY : INDEX, AcademyCampaignWorker.SERVITOR_ENGINE);
+		final var pass = parse(text, early ? AcademyPreFit085.INDEX : component ? AcademySupplementTransfer072.BOUNDARY : INDEX,
+			AcademyCampaignWorker.SERVITOR_ENGINE);
 		require(pass.pin().equals(selected), "exact screened pass");
 		if (component)
 		{
@@ -59,7 +61,10 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 	static AcademyGroupPass072 parse(String text, String index, String engine) throws IOException
 	{
 		final boolean component = index.equals(AcademySupplementTransfer072.BOUNDARY);
-		final String header = component ? AcademySupplementTransfer072.transferHeader(engine) : header(index, engine);
+		final boolean early = index.equals(AcademyPreFit085.INDEX);
+		if (early) { require(engine.equals(AcademyCampaignWorker.SERVITOR_ENGINE) && PhantomCombatScenarioGenerator.digest(text).equals(AcademyPreFit085.PIN),
+			"pre-FIT selection, engine and frozen donor proofs"); }
+		final String header = early ? AcademyPreFit085.HEADER : component ? AcademySupplementTransfer072.transferHeader(engine) : header(index, engine);
 		require(text.startsWith(header) && text.endsWith("\n") && !text.contains("\r"), "exact group pass boundary and engine");
 		final var shards = new TreeMap<Integer, String>();
 		final var ids = new TreeMap<String, Integer>();
@@ -68,7 +73,8 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 		{
 			final String[] f = line.split("\t", -1);
 			require(f.length == 4 && f[0].matches("0|[1-9][0-9]{0,3}") && f[1].matches("[a-f0-9]{64}")
-				&& (component ? f[2].matches("n-1_[0-9]+_[0-9]+_[0-9]+_0_0_0_0_22_[a-z]+@[op]11\\^[a-f0-9]{64}")
+				&& (early ? f[2].matches("n-1_[0-9]+_[0-9]+_[0-9]+_0_0_0_0_22_[a-z]+@o11\\^[a-f0-9]{64}") && f[3].startsWith("K@0:0@")
+					: component ? f[2].matches("n-1_[0-9]+_[0-9]+_[0-9]+_0_0_0_0_22_[a-z]+@[op]11\\^[a-f0-9]{64}")
 					&& f[3].equals(f[2].contains("@o11") ? AcademySupplementTransfer072.PVE : AcademySupplementTransfer072.PVP)
 					: f[2].matches(GROUP) && f[3].matches("[HD]")), "screened driver and its applicable proof");
 			final int shard = Integer.parseInt(f[0]);

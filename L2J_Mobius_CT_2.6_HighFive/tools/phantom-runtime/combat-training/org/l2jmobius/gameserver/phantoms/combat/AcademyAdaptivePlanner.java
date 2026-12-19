@@ -52,6 +52,8 @@ final class AcademyAdaptivePlanner
 	private AcademyStockDebit071.Rules exactDebit = AcademyStockDebit071.Rules.NONE;
 	private AcademyHitFamilyFit072 hitFamilies = AcademyHitFamilyFit072.NONE;
 	private AcademyFamilyTransfer071 familyTransfer;
+	private Map<String, AcademyPreFit085.Proposal> preFit = Map.of();
+	private static final String LOCAL_RETRY = "PREFIT_LOCAL_RETRY";
 	private boolean qualificationFutility;
 	private boolean stageBounds;
 	private boolean discoverDuringFit;
@@ -145,6 +147,58 @@ final class AcademyAdaptivePlanner
 	void bindExactDebit(AcademyStockDebit071.Rules rules) { exactDebit = rules; }
 	void bindHitFamilies(AcademyHitFamilyFit072 families) { hitFamilies = families; }
 	void bindFamilyTransfer() { familyTransfer = new AcademyFamilyTransfer071(previous, AcademyFamilyTransfer071::stock); }
+
+	void bindPreFit(java.nio.file.Path bank) throws java.io.IOException
+	{
+		final var proposals = new TreeMap<>(AcademyPreFit085.read(bank, previous));
+		for (String id : frontier)
+		{
+			final var objective = AcademyObjectivePlan.decode(id);
+			if (!objective.component() || objective.first() <= 0 || !objective.selector().isEmpty()) { continue; }
+			final var recipe = fixtures.get(objective.fixturePin());
+			if (recipe != null) { proposals.putAll(AcademyPreFit085.amounts(objective, recipe, previous, familyTransfer)); }
+		}
+		bindPreFit(proposals);
+	}
+
+	void bindPreFit(Map<String, AcademyPreFit085.Proposal> proposals)
+	{
+		preFit = Map.copyOf(proposals);
+		List.copyOf(trials).forEach(this::propose);
+	}
+
+	private void propose(Trial trial)
+	{
+		if (preFit.isEmpty() || !trial.objective.component() || !trial.parent.equals(AcademyContinuation.EMPTY)
+			|| trial.phase != Phase.FIT || trial.totalBlocks != 0 || trial.terminal != null) { return; }
+		final String id = trial.objective.id();
+		if (trial.discovery())
+		{
+			// Declare the children before the discovery job. Its outcome cannot choose or update their estimates.
+			for (String child : new java.util.TreeSet<>(preFit.keySet()))
+			{
+				if (AcademyProgram070.driver(child).equals(id) && !closed.contains(child) && !activated.contains(child)
+					&& !imported.containsKey(child))
+				{
+					discovered.add(child);
+					activate(child);
+				}
+			}
+			return;
+		}
+		final var proposal = preFit.get(id);
+		if (proposal == null) { return; }
+		final var recipe = fixtures.get(trial.objective.fixturePin());
+		if (recipe == null || !trial.objective.matchesFixture(recipe) || recipe.holdout() || trial.objective.domain() != 'o'
+			|| !trial.objective.blindFixturePin().isEmpty() || !id.equals(discoveredComponent(trial.objective, proposal.target()))
+			|| !proposal.target().contains("@NPC:" + recipe.setup().npcs().getFirst().id() + ":")) { return; }
+		trial.key = "COMPONENT\t" + proposal.target();
+		trial.transferSource = proposal.donor().feature();
+		trial.familyRule = proposal.proof();
+		trial.estimate = proposal.donor().change();
+		trial.phase = Phase.QUALIFICATION;
+		trial.dirty = true;
+	}
 	void enableQualificationFutility() { qualificationFutility = true; }
 	void enableStageBounds() { stageBounds = true; }
 	void enableFitDiscovery() { discoverDuringFit = true; }
@@ -189,6 +243,7 @@ final class AcademyAdaptivePlanner
 		trials.add(trial);
 		if (trial.objective.component())
 		{ components.computeIfAbsent(componentScene(trial.objective), ignored -> new ArrayList<>()).add(trial); }
+		propose(trial);
 		return trial;
 	}
 
@@ -323,7 +378,7 @@ final class AcademyAdaptivePlanner
 	{
 		final var t = trials.get(index);
 		final String block = PhantomCombatScenarioGenerator.digest("ACADEMY_BLOCK/067/1\n" + limits.seed() + "\n"
-			+ t.objective.id() + "\n" + t.phase + "\n" + attempt);
+			+ t.objective.id() + "\n" + t.phase + "\n" + attempt + (t.refusals.containsKey(LOCAL_RETRY) ? "\n" + LOCAL_RETRY : ""));
 		final long sample = Long.parseUnsignedLong(block.substring(0, 16), 16);
 		return (sample & ~7L) | t.phase.ordinal();
 	}
@@ -584,6 +639,24 @@ final class AcademyAdaptivePlanner
 			{ t.terminal = t.phase == Phase.FIT ? FIT_UNATTAINABLE : QUALIFICATION_FUTILE; }
 			else if (t.attempts >= ATTEMPTS)
 			{ t.terminal = t.observations.isEmpty() ? "NO_ELIGIBLE_" + t.phase : "INSUFFICIENT_" + t.phase; }
+		}
+		if (t.terminal != null && !t.terminal.equals("BLIND_VERIFIED") && t.transferSource != null
+			&& preFit.containsKey(t.objective.id()) && !t.refusals.containsKey(LOCAL_RETRY))
+		{
+			// Preserve the receipts and reason. Neither a failed prediction nor its holdout samples train the local model.
+			t.refuse("PREFIT_" + t.terminal);
+			t.refuse(LOCAL_RETRY);
+			t.terminal = null;
+			t.transferSource = null;
+			t.familyRule = "";
+			t.key = "";
+			t.row = null;
+			t.estimate = 0;
+			t.phase = Phase.FIT;
+			t.attempts = 0;
+			t.observations.clear();
+			t.blind.clear();
+			t.previousBlind.clear();
 		}
 		if (t.terminal != null)
 		{
@@ -987,7 +1060,7 @@ final class AcademyAdaptivePlanner
 				if (key.endsWith("!" + AcademyKnowledge.MP_RESIDUAL) && Math.abs(t.estimate) > .10)
 				{ t.terminal = "STOCK_RESIDUAL_OUT_OF_RANGE"; return; }
 			}
-			if (t.objective.component() && t.objective.domain() != 'p')
+			if (t.objective.component() && t.objective.domain() != 'p' && !t.refusals.containsKey(LOCAL_RETRY))
 			{
 				final String component = key.substring("COMPONENT\t".length());
 				if (familyTransfer != null && t.parent.equals(AcademyContinuation.EMPTY))
@@ -1244,7 +1317,8 @@ final class AcademyAdaptivePlanner
 		// The per-objective detail below is truncated. Count all trials, including earlier terminal ones.
 		if (familyTransfer != null)
 		{
-			out.append("components/donorProposals\t").append(trials.stream().filter(t -> t.transferSource != null).count())
+			out.append("components/donorProposals\t").append(trials.stream().filter(t -> t.transferSource != null || t.refusals.containsKey(LOCAL_RETRY)).count())
+				.append("\ncomponents/preFitFallbacks\t").append(trials.stream().filter(t -> t.refusals.containsKey(LOCAL_RETRY)).count())
 				.append("\ncomponents/verifiedTransfers\t").append(verifiedTransfers().size()).append('\n');
 			for (Phase phase : Phase.values())
 			{
