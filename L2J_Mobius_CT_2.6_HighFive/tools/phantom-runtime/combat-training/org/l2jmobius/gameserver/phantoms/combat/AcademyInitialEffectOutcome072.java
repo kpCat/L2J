@@ -286,8 +286,9 @@ final class AcademyInitialEffectOutcome072
 		if (!differences.isEmpty())
 		{
 			for (var difference : differences) { metrics.put(PREFIX + "mismatch_" + difference.name(), 1d); }
-			if (java.util.Set.of(AcademyBasicAudit072.Difference.DAMAGE_SUPPORT, AcademyBasicAudit072.Difference.SUBMISSION,
-				AcademyBasicAudit072.Difference.POOL_WRITE).containsAll(differences))
+			if (differences.contains(AcademyBasicAudit072.Difference.POOL_WRITE)
+				|| differences.contains(AcademyBasicAudit072.Difference.SUBMISSION)
+				|| differences.contains(AcademyBasicAudit072.Difference.DAMAGE_SUPPORT))
 			{
 				metrics.put(PREFIX + "different", 1d);
 			}
@@ -384,6 +385,7 @@ final class AcademyInitialEffectOutcome072
 		final var metrics = result.metrics();
 		if (metrics.containsKey(PREFIX + "invalid")) { return status("INVALID_MODEL_FRAME"); }
 		if (metrics.containsKey(PREFIX + "different")) { return status("OUTSIDE_STOCK_SUPPORT"); }
+		if (metrics.containsKey(PREFIX + "mismatch_POOL_DRIFT")) { return status("NATIVE_POOL_DRIFT"); }
 		if (!metrics.containsKey(PREFIX + "observed")) { return status("NO_ADMITTED_NUMERIC_FRAME"); }
 		final var opening = result.opening();
 		final double owner = metrics.getOrDefault("primitiveOwnerId", -1d), epoch = metrics.getOrDefault("primitiveOwnerEpoch", -1d);

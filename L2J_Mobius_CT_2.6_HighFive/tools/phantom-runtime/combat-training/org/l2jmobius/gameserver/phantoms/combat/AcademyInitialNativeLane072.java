@@ -56,7 +56,7 @@ public final class AcademyInitialNativeLane072
 
 		Prepared groupPass(AcademyGroupPass072 pass) throws IOException
 		{
-			require(pass.pin().equals(AcademyGroupPass072.PIN), "exact screened group selection");
+			require(pass.pin().equals(AcademyGroupPass072.PIN) || pass.pin().equals(AcademyGroupPass072.COMPONENT), "exact screened selection");
 			for (String id : pass.targets().keySet())
 			{
 				require(lane.member(id).route() == Route.FAMILY, "only previously deferred native groups");
@@ -71,7 +71,8 @@ public final class AcademyInitialNativeLane072
 			final var selected = slice.target().drivers().stream().filter(id -> group.permits(shard, id)).toList();
 			require(slice.catalogue().equals(shards.get(shard)) && !selected.isEmpty()
 				&& selected.size() == group.targets().values().stream().filter(i -> i == shard).count()
-				&& selected.containsAll(slice.trials().keySet()) && selected.containsAll(pending.keySet()), "exact group pass scope");
+				&& slice.trials().keySet().stream().allMatch(id -> group.permits(shard, id))
+				&& pending.keySet().stream().allMatch(id -> group.permits(shard, id)), "exact pass and derived component scope");
 			// The timing table and the frozen frontier must reference exactly the same subset.
 			// Selection-only reads have no fixture payload.
 			final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
@@ -240,7 +241,7 @@ public final class AcademyInitialNativeLane072
 		final boolean group = fields.length == 4 && fields[0].equals(GROUP_SEGMENT);
 		require((group || fields.length == 3 && fields[0].equals(SEGMENT)) && pin(fields[1]), "native lane frozen in the historical segment");
 		var prepared = approved(program, fields[1], null);
-		if (group && prepared != null) { prepared = prepared.groupPass(program); }
+		if (group && prepared != null) { prepared = prepared.groupPass(AcademyGroupPass072.read(program, fields[3])); }
 		require(prepared != null && prepared.segment().equals(snapshot), "replay requires the exact admitted native lane");
 		return prepared;
 	}

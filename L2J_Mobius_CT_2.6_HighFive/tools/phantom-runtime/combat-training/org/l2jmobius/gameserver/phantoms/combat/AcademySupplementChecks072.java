@@ -10,6 +10,12 @@ public final class AcademySupplementChecks072
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length != 0) { reproduce(args); return; }
+		final var expected = AcademyMechanisticModel.damagePools(6689, 0, 115, false).orElseThrow();
+		if (AcademyBasicAudit072.poolDifference(expected, 6689, 0, 5820, 0, 115, 0, true) != AcademyBasicAudit072.Difference.POOL_DRIFT
+			|| AcademyBasicAudit072.poolDifference(expected, 6689, 0, 5820, 0, 869, 0, true) != AcademyBasicAudit072.Difference.POOL_WRITE
+			|| AcademyBasicAudit072.poolDifference(expected, 6689, 0, 6574, 0, 115, 0, true) != null)
+		{ throw new AssertionError("A nested HP loss must neither invalidate the direct law nor supply a clean sample"); }
 		final var needs = Set.of("status=SINGLE");
 		final var pool = List.of(
 			new AcademySupplement072.Option("seen", Stage.FIT, needs),
@@ -39,5 +45,31 @@ public final class AcademySupplementChecks072
 			|| AcademyNumericImpactGate072.calibrated(shortPanel, 1))
 		{ throw new AssertionError("An incomplete or arbitrary reservation was admitted"); }
 		System.out.println("ACADEMY_SUPPLEMENT_CHECKS_OK");
+	}
+
+	private static void reproduce(String[] args) throws Exception
+	{
+		final var source = AcademyCampaign.plain(java.nio.file.Path.of(args[0]));
+		AcademyDiscoveryPlan072.require(AcademyDiscoveryPlan072.digest(source).equals(
+			"43fb20253c5b5263042ffc379d87d1d5e157d740aed36f0804106b073de05483"), "original diagnostic input");
+		final var lines = CombatTrainingCourseLedger.checked(java.nio.file.Files.readString(source)).lines().toList();
+		final var job = AcademyCampaignPlan.Job.decode(lines.get(1));
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		try
+		{
+			org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(java.nio.file.Path.of(".").toRealPath(),
+				java.nio.file.Path.of(System.getProperty("phantom.academy.geo")));
+			int comparable = 0;
+			for (int i = 0; i < 8; i++)
+			{
+				final var result = AcademyScenario066.observeInitialPrimitive(job.recipe(), objective);
+				final var sample = AcademyInitialEffectOutcome072.read(objective, result, AcademyBasicAttackModel.Route.SINGLE);
+				System.out.println("DIAGNOSTIC_ONLY " + sample + " initial=" + (result.opening() == null ? "-" : result.opening().initial()));
+				AcademyDiscoveryPlan072.require(!sample.conflict(), "native roll or direct write conflict");
+				if (sample.comparable()) { comparable++; }
+			}
+			AcademyDiscoveryPlan072.require(comparable > 0, "no clean diagnostic frame");
+		}
+		finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
 	}
 }

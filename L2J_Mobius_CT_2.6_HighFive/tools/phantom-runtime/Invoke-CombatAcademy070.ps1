@@ -1133,7 +1133,7 @@ function Confirm-BenchmarkQuiet071([switch]$LeasesHeld, [switch]$ReleaseRecovery
     $status = Read-Document $runtimeFile
     $operation = Read-Document $operationFile
     $retired = $ReleaseRecovery -and $status.state -ceq 'BLOCKED_ERROR'
-    $completed = $CompletedRelease -and $status.state -ceq 'INITIAL_RESERVATIONS_EXHAUSTED'
+    $completed = $CompletedRelease -and $status.state -cin 'INITIAL_RESERVATIONS_EXHAUSTED','GROUP_PASS_EXHAUSTED'
     if (!$launch -or !$status -or (!$retired -and !$completed -and $status.state -cne 'STOPPED') -or
         $launch.identity.pid -ne $status.identity.pid -or $launch.identity.started -ne $status.identity.started -or
         ![IO.File]::Exists($stopFile) -or (Live-Process $launch.identity) -or (!$LeasesHeld -and (Has-Lock $programLock)) -or
@@ -1143,12 +1143,14 @@ function Confirm-BenchmarkQuiet071([switch]$LeasesHeld, [switch]$ReleaseRecovery
     $active = Read-Document (Join-Path $program 'active.json')
     if ($completed) {
         $snapshot = Read-Tsv (Join-Path $program 'progress.tsv')
-        if (!$active -or $active.segment -cne 'seg000019' -or !$operation -or $operation.segment -cne $active.segment -or
-            $operation.operation -cne 'evaluate070' -or $operation.exit -ne 0 -or $snapshot['lastSegment'] -cne '19' -or
+        $boundary = if ($status.state -ceq 'GROUP_PASS_EXHAUSTED') { 31 } else { 19 }
+        if (!$active -or $active.segment -cne (Segment-Name $boundary) -or !$operation -or $operation.segment -cne $active.segment -or
+            $operation.operation -cne 'evaluate070' -or $operation.exit -ne 0 -or $snapshot['lastSegment'] -cne [string]$boundary -or
+            ($boundary -eq 31 -and (Sha (Join-Path $program 'index.tsv')) -cne '8127670ec7c59b623fdc73a55e1268b63433710f4f7a2dffa8e3293a4f25acc5') -or
             $snapshot['verifiedProof'] -cne $active.verified -or
-            !(($snapshot['disposition'] -ceq 'INITIAL_RESERVATIONS_EXHAUSTED' -and $snapshot['nextShard'] -ceq '-1') -or
+            !(($snapshot['disposition'] -ceq $status.state -and $snapshot['nextShard'] -ceq '-1') -or
               ($snapshot['disposition'] -ceq 'READY_SEGMENT' -and $snapshot['groupTotal'] -and $snapshot['groupDone'] -ceq '0'))) {
-            throw 'Не подтверждена завершённая граница первого прохода 072.'
+            throw 'Не подтверждена завершённая граница прохода 072.'
         }
     }
     if ($retired -and (!$active -or $active.segment -cne $status.segment -or !$operation -or
@@ -1159,7 +1161,7 @@ function Confirm-BenchmarkQuiet071([switch]$LeasesHeld, [switch]$ReleaseRecovery
         $course = Join-Path $academy "courses/070-$($active.segment)"
         $checkpoint = Read-Tsv (Join-Path $course 'status.tsv')
         if ($completed -and ($checkpoint['state'] -cne 'COURSE_CONVERGED' -or $checkpoint['checkpoint'] -cne $active.verified -or
-            $active.verified -cne (Sha (Join-Path $course 'terminal.tsv')))) { throw 'Не подтверждён журнал сегмента 19.' }
+            $active.verified -cne (Sha (Join-Path $course 'terminal.tsv')))) { throw "Не подтверждён журнал сегмента $boundary." }
         if ($retired -and ($checkpoint['state'] -cne 'COURSE_NATIVE_QUARANTINE_LIMIT' -or
             $checkpoint['checkpoint'] -cne (Sha (Join-Path $course 'terminal.tsv')))) {
             throw 'Для восстановления требуется закреплённый завершённый журнал карантина.'
@@ -2352,7 +2354,7 @@ function Get-GroupProgress($Index,$Segment,$Status,$Accepted) {
     $phases = @()
     if ($Segment -cmatch '^seg([0-9]+)$' -and [long]$Matches[1] -eq (1 + [long]$Index['lastSegment'])) {
         foreach ($key in $Status.Keys) {
-            if ($key -cmatch '^strata/(.+)$' -and $Matches[1] -cnotin 'RUNNING','INCONCLUSIVE_BUDGET') {
+            if (!$script:componentPass -and $key -cmatch '^strata/(.+)$' -and $Matches[1] -cnotin 'RUNNING','INCONCLUSIVE_BUDGET') {
                 $closed += [int]$Status[$key]
                 if ($key -ceq 'strata/BLIND_VERIFIED') { $waiting += [int]$Status[$key] }
             }
@@ -2376,7 +2378,8 @@ function Read-Coverage072($Index, [string]$Path) {
     $rows = $proof.body.TrimEnd().Split([char]10)
     $values = $rows[-1].Split([char]9)
     if ($rows.Count -ne 8 -or $proof.header[0] -cne 'ACADEMY_TRANSFER_RESULT/1' -or $proof.header[1] -cnotmatch '^[0-9a-f]{64}$' -or
-        $values.Count -ne 12 -or $values[0] -cne 'COVERAGE' -or $values[1] -cne (Sha (Join-Path $program 'index.tsv')) -or
+        $values.Count -ne 12 -or $values[0] -cne 'COVERAGE' -or ($values[1] -cne (Sha (Join-Path $program 'index.tsv')) -and !($script:componentPass -and
+            $proof.pin -ceq '271de43e1cd1467b7a191cbb11b5ae7abece0c787f7bab0032bb749ed1643704')) -or
         $values[2] -cne (Sha (Join-Path $program 'family-outcomes-e397409fb472aaf6c0a7a235370dd4885dfbdbf93774b389811e3794e36e11c2.tsv')) -or
         $values[5] -cne $Index['baseTotal'] -or ($values[3..11] -cnotmatch '^[0-9]{1,8}$').Count -or
         [int]$values[3] -le 0 -or [int]$values[4] -gt [int]$values[3] -or ([int]$values[6] + [int]$values[7]) -gt [int]$values[5] -or
@@ -2441,10 +2444,15 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,
             }
         }
         $phases = if ($Group.phases) { "<p>Зачтённые пары по активным целям<br>$(Display-Text $Group.phases)</p>" }
+        $label = 'ВТОРОЙ ПРОХОД · ГРУППОВЫЕ БОИ PvE'
+        if ($script:componentPass) {
+            $label = 'ТРЕТИЙ ПРОХОД · ПЕРЕНОС МЕХАНИК PvE И PvP'
+            $phases = '<p>Проверяются последствия атаки. Правила выполнения перенесены из проверенных семейств. Цели обновляются после приёмки сегмента. Снимок семейств сделан перед проходом.</p>'
+        }
         return @"
-<article class="summary"><small>ВТОРОЙ ПРОХОД · ГРУППОВЫЕ БОИ PvE · $(Display-Text $Segment)</small>
+<article class="summary"><small>$label · $(Display-Text $Segment)</small>
 <h2>Прогресс прохода <b>$percent</b></h2>
-<progress value="$closed" max="$total" aria-label="Закрытые цели второго прохода"></progress>
+<progress value="$closed" max="$total" aria-label="Закрытые цели прохода"></progress>
 <section><div>Закрыто целей<b>$closed / $total</b></div><div>Выполнено заданий<b>$(Display-Number $attempts)</b></div>
 <div>Текущий темп<b id="rate">$speed</b></div><div>Прогноз прохода<b id="forecast">$forecast</b></div></section>
 <section><div>Принято целей<b>$($Group.accepted)</b></div><div>Отклонено<b>$($Group.rejected)</b></div>
@@ -2557,7 +2565,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     }
     if ($null -ne $worldJobs -and ($script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240 -or
         ($null -ne $native -and ($null -eq $script:timeline[-1].native -or $epoch - $script:timeline[-1].at -ge 60)))) {
-        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin; groupDone=$passProgress.done})
+        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin; groupDone=$passProgress.done; component=[bool]$script:componentPass})
         if (!$PreviewOnly) { Write-Json (Join-Path $program 'rates.json') @($script:timeline.ToArray()) }
     }
     $speeds = foreach ($window in 3600,86400) {
@@ -2764,6 +2772,8 @@ function Run-Supervisor($Launch) {
             $prepared.releaseSelection = $execution.selection
             $prepared.trainingRelease = $ready.release
             if ($execution.ordinal -in 75,76,77,78,79,80,81,82) { $prepared.courseWorkers = 8 }
+            $script:componentPass = $execution.ordinal -eq 83
+            if ($script:componentPass) { $prepared.courseWorkers = 4 }
             $prepared.persistent071 = $true
             $script:releaseSelection = $execution.selection
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"
@@ -2789,7 +2799,9 @@ function Run-Supervisor($Launch) {
         $priorRuntime = Read-Document $runtimeFile
         $pauseCount = [int]$priorRuntime.pauses
         if ([IO.File]::Exists($seriesFile)) {
-            foreach ($sample in @((Read-Text $seriesFile 524288) | ConvertFrom-Json -AsHashtable)) { $script:timeline.Add($sample) }
+            foreach ($sample in @((Read-Text $seriesFile 524288) | ConvertFrom-Json -AsHashtable)) {
+                if ([bool]$sample.component -eq [bool]$script:componentPass) { $script:timeline.Add($sample) }
+            }
         }
         $segment = '069-course069a'
         $status = @{}
@@ -2976,7 +2988,8 @@ function Run-Supervisor($Launch) {
                     return
                 }
                 if ($family -and $script:familyProgress.complete -and $index['disposition'] -ceq 'GROUP_PASS_EXHAUSTED') {
-                    Write-Progress 'GROUP_PASS_EXHAUSTED' 'Групповой проход окончен. Результаты проверок сохранены.' $segment $status $index $null $cpu $pauseCount
+                    $reason = if ($script:componentPass) { 'Проход с переносом механик окончен. Результаты сохранены.' } else { 'Групповой проход окончен. Результаты проверок сохранены.' }
+                    Write-Progress 'GROUP_PASS_EXHAUSTED' $reason $segment $status $index $null $cpu $pauseCount
                     return
                 }
                 if ($family -and $script:familyProgress.complete -and $index['disposition'] -ceq 'INITIAL_RESERVATIONS_EXHAUSTED') {

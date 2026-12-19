@@ -18,6 +18,7 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 	static final int LIMIT = 64;
 	static final String PREVIOUS = "e20385b229af815a510186d514bcd437b2f868525c26528ec11465773adb6730";
 	static final String PIN = "0b1767d19082054d326be64703dc89b47fa95d4b5f36a58345138b624d7ebe6e";
+	static final String COMPONENT = "d66c820b2cd2091bc4e733f5bf0350f53188a983dfbb6ec48e6b9710949c651a";
 	static final String INDEX = "408d935c27f99a209d1729b778600b10761c819954f2ab7a3228f953abf6f96c";
 	private static final String GROUP = "gb_[0-9]+_[0-9]+_[0-9]+_0_0_[0-9]+_[0-9]+_22_[a-z]+@o[2-9][1-9]\\^[a-f0-9]{64}";
 
@@ -26,20 +27,39 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 		return "ACADEMY_GROUP_PASS_072/1\t" + index + "\t" + engine + "\tNO_COURSE_CREDIT_FOR_SCREENING\n";
 	}
 
-	boolean permits(int shard, String id) { return Integer.valueOf(shard).equals(targets.get(id)); }
+	boolean permits(int shard, String id)
+	{
+		final String driver = pin.equals(COMPONENT) ? AcademyProgram070.driver(id) : id;
+		return Integer.valueOf(shard).equals(targets.get(driver));
+	}
+
+	static String selection(long ordinal) { return ordinal == 83 ? COMPONENT : PIN; }
 
 	static AcademyGroupPass072 read(Path program) throws IOException
 	{
+		return read(program, PIN);
+	}
+
+	static AcademyGroupPass072 read(Path program, String selected) throws IOException
+	{
+		final boolean component = selected.equals(COMPONENT);
+		require(component || selected.equals(PIN), "known pass");
 		final Path bank = AcademyCampaign.plain(program.resolve("admissions"));
-		final String text = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(bank.resolve(PIN + ".pass.tsv")), 32768);
-		final var pass = parse(text, INDEX, AcademyCampaignWorker.SERVITOR_ENGINE);
-		require(pass.pin().equals(PIN), "exact screened pass");
+		final String text = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(bank.resolve(selected + ".pass.tsv")), 32768);
+		final var pass = parse(text, component ? AcademySupplementTransfer072.BOUNDARY : INDEX, AcademyCampaignWorker.SERVITOR_ENGINE);
+		require(pass.pin().equals(selected), "exact screened pass");
+		if (component)
+		{
+			require(AcademyDiscoveryPlan072.digest(AcademyCampaign.plain(bank.resolve(AcademySupplementTransfer072.AUDIT + ".transfer.tsv")))
+				.equals(AcademySupplementTransfer072.AUDIT), "verified native component transfer");
+		}
 		return pass;
 	}
 
 	static AcademyGroupPass072 parse(String text, String index, String engine) throws IOException
 	{
-		final String header = header(index, engine);
+		final boolean component = index.equals(AcademySupplementTransfer072.BOUNDARY);
+		final String header = component ? AcademySupplementTransfer072.transferHeader(engine) : header(index, engine);
 		require(text.startsWith(header) && text.endsWith("\n") && !text.contains("\r"), "exact group pass boundary and engine");
 		final var shards = new TreeMap<Integer, String>();
 		final var ids = new TreeMap<String, Integer>();
@@ -48,12 +68,14 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 		{
 			final String[] f = line.split("\t", -1);
 			require(f.length == 4 && f[0].matches("0|[1-9][0-9]{0,3}") && f[1].matches("[a-f0-9]{64}")
-				&& f[2].matches(GROUP) && f[3].matches("[HD]"), "screened PvE group, one original fixture");
+				&& (component ? f[2].matches("n-1_[0-9]+_[0-9]+_[0-9]+_0_0_0_0_22_[a-z]+@[op]11\\^[a-f0-9]{64}")
+					&& f[3].equals(f[2].contains("@o11") ? AcademySupplementTransfer072.PVE : AcademySupplementTransfer072.PVP)
+					: f[2].matches(GROUP) && f[3].matches("[HD]")), "screened driver and its applicable proof");
 			final int shard = Integer.parseInt(f[0]);
 			require(shards.computeIfAbsent(shard, ignored -> f[1]).equals(f[1]) && ids.putIfAbsent(f[2], shard) == null
 				&& fixtures.add(f[2].substring(f[2].indexOf('^') + 1)) && ids.size() <= LIMIT, "bounded distinct group assignments");
 		}
-		require(!ids.isEmpty(), "no empty group pass");
+		require(component ? ids.size() == 16 && shards.keySet().equals(java.util.Set.of(136, 137)) : !ids.isEmpty(), "pass bounds");
 		return new AcademyGroupPass072(PhantomCombatScenarioGenerator.digest(text), Map.copyOf(shards), Map.copyOf(ids));
 	}
 

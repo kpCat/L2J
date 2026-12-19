@@ -97,6 +97,89 @@ final class AcademySupplementTransfer072
 
 	private static String contract(char domain) { return "dispatch/" + domain + "/BASIC_OR_SCENE/BASIC_OR_SCENE/executor/ACTOR"; }
 
+	static final String AUDIT = "271de43e1cd1467b7a191cbb11b5ae7abece0c787f7bab0032bb749ed1643704";
+	static final String BOUNDARY = "8127670ec7c59b623fdc73a55e1268b63433710f4f7a2dffa8e3293a4f25acc5";
+	static final String PVE = "a24790c4e6650590150514df24888e5879aca8d576bbe4745731dd5ed0be884b";
+	static final String PVP = "c05a71afbcac97db4099ada1cf1ee81ae00a26578af4e590ada6a447a2610a94";
+
+	static String transferHeader(String engine)
+	{
+		return "ACADEMY_COMPONENT_PASS_072/1\t" + BOUNDARY + "\t" + engine + "\t" + AUDIT + "\tNO_COURSE_CREDIT_FOR_SCREENING\n";
+	}
+
+	/** Freeze only the missing native work. Existing applicability witnesses are never run as new lessons. */
+	public static void main(String[] args) throws Exception
+	{
+		final var program = AcademyCampaign.plain(Path.of(args[0]));
+		final var bank = AcademyCampaign.plain(Path.of(args[1]));
+		final var previous = AcademyFactorizedPlan.ownedRun(Path.of(args[2]));
+		final var output = AcademyFactorizedPlan.ownedRun(Path.of(args[3]));
+		final var summary = AcademyPassiveFamily072.manifest(bank, AcademySupplement072.PLAN, AcademyInitialCurriculum072.SCHEMA);
+		final var decisions = proofs(program, bank, summary);
+		require(digest(AcademyCampaign.plain(previous.resolve("transfer.result.tsv"))).equals(AUDIT)
+			&& digest(AcademyCampaign.plain(previous.resolve("transfer.residual.tsv"))).equals(
+				"fc17a5bd54ff2989c1117e1db12db15676cbbe8a59ddea4473604cc63458a69c"), "six independently audited transfers");
+		final var used = new HashSet<String>();
+		for (String line : Files.readAllLines(table(bank, summary, "initial-orders.tsv"))) { used.add(line.split("\t")[3]); }
+		for (String line : Files.readAllLines(table(bank, summary, "issued-fixtures.tsv"))) { used.add(line.split("\t")[0]); }
+		try (var plans = Files.newDirectoryStream(previous, "*.plan.tsv"))
+		{
+			for (var plan : plans)
+			{
+				final var body = CombatTrainingCourseLedger.checked(Files.readString(AcademyCampaign.plain(plan)));
+				for (String row : body.lines().toList())
+				{
+					final int pin = row.indexOf('^');
+					if (pin >= 0) { used.add(row.substring(pin + 1, pin + 65)); }
+				}
+			}
+		}
+		final var candidates = new HashMap<String, Member>();
+		try (var input = reader(table(bank, summary, "initial-members.tsv.gz")))
+		{
+			input.readLine();
+			for (String row; (row = input.readLine()) != null;)
+			{
+				if (!row.contains(PVE) && !row.contains(PVP)) { continue; }
+				final var f = row.split("\t");
+				if (used.contains(f[1]) || f[2].equals("PRESERVE_NATIVE_HISTORY") || !f[3].equals("MECHANICAL_PROGRAM")
+					|| !f[7].equals("NONE") || AcademyInitialCurriculum072.stage(f[1]) != Stage.FIT) { continue; }
+				candidates.put(f[0], new Member(f[0], f[1], Set.copyOf(List.of(f[6].split(",")))));
+			}
+		}
+		final var catalogue = AcademyProgram070.candidateCatalogue(program, BOUNDARY);
+		final var text = new StringBuilder(transferHeader(AcademyCampaignWorker.SERVITOR_ENGINE));
+		for (int shard : List.of(136, 137))
+		{
+			final var slice = catalogue.slice(shard);
+			require(slice.trials().isEmpty(), "fresh component shard");
+			final var counts = new HashMap<Character, Integer>();
+			for (String id : slice.target().drivers())
+			{
+				final var member = candidates.get(id);
+				if (member == null) { continue; }
+				final var o = AcademyObjectivePlan.decode(id);
+				final var recipe = slice.target().fixtures().get(o.fixturePin());
+				if (recipe == null || recipe.holdout() || recipe.setup() == null || !recipe.setup().statuses().isEmpty()
+					|| !recipe.setup().encounter().equals("ordinary") || !o.matchesFixture(recipe) || !o.fixturePin().equals(Job.fixturePin(recipe))
+					|| !AcademyInitialEffectOutcome072.directObjective(o) || o.leftSize() != 1 || o.rightSize() != 1 || o.distance() > 50
+					|| o.level() < 40 || counts.getOrDefault(o.domain(), 0) >= 4) { continue; }
+				final String inherited = o.domain() == 'o' ? PVE : PVP;
+				final var proof = decisions.get(inherited);
+				final var pending = member.remaining(id, o.fixturePin(), decisions);
+				if (!member.reuses(id, o.fixturePin(), proof) || !proof.contract().equals(contract(o.domain()))
+					|| !pending.contains(AcademySupplement072.BASIC) || !used.add(o.fixturePin())) { continue; }
+				text.append(shard).append('\t').append(slice.catalogue()).append('\t').append(id).append('\t').append(inherited).append('\n');
+				counts.merge(o.domain(), 1, Integer::sum);
+			}
+			System.out.println("TRANSFER_SHARD " + shard + " " + counts);
+			require(counts.equals(Map.of('o', 4, 'p', 4)), "balanced fresh component selection");
+		}
+		AcademyProgram070.candidateCatalogue(program, BOUNDARY);
+		AcademyCourseStorage.seal(output.resolve("component.pass.tsv"), text.toString(), 32768);
+		System.out.println("TRANSFER_PASS " + PhantomCombatScenarioGenerator.digest(text.toString()));
+	}
+
 	static void run(Path output, Path program, Path bank, List<String> summary, String index, boolean replay) throws Exception
 	{
 		final var proofs = proofs(program, bank, summary);
@@ -193,8 +276,11 @@ final class AcademySupplementTransfer072
 			}
 			final var result = AcademyCampaignWorker.decode(CombatTrainingCourseLedger.checked(Files.readString(AcademyCampaign.plain(receipt))), scope, job);
 			final var m = result.metrics();
-			final boolean ok = AcademyInitialCurriculumFit072.mechanicalAdmission(o, result).equals("NATIVE_ADMITTED")
+			final var opening = result.opening();
+			final boolean ok = result.outcome().equals("MEASURED") && opening != null && !opening.compared()
+				&& opening.skillId() == o.first() && AcademyKnowledge.validComponentContext(opening.relation())
 				&& result.atoms().stream().anyMatch(atom -> atom.handler().equals("BasicAttack") && atom.phase().equals("HIT")
+					&& atom.skillId() == o.first() && atom.rank() == o.firstRank()
 					&& atom.ownerId() == m.getOrDefault("primitiveOwnerId", -1d) && atom.sourceId() == atom.ownerId()
 					&& atom.ownerEpoch() == m.getOrDefault("primitiveOwnerEpoch", -1d)
 					&& atom.instanceId() == m.getOrDefault("primitiveInstanceId", -1d)

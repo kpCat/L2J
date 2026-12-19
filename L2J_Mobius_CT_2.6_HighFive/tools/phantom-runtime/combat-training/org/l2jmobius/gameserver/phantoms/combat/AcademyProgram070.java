@@ -1191,12 +1191,13 @@ final class AcademyProgram070
 				{ throw new IOException("ACADEMY_RELEASE_QUARANTINE_TERMINAL"); }
 				return name;
 			}
-			final boolean completed = state.equals("INITIAL_RESERVATIONS_EXHAUSTED") && hash(active)
-				&& pin(program.resolve("index.tsv")).equals(AcademyGroupPass072.INDEX);
+			final boolean component = state.equals("GROUP_PASS_EXHAUSTED");
+			final boolean completed = (component || state.equals("INITIAL_RESERVATIONS_EXHAUSTED")) && hash(active)
+				&& pin(program.resolve("index.tsv")).equals(component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX);
 			if (retiredPreview || !completed && !state.equals("STOPPED")) { throw new IOException("ACADEMY_RELEASE_APPLY_STOP"); }
 			if (active.equals("-")) { return "-"; }
 			final String segment = AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "segment");
-			if (completed && (!segment.equals("seg000019") || !index(program).terminal().equals(
+			if (completed && (!segment.equals(component ? "seg000031" : "seg000019") || !index(program).terminal().equals(
 				AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "verified"))))
 			{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }
 			if (!segmentName(segment)) { throw new IOException("ACADEMY_RELEASE_PARTIAL_SEGMENT"); }
@@ -1460,7 +1461,8 @@ final class AcademyProgram070
 	{
 		final var origin = AcademyReleaseAdmission.planOrigin(program, target);
 		final var lane = AcademyInitialNativeLane072.approved(program, origin.plan(), origin.boundary().index());
-		displayIndex(program, pinnedIndex(program, target.boundary().index()), lane.groupPass(program));
+		displayIndex(program, pinnedIndex(program, target.boundary().index()),
+			lane.groupPass(AcademyGroupPass072.read(program, AcademyGroupPass072.selection(target.ordinal()))));
 	}
 
 	private static Path partialPreview(Path scratch, ReleaseStop stop, PausedSegment paused) throws IOException
@@ -1879,7 +1881,7 @@ final class AcademyProgram070
 		if (initialLane != null) { hashes.append(digest(initialLane)).append('\n'); }
 		if (rollFit != null) { hashes.append(digest(rollFit)).append('\n'); }
 		final boolean group = initialLane != null && initialLane.startsWith("ACADEMY_GROUP_PASS_SEGMENT/1\t")
-			&& initialLane.endsWith("\t" + AcademyGroupPass072.PIN + "\n");
+			&& (initialLane.endsWith("\t" + AcademyGroupPass072.PIN + "\n") || initialLane.endsWith("\t" + AcademyGroupPass072.COMPONENT + "\n"));
 		return new CatalogueInputs(digest(hashes.toString()), rollFit, group);
 	}
 
@@ -1968,7 +1970,10 @@ final class AcademyProgram070
 	static void verifyGroupPass(Path program, AcademyGroupPass072 group) throws IOException
 	{
 		final var snapshot = index(program);
-		if (snapshot.last() < 19 || snapshot.last() == 19 && !pin(program.resolve("index.tsv")).equals(AcademyGroupPass072.INDEX))
+		final boolean component = group.pin().equals(AcademyGroupPass072.COMPONENT);
+		final int start = component ? 31 : 19;
+		if (snapshot.last() < start || snapshot.last() == start && !pin(program.resolve("index.tsv")).equals(
+			component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX))
 		{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }
 		for (var entry : group.shards().entrySet())
 		{
@@ -1976,7 +1981,7 @@ final class AcademyProgram070
 			if (shard >= snapshot.slots().size()) { throw new IOException("ACADEMY_GROUP_PASS_SHARD"); }
 			final Slot slot = snapshot.slots().get(shard);
 			final var ids = drivers(program, slot);
-			if (!slot.catalogue().equals(entry.getValue()) || snapshot.last() == 19 && !slot.head().equals("-")
+			if (!slot.catalogue().equals(entry.getValue()) || snapshot.last() == start && !slot.head().equals("-")
 				|| group.targets().entrySet().stream().anyMatch(e -> e.getValue() == shard && !ids.contains(e.getKey()))
 				|| head(program, slot).keySet().stream().anyMatch(id -> !group.permits(shard, id)))
 			{ throw new IOException("ACADEMY_GROUP_PASS_SCOPE"); }
@@ -2016,7 +2021,8 @@ final class AcademyProgram070
 		final var selectedRelease = release == null ? null : AcademyReleaseAdmission.planOrigin(program, release.history().release());
 		final var original = selectedRelease == null ? null
 			: AcademyInitialNativeLane072.approved(program, selectedRelease.plan(), selectedRelease.boundary().index());
-		final var initial = release != null && AcademyReleaseAdmission.groupRelease(release.history().release()) ? original.groupPass(program) : original;
+		final var initial = release != null && AcademyReleaseAdmission.groupRelease(release.history().release())
+			? original.groupPass(AcademyGroupPass072.read(program, AcademyGroupPass072.selection(release.history().release().ordinal()))) : original;
 		if (initial != null)
 		{
 			final String selection = selectedRelease.equals(release.history().release()) ? digest(release.history().selection().encode())

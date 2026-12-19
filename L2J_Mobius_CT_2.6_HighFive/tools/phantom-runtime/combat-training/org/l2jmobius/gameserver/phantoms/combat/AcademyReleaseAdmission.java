@@ -20,7 +20,8 @@ final class AcademyReleaseAdmission
 	private static final String FIRST_GROUP_RELEASE = "d98fbfb2d8acf2224460c7d029ea16006220b47bd6bcdd1e69314493404b172f";
 	private static final String SECOND_GROUP_RELEASE = "ecd341e5752233577abff6e7a1cdb995cde5682ac8f485234ee4b937a6b479bb";
 
-	static boolean groupRelease(Release release) { return release.ordinal() >= 80 && release.ordinal() <= 82; }
+	private static final String THIRD_GROUP_RELEASE = "00c926ac814ab2f1f9602b81aecb9cb2a8d25117d75e033cde5c3ddedededa20";
+	static boolean groupRelease(Release release) { return release.ordinal() >= 80 && release.ordinal() <= 83; }
 	private static final String INITIAL_ONLY = "INITIAL_RESERVATIONS_ONLY\tNO_FAMILY_COURSE_CREDIT\tQUALIFIED_ETA_UNAVAILABLE";
 	private static final String GATES = "K0=PASS\tK1=PASS\tK2=PASS\tK3=PASS\tK4=PASS\tK5=PASS\tK6=PASS";
 	private static final int ARTIFACT_LIMIT = 4 * 1024 * 1024;
@@ -57,7 +58,7 @@ final class AcademyReleaseAdmission
 		final String workerGeneration = "33ec47dc4fd2ebbbb751d6aa27c18c1ee022e300151d149970699d93512c6758";
 		final String warmFit = "00cf3100e68ea2d00438dd7d3d822d403f932ca20b28872eccfa91428aebc3bb";
 		Release current = release;
-		while (current.predecessor().equals(SECOND_GROUP_RELEASE) || current.predecessor().equals(FIRST_GROUP_RELEASE)
+		while (current.predecessor().equals(THIRD_GROUP_RELEASE) || current.predecessor().equals(SECOND_GROUP_RELEASE) || current.predecessor().equals(FIRST_GROUP_RELEASE)
 			|| current.predecessor().equals(AcademyGroupPass072.PREVIOUS)
 			|| current.predecessor().equals(warmFit)
 			|| current.predecessor().equals(workerGeneration) || current.predecessor().equals(scheduling)
@@ -116,12 +117,13 @@ final class AcademyReleaseAdmission
 			{
 				final String engine = AcademyCampaignWorker.SERVITOR_ENGINE;
 				final String predecessor = release.ordinal() == 80 ? AcademyGroupPass072.PREVIOUS
-					: release.ordinal() == 81 ? FIRST_GROUP_RELEASE : SECOND_GROUP_RELEASE;
+					: release.ordinal() == 81 ? FIRST_GROUP_RELEASE : release.ordinal() == 82 ? SECOND_GROUP_RELEASE : THIRD_GROUP_RELEASE;
 				// 80/81 opened the pass. The next handoff must use a later accepted boundary verified by release/index lineage.
 				if (!predecessor.equals(release.predecessor()) || (release.ordinal() <= 81) != AcademyGroupPass072.INDEX.equals(release.boundary().index())
+					|| release.ordinal() == 83 && !AcademySupplementTransfer072.BOUNDARY.equals(release.boundary().index())
 					|| !engine.equals(PhantomSimCompatibility052.fileFingerprint(AcademyCampaign.plain(versions.resolve(engine).resolve("GameServer.jar"))))
 					|| nativeLane == null) { throw new IOException("ACADEMY_GROUP_PASS_ORIGIN"); }
-				AcademyProgram070.verifyGroupPass(program, nativeLane.groupPass(program).group());
+				AcademyProgram070.verifyGroupPass(program, nativeLane.groupPass(AcademyGroupPass072.read(program, fields[9])).group());
 			}
 		}
 		else { model = null; nativeLane = null; }
@@ -220,7 +222,7 @@ final class AcademyReleaseAdmission
 	private static String groupDecision(Release release, String benchmark, String report)
 	{
 		return String.join("\t", GROUP_SCHEMA, release.programme(), Long.toString(release.ordinal()), release.trainer(),
-			release.evaluator(), release.plan(), benchmark, report, "GROUP_PASS_072", AcademyGroupPass072.PIN,
+			release.evaluator(), release.plan(), benchmark, report, "GROUP_PASS_072", AcademyGroupPass072.selection(release.ordinal()),
 			AcademyCampaignWorker.SERVITOR_ENGINE, "NO_FAMILY_COURSE_CREDIT", "QUALIFIED_ETA_UNAVAILABLE", GATES) + "\n";
 	}
 

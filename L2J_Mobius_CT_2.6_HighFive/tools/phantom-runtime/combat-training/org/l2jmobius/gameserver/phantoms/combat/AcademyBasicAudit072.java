@@ -81,9 +81,9 @@ final class AcademyBasicAudit072
 			final var predicted = AcademyMechanisticModel.damagePools(part.hpBefore(), part.cpBefore(), amount / hpDivisor, cpEligible).orElseThrow();
 			final double hpWritten = part.hpBefore() - predicted.remainingHp(), cpWritten = part.cpBefore() - predicted.remainingCp();
 			final Outcome outcome = !part.hit() ? Outcome.MISS : hpWritten + cpWritten > 0 ? Outcome.EFFECT : Outcome.CONTACT;
-			if (part.outcome() != outcome.ordinal() + 1 || !same(predicted.remainingHp(), part.hpAfter())
-				|| !same(predicted.remainingCp(), part.cpAfter()) || !same(hpWritten, part.hpWritten()) || !same(cpWritten, part.cpWritten()))
-			{ differences.add(Difference.POOL_WRITE); }
+			final var difference = poolDifference(predicted, part.hpBefore(), part.cpBefore(), part.hpAfter(), part.cpAfter(),
+				part.hpWritten(), part.cpWritten(), part.outcome() == outcome.ordinal() + 1);
+			if (difference != null) { differences.add(difference); }
 		}
 		double hp = trace.hp(), cp = trace.cp();
 		for (var part : parts.stream().sorted(Comparator.comparingInt(Part::order)).toList())
@@ -93,6 +93,18 @@ final class AcademyBasicAudit072
 			cp = part.cpAfter();
 		}
 		return Set.copyOf(differences);
+	}
+
+	// The reduction frame attributes only this swing. The outer HP snapshot
+	// also sees nested native effects. Reject that frame without learning its total.
+	static Difference poolDifference(AcademyMechanisticModel.DamagePools predicted, double hp, double cp, double afterHp, double afterCp,
+		double writtenHp, double writtenCp, boolean outcomeMatches)
+	{
+		if (!outcomeMatches || !same(hp - predicted.remainingHp(), writtenHp)
+			|| !same(cp - predicted.remainingCp(), writtenCp) || !same(predicted.remainingCp(), afterCp))
+		{ return Difference.POOL_WRITE; }
+		if (same(predicted.remainingHp(), afterHp)) { return null; }
+		return writtenHp > 0 && afterHp >= 0 && afterHp < predicted.remainingHp() ? Difference.POOL_DRIFT : Difference.POOL_WRITE;
 	}
 
 	private static boolean same(double expected, double actual)
