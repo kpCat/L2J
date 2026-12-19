@@ -314,6 +314,48 @@ public final class AcademyAdaptiveChecks
 			}
 		}
 		System.out.println("ACADEMY_071_LATE_FIT_CHECK_OK explicitReceipts=2 oldDiscoveryUnchanged=true verified=0");
+		checkJointStages(id, child, fixtures, later);
+	}
+
+	private static void checkJointStages(String id, String child, java.util.Map<String, AcademyCampaign.Recipe> fixtures,
+		AcademyCampaign.Result measured)
+	{
+		final String context = measured.opening().relation();
+		final String cp = context + "!0:GENERAL:PhysicalDamage:INSTANT:CP:TARGET";
+		final String hp = context + "!0:GENERAL:PhysicalDamage:INSTANT:HP:TARGET";
+		final var donor = new AcademyKnowledge.ComponentEstimate(cp.replace("NPC:20008:", "NPC:20009:"), -2, 24, 24);
+		final var limits = new AcademyCampaignPlan.Limits(144, 1, 12, 3600, 256, 512, 1, 67,
+			List.of("coliseum", "giran"), List.of("ordinary"), List.of(id), true, true, true);
+		final var proposal = new AcademyPreFit085.Proposal(cp, donor, "b".repeat(64));
+		final var metrics = new java.util.HashMap<>(measured.metrics());
+		metrics.put(AcademyAdaptivePlanner.consultedComponent(cp, -2), 1d);
+		metrics.put(AcademyAdaptivePlanner.consultedComponent(hp, -4), 1d);
+		final var blind = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 100, metrics, measured.opening(), measured.atoms());
+		List<String> original = null;
+		for (boolean joint : List.of(false, true))
+		{
+			final var planner = new AcademyAdaptivePlanner(limits, List.of(id), null, java.util.Set.of(), fixtures);
+			planner.enableFitDiscovery();
+			planner.bindPreFit(java.util.Map.of(child, proposal));
+			if (joint) { planner.enableJointPreFit(); }
+			final var seeds = new java.util.HashSet<Long>();
+			final int count = joint ? 72 : 120;
+			for (int i = 0; i < count; i++)
+			{
+				final var wave = planner.next(i, 8);
+				if (wave.size() != 1 || !seeds.add(wave.getFirst().recipe().seed()))
+				{ throw new AssertionError("Missing or repeated component job " + i); }
+				final var job = wave.getFirst();
+				if (joint && (job.phase().ordinal() != i / 24 || job.phase().blind() && planner.frozenRows(job).size() != 2))
+				{ throw new AssertionError("Split or reused a joint component panel at job " + i); }
+				planner.accept(job, job.phase().blind() ? blind : measured);
+			}
+			if (!planner.next(count, 8).isEmpty() || planner.rows().size() != 2 || planner.verifiedTransfers().size() != 1
+				|| joint && !planner.rows().equals(original))
+			{ throw new AssertionError("Joint planning changed verified rows or the legacy job count"); }
+			original = planner.rows();
+		}
+		System.out.println("ACADEMY_JOINT_PREFIT_OK fixtureOnly=true jobs=120/72 rows=2 transfers=1");
 	}
 
 	private static void checkQualificationFutility()

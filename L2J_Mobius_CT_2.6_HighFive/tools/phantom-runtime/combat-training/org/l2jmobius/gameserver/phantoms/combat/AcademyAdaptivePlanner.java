@@ -53,6 +53,7 @@ final class AcademyAdaptivePlanner
 	private AcademyHitFamilyFit072 hitFamilies = AcademyHitFamilyFit072.NONE;
 	private AcademyFamilyTransfer071 familyTransfer;
 	private Map<String, AcademyPreFit085.Proposal> preFit = Map.of();
+	private boolean jointPreFit;
 	private static final String LOCAL_RETRY = "PREFIT_LOCAL_RETRY";
 	private boolean qualificationFutility;
 	private boolean stageBounds;
@@ -205,6 +206,7 @@ final class AcademyAdaptivePlanner
 	void enableQualifiedMpReuse() { reuseQualifiedMp = true; }
 	void enableFirstArmScreen() { screenPairedArms = true; }
 	void enableGroupPairs() { groupPairs = true; }
+	void enableJointPreFit() { jointPreFit = true; }
 
 	private boolean parallelGroup(Trial trial)
 	{
@@ -299,6 +301,7 @@ final class AcademyAdaptivePlanner
 			final var t = trials.get(index);
 			if (fitOnly && t.phase != Phase.FIT) { continue; }
 			if (t.pending == null && t.paired() && left < 2) { continue; }
+			if (jointPreFit && t.objective.component() && waitForCohort(t)) { continue; }
 			// A committed result can change a whole cohort. Never reserve another job for it in this wave.
 			if (t.objective.component() && !scheduledScenes.add(componentScene(t.objective))) { continue; }
 			final boolean first = t.paired() && (t.pending != null ? !t.pendingBaseline : firstIsBaseline(index));
@@ -331,6 +334,22 @@ final class AcademyAdaptivePlanner
 			}
 		}
 		return List.copyOf(jobs);
+	}
+
+	// Finish the earlier panel before spending an independent holdout on only part of the scene.
+	// Keep the same driver through each shared holdout so the isolated worker can stay warm.
+	private boolean waitForCohort(Trial trial)
+	{
+		if (trial.phase == Phase.FIT || preFit.isEmpty()) { return false; }
+		final var scene = components.get(componentScene(trial.objective));
+		if (scene.stream().noneMatch(t -> preFit.containsKey(t.objective.id()))) { return false; }
+		for (Trial other : scene)
+		{
+			if (other.terminal != null || other.transferValidation() != trial.transferValidation()) { continue; }
+			if (other.phase.compareTo(trial.phase) < 0 || other.phase == trial.phase && other.index < trial.index)
+			{ return true; }
+		}
+		return false;
 	}
 
 	// Reserve through the earliest possible decision, even if every next result disqualifies the hypothesis.

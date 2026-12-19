@@ -727,6 +727,9 @@ public final class AcademyCampaign
 			if (rolling && rollingInputs.groupPass() && AcademyPreFit085.selected(AcademyInitialNativeLane072.snapshot(catalogue)))
 			{
 				plan.objectives().bindPreFit(AcademyProgram070.rollFitAdmissions(dir.getParent()));
+				// Preserve the issue order of the original pre-FIT pass when replaying its receipts.
+				if (!manifest.trainer().equals("b39253aea7f12558851618e7859a9529642f84da7604066b3ca18b843cff848f"))
+				{ plan.objectives().enableJointPreFit(); }
 			}
 		}
 		for (String entry : ledger.closed()) { apply(entry); }

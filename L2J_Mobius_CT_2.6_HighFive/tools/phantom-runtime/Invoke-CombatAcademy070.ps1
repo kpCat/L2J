@@ -508,6 +508,22 @@ function Test-AcademyOperator {
     $component = @{completed=296; inFlight=4; qualified=6; 'strata/BLIND_VERIFIED'=6; 'components/assignedBlocks'=1169
         'components/donorProposals'=0; 'components/verifiedTransfers'=0; 'components/active/BLIND_EFFECT'=12}
     $page = Write-Progress 'RUNNING' 'Компоненты' 'seg000021' $component $groups $null 10 0 -PreviewOnly
+    $now = $clock.ToUnixTimeSeconds()
+    $group = @{done=8; pin='a'*64}
+    $history = @(
+        @{at=$now-8000; jobs=1; groupDone=0; component=$true; pass='b'*64}
+        @{at=$now-800; jobs=30; groupDone=0; component=$true}
+        @{at=$now-600; jobs=100; groupDone=0; component=$true; pass=$group.pin}
+        @{at=$now-120; jobs=180; groupDone=8; component=$true; pass=$group.pin}
+        @{at=$now-60; jobs=190; groupDone=8; component=$true; pass=$group.pin})
+    $eta = Render-FamilyProgress 'RUNNING' $clock 200 $null $null $null $history 'seg000036' $groups $group
+    $expected = $clock.AddSeconds(1320).ToString('dd.MM.yyyy HH:mm')
+    if (!$eta.Contains("≈ $expected") -or !$eta.Contains('600 / ч')) { throw 'Темп или прогноз захватил другой проход или время после приёмки.' }
+    $overdue = Render-FamilyProgress 'RUNNING' ($clock.AddSeconds(1321)) 201 $null $null $null $history 'seg000036' $groups $group
+    if (!$overdue.Contains('Уточнение после приёмки')) { throw 'Показано прошедшее время завершения.' }
+    $group.pin = 'c'*64
+    $empty = Render-FamilyProgress 'RUNNING' $clock 200 $null $null $null $history 'seg000036' $groups $group
+    if ($empty.Contains('≈ ') -or !$empty.Contains('Сбор данных')) { throw 'Новый проход унаследовал старую статистику.' }
     $script:componentPass = $false
     if (!$page.Contains('Строк после BLIND до приёмки<b>6') -or !$page.Contains('BLIND и сравнение 12') -or
         !$page.Contains('предложено 0 · подтверждено 0') -or !$page.Contains('<progress value="8" max="32"') -or
@@ -2328,8 +2344,8 @@ function Get-FirstPassAttempts($Jobs,$Plan,$Boundary,$Live) {
     [long]$Boundary.attempts + [long]$script:familyUse.charged + [long]$Live.attempts + ($Jobs - $Plan.initialJobs)
 }
 
-# Count accepted outcomes only in the originally untouched shards of the selected pass.
-function Read-GroupAccepted($Index) {
+# A model plan can span several passes, and a pass can span several executors.
+function Read-GroupPassPin {
     try {
         $selection = (Read-Sealed071 (Join-Path $program 'executor-selection.tsv') 4096).header
         $record = Join-Path $program "records/$($selection[2]).tsv"
@@ -2340,6 +2356,15 @@ function Read-GroupAccepted($Index) {
         $pin = $approval.header[9]
         $pass = Join-Path $program "admissions/$pin.pass.tsv"
         if ($pin -cnotmatch '^[a-f0-9]{64}$' -or (Sha $pass) -cne $pin) { return $null }
+        return $pin
+    } catch { return $null }
+}
+
+# Count accepted outcomes only in the originally untouched shards of the selected pass.
+function Read-GroupAccepted($Index, $Pin = (Read-GroupPassPin)) {
+    if (!$Pin) { return $null }
+    try {
+        $pass = Join-Path $program "admissions/$Pin.pass.tsv"
         $snapshot = Read-Sealed071 (Join-Path $program 'index.tsv') 1048576
         if ($snapshot.header[2] -cne $Index['verifiedProof'] -or $snapshot.header[1] -cne $Index['lastSegment']) { return $null }
         $slots = $snapshot.body.Split([char]10)
@@ -2445,15 +2470,22 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,
             $speed = 'Сбор данных'
             $forecast = if ($script:componentPass) { 'После приёмки сегмента' } else { 'Ожидание закрытых целей' }
             $epoch = $Now.ToUnixTimeSeconds()
-            $first = $History | Where-Object { $null -ne $_.groupDone -and $_.at -ge $epoch - 900 } | Select-Object -First 1
+            $samples = @($History | Where-Object {
+                $Group.pin -and $_.pass -ceq $Group.pin -and $null -ne $_.groupDone -and $_.at -le $epoch
+            })
+            $first = $samples | Where-Object { $_.at -ge $epoch - 900 } | Select-Object -First 1
             if ($first -and $epoch - $first.at -ge 60 -and $Jobs -ge $first.jobs) {
                 $speed = "$([Math]::Round(3600.0 * ($Jobs - $first.jobs) / ($epoch - $first.at),1)) / ч"
             }
-            $base = $History | Where-Object { $null -ne $_.groupDone } | Select-Object -First 1
+            $base = $samples | Select-Object -First 1
+            # Anchor the projection at the latest increase in completed targets.
+            $milestone = $samples | Where-Object { $_.groupDone -eq $closed } | Select-Object -First 1
             if ($closed -eq $total) { $forecast = 'Приёмка сегмента' }
-            if ($base -and $closed -gt $base.groupDone -and $closed -lt $total) {
-                $seconds = ($total - $closed) * ($epoch - $base.at) / ($closed - $base.groupDone)
-                $forecast = '≈ ' + $Now.AddSeconds($seconds).ToString('dd.MM.yyyy HH:mm')
+            if ($milestone -and $closed -gt $base.groupDone -and $closed -lt $total) {
+                $seconds = ($total - $closed) * ($milestone.at - $base.at) / ($closed - $base.groupDone)
+                $remaining = $milestone.at + $seconds - $epoch
+                $forecast = if ($remaining -gt 0) { '≈ ' + $Now.AddSeconds($remaining).ToString('dd.MM.yyyy HH:mm') }
+                    else { 'Уточнение после приёмки' }
             }
         }
         $phases = if ($Group.phases) { "<p>Зачтённые пары по активным целям<br>$(Display-Text $Group.phases)</p>" }
@@ -2586,12 +2618,18 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     while ($script:timeline.Count -gt 0 -and $script:timeline[0].at -lt $epoch - 86410) { $script:timeline.RemoveAt(0) }
     $native = Get-FirstPassAttempts $worldJobs $script:releasePlan $script:familyProgress $script:familyActivity
     $passProgress = if ($Index['groupTotal']) {
-        $accepted = if ($PreviewOnly) { $Index['groupAccepted'] } else { Read-GroupAccepted $Index }
-        Get-GroupProgress $Index $Segment $Status $accepted
+        $pin = if ($PreviewOnly) { $Index['passPin'] } else { Read-GroupPassPin }
+        $accepted = if ($PreviewOnly) { $Index['groupAccepted'] } else { Read-GroupAccepted $Index $pin }
+        $progress = Get-GroupProgress $Index $Segment $Status $accepted
+        $progress.pin = $pin
+        $progress
     }
-    if ($null -ne $worldJobs -and ($script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240 -or
+    $changed = $passProgress.pin -and ($script:timeline.Count -eq 0 -or $script:timeline[-1].pass -cne $passProgress.pin -or
+        $script:timeline[-1].groupDone -ne $passProgress.done)
+    if ($null -ne $worldJobs -and ($changed -or $script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240 -or
         ($null -ne $native -and ($null -eq $script:timeline[-1].native -or $epoch - $script:timeline[-1].at -ge 60)))) {
-        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin; groupDone=$passProgress.done; component=[bool]$script:componentPass})
+        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']; native=$native; plan=$script:releasePlan.pin
+            groupDone=$passProgress.done; pass=$passProgress.pin; component=[bool]$script:componentPass})
         if (!$PreviewOnly) { Write-Json (Join-Path $program 'rates.json') @($script:timeline.ToArray()) }
     }
     $speeds = foreach ($window in 3600,86400) {
@@ -2827,8 +2865,11 @@ function Run-Supervisor($Launch) {
         $priorRuntime = Read-Document $runtimeFile
         $pauseCount = [int]$priorRuntime.pauses
         if ([IO.File]::Exists($seriesFile)) {
+            $passPin = Read-GroupPassPin
             foreach ($sample in @((Read-Text $seriesFile 524288) | ConvertFrom-Json -AsHashtable)) {
-                if ([bool]$sample.component -eq [bool]$script:componentPass) { $script:timeline.Add($sample) }
+                if ($passPin) {
+                    if ($sample.pass -ceq $passPin) { $script:timeline.Add($sample) }
+                } elseif (!$sample.pass -and $null -eq $sample.groupDone) { $script:timeline.Add($sample) }
             }
         }
         $segment = '069-course069a'
