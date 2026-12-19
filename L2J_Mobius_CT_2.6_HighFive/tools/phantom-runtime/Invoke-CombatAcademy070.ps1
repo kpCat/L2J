@@ -503,6 +503,15 @@ function Test-AcademyOperator {
     $page = Write-Progress 'RUNNING' 'Группа' 'seg000021' @{} $groups $null 10 0 -PreviewOnly
     if (!$page.Contains('Прогресс прохода <b>25,00%</b>') -or !$page.Contains('<progress value="8" max="32"') -or
         !$page.Contains('Прогноз прохода') -or $page.Contains('Попыток по смете')) { throw 'Неверный прогресс группового прохода.' }
+    $script:componentPass = $true
+    $groups.lastSegment = 20
+    $component = @{completed=296; inFlight=4; qualified=6; 'strata/BLIND_VERIFIED'=6; 'components/assignedBlocks'=1169
+        'components/donorProposals'=0; 'components/verifiedTransfers'=0; 'components/active/BLIND_EFFECT'=12}
+    $page = Write-Progress 'RUNNING' 'Компоненты' 'seg000021' $component $groups $null 10 0 -PreviewOnly
+    $script:componentPass = $false
+    if (!$page.Contains('Строк после BLIND до приёмки<b>6') -or !$page.Contains('BLIND и сравнение 12') -or
+        !$page.Contains('предложено 0 · подтверждено 0') -or !$page.Contains('<progress value="8" max="32"') -or
+        $page.Contains('Ожидание закрытых целей')) { throw 'Смешаны счётчики целей, строк и переноса.' }
     $coverage = Render-Coverage072 @{direct=4; transfer=2; baseTotal=200; baselineRows=7} @{
         families=10; confirmed=8; partial=130; blocked=100; basic=92; matched=6; sample=6; total=200
     }
@@ -2352,7 +2361,9 @@ function Get-GroupProgress($Index,$Segment,$Status,$Accepted) {
     $closed = [int]$Index['groupDone']
     $waiting = 0
     $phases = @()
+    $live = $null
     if ($Segment -cmatch '^seg([0-9]+)$' -and [long]$Matches[1] -eq (1 + [long]$Index['lastSegment'])) {
+        if ($script:componentPass -and $Status.ContainsKey('completed')) { $live = $Status }
         foreach ($key in $Status.Keys) {
             if (!$script:componentPass -and $key -cmatch '^strata/(.+)$' -and $Matches[1] -cnotin 'RUNNING','INCONCLUSIVE_BUDGET') {
                 $closed += [int]$Status[$key]
@@ -2370,7 +2381,7 @@ function Get-GroupProgress($Index,$Segment,$Status,$Accepted) {
         }
     }
     $rejected = if ($null -ne $Accepted) { $closed - $Accepted - $waiting } else { '—' }
-    @{done=$closed; accepted=($Accepted ?? '—'); waiting=$waiting; rejected=$rejected; phases=($phases | Sort-Object) -join ' · '}
+    @{done=$closed; accepted=($Accepted ?? '—'); waiting=$waiting; rejected=$rejected; phases=($phases | Sort-Object) -join ' · '; live=$live}
 }
 
 function Read-Coverage072($Index, [string]$Path) {
@@ -2430,7 +2441,7 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,
         $forecast = if ($State -ceq 'GROUP_PASS_EXHAUSTED') { 'Завершён' } else { 'Приостановлен' }
         if ($State -ceq 'RUNNING') {
             $speed = 'Сбор данных'
-            $forecast = 'Ожидание закрытых целей'
+            $forecast = if ($script:componentPass) { 'После приёмки сегмента' } else { 'Ожидание закрытых целей' }
             $epoch = $Now.ToUnixTimeSeconds()
             $first = $History | Where-Object { $null -ne $_.groupDone -and $_.at -ge $epoch - 900 } | Select-Object -First 1
             if ($first -and $epoch - $first.at -ge 60 -and $Jobs -ge $first.jobs) {
@@ -2447,7 +2458,16 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,
         $label = 'ВТОРОЙ ПРОХОД · ГРУППОВЫЕ БОИ PvE'
         if ($script:componentPass) {
             $label = 'ТРЕТИЙ ПРОХОД · ПЕРЕНОС МЕХАНИК PvE И PvP'
-            $phases = '<p>Проверяются последствия атаки. Правила выполнения перенесены из проверенных семейств. Цели обновляются после приёмки сегмента. Снимок семейств сделан перед проходом.</p>'
+            $phases = '<p>Цели обновляются после приёмки сегмента. Снимок семейств сделан перед проходом.</p>'
+            $s = $Group.live
+            if ($s) {
+                $phases += "<section><div>Наблюдений в сегменте<b>$(Display-Number $s['components/assignedBlocks'])</b></div><div>Заданий в работе<b>$([int]$s.inFlight)</b></div><div>Строк после BLIND до приёмки<b>$([int]$s.qualified)</b></div></section>"
+                if ($s.ContainsKey('components/verifiedTransfers')) {
+                    $blind = [int]$s['components/active/BLIND_EFFECT'] + [int]$s['components/active/PREVIOUS_EFFECT']
+                    $phases += "<p>Сейчас в работе · FIT $([int]$s['components/active/FIT']) · QUALIFICATION $([int]$s['components/active/QUALIFICATION']) · BLIND и сравнение $blind.</p>"
+                    $phases += "<p>Перенос числовой оценки в этом сегменте · предложено $([int]$s['components/donorProposals']) · подтверждено $([int]$s['components/verifiedTransfers']). Повторное использование правил атаки учитывается отдельно.</p>"
+                }
+            }
         }
         return @"
 <article class="summary"><small>$label · $(Display-Text $Segment)</small>
@@ -2772,8 +2792,9 @@ function Run-Supervisor($Launch) {
             $prepared.releaseSelection = $execution.selection
             $prepared.trainingRelease = $ready.release
             if ($execution.ordinal -in 75,76,77,78,79,80,81,82) { $prepared.courseWorkers = 8 }
-            $script:componentPass = $execution.ordinal -eq 83
-            if ($script:componentPass) { $prepared.courseWorkers = 4 }
+            $script:componentPass = $execution.ordinal -in 83,84
+            # The manifest stores the ceiling. AcademyScoutBudget checks scout progress before raising six to eight.
+            if ($script:componentPass) { $prepared.courseWorkers = 8 }
             $prepared.persistent071 = $true
             $script:releaseSelection = $execution.selection
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"

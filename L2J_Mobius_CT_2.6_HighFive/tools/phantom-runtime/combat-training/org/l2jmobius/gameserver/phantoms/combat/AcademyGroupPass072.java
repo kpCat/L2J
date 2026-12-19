@@ -33,7 +33,7 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 		return Integer.valueOf(shard).equals(targets.get(driver));
 	}
 
-	static String selection(long ordinal) { return ordinal == 83 ? COMPONENT : PIN; }
+	static String selection(long ordinal) { return ordinal == 83 || ordinal == 84 ? COMPONENT : PIN; }
 
 	static AcademyGroupPass072 read(Path program) throws IOException
 	{

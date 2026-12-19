@@ -1241,6 +1241,17 @@ final class AcademyAdaptivePlanner
 			.append("\ncomponents/usefulScenes\t").append(usefulScenes).append("\ncomponents/reusedScenes\t").append(reusedScenes)
 			.append("\ncomponents/assignedBlocks\t").append(assignedBlocks)
 			.append("\npairs/credited\t").append(creditedPairs).append("\npairs/withTimeout\t").append(pairsWithTimeout).append('\n');
+		// The per-objective detail below is truncated. Count all trials, including earlier terminal ones.
+		if (familyTransfer != null)
+		{
+			out.append("components/donorProposals\t").append(trials.stream().filter(t -> t.transferSource != null).count())
+				.append("\ncomponents/verifiedTransfers\t").append(verifiedTransfers().size()).append('\n');
+			for (Phase phase : Phase.values())
+			{
+				out.append("components/active/").append(phase).append('\t')
+					.append(trials.stream().filter(t -> t.terminal == null && t.phase == phase).count()).append('\n');
+			}
+		}
 		for (int index = 0; index < trials.size(); index++)
 		{
 			final var t = trials.get(index);

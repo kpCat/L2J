@@ -166,6 +166,10 @@ final class AcademyWarmWorker implements AutoCloseable
 	{
 		if (manifest.petControl() != 0 || job.phase() == null || job.objectiveId().isEmpty()) { return false; }
 		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		if (manifest.limits().coverage() && AcademyBasicAttackModel.directDriver(objective))
+		{
+			return screenedComponent(manifest, job, objective);
+		}
 		if (objective.product() == AcademyKnowledge.Product.GROUP)
 		{
 			final boolean allowed = job.recipe().holdout()
@@ -175,6 +179,28 @@ final class AcademyWarmWorker implements AutoCloseable
 			return manifest.limits().coverage() && allowed && groupFixture(objective, job);
 		}
 		return job.phase() == Phase.FIT && eligibleObjective(objective) && plainRecipe(job.recipe());
+	}
+
+	// Only the screened solo pass. Holdouts keep their own process per phase, trial, arm and objective.
+	private static boolean screenedComponent(Manifest manifest, Job job, AcademyObjectivePlan.Objective objective)
+	{
+		final var recipe = job.recipe();
+		final var setup = recipe.setup();
+		if (manifest.course() == null || manifest.catalogue() == null || setup == null || objective.transfersMp()
+			|| !objective.blindFixturePin().isEmpty() || objective.leftSize() != 1 || objective.rightSize() != 1
+			|| !setup.encounter().equals("ordinary") || !objective.matchesFixture(recipe)
+			|| !objective.fixturePin().equals(Job.fixturePin(recipe))
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))
+			|| (recipe.holdout() ? job.phase() != Phase.QUALIFICATION && job.phase() != Phase.BLIND_EFFECT
+				&& (job.phase() != Phase.PREVIOUS_EFFECT || manifest.generation() == null) : job.phase() != Phase.FIT))
+		{ return false; }
+		try
+		{
+			final String lane = AcademyInitialNativeLane072.snapshot(manifest.course().resolve(manifest.catalogue()));
+			return lane != null && lane.startsWith("ACADEMY_GROUP_PASS_SEGMENT/1\t")
+				&& lane.endsWith("\t" + AcademyGroupPass072.COMPONENT + "\n");
+		}
+		catch (IOException unavailable) { return false; }
 	}
 
 	// Only unprepared PvE parties comparing a basic attack with a stock attack.

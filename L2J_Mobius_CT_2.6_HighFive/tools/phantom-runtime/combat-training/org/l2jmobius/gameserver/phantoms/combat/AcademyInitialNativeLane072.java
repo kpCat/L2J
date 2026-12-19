@@ -237,7 +237,8 @@ public final class AcademyInitialNativeLane072
 	static Prepared historical(Path program, String snapshot) throws IOException
 	{
 		if (snapshot == null) { return null; }
-		final String[] fields = snapshot.split("\t", -1);
+		// The final field is a pass pin. Keep the original terminator for the canonical comparison below.
+		final String[] fields = snapshot.stripTrailing().split("\t", -1);
 		final boolean group = fields.length == 4 && fields[0].equals(GROUP_SEGMENT);
 		require((group || fields.length == 3 && fields[0].equals(SEGMENT)) && pin(fields[1]), "native lane frozen in the historical segment");
 		var prepared = approved(program, fields[1], null);
