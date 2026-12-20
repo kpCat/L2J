@@ -149,9 +149,9 @@ final class AcademyAdaptivePlanner
 	void bindHitFamilies(AcademyHitFamilyFit072 families) { hitFamilies = families; }
 	void bindFamilyTransfer() { familyTransfer = new AcademyFamilyTransfer071(previous, AcademyFamilyTransfer071::stock); }
 
-	void bindPreFit(java.nio.file.Path bank) throws java.io.IOException
+	void bindPreFit(java.nio.file.Path bank, String pass) throws java.io.IOException
 	{
-		final var proposals = new TreeMap<>(AcademyPreFit085.read(bank, previous));
+		final var proposals = new TreeMap<>(AcademyPreFit085.read(bank, previous, pass));
 		for (String id : frontier)
 		{
 			final var objective = AcademyObjectivePlan.decode(id);

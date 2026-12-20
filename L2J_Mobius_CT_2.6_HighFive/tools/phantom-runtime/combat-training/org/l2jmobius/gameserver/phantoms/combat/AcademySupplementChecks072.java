@@ -10,16 +10,18 @@ public final class AcademySupplementChecks072
 {
 	public static void main(String[] args) throws Exception
 	{
-		if (args.length == 4 && args[0].equals("--prefit"))
+		if (args.length == 4 && (args[0].equals("--prefit") || args[0].equals("--joint")))
 		{
-			try { verifyPreFit(java.nio.file.Path.of(args[1]), java.nio.file.Path.of(args[2]), java.nio.file.Path.of(args[3])); }
+			try { verifyPreFit(java.nio.file.Path.of(args[1]), java.nio.file.Path.of(args[2]), java.nio.file.Path.of(args[3]), args[0].equals("--joint")); }
 			finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
 			return;
 		}
 		if (args.length != 0) { reproduce(args); return; }
 		if (!AcademyGroupPass072.selection(84).equals(AcademyGroupPass072.COMPONENT)
-			|| Set.of(AcademyGroupPass072.PIN, AcademyGroupPass072.COMPONENT).contains(AcademyGroupPass072.selection(85)))
-		{ throw new AssertionError("Release 85 must not repeat a completed pass"); }
+			|| !AcademyGroupPass072.selection(85).equals(AcademyPreFit085.PIN)
+			|| !AcademyGroupPass072.selection(86).equals(AcademyPreFit085.JOINT_PIN)
+			|| AcademyPreFit085.boundary(AcademyGroupPass072.selection(86)).equals(AcademyPreFit085.INDEX))
+		{ throw new AssertionError("Each pre-FIT pass must have its own selection and boundary"); }
 		if (!AcademyPreFit085.compatible(.981, .981, 23d / 24) || AcademyPreFit085.compatible(.981, .95, 23d / 24)
 			|| AcademyPreFit085.compatible(.981, .981, .8) || AcademyPreFit085.compatible(.981, .981, 1)
 			|| AcademyPreFit085.compatible(.981, .981, Double.NaN))
@@ -60,19 +62,24 @@ public final class AcademySupplementChecks072
 		System.out.println("ACADEMY_SUPPLEMENT_CHECKS_OK");
 	}
 
-	private static void verifyPreFit(java.nio.file.Path program, java.nio.file.Path bank, java.nio.file.Path generation) throws Exception
+	private static void verifyPreFit(java.nio.file.Path program, java.nio.file.Path bank, java.nio.file.Path generation, boolean joint) throws Exception
 	{
 		final var stock = java.nio.file.Path.of(".").toRealPath();
 		org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(stock, java.nio.file.Path.of(System.getProperty("phantom.academy.geo")));
 		final var idle = org.l2jmobius.gameserver.phantoms.player.AcademyActors.idleBaseline();
-		final var catalogue = AcademyProgram070.candidateCatalogue(program, AcademyPreFit085.INDEX);
+		final String pin = AcademyGroupPass072.selection(joint ? 86 : 85);
+		final String index = AcademyPreFit085.boundary(pin);
+		final var catalogue = AcademyProgram070.candidateCatalogue(program, index);
 		final var knowledge = AcademyCampaignWorker.loadWorkerGeneration(generation, AcademyKnowledge.stockPin(stock, true), false);
-		final var frozen = AcademyPreFit085.read(bank, knowledge);
-		final var text = java.nio.file.Files.readString(bank.resolve(AcademyPreFit085.PIN + ".pass.tsv"));
-		final var pass = AcademyGroupPass072.parse(text, AcademyPreFit085.INDEX, AcademyKnowledge.enginePin());
+		final var frozen = AcademyPreFit085.read(bank, knowledge, pin);
+		final var text = java.nio.file.Files.readString(bank.resolve(pin + ".pass.tsv"));
+		final var pass = AcademyGroupPass072.parse(text, index, AcademyKnowledge.enginePin());
+		AcademyProgram070.verifyGroupPass(program, pass);
 		final var recipes = new java.util.HashMap<String, AcademyCampaign.Recipe>();
 		final var drivers = new java.util.HashMap<String, String>();
-		for (int shard : List.of(0, 136, 137, 151, 158))
+		final var shards = new java.util.TreeSet<>(List.of(0, 136, 137, 151, 158));
+		shards.addAll(pass.shards().keySet());
+		for (int shard : shards)
 		{
 			final var slice = catalogue.slice(shard);
 			recipes.putAll(slice.target().fixtures());
@@ -119,7 +126,7 @@ public final class AcademySupplementChecks072
 				checks++;
 			}
 		}
-		if (checks != 19 || frozen.size() != checks || pass.targets().size() != 16) { throw new AssertionError("Missing proposals"); }
+		if (checks != (joint ? 23 : 19) || frozen.size() != checks || pass.targets().size() != 16) { throw new AssertionError("Missing proposals"); }
 		final var driver = AcademyObjectivePlan.decode(drivers.get("584f1c9e1bf19f8f27d94438d79bdbafb6d26656d392d010870c9fde0b8e37f3"));
 		final var src = recipes.get(driver.fixturePin());
 		final var families = new AcademyFamilyTransfer071(knowledge, AcademyFamilyTransfer071::stock);
@@ -134,7 +141,7 @@ public final class AcademySupplementChecks072
 			{ throw new AssertionError("Wrong transfer between stock profiles"); }
 		}
 		org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture.requireDatabaseFree();
-		System.out.println("PREFIT_CHECK_OK targets=16 rolls=19 skill=20440 rejected=20120");
+		System.out.println("PREFIT_CHECK_OK targets=16 rolls=" + checks + " skill=20440 rejected=20120");
 	}
 
 	private static void checkFallback(AcademyObjectivePlan.Objective parent, AcademyCampaign.Recipe recipe, AcademyKnowledge knowledge,

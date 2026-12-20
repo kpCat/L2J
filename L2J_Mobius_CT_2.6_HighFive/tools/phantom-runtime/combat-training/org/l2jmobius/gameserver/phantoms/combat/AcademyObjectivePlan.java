@@ -418,7 +418,7 @@ final class AcademyObjectivePlan
 	void bindExactDebit(AcademyStockDebit071.Rules rules) { adaptive.bindExactDebit(rules); }
 	void bindHitFamilies(AcademyHitFamilyFit072 families) { adaptive.bindHitFamilies(families); }
 	void bindFamilyTransfer() { adaptive.bindFamilyTransfer(); }
-	void bindPreFit(java.nio.file.Path bank) throws java.io.IOException { adaptive.bindPreFit(bank); }
+	void bindPreFit(java.nio.file.Path bank, String pass) throws java.io.IOException { adaptive.bindPreFit(bank, pass); }
 	void enableQualificationFutility() { adaptive.enableQualificationFutility(); }
 	void enableStageBounds() { adaptive.enableStageBounds(); }
 	void enableFitDiscovery() { adaptive.enableFitDiscovery(); }

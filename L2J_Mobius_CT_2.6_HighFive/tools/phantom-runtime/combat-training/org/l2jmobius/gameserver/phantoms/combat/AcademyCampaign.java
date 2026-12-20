@@ -724,12 +724,12 @@ public final class AcademyCampaign
 			}
 			final var archive = AcademyContinuation.Archive.parse(read(catalogue.resolve(AcademyFitHistory.FILE), AcademyFitHistory.LIMIT));
 			plan.objectives().restoreContinuation(archive.states(), pin, manifest.generation() == null ? "-" : manifest.generation().getFileName().toString());
-			if (rolling && rollingInputs.groupPass() && AcademyPreFit085.selected(AcademyInitialNativeLane072.snapshot(catalogue)))
+			final String pass = rolling && rollingInputs.groupPass() ? AcademyPreFit085.selection(AcademyInitialNativeLane072.snapshot(catalogue)) : null;
+			if (pass != null)
 			{
-				plan.objectives().bindPreFit(AcademyProgram070.rollFitAdmissions(dir.getParent()));
-				// Preserve the issue order of the original pre-FIT pass when replaying its receipts.
-				if (!manifest.trainer().equals("b39253aea7f12558851618e7859a9529642f84da7604066b3ca18b843cff848f"))
-				{ plan.objectives().enableJointPreFit(); }
+				plan.objectives().bindPreFit(AcademyProgram070.rollFitAdmissions(dir.getParent()), pass);
+				// The frozen pass fixes the issue order, including during historical replay.
+				if (pass.equals(AcademyPreFit085.JOINT_PIN)) { plan.objectives().enableJointPreFit(); }
 			}
 		}
 		for (String entry : ledger.closed()) { apply(entry); }

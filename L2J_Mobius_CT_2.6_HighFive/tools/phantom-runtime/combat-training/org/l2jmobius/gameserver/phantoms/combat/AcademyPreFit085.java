@@ -16,8 +16,22 @@ final class AcademyPreFit085
 {
 	static final String INDEX = "318216597b7b18e75fce28823c4715aef0f68343c80ca4c423e0f9a425b5b96e";
 	static final String PIN = "b0445eccee9448a67dd18cb8da0e1125054c4c3908409f16fe5fb3d2524acbbe";
-	static final String HEADER = "ACADEMY_PREFIT_072/1\t" + INDEX + "\t" + AcademyCampaignWorker.SERVITOR_ENGINE
-		+ "\tNO_COURSE_CREDIT_FOR_SCREENING\n";
+	static final String JOINT_INDEX = "d09ebfb1e26425a47a0aac0bc19af2d6ce09553728e81c82407d87d925b685f3";
+	static final String JOINT_PIN = "a7147cd4333110bc797d3a004b32be2bd2eeec1a667fa1b3642ce30dec913f80";
+
+	static boolean known(String pin) { return PIN.equals(pin) || JOINT_PIN.equals(pin); }
+
+	static String boundary(String pin) throws IOException
+	{
+		require(known(pin), "known pre-FIT selection");
+		return JOINT_PIN.equals(pin) ? JOINT_INDEX : INDEX;
+	}
+
+	static String header(String index)
+	{
+		return "ACADEMY_PREFIT_072/1\t" + index + "\t" + AcademyCampaignWorker.SERVITOR_ENGINE
+			+ "\tNO_COURSE_CREDIT_FOR_SCREENING\n";
+	}
 	record Proposal(String target, ComponentEstimate donor, String proof) { }
 
 	static Map<String, Proposal> amounts(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe recipe,
@@ -46,7 +60,14 @@ final class AcademyPreFit085
 
 	static boolean selected(String lane)
 	{
-		return lane != null && lane.startsWith("ACADEMY_GROUP_PASS_SEGMENT/1\t") && lane.endsWith("\t" + PIN + "\n");
+		return selection(lane) != null;
+	}
+
+	static String selection(String lane)
+	{
+		if (lane == null || !lane.startsWith("ACADEMY_GROUP_PASS_SEGMENT/1\t")) { return null; }
+		if (lane.endsWith("\t" + JOINT_PIN + "\n")) { return JOINT_PIN; }
+		return lane.endsWith("\t" + PIN + "\n") ? PIN : null;
 	}
 
 	static boolean compatible(double day, double night, double estimate)
@@ -55,14 +76,15 @@ final class AcademyPreFit085
 		return day == night && day > 0 && day < 1 && estimate > 0 && estimate < 1 && Math.abs(day - estimate) <= 1d / 24;
 	}
 
-	static Map<String, Proposal> read(Path bank, AcademyKnowledge knowledge) throws IOException
+	static Map<String, Proposal> read(Path bank, AcademyKnowledge knowledge, String pin) throws IOException
 	{
-		final String text = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(bank.resolve(PIN + ".pass.tsv")), 32768);
-		require(digest(text).equals(PIN) && text.startsWith(HEADER) && knowledge != null && knowledge.products(), "pinned pre-FIT pass");
+		final String header = header(boundary(pin));
+		final String text = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(bank.resolve(pin + ".pass.tsv")), 32768);
+		require(digest(text).equals(pin) && text.startsWith(header) && knowledge != null && knowledge.products(), "pinned pre-FIT pass");
 		final var rows = new HashMap<String, ComponentEstimate>();
 		knowledge.forEachComponent(row -> rows.put(digest(row.feature()), row));
 		final var proposals = new TreeMap<String, Proposal>();
-		for (String line : text.substring(HEADER.length()).lines().toList())
+		for (String line : text.substring(header.length()).lines().toList())
 		{
 			final var f = line.split("\t", -1);
 			final var objective = AcademyObjectivePlan.decode(f[2]);
@@ -80,7 +102,7 @@ final class AcademyPreFit085
 				require(usable(donor, target, probability) && fields[i].matches("[a-f0-9]{64}") && !fields[i].equals(objective.fixturePin()),
 					"independent stock roll and verified source");
 				final String child = AcademyAdaptivePlanner.discoveredComponent(objective, target);
-				require(proposals.putIfAbsent(child, new Proposal(target, donor, digest(PIN + "\n" + line + "\n" + target))) == null,
+				require(proposals.putIfAbsent(child, new Proposal(target, donor, digest(pin + "\n" + line + "\n" + target))) == null,
 					"one hypothesis per component");
 			}
 		}
