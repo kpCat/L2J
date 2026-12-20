@@ -153,7 +153,8 @@ public final class PhantomFarmSwimRoute
 				final var candidate = new Plan(legs);
 				final long millis = candidate.requiredMillis(0, speed);
 				final double score = wet.getLast().to().distanceTo(toward) + millis * speed / 1000;
-				if (millis <= availableMillis && score < bestScore && geometry.permitsCrossing(candidate))
+				if (millis <= availableMillis && score < bestScore && geometry.permitsCrossing(candidate)
+					&& canLeaveBank(wet.getLast().to(), toward, geometry, budget, interrupted))
 				{
 					best = candidate;
 					bestScore = score;
@@ -161,6 +162,23 @@ public final class PhantomFarmSwimRoute
 			}
 		}
 		return interrupted.getAsBoolean() ? null : best;
+	}
+
+	// The first dry cell may be an isolated rock. Require room to walk on the
+	// far bank before committing to a swim. Emergency egress remains unrestricted.
+	private static boolean canLeaveBank(PhantomNavigationPoint landing, PhantomNavigationPoint toward, Geometry geometry,
+		PhantomWalkCorridorPlanner.Budget budget, BooleanSupplier interrupted)
+	{
+		if (landing.equals(toward)) { return true; }
+		if (landing.distanceTo(toward) <= MOVE_LIMIT && budget.reserve(0, 1)
+			&& valid(new Leg(Kind.WALK_TO_SHORE, landing, toward), geometry)) { return true; }
+		for (var direction : DIRECTIONS)
+		{
+			if (interrupted.getAsBoolean() || !budget.reserve(0, 1)) { return false; }
+			final var step = geometry.ground(landing.x() + 4 * CELL * direction[0], landing.y() + 4 * CELL * direction[1], landing);
+			if (step != null && valid(new Leg(Kind.WALK_TO_SHORE, landing, step), geometry)) { return true; }
+		}
+		return false;
 	}
 
 	private static List<Leg> shoreRay(PhantomNavigationPoint entry, PhantomNavigationPoint origin, double angle, int span,

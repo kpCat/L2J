@@ -31,6 +31,11 @@ public final class PhantomFarmRouteRecoveryTest
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 1 && "--geo-farm089".equals(args[0]))
+		{
+			verifyFarmExits();
+			return;
+		}
 		if (args.length == 1 && "--offscreen-refusal011".equals(args[0]))
 		{
 			verifyOffscreenRefusal();
@@ -169,6 +174,54 @@ public final class PhantomFarmRouteRecoveryTest
 	}
 
 	/** Stock terrain comparison. There are no World Players or runtime PVE threats in this fixture. */
+	private static void verifyFarmExits() throws Exception
+	{
+		final var game = Path.of(".").toRealPath();
+		PhantomAssertions.assertTrue(game.getFileName().toString().startsWith("geo-") && Files.isRegularFile(game.getParent().resolve(".codex-owned.json")),
+			"Expected an isolated GeoData fixture.");
+		ServerConfig.DATAPACK_ROOT = game.toFile();
+		GeoEngineConfig.load();
+		final var backend = new L2jNavigationBackend();
+		final var policy = PhantomNavigationPolicy.productionDefaults();
+		final var navigation = new PhantomNavigationService(policy, backend, work -> { work.run(); return true; }, System::nanoTime, new PhantomMetrics());
+		PhantomAssertions.assertTrue(navigation.start(), "The isolated navigation owner must start.");
+		try
+		{
+			final var far = new PhantomNavigationPoint(-125620, 37399, 1176, 0);
+			int profile = 0;
+			for (var origin : List.of(new PhantomNavigationPoint(-120275, 40316, 1520, 0),
+				new PhantomNavigationPoint(-120272, 40311, 1528, 0), new PhantomNavigationPoint(-120490, 40242, 1440, 0)))
+			{
+				final var target = ++profile == 1 ? new PhantomNavigationPoint(-121558, 37934, 1416, 0) : far;
+				backend.canWalkDirect(origin, origin); // Load static geometry before starting the request clock.
+				final var budget = new NativeWalkBudget(origin, target, System.nanoTime(), 100, policy);
+				var current = origin;
+				for (int episode = 0; episode < 4 && !current.equals(target); episode++)
+				{
+					final long now = System.nanoTime();
+					final var request = new PhantomNavigationRequest(profile, current, target, now, now + policy.defaultRequestDeadlineNanos(), policy.maximumRouteDistance());
+					final var submission = navigation.submitSoloWalk(request, true, budget.visited(), Set.of());
+					final var result = submission.immediateResult() != null ? submission.immediateResult() : navigation.consume(submission.requestId()).orElseThrow();
+					final var route = result.route();
+					PhantomAssertions.assertTrue(route != null && budget.admit(route, System.nanoTime()), result.proof().diagnostic());
+					for (var step : route.waypoints())
+					{
+						PhantomAssertions.assertTrue(backend.canWalkDirect(current, step), "Unproven dry segment.");
+						current = step;
+					}
+					PhantomAssertions.assertTrue(budget.checkpoint(current, System.nanoTime()), "Repeated or invalid checkpoint.");
+				}
+				PhantomAssertions.assertEquals(target, current, "A checkpoint alone is not a complete route.");
+			}
+			System.out.println("PASS 3 farm exits on real GeoData");
+		}
+		finally
+		{
+			navigation.beginStop();
+			PhantomAssertions.assertTrue(navigation.finishStop(), "The isolated navigation owner must stop.");
+		}
+	}
+
 	private static void verifyGeoRecovery(PhantomNavigationPoint from, PhantomNavigationPoint target, boolean checkpointRequired) throws Exception
 	{
 		final var game = Path.of(".").toRealPath();

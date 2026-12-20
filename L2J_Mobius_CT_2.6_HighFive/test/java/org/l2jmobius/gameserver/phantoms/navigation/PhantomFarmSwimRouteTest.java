@@ -44,6 +44,8 @@ public final class PhantomFarmSwimRouteTest
 		check(PhantomFarmSwimRoute.plan(ORIGIN, DESTINATION, geometry, 50, 18_000, () -> false) == null, "budget reserves enough breath to exit");
 		check(PhantomFarmSwimRoute.plan(ORIGIN, DESTINATION, strip(false), 50, 60_000, () -> false) == null, "no known dry exit means no entry");
 		check(PhantomFarmSwimRoute.plan(ORIGIN, DESTINATION, strip(true, false), 50, 60_000, () -> false) == null, "a crossing with an unsafe landing must never be offered");
+		check(PhantomFarmSwimRoute.plan(ORIGIN, DESTINATION, strip(true, true, 944), 50, 60_000, () -> false) == null,
+			"An isolated dry cell with no onward walk is not a bank.");
 		check(PhantomFarmSwimRoute.plan(ORIGIN, DESTINATION, geometry, 50, 60_000, () -> true) == null, "cancelled search releases no crossing");
 		queue();
 		System.out.println("PASS shore crossing, breath reserve, blocked exit, typed queue and cancellation");
@@ -83,11 +85,16 @@ public final class PhantomFarmSwimRouteTest
 
 	private static PhantomFarmSwimRoute.Geometry strip(boolean safeExit, boolean permitsLanding)
 	{
+		return strip(safeExit, permitsLanding, 1500);
+	}
+
+	private static PhantomFarmSwimRoute.Geometry strip(boolean safeExit, boolean permitsLanding, int lastCell)
+	{
 		return new PhantomFarmSwimRoute.Geometry()
 		{
 			@Override public PhantomNavigationPoint ground(int x, int y, PhantomNavigationPoint surface)
 			{
-				return Math.abs(y) <= 8 && x >= 0 && x <= 1500 ? new PhantomNavigationPoint(x, y, 0, 0) : null;
+				return Math.abs(y) <= 8 && x >= 0 && x <= lastCell ? new PhantomNavigationPoint(x, y, 0, 0) : null;
 			}
 			@Override public int water(PhantomNavigationPoint point)
 			{

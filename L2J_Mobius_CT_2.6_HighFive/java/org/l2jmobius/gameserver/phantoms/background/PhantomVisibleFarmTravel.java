@@ -1512,7 +1512,8 @@ public final class PhantomVisibleFarmTravel implements PhantomMaterializationLif
 				journey.submittedSearch = probe;
 			}
 			final var stage = journey.plan != null && journey.plan.segmented() ? journey.plan.stages().get(journey.stageIndex) : null;
-			final var submission = journey.currentAnchorReturn && (!dryRecovery || journey.landedSwim) ? _navigation.submitSoloWalk(request, false, Set.of(), journey.attempt.blockedEdges)
+			// A confirmed landing is a checkpoint in the same bounded dry recovery.
+			final var submission = journey.currentAnchorReturn && !dryRecovery ? _navigation.submitSoloWalk(request, false, Set.of(), journey.attempt.blockedEdges)
 				: journey.nativeBudget != null ? _navigation.submitSoloWalk(request, true, journey.nativeBudget.visited, journey.attempt.blockedEdges)
 				: stage != null ? _navigation.submitItinerarySection(request, stage.points(), journey.attempt.blockedEdges)
 				: journey.exploring ? _navigation.submitCrossRegionWalk(request, journey.checkpoints, journey.attempt.blockedEdges)
@@ -2128,7 +2129,6 @@ public final class PhantomVisibleFarmTravel implements PhantomMaterializationLif
 				if (!journey.nativeBudget.crossedShore(swim.plan, arrivedAt, now))
 				{ return failSwim(profileId, journey, swim, "travel.swim_journey_budget"); }
 				journey.swim = null;
-				journey.landedSwim = true;
 				clearRoute(profileId, journey);
 				journey.attempt.phaseSince = journey.nativeBudget.episodeSince;
 				journey.phaseClosed = false;
@@ -2975,7 +2975,6 @@ public final class PhantomVisibleFarmTravel implements PhantomMaterializationLif
 		private boolean exploring;
 		private DryRecovery dryRecovery;
 		private SwimRecovery swim;
-		private boolean landedSwim;
 		private PhantomNavigationPoint recoveryReceipt;
 		private PhantomNavigationPoint returnLanding;
 		private int returnWaypoints;

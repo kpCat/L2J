@@ -236,6 +236,19 @@ public final class PhantomWalkCorridorPlanner
 				}
 				if (episodeVisited != null)
 				{
+					// A city exit may require several short turns before the first reachable
+					// checkpoint. Keep these direct-only edges inside the same bounded search.
+					for (int step = 0; step < 16; step++)
+					{
+						final double angle = step * Math.PI / 8;
+						for (int span = STRIDE / 4; span >= STRIDE / 8; span /= 2)
+						{
+							if (interrupted() != null) { return result(interrupted(), List.of()); }
+							final var point = _oracle.project(current.point.x() + (int) Math.round(span * Math.cos(angle)),
+								current.point.y() + (int) Math.round(span * Math.sin(angle)), current.point);
+							if (point != null && !point.equals(current.point) && !candidates.contains(point)) { candidates.add(point); }
+						}
+					}
 					// Factual checkpoints need not lie on the coarse grid. They are only
 					// candidate interiors: every connecting edge still needs a fresh oracle proof.
 					for (var checkpoint : episodeVisited.stream().filter(point -> point.instanceId() == current.point.instanceId() && !point.equals(current.point) && local(current.point, point))
@@ -264,6 +277,8 @@ public final class PhantomWalkCorridorPlanner
 					if (_oracle.direct(current.point, candidate)) { corridor = List.of(candidate); }
 					else
 					{
+						if (episodeVisited != null && !candidate.equals(request.destination()) && !episodeVisited.contains(candidate)
+							&& current.point.distanceTo(candidate) < STRIDE / 2) { continue; }
 						if (budget.queries >= MAX_QUERIES) { limited = true; continue; }
 						queries++; budget.queries++;
 						corridor = _oracle.path(current.point, candidate);
@@ -283,6 +298,7 @@ public final class PhantomWalkCorridorPlanner
 					{
 						if (budget.labels >= MAX_LABELS) { return result(Status.SEARCH_LIMIT, List.of()); }
 						add(candidate, distance, current, corridor);
+						if (episodeVisited != null && acceptableEndpoint(candidate)) { return result(Status.FOUND, points(best.get(candidate))); }
 					}
 				}
 			}
@@ -290,14 +306,17 @@ public final class PhantomWalkCorridorPlanner
 		}
 		private boolean acceptableEndpoint(PhantomNavigationPoint point)
 		{
-			return episodeVisited == null ? point.equals(request.destination()) : !point.equals(request.origin()) && local(request.origin(), point) && (point.equals(request.destination()) || !nearVisited(point, episodeVisited));
+			return episodeVisited == null ? point.equals(request.destination()) : !point.equals(request.origin()) && local(request.origin(), point)
+				&& (point.equals(request.destination()) || point.distanceTo(request.origin()) >= STRIDE / 2 && !nearVisited(point, episodeVisited));
 		}
 		private void add(PhantomNavigationPoint point, double distance, Label parent, List<PhantomNavigationPoint> corridor)
 		{
 			if (!best.containsKey(point)) { budget.nodes++; }
 			budget.labels++;
 			final double surface = episodeVisited == null ? 0 : 2d * Math.abs((long) point.z() - request.destination().z());
-			final var label = new Label(point, distance, distance + point.distanceTo(request.destination()) + surface, ++labels, parent, List.copyOf(corridor));
+			// Prefer progress out of a tight corner over expanding every nearby cell first.
+			final double cost = episodeVisited == null ? distance : distance * .25;
+			final var label = new Label(point, distance, cost + point.distanceTo(request.destination()) + surface, ++labels, parent, List.copyOf(corridor));
 			best.put(point, label); open.add(label);
 		}
 		private List<PhantomNavigationPoint> points(Label label)
