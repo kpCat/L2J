@@ -1194,13 +1194,14 @@ final class AcademyProgram070
 			final boolean component = state.equals("GROUP_PASS_EXHAUSTED");
 			final String boundary = pin(program.resolve("index.tsv"));
 			final boolean joint = component && AcademyPreFit085.JOINT_INDEX.equals(boundary);
-			final boolean early = component && (joint || AcademyPreFit085.INDEX.equals(boundary));
+			final boolean field = component && AcademyPreFit085.FIELD_INDEX.equals(boundary);
+			final boolean early = component && (field || joint || AcademyPreFit085.INDEX.equals(boundary));
 			final boolean completed = (component || state.equals("INITIAL_RESERVATIONS_EXHAUSTED")) && hash(active)
 				&& (early || boundary.equals(component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX));
 			if (retiredPreview || !completed && !state.equals("STOPPED")) { throw new IOException("ACADEMY_RELEASE_APPLY_STOP"); }
 			if (active.equals("-")) { return "-"; }
 			final String segment = AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "segment");
-			if (completed && (!segment.equals(joint ? "seg000036" : early ? "seg000034" : component ? "seg000031" : "seg000019") || !index(program).terminal().equals(
+			if (completed && (!segment.equals(field ? "seg000042" : joint ? "seg000036" : early ? "seg000034" : component ? "seg000031" : "seg000019") || !index(program).terminal().equals(
 				AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "verified"))))
 			{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }
 			if (!segmentName(segment)) { throw new IOException("ACADEMY_RELEASE_PARTIAL_SEGMENT"); }
@@ -1976,7 +1977,7 @@ final class AcademyProgram070
 		final var snapshot = index(program);
 		final boolean component = group.pin().equals(AcademyGroupPass072.COMPONENT);
 		final boolean early = AcademyPreFit085.known(group.pin());
-		final int start = group.pin().equals(AcademyPreFit085.JOINT_PIN) ? 36 : early ? 34 : component ? 31 : 19;
+		final int start = group.pin().equals(AcademyPreFit085.FIELD_PIN) ? 42 : group.pin().equals(AcademyPreFit085.JOINT_PIN) ? 36 : early ? 34 : component ? 31 : 19;
 		if (snapshot.last() < start || snapshot.last() == start && !pin(program.resolve("index.tsv")).equals(
 			early ? AcademyPreFit085.boundary(group.pin()) : component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX))
 		{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }

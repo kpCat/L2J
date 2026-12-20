@@ -729,7 +729,7 @@ public final class AcademyCampaign
 			{
 				plan.objectives().bindPreFit(AcademyProgram070.rollFitAdmissions(dir.getParent()), pass);
 				// The frozen pass fixes the issue order, including during historical replay.
-				if (pass.equals(AcademyPreFit085.JOINT_PIN)) { plan.objectives().enableJointPreFit(); }
+				if (AcademyPreFit085.joint(pass)) { plan.objectives().enableJointPreFit(); }
 			}
 		}
 		for (String entry : ledger.closed()) { apply(entry); }

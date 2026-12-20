@@ -35,7 +35,7 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 
 	static String selection(long ordinal)
 	{
-		return ordinal == 86 ? AcademyPreFit085.JOINT_PIN : ordinal == 85 ? AcademyPreFit085.PIN
+		return ordinal == 87 ? AcademyPreFit085.FIELD_PIN : ordinal == 86 ? AcademyPreFit085.JOINT_PIN : ordinal == 85 ? AcademyPreFit085.PIN
 			: ordinal == 83 || ordinal == 84 ? COMPONENT : PIN;
 	}
 
@@ -66,9 +66,10 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 	{
 		final boolean component = index.equals(AcademySupplementTransfer072.BOUNDARY);
 		final boolean joint = index.equals(AcademyPreFit085.JOINT_INDEX);
-		final boolean early = joint || index.equals(AcademyPreFit085.INDEX);
+		final boolean field = index.equals(AcademyPreFit085.FIELD_INDEX);
+		final boolean early = field || joint || index.equals(AcademyPreFit085.INDEX);
 		if (early) { require(engine.equals(AcademyCampaignWorker.SERVITOR_ENGINE)
-			&& PhantomCombatScenarioGenerator.digest(text).equals(joint ? AcademyPreFit085.JOINT_PIN : AcademyPreFit085.PIN),
+			&& PhantomCombatScenarioGenerator.digest(text).equals(field ? AcademyPreFit085.FIELD_PIN : joint ? AcademyPreFit085.JOINT_PIN : AcademyPreFit085.PIN),
 			"pre-FIT selection, engine and frozen donor proofs"); }
 		final String header = early ? AcademyPreFit085.header(index) : component ? AcademySupplementTransfer072.transferHeader(engine) : header(index, engine);
 		require(text.startsWith(header) && text.endsWith("\n") && !text.contains("\r"), "exact group pass boundary and engine");

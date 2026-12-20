@@ -19,12 +19,16 @@ final class AcademyPreFit085
 	static final String JOINT_INDEX = "d09ebfb1e26425a47a0aac0bc19af2d6ce09553728e81c82407d87d925b685f3";
 	static final String JOINT_PIN = "a7147cd4333110bc797d3a004b32be2bd2eeec1a667fa1b3642ce30dec913f80";
 
-	static boolean known(String pin) { return PIN.equals(pin) || JOINT_PIN.equals(pin); }
+	static final String FIELD_INDEX = "5a3e21c2f56f01cc51b02696ec600cb63c4a0f0b7b1d1066be3b5597708fd7c9";
+	static final String FIELD_PIN = "f18758d54ed51718d51cd09cef5732b4f4c40fcb8007a7ba25d00fbb08baf787";
+
+	static boolean joint(String pin) { return JOINT_PIN.equals(pin) || FIELD_PIN.equals(pin); }
+	static boolean known(String pin) { return PIN.equals(pin) || joint(pin); }
 
 	static String boundary(String pin) throws IOException
 	{
 		require(known(pin), "known pre-FIT selection");
-		return JOINT_PIN.equals(pin) ? JOINT_INDEX : INDEX;
+		return FIELD_PIN.equals(pin) ? FIELD_INDEX : JOINT_PIN.equals(pin) ? JOINT_INDEX : INDEX;
 	}
 
 	static String header(String index)
@@ -66,6 +70,7 @@ final class AcademyPreFit085
 	static String selection(String lane)
 	{
 		if (lane == null || !lane.startsWith("ACADEMY_GROUP_PASS_SEGMENT/1\t")) { return null; }
+		if (lane.endsWith("\t" + FIELD_PIN + "\n")) { return FIELD_PIN; }
 		if (lane.endsWith("\t" + JOINT_PIN + "\n")) { return JOINT_PIN; }
 		return lane.endsWith("\t" + PIN + "\n") ? PIN : null;
 	}
