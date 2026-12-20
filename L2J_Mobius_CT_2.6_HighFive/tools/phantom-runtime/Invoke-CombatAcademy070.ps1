@@ -1169,6 +1169,7 @@ function Confirm-BenchmarkQuiet071([switch]$LeasesHeld, [switch]$ReleaseRecovery
     if ($completed) {
         $snapshot = Read-Tsv (Join-Path $program 'progress.tsv')
         $boundary = if ($status.state -cne 'GROUP_PASS_EXHAUSTED') { 19 }
+            elseif ($snapshot['lastSegment'] -ceq '44') { 44 }
             elseif ($snapshot['lastSegment'] -ceq '42') { 42 }
             elseif ($snapshot['lastSegment'] -ceq '36') { 36 }
             elseif ($snapshot['lastSegment'] -ceq '34') { 34 } else { 31 }
@@ -1178,6 +1179,7 @@ function Confirm-BenchmarkQuiet071([switch]$LeasesHeld, [switch]$ReleaseRecovery
             ($boundary -eq 34 -and (Sha (Join-Path $program 'index.tsv')) -cne '318216597b7b18e75fce28823c4715aef0f68343c80ca4c423e0f9a425b5b96e') -or
             ($boundary -eq 36 -and (Sha (Join-Path $program 'index.tsv')) -cne 'd09ebfb1e26425a47a0aac0bc19af2d6ce09553728e81c82407d87d925b685f3') -or
             ($boundary -eq 42 -and (Sha (Join-Path $program 'index.tsv')) -cne '5a3e21c2f56f01cc51b02696ec600cb63c4a0f0b7b1d1066be3b5597708fd7c9') -or
+            ($boundary -eq 44 -and (Sha (Join-Path $program 'index.tsv')) -cne '047b115812a8ab1eed12d32ccc7189ca8cf1a49ed036510940a1b058c58f38fe') -or
             $snapshot['verifiedProof'] -cne $active.verified -or
             !(($snapshot['disposition'] -ceq $status.state -and $snapshot['nextShard'] -ceq '-1') -or
               ($snapshot['disposition'] -ceq 'READY_SEGMENT' -and $snapshot['groupTotal'] -and $snapshot['groupDone'] -ceq '0'))) {
@@ -2499,6 +2501,7 @@ function Render-FamilyProgress($State,$Now,$Jobs,$Plan,$Boundary,$Live,$History,
             if ($script:preFitPass) { $label = 'ЧЕТВЁРТЫЙ ПРОХОД · ПЕРЕНОС ОЦЕНОК ДО FIT · PvE' }
             if ($script:jointPass) { $label = 'ПЯТЫЙ ПРОХОД · СОВМЕСТНЫЕ ПРОВЕРКИ · PvE' }
             if ($script:fieldPass) { $label = 'ШЕСТОЙ ПРОХОД · СЦЕНЫ ПО БОЯМ ФАНТОМОВ · PvE' }
+            if ($script:actionPass) { $label = 'СЕДЬМОЙ ПРОХОД · УРОН И ВЫБОР ДЕЙСТВИЯ · PvE' }
             $phases = '<p>Цели обновляются после приёмки сегмента. Снимок семейств сделан перед проходом.</p>'
             $s = $Group.live
             if ($s) {
@@ -2842,7 +2845,8 @@ function Run-Supervisor($Launch) {
             $prepared.releaseSelection = $execution.selection
             $prepared.trainingRelease = $ready.release
             if ($execution.ordinal -in 75,76,77,78,79,80,81,82) { $prepared.courseWorkers = 8 }
-            $script:componentPass = $execution.ordinal -in 83,84,85,86,87
+            $script:actionPass = $execution.ordinal -eq 88
+            $script:componentPass = $execution.ordinal -in 83,84,85,86,87,88
             $script:preFitPass = $execution.ordinal -in 85,86,87
             $script:jointPass = $execution.ordinal -in 86,87
             $script:fieldPass = $execution.ordinal -eq 87
@@ -3066,6 +3070,7 @@ function Run-Supervisor($Launch) {
                 }
                 if ($family -and $script:familyProgress.complete -and $index['disposition'] -ceq 'GROUP_PASS_EXHAUSTED') {
                     $reason = if ($script:componentPass) { 'Проход с переносом механик окончен. Результаты сохранены.' } else { 'Групповой проход окончен. Результаты проверок сохранены.' }
+                    if ($script:actionPass) { $reason = 'Проверка урона и выбора действия окончена. Результаты сохранены.' }
                     Write-Progress 'GROUP_PASS_EXHAUSTED' $reason $segment $status $index $null $cpu $pauseCount
                     return
                 }
