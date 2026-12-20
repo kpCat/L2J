@@ -18,6 +18,7 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 	static final int LIMIT = 64;
 	static final String ACTION_INDEX = "047b115812a8ab1eed12d32ccc7189ca8cf1a49ed036510940a1b058c58f38fe";
 	static final String ACTION_PIN = "b0cdde988d4653fb422754bd0407e4771d71960acd770d427913280ebf11f693";
+	static final String SS_PIN = "77b29ea928b70d7f68d643ccd6aba02abb2fbba54044dcc25498c5d4530d174f";
 	static final String PREVIOUS = "e20385b229af815a510186d514bcd437b2f868525c26528ec11465773adb6730";
 	static final String PIN = "0b1767d19082054d326be64703dc89b47fa95d4b5f36a58345138b624d7ebe6e";
 	static final String COMPONENT = "d66c820b2cd2091bc4e733f5bf0350f53188a983dfbb6ec48e6b9710949c651a";
@@ -38,6 +39,7 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 	static String selection(long ordinal)
 	{
 		if (ordinal == 88) { return ACTION_PIN; }
+		if (ordinal == 89) { return SS_PIN; }
 		return ordinal == 87 ? AcademyPreFit085.FIELD_PIN : ordinal == 86 ? AcademyPreFit085.JOINT_PIN : ordinal == 85 ? AcademyPreFit085.PIN
 			: ordinal == 83 || ordinal == 84 ? COMPONENT : PIN;
 	}
@@ -52,10 +54,11 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 		final boolean component = selected.equals(COMPONENT);
 		final boolean early = AcademyPreFit085.known(selected);
 		final boolean action = selected.equals(ACTION_PIN);
-		require(early || component || action || selected.equals(PIN), "known pass");
+		final boolean ss = selected.equals(SS_PIN);
+		require(early || component || action || ss || selected.equals(PIN), "known pass");
 		final Path bank = AcademyCampaign.plain(program.resolve("admissions"));
 		final String text = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(bank.resolve(selected + ".pass.tsv")), 32768);
-		final var pass = parse(text, action ? ACTION_INDEX : early ? AcademyPreFit085.boundary(selected) : component ? AcademySupplementTransfer072.BOUNDARY : INDEX,
+		final var pass = parse(text, ss ? AcademySoulshot089.INDEX : action ? ACTION_INDEX : early ? AcademyPreFit085.boundary(selected) : component ? AcademySupplementTransfer072.BOUNDARY : INDEX,
 			AcademyCampaignWorker.SERVITOR_ENGINE);
 		require(pass.pin().equals(selected), "exact screened pass");
 		if (component)
@@ -70,6 +73,9 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 	{
 		final boolean component = index.equals(AcademySupplementTransfer072.BOUNDARY);
 		final boolean action = index.equals(ACTION_INDEX);
+		final boolean ss = index.equals(AcademySoulshot089.INDEX);
+		if (ss) { require(engine.equals(AcademyCampaignWorker.SERVITOR_ENGINE)
+			&& PhantomCombatScenarioGenerator.digest(text).equals(SS_PIN), "exact screened soulshot pass"); }
 		if (action) { require(engine.equals(AcademyCampaignWorker.SERVITOR_ENGINE)
 			&& PhantomCombatScenarioGenerator.digest(text).equals(ACTION_PIN), "exact screened damage and choice pass"); }
 		final boolean joint = index.equals(AcademyPreFit085.JOINT_INDEX);
@@ -87,7 +93,8 @@ record AcademyGroupPass072(String pin, Map<Integer, String> shards, Map<String, 
 		{
 			final String[] f = line.split("\t", -1);
 			require(f.length == 4 && f[0].matches("0|[1-9][0-9]{0,3}") && f[1].matches("[a-f0-9]{64}")
-				&& (action ? f[2].matches("[ec]b_(18|31)_[1-8]_[1-8]_0_0_(0_0|3_3)_22_sword@o11\\^[a-f0-9]{64}")
+				&& (ss ? f[2].equals(AcademySoulshot089.DRIVER) && f[3].equals("BASIC_SS")
+					: action ? f[2].matches("[ec]b_(18|31)_[1-8]_[1-8]_0_0_(0_0|3_3)_22_sword@o11\\^[a-f0-9]{64}")
 					&& f[3].equals(f[2].startsWith("eb") ? "BASIC" : "CHOICE")
 					: early ? f[2].matches("n-1_[0-9]+_[0-9]+_[0-9]+_0_0_0_0_22_[a-z]+@o11\\^[a-f0-9]{64}") && f[3].startsWith("K@0:0@")
 					: component ? f[2].matches("n-1_[0-9]+_[0-9]+_[0-9]+_0_0_0_0_22_[a-z]+@[op]11\\^[a-f0-9]{64}")

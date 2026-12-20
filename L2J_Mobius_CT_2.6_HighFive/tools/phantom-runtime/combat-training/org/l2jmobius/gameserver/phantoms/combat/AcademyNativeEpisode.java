@@ -654,8 +654,8 @@ public final class AcademyNativeEpisode
 				{ throw new AcademyActors.Unsupported("NATIVE_PRIOR_THREAT"); }
 			}
 			if (patient != null && !objective.effect().equals("BUFF")) { patient.setCurrentHp(.12 * patient.getMaxHp()); }
-			if (focal != target) { focal.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(focal, target)); }
-			enemy.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(enemy, focal));
+			AcademySoulshot089.face(focal, target, enemy);
+			if (AcademySoulshot089.DRIVER.equals(objective.id())) { AcademySoulshot089.charge(focal, enemy); }
 			initial = initialDigest(actors.left(), opponents, recipe.setup());
 			add("lessonOpeningNeed", patient == null ? enemy.getCurrentHp() + enemy.getCurrentCp()
 				: patient.getMaxRecoverableHp() - patient.getCurrentHp());

@@ -57,7 +57,8 @@ public final class AcademyInitialNativeLane072
 		Prepared groupPass(AcademyGroupPass072 pass) throws IOException
 		{
 			require(pass.pin().equals(AcademyGroupPass072.PIN) || pass.pin().equals(AcademyGroupPass072.COMPONENT)
-				|| pass.pin().equals(AcademyGroupPass072.ACTION_PIN) || AcademyPreFit085.known(pass.pin()), "exact screened selection");
+				|| pass.pin().equals(AcademyGroupPass072.ACTION_PIN) || pass.pin().equals(AcademyGroupPass072.SS_PIN)
+				|| AcademyPreFit085.known(pass.pin()), "exact screened selection");
 			for (String id : pass.targets().keySet())
 			{
 				require(lane.member(id).route() == Route.FAMILY, "only previously deferred native groups");

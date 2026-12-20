@@ -1196,13 +1196,14 @@ final class AcademyProgram070
 			final boolean joint = component && AcademyPreFit085.JOINT_INDEX.equals(boundary);
 			final boolean field = component && AcademyPreFit085.FIELD_INDEX.equals(boundary);
 			final boolean action = component && AcademyGroupPass072.ACTION_INDEX.equals(boundary);
-			final boolean early = component && (action || field || joint || AcademyPreFit085.INDEX.equals(boundary));
+			final boolean ss = component && AcademySoulshot089.INDEX.equals(boundary);
+			final boolean early = component && (ss || action || field || joint || AcademyPreFit085.INDEX.equals(boundary));
 			final boolean completed = (component || state.equals("INITIAL_RESERVATIONS_EXHAUSTED")) && hash(active)
 				&& (early || boundary.equals(component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX));
 			if (retiredPreview || !completed && !state.equals("STOPPED")) { throw new IOException("ACADEMY_RELEASE_APPLY_STOP"); }
 			if (active.equals("-")) { return "-"; }
 			final String segment = AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "segment");
-			if (completed && (!segment.equals(action ? "seg000044" : field ? "seg000042" : joint ? "seg000036" : early ? "seg000034" : component ? "seg000031" : "seg000019") || !index(program).terminal().equals(
+			if (completed && (!segment.equals(ss ? "seg000046" : action ? "seg000044" : field ? "seg000042" : joint ? "seg000036" : early ? "seg000034" : component ? "seg000031" : "seg000019") || !index(program).terminal().equals(
 				AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "verified"))))
 			{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }
 			if (!segmentName(segment)) { throw new IOException("ACADEMY_RELEASE_PARTIAL_SEGMENT"); }
@@ -1887,7 +1888,8 @@ final class AcademyProgram070
 		if (rollFit != null) { hashes.append(digest(rollFit)).append('\n'); }
 		final boolean group = initialLane != null && initialLane.startsWith("ACADEMY_GROUP_PASS_SEGMENT/1\t")
 			&& (initialLane.endsWith("\t" + AcademyGroupPass072.PIN + "\n") || initialLane.endsWith("\t" + AcademyGroupPass072.COMPONENT + "\n")
-				|| initialLane.endsWith("\t" + AcademyGroupPass072.ACTION_PIN + "\n") || AcademyPreFit085.selected(initialLane));
+				|| initialLane.endsWith("\t" + AcademyGroupPass072.ACTION_PIN + "\n")
+				|| initialLane.endsWith("\t" + AcademyGroupPass072.SS_PIN + "\n") || AcademyPreFit085.selected(initialLane));
 		return new CatalogueInputs(digest(hashes.toString()), rollFit, group);
 	}
 
@@ -1979,10 +1981,18 @@ final class AcademyProgram070
 		final boolean component = group.pin().equals(AcademyGroupPass072.COMPONENT);
 		final boolean early = AcademyPreFit085.known(group.pin());
 		final boolean action = group.pin().equals(AcademyGroupPass072.ACTION_PIN);
-		final int start = action ? 44 : group.pin().equals(AcademyPreFit085.FIELD_PIN) ? 42 : group.pin().equals(AcademyPreFit085.JOINT_PIN) ? 36 : early ? 34 : component ? 31 : 19;
+		final boolean ss = group.pin().equals(AcademyGroupPass072.SS_PIN);
+		final int start = ss ? 46 : action ? 44 : group.pin().equals(AcademyPreFit085.FIELD_PIN) ? 42 : group.pin().equals(AcademyPreFit085.JOINT_PIN) ? 36 : early ? 34 : component ? 31 : 19;
 		if (snapshot.last() < start || snapshot.last() == start && !pin(program.resolve("index.tsv")).equals(
-			action ? AcademyGroupPass072.ACTION_INDEX : early ? AcademyPreFit085.boundary(group.pin()) : component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX))
+			ss ? AcademySoulshot089.INDEX : action ? AcademyGroupPass072.ACTION_INDEX : early ? AcademyPreFit085.boundary(group.pin()) : component ? AcademySupplementTransfer072.BOUNDARY : AcademyGroupPass072.INDEX))
 		{ throw new IOException("ACADEMY_GROUP_PASS_BOUNDARY"); }
+		if (ss && snapshot.last() == start)
+		{
+			final Path base = program.resolve("baselines").resolve(snapshot.baseline());
+			if (!AcademySoulshot089.BASE.equals(pin(base)) || Files.readAllLines(base).stream()
+				.anyMatch(row -> row.startsWith("BASIC\t" + AcademySoulshot089.KEY + "\t")))
+			{ throw new IOException("ACADEMY_SS_BASELINE_OR_DUPLICATE"); }
+		}
 		for (var entry : group.shards().entrySet())
 		{
 			final int shard = entry.getKey();

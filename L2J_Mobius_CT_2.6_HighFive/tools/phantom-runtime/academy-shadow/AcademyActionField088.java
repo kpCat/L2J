@@ -51,16 +51,20 @@ public final class AcademyActionField088
 		return path;
 	}
 
-	private static void verify(Properties props, String runtime, String game) throws IOException
+	static final String FARM_ENGINE = "d36f48b6edaa558a4f7eeb5fd41961a8150bdefdf76f2797b75de633fc7738d8";
+	private final boolean soulshot;
+
+	private static void verify(Properties props, String runtime, String game, String window) throws IOException
 	{
 		if (!"GameServer".equals(props.getProperty("phantom.localplay.role")) || !runtime.matches("[0-9a-f]{64}")
 			|| !runtime.equals(props.getProperty("phantom.localplay.runtime")) || !Path.of(game).equals(Path.of(props.getProperty("user.dir")).toRealPath())
-			|| !AcademyKnowledge.enginePin().equals(AcademyShadowModel072.ENGINE)) { throw new IOException("Wrong Bartz"); }
+			|| !AcademyKnowledge.enginePin().equals(window.equals("soulshot") ? FARM_ENGINE : AcademyShadowModel072.ENGINE))
+		{ throw new IOException("Wrong Bartz"); }
 	}
 
 	public static void main(String[] args) throws Exception
 	{
-		if (args.length != 6 || !args[1].matches("[1-9][0-9]*")) { throw new IllegalArgumentException("dist pid startMillis runtime selection|blind seconds"); }
+		if (args.length != 6 || !args[1].matches("[1-9][0-9]*")) { throw new IllegalArgumentException("dist pid startMillis runtime selection|blind|soulshot seconds"); }
 		final Path dist = Path.of(args[0]).toRealPath();
 		final Path game = dist.resolve("game").toRealPath();
 		final Path agent = jar();
@@ -70,7 +74,7 @@ public final class AcademyActionField088
 		final var vm = VirtualMachine.attach(args[1]);
 		try
 		{
-			verify(vm.getSystemProperties(), args[3], game.toString());
+			verify(vm.getSystemProperties(), args[3], game.toString(), args[4]);
 			if (!process.isAlive()) { throw new IOException("Process exited"); }
 			vm.loadAgent(agent.toString(), String.join("\n", game.toString(), args[3], agent.toString(), args[4], args[5]));
 		}
@@ -80,9 +84,9 @@ public final class AcademyActionField088
 	public static synchronized void agentmain(String args, Instrumentation unused) throws Exception
 	{
 		final var f = args.split("\n", -1);
-		if (f.length != 5 || !f[3].matches("selection|blind") || !jar().equals(Path.of(f[2])) || running != null && running.isAlive())
+		if (f.length != 5 || !f[3].matches("selection|blind|soulshot") || !jar().equals(Path.of(f[2])) || running != null && running.isAlive())
 		{ throw new IOException("Field window binding"); }
-		verify(System.getProperties(), f[1], f[0]);
+		verify(System.getProperties(), f[1], f[0], f[3]);
 		final int seconds = Integer.parseInt(f[4]);
 		if (seconds < 60 || seconds > 1800) { throw new IOException("Window duration"); }
 		final Path root = jar().getParent();
@@ -90,7 +94,7 @@ public final class AcademyActionField088
 		final Path out = Files.createDirectory(root.resolve(f[3]));
 		running = new Thread(() ->
 		{
-			try { new AcademyActionField088().observe(out, seconds, frozen); }
+			try { new AcademyActionField088(f[3].equals("soulshot")).observe(out, seconds, frozen); }
 			catch (Exception | LinkageError error)
 			{
 				try { Files.writeString(out.resolve("failure.txt"), error.getClass().getName(), StandardOpenOption.CREATE_NEW); }
@@ -160,7 +164,7 @@ public final class AcademyActionField088
 			if (pending.size() >= 512 || fights.size() >= 8192 || prior != null && prior.target == target && now - prior.time < 4_000_000_000L)
 			{ dropped.incrementAndGet(); return; }
 			final long encounter = fights.computeIfAbsent(new Encounter(actor.getObjectId(), target.getObjectId()), ignored -> serial.incrementAndGet());
-			boolean study = actor.getLevel() <= 19 && weapon.getItemType().name().equals("SWORD") && weapon.getCrystalType().name().equals("NONE");
+			boolean study = (soulshot || actor.getLevel() <= 19) && weapon.getItemType().name().equals("SWORD") && weapon.getCrystalType().name().equals("NONE");
 			String context = study ? AcademyTactics.context(actor, target, false, null) : "CONTROL";
 			var shot = PlayerNativeEvidence.directShotMode(PlayerNativeEvidence.directShotFlags(actor.getActiveWeaponInstance()), false);
 			if (shot != DirectShot.NONE && shot != DirectShot.SS) { return; }
@@ -172,9 +176,14 @@ public final class AcademyActionField088
 			double probability = Math.clamp(Math.ceil(Formulas.physicalCriticalRate(actor, target)) / 1000d, 0, 1);
 			double stock = normal + (spike - normal) * probability;
 			if (!Double.isFinite(stock) || stock <= 0) { dropped.incrementAndGet(); return; }
+			// The tactical opening has a different denominator from the paid stock forecast.
+			// Measure both before the hit. Applying a tactical correction to stock would count SS twice.
+			double tactical = soulshot ? PhantomTacticalDecision.npcNormalDamage(actor, target, actor.getPAtk(target), Math.max(1, target.getPDef(actor))) : 0;
+			if (soulshot && (!Double.isFinite(tactical) || tactical <= 0)) { dropped.incrementAndGet(); return; }
 			final String features = encounter + "\t" + actor.getPlayerClass().getId() + "\t" + actor.getLevel()
 				+ "\t" + weapon.getId() + "\t" + shot + "\t" + target.getId() + "\t" + target.getLevel()
-				+ "\t" + context + "\t" + (study ? choice(actor, target) : "-") + "\t" + stock + "\t" + type + ":" + weapon.getCrystalType().name();
+				+ "\t" + context + "\t" + (study && !soulshot ? choice(actor, target) : "-") + "\t" + stock + "\t" + type + ":" + weapon.getCrystalType().name()
+				+ (soulshot ? "\t" + tactical : "");
 			pending.put(actor, new Swing(target, now, features));
 		}
 		catch (RuntimeException | LinkageError error) { failed = true; active = false; }
@@ -208,13 +217,13 @@ public final class AcademyActionField088
 		final Instant start = Instant.now();
 		try (var writer = Files.newBufferedWriter(rows, StandardOpenOption.CREATE_NEW))
 		{
-			writer.write(HEADER + "\n");
+			writer.write((soulshot ? HEADER.replace("\tlanded", "\ttactical\tlanded") : HEADER) + "\n");
 			try
 			{
 				subscriptions.add(global.addListener(new ConsumerEventListener(global, EventType.ON_CREATURE_ATTACK, (Consumer<OnCreatureAttack>) this::attack, this)));
 				subscriptions.add(global.addListener(new ConsumerEventListener(global, EventType.ON_CREATURE_DAMAGE_DEALT, (Consumer<OnCreatureDamageDealt>) this::damage, this)));
 				subscriptions.add(global.addListener(new ConsumerEventListener(global, EventType.ON_CREATURE_ATTACK_AVOID, (Consumer<OnCreatureAttackAvoid>) this::miss, this)));
-				subscriptions.add(global.addListener(new ConsumerEventListener(global, EventType.ON_CREATURE_SKILL_USE, (Consumer<OnCreatureSkillUse>) this::skill, this)));
+				if (!soulshot) { subscriptions.add(global.addListener(new ConsumerEventListener(global, EventType.ON_CREATURE_SKILL_USE, (Consumer<OnCreatureSkillUse>) this::skill, this))); }
 				final long since = System.nanoTime();
 				active = true;
 				while (active && System.nanoTime() - since < seconds * 1_000_000_000L && Files.notExists(out.resolve("STOP")))
@@ -240,5 +249,5 @@ public final class AcademyActionField088
 			+ PhantomSimCompatibility052.fileFingerprint(rows) + "\t" + (dropped.get() + pending.size()) + "\t" + uses.get() + "\n", StandardOpenOption.CREATE_NEW);
 	}
 
-	private AcademyActionField088() { }
+	private AcademyActionField088(boolean soulshot) { this.soulshot = soulshot; }
 }
