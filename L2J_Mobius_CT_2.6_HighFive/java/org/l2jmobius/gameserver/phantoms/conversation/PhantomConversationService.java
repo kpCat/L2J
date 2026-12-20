@@ -166,7 +166,15 @@ public final class PhantomConversationService implements DeliveryObserver, Phant
 	private static final int MAX_ATTEMPTS = 3;
 	private static final int TERMINAL_TOMBSTONES = 512;
 	private final PhantomConversationCatalog _catalog;
-	private final PhantomConversationStore _store;
+	public interface PersistencePort
+	{
+		Optional<StoredState> load(long profileId);
+		StoredState save(long profileId, long expectedRowVersion, ConversationState state);
+		boolean executionEnabled();
+		HandoffResult handoff(long profileId, long expectedRowVersion, ConversationState state, ExecutionEntry entry);
+	}
+
+	private final PersistencePort _store;
 	private final ContextPort _context;
 	private final PhantomSemanticUnderstandingService _semantic;
 	private final PhantomSocialService _social;
@@ -175,6 +183,7 @@ public final class PhantomConversationService implements DeliveryObserver, Phant
 	private final ChatObservationService _observation;
 	private final PhantomClanDirectiveIngressPort _directiveIngress;
 	private final PhantomHumanizedConversationService _humanized;
+	private PartySpeechDialogue _partySpeech;
 	private final PhaseObserver _phaseObserver;
 	private final ArrayBlockingQueue<IngressEvent> _ingress;
 	private final Object _lifecycle = new Object();
@@ -231,12 +240,12 @@ public final class PhantomConversationService implements DeliveryObserver, Phant
 		this(catalog, store, context, semantic, social, plans, identities, observation, phaseObserver, directiveIngress, null);
 	}
 
-	public PhantomConversationService(PhantomConversationCatalog catalog, PhantomConversationStore store, ContextPort context, PhantomSemanticUnderstandingService semantic, PhantomSocialService social, PhantomConversationPlanSink plans, PhantomIdentityLeaseRegistry identities, ChatObservationService observation, PhantomClanDirectiveIngressPort directiveIngress, PhantomHumanizedConversationService humanized)
+	public PhantomConversationService(PhantomConversationCatalog catalog, PersistencePort store, ContextPort context, PhantomSemanticUnderstandingService semantic, PhantomSocialService social, PhantomConversationPlanSink plans, PhantomIdentityLeaseRegistry identities, ChatObservationService observation, PhantomClanDirectiveIngressPort directiveIngress, PhantomHumanizedConversationService humanized)
 	{
 		this(catalog, store, context, semantic, social, plans, identities, observation, PhaseObserver.NONE, directiveIngress, humanized);
 	}
 
-	private PhantomConversationService(PhantomConversationCatalog catalog, PhantomConversationStore store, ContextPort context, PhantomSemanticUnderstandingService semantic, PhantomSocialService social, PhantomConversationPlanSink plans, PhantomIdentityLeaseRegistry identities, ChatObservationService observation, PhaseObserver phaseObserver, PhantomClanDirectiveIngressPort directiveIngress, PhantomHumanizedConversationService humanized)
+	private PhantomConversationService(PhantomConversationCatalog catalog, PersistencePort store, ContextPort context, PhantomSemanticUnderstandingService semantic, PhantomSocialService social, PhantomConversationPlanSink plans, PhantomIdentityLeaseRegistry identities, ChatObservationService observation, PhaseObserver phaseObserver, PhantomClanDirectiveIngressPort directiveIngress, PhantomHumanizedConversationService humanized)
 	{
 		_catalog = Objects.requireNonNull(catalog);
 		_store = Objects.requireNonNull(store);
@@ -260,6 +269,26 @@ public final class PhantomConversationService implements DeliveryObserver, Phant
 				return size() > _catalog.limits().cacheEntries();
 			}
 		};
+	}
+
+	public void installPartySpeech(PartySpeechDialogue dialogue)
+	{
+		synchronized (_lifecycle)
+		{
+			if ((_state != ServiceState.NEW) || (_partySpeech != null)) { throw new IllegalStateException("Party speech is startup-only"); }
+			_partySpeech = Objects.requireNonNull(dialogue);
+		}
+	}
+
+	PartySpeechDialogue.Turn claimSpeech(long owner, ExecutionEntry entry, long now)
+	{
+		if ((_state != ServiceState.RUNNING) || (_partySpeech == null) || (entry.channel() != ChatType.WHISPER)) { return null; }
+		final StoredState cached;
+		synchronized (_cache) { cached = _cache.get(owner); }
+		if (cached == null) { return null; }
+		final ConversationSession session = findSession(cached.state(), entry.channel(), entry.counterpart());
+		final var turn = _partySpeech.claim(owner, session, entry, now);
+		synchronized (_cache) { return ((_state == ServiceState.RUNNING) && (_cache.get(owner) == cached)) ? turn : null; }
 	}
 
 	public boolean start()
@@ -742,6 +771,21 @@ public final class PhantomConversationService implements DeliveryObserver, Phant
 	private StepResult humanizedStep(BatchWork work)
 	{
 		final SubjectRef subject = work._snapshot.speaker().namespace().equals("profile") ? SubjectRef.phantom(Long.parseLong(work._snapshot.speaker().key())) : SubjectRef.character(Integer.parseInt(work._snapshot.speaker().key()));
+		if ((_partySpeech != null) && (work._pending == null) && (work._descriptor.origin() == Origin.CLIENT_CHAT)
+			&& (work._descriptor.channel() == ChatType.WHISPER) && work._snapshot.speaker().namespace().equals("character.object")
+			&& work._descriptor.whisperTarget().equals(work._electedObservation.recipientName()) && work._snapshot.counterpart().equals(work._snapshot.speaker())
+			&& work._snapshot.speaker().key().equals(Integer.toString(work._descriptor.speakerObjectId())) && _store.executionEnabled())
+		{
+			final var request = new Request(work._electedProfile, work._snapshot.observerName(), subject, work._descriptor.origin(), ChatType.WHISPER,
+				work._election.text(), work._observationHash, work._nowMinute, work._snapshot.identity());
+			final var reply = _partySpeech.plan(request, work._snapshot.counterpart(), _semantic.normalizeConversation(request.text()), _humanized,
+				work._previousSession, work._dispatchId, work._nowMinute + _catalog.channel(ChatType.WHISPER).cooldownMinutes(), work._socialStyle.suppressAcknowledgement());
+			if (reply != null)
+			{
+				return StepResult.value(reply.plan() == null ? silent(work._electedProfile, work, work._snapshot, work._previousSession, work._nowMinute, "no_response.speech")
+					: new Planned(work._electedProfile, reply.session(), reply.plan(), work._observationHash, work._nowMinute));
+			}
+		}
 		final Decision decision = _humanized.plan(new Request(work._electedProfile, work._snapshot.observerName(), subject, work._descriptor.origin(), work._descriptor.channel(), work._election.text(), work._observationHash, work._nowMinute, work._snapshot.identity()));
 		final Planned planned;
 		if (!decision.eligible())
@@ -792,7 +836,8 @@ public final class PhantomConversationService implements DeliveryObserver, Phant
 			{
 				saved = _store.save(work._electedProfile, work._loaded == null ? -1 : work._loaded.rowVersion(), next);
 			}
-			cache(saved);
+			// Keep only the in-process receipt on the exact successful CAS. Eviction or reload forgets it.
+			cache(_partySpeech == null ? saved : new StoredState(saved.profileId(), saved.rowVersion(), next));
 			return StepResult.value(new SaveAttempt(false, saved, false, PersistenceStatus.SAVED));
 		}
 		catch (ConcurrentModificationException exception)

@@ -31,7 +31,7 @@ public final class PhantomConversationExecutionCodec
 	public static final int DECLARED_WORST_CASE_BYTES = 4076;
 	private static final int LEGACY_MAGIC = 0x43584531;
 	private static final int MAGIC = 0x43584532;
-	private static final List<String> ARGUMENT_KEYS = List.of("capability", "content", "item", "location", "npc", "party.role", "quantity", "response", "target.player", "topology.node");
+	private static final List<String> ARGUMENT_KEYS = List.of("capability", "content", "item", "location", "npc", "party.role", "quantity", "response", "target.player", "topology.node", "speech.guard");
 	private final PhantomConversationExecutionCatalog _catalog;
 
 	public PhantomConversationExecutionCodec(PhantomConversationExecutionCatalog catalog)

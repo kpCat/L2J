@@ -229,6 +229,18 @@ public final class PhantomHumanizedConversationService implements PhantomSchedul
 		return capabilityKey == null ? Optional.empty() : Optional.of(new SupportRequest(capabilityKey, match.topic(), match.act(), match.normalizedHash(), match.patternId()));
 	}
 
+	public record SpeechStyle(String voice, RelationshipBand band) { }
+
+	public Optional<SpeechStyle> speechStyle(Request request)
+	{
+		if (!_settings.enabled() || (request.origin() != Origin.CLIENT_CHAT) || (request.channel() != ChatType.WHISPER)
+			|| (request.speaker().kind() == SubjectKind.PHANTOM_PROFILE)) { return Optional.empty(); }
+		final var result = _social.snapshot(request.ownerProfileId(), request.speaker(), 0, request.nowMinute());
+		if ((result.value() == null) || ((result.status() != Status.READY) && (result.status() != Status.INITIALIZED))) { return Optional.empty(); }
+		final var social = result.value();
+		return Optional.of(new SpeechStyle(voice(social.personality().traits()), relationshipBand(social.relationship().relationship())));
+	}
+
 	public Decision plan(Request request)
 	{
 		Objects.requireNonNull(request);
@@ -439,6 +451,11 @@ public final class PhantomHumanizedConversationService implements PhantomSchedul
 
 	private static String personaKey(Map<String, Integer> traits, String interest)
 	{
+		return voice(traits) + '.' + interest.substring("interest.".length());
+	}
+
+	private static String voice(Map<String, Integer> traits)
+	{
 		final String voice;
 		if (traits.getOrDefault("empathy", 0) >= 6500)
 		{
@@ -456,7 +473,7 @@ public final class PhantomHumanizedConversationService implements PhantomSchedul
 		{
 			voice = "calm";
 		}
-		return voice + '.' + interest.substring("interest.".length());
+		return voice;
 	}
 
 	private static String socialEvent(String act)

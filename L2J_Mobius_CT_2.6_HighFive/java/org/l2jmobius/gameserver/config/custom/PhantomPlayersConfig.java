@@ -143,6 +143,8 @@ public final class PhantomPlayersConfig
 			final Boolean matureConversation = strictOptionalBoolean(config.getValue("EnablePhantomMatureConversation"), DEFAULT_MATURE_CONVERSATION);
 			// Startup-only opt-in; old owner profiles without this key retain the exact v3 path.
 			final Boolean semanticV4 = strictOptionalBoolean(config.getValue("EnablePhantomSemanticV4"), false);
+			// Optional, startup-only. No change to v3 or PWV4 when absent or malformed.
+			final Boolean partySpeech = strictOptionalBoolean(config.getValue("EnablePhantomPartySpeech"), false);
 			final Integer starterShotLifetimeLimit = strictInteger(config.getValue("PhantomStarterShotLifetimeLimit"), 0, 5000, 0);
 			if (starterShotLifetimeLimit == null) { return Settings.disabled(); }
 			final PartySeekingSettings partySeeking = readPartySeeking(path);
@@ -155,7 +157,7 @@ public final class PhantomPlayersConfig
 				return Settings.disabled();
 			}
 			final boolean diagnosticsEnabled = enabled && strictBoolean(config.getValue("EnablePhantomDiagnostics"));
-			final ConversationSettings conversation = new ConversationSettings(humanizedConversation, customConversationPack, conversationRegister, conversationProfanity, conversationVariation, matureConversation, Boolean.TRUE.equals(semanticV4));
+			final ConversationSettings conversation = new ConversationSettings(humanizedConversation, customConversationPack, conversationRegister, conversationProfanity, conversationVariation, matureConversation, Boolean.TRUE.equals(semanticV4), Boolean.TRUE.equals(partySpeech));
 			return new Settings(true, diagnosticsEnabled, maximumMaterialized, maximumScheduled, pulseMillis, profilesPerPulse, populationTarget, populationActiveTarget, populationCreationInFlight, populationBoundariesPerPulse, partyOperationsPerPulse, socialCacheProfiles, populationTimeZone, ecologyEnabled, ecologyPreset, ecologyWorldAgeDays, ecologyArchiveLimit, conversation, burstSlots, starterShotLifetimeLimit, partySeeking);
 		}
 		catch (IOException | RuntimeException e)
@@ -194,7 +196,7 @@ public final class PhantomPlayersConfig
 		HIGH
 	}
 
-	public record ConversationSettings(boolean humanizedEnabled, boolean customPackEnabled, ConversationRegister register, ConversationProfanity profanity, ConversationVariation variation, boolean matureEnabled, boolean semanticV4Enabled)
+	public record ConversationSettings(boolean humanizedEnabled, boolean customPackEnabled, ConversationRegister register, ConversationProfanity profanity, ConversationVariation variation, boolean matureEnabled, boolean semanticV4Enabled, boolean partySpeechEnabled)
 	{
 		public ConversationSettings
 		{
@@ -203,6 +205,12 @@ public final class PhantomPlayersConfig
 			Objects.requireNonNull(variation);
 			matureEnabled = humanizedEnabled && matureEnabled;
 			semanticV4Enabled = humanizedEnabled && semanticV4Enabled;
+			partySpeechEnabled = humanizedEnabled && partySpeechEnabled;
+		}
+
+		public ConversationSettings(boolean humanizedEnabled, boolean customPackEnabled, ConversationRegister register, ConversationProfanity profanity, ConversationVariation variation, boolean matureEnabled, boolean semanticV4Enabled)
+		{
+			this(humanizedEnabled, customPackEnabled, register, profanity, variation, matureEnabled, semanticV4Enabled, false);
 		}
 
 		public ConversationSettings(boolean humanizedEnabled, boolean customPackEnabled, ConversationRegister register, ConversationProfanity profanity, ConversationVariation variation, boolean matureEnabled)

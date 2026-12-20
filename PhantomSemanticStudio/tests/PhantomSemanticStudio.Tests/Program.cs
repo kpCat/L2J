@@ -23,6 +23,8 @@ internal static partial class Program
 
     private static async Task<int> Run(string[] args)
     {
+        if (args is ["--PHANTOM-PROCEDURAL-SPEECH-074", var root, var sample])
+            return await ProceduralSpeech074(root, sample);
         if (OperatingSystem.IsWindows() && args.Length is 1 or 2 && args[0] == "--openai-campaign-controls")
             return OpenAiCampaignControls(args.Length == 2 ? args[1] : null);
         if (args is ["--openai-campaign"])

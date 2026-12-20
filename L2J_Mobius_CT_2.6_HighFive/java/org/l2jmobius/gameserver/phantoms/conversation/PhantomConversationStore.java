@@ -11,7 +11,7 @@ import org.l2jmobius.gameserver.phantoms.profile.PhantomProfileComponent;
 import org.l2jmobius.gameserver.phantoms.profile.PhantomProfileRepository;
 
 /** Optimistic conversation.state adapter over the profile component table. */
-public final class PhantomConversationStore
+public final class PhantomConversationStore implements PhantomConversationService.PersistencePort
 {
 	public record StoredState(long profileId, long rowVersion, ConversationState state)
 	{

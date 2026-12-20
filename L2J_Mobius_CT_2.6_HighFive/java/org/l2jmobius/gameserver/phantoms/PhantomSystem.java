@@ -101,6 +101,9 @@ import org.l2jmobius.gameserver.phantoms.conversation.PhantomConversationExecuti
 import org.l2jmobius.gameserver.phantoms.conversation.PhantomConversationGoalRuntimePort;
 import org.l2jmobius.gameserver.phantoms.conversation.PhantomPvpConversationBridge;
 import org.l2jmobius.gameserver.phantoms.conversation.PhantomConversationPlanSink;
+import org.l2jmobius.gameserver.phantoms.conversation.PartySpeechDialogue;
+import org.l2jmobius.gameserver.phantoms.conversation.PartySpeechFacts;
+import org.l2jmobius.gameserver.phantoms.conversation.PartySpeechPack;
 import org.l2jmobius.gameserver.phantoms.conversation.PhantomConversationService;
 import org.l2jmobius.gameserver.phantoms.conversation.PhantomConversationStore;
 import org.l2jmobius.gameserver.phantoms.conversation.humanized.PhantomHumanizedCatalog;
@@ -1001,6 +1004,11 @@ public final class PhantomSystem
 				}
 				_conversationService = new PhantomConversationService(conversationCatalog, new PhantomConversationStore(productionProfiles, conversationExecutionStore), new L2jPhantomConversationContextPort(_materializationService, _topologyService.query()), _semanticUnderstandingService, _socialService, conversationExecutionSignal, PhantomIdentityLeaseRegistry.getInstance(), ChatObservationService.getInstance(), _clanDirectiveService, humanizedConversation);
 				_conversationExecutionService = new PhantomConversationExecutionService(conversationExecutionCatalog, conversationExecutionStore, productionGoals, new L2jPhantomConversationExecutionPort(conversationExecutionCatalog, _gameKnowledgeService, _topologyService.query(), _partyCoordinator, _materializationService, ChatObservationService.getInstance(), riftService, _farmingService, _combatService, _socialService, partySupportPolicy), conversationGoalRuntime);
+				PartySpeechPack.open(_settings.conversation().partySpeechEnabled(), new File(ServerConfig.DATAPACK_ROOT, "data/phantoms/conversation/speech/party.pws").toPath()).ifPresent(pack ->
+				{
+					_conversationService.installPartySpeech(new PartySpeechDialogue(pack, new PhantomPartyRoleMatcher(partyRoleCatalog), PartySpeechFacts.live(_materializationService, partyBackend)));
+					_conversationExecutionService.installSpeechOwner(_conversationService);
+				});
 				conversationExecutionSignal.install(_conversationExecutionService);
 				if (!_conversationExecutionService.start())
 				{

@@ -20,6 +20,10 @@ public sealed record OpenAiTariff(string Model, decimal InputUsd, decimal Cached
 
     public static OpenAiTariff? Known(string model) => model switch
     {
+        SpeechRequest.Sol => new(model, 2m, .10m, 10m, 2.50m, 5m, new(2026, 12, 20),
+            "https://developers.openai.com/api/docs/models/gpt-6.2-sol"),
+        SpeechRequest.Astra => new(model, 8m, .40m, 40m, 10m, 20m, new(2026, 12, 20),
+            "https://developers.openai.com/api/docs/models/gpt-6.3-astra"),
         SuggestedModel => new(model, 1m, .05m, 5m, 1.25m, 2.50m, new(2026, 11, 20),
             "https://developers.openai.com/api/docs/models/gpt-6.1-terra"),
         "gpt-4.1-mini" or "gpt-4.1-mini-2025-04-14" => new(model, .40m, .10m, 1.60m, .40m, .40m, new(2026, 11, 20),
@@ -101,14 +105,16 @@ public sealed class OpenAiResponsesClient : IDisposable
     internal static bool HasSecret(string candidate, string key) => candidate.Contains(key, StringComparison.Ordinal)
         || SecretPattern.IsMatch(candidate);
 
-    internal static OpenAiPost Prepare(string model, string instructions, string input, int maxOutput, object? schema)
+    internal static OpenAiPost Prepare(string model, string instructions, string input, int maxOutput, object? schema, string? effort = null)
     {
         ValidateModel(model);
+        if (model is SpeechRequest.Sol or SpeechRequest.Astra || effort != null)
+            V4Rules.Require(SpeechRequest.Efforts(model).Contains(effort), "OPENAI_REASONING_REQUIRED");
         V4Rules.Require(maxOutput is >= 128 and <= 8192, "OPENAI_OUTPUT_LIMIT");
         var body = JsonSerializer.SerializeToUtf8Bytes(new
         {
             model, instructions, input, max_output_tokens = maxOutput, store = false, service_tier = OpenAiTariff.Tier,
-            reasoning = model.StartsWith("gpt-6", StringComparison.Ordinal) ? new { effort = "none" } : null,
+            reasoning = model.StartsWith("gpt-6", StringComparison.Ordinal) ? new { effort = effort ?? "none" } : null,
             text = schema == null ? null : new { format = new { type = "json_schema", name = "semantic_replicas", strict = true, schema } }
         }, new JsonSerializerOptions(PromptProfiles.CompactJson) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
         V4Rules.Require(body.Length <= 32768, "OPENAI_INPUT_LIMIT");

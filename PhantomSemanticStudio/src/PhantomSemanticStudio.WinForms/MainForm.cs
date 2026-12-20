@@ -142,6 +142,14 @@ public partial class MainForm : Form
         btnOpenAiCampaign.Enabled = cmbCampaignProvider.SelectedIndex == 1;
     }
 
+    private void Speech_Click(object? sender, EventArgs e)
+    {
+        if (!ready || busy || promptLab.Busy || batchRunning) return;
+        using var form = new PartySpeechForm();
+        form.SetWorkspace(Store);
+        form.ShowDialog(this);
+    }
+
     private void OpenAiCampaign_Click(object? sender, EventArgs e)
     {
         if (!ready || busy || promptLab.Busy || batchRunning || cmbCampaignProvider.SelectedIndex != 1) return;

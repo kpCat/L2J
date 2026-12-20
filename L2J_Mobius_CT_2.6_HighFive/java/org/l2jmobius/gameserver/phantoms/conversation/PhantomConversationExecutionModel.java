@@ -137,7 +137,9 @@ public final class PhantomConversationExecutionModel
 			{
 				throw new IllegalArgumentException("ARGUMENT_CAPACITY_REACHED");
 			}
-			final List<Argument> arguments = proposal == null ? List.of() : proposal.slots().stream().map(PhantomConversationExecutionModel::argument).sorted().toList();
+			final boolean speech = (proposal == null) && plan.evidence().stream().anyMatch(item -> item.key().equals("speech.generation"));
+			final List<Argument> arguments = speech ? List.of(new Argument("speech.guard", "v1")) :
+				proposal == null ? List.of() : proposal.slots().stream().map(PhantomConversationExecutionModel::argument).sorted().toList();
 			final String canonical = plan.ownerProfileId() + "|" + plan.dispatchId() + "|" + plan.observationHash() + "|" + plan.semanticResultHash() + "|" + plan.channel() + "|" + plan.counterpart().reference().namespace() + ':' + plan.counterpart().reference().key() + "|" + plan.responseAct() + "|" + plan.style() + "|" + plan.deliveryPolicy() + "|" + (proposal == null ? "none" : proposal.proposalKey() + '|' + proposal.semanticResultHash());
 			final OutboundState outbound = (proposal != null) && (plan.deliveryPolicy() == DeliveryPolicy.SUPPRESS_ACK) && !QUERY_PROPOSALS.contains(proposal.proposalKey()) ? OutboundState.SUPPRESSED : OutboundState.PREPARED;
 			return new ExecutionEntry(PhantomConversationModel.sha256(canonical), plan.observationHash(), plan.channel(), plan.counterpart().reference(), plan.responseAct(), plan.style(), plan.renderedText(), proposal == null ? null : proposal.proposalKey(), proposal == null ? null : proposal.target(), arguments, null, proposal == null ? Math.max(0, plan.cooldownUntilMinute() - 1) : proposal.createdMinute(), proposal == null ? Math.max(1, plan.cooldownUntilMinute() + 60) : proposal.expiryMinute(), outbound, proposal == null ? ActionState.NONE : ActionState.PREPARED, 0, 0, "execution.prepared", 0, 0, -1);

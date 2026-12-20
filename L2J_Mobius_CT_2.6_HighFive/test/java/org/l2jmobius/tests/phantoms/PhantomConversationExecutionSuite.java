@@ -119,6 +119,8 @@ public final class PhantomConversationExecutionSuite implements PhantomTestSuite
 		final long expectedSeed = _mode == Mode.RUNTIME_SYNC_GOAL030_CP2 ? 30003024L : SEED;
 		PhantomAssertions.assertEquals(expectedSeed, context.seed(), "Checkpoint 2 execution suite used the wrong seed.");
 		_catalog = PhantomConversationExecutionCatalog.load(Path.of("data/phantoms/conversation/high-five-ru-conversation-execution-v1.xml"));
+		// Catalog and codec cases exercise only immutable policy files and in-memory records.
+		if (_mode == Mode.CATALOG_CODEC) { return; }
 		final String config = System.getProperty("phantom.test.config");
 		if ((config == null) || config.isBlank())
 		{
@@ -139,6 +141,7 @@ public final class PhantomConversationExecutionSuite implements PhantomTestSuite
 	@Override
 	public void afterAll(PhantomTestContext context) throws Exception
 	{
+		if (_mode == Mode.CATALOG_CODEC) { return; }
 		try
 		{
 			if (DatabaseFactory.isInitialized())

@@ -153,6 +153,19 @@ public final class PhantomSemanticUnderstandingService
 		return true;
 	}
 
+	/** Same immutable generation and lexical aliases as the functional parser. */
+	public NormalizedText normalizeConversation(String text)
+	{
+		final PhantomSemanticPack pack;
+		synchronized (_monitor)
+		{
+			if ((_state != State.RUNNING) || _stopping || (_pack == null)) { return null; }
+			pack = _pack;
+		}
+		try { return PhantomSemanticNormalizer.normalize(text, pack); }
+		catch (PhantomSemanticNormalizer.Rejection rejected) { return null; }
+	}
+
 	public UnderstandingResult understand(String input, InputContext context)
 	{
 		Objects.requireNonNull(context, "Semantic input context must not be null.");

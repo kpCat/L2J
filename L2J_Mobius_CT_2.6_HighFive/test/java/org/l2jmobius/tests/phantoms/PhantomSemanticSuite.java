@@ -598,7 +598,7 @@ public final class PhantomSemanticSuite implements PhantomTestSuite
 		PhantomAssertions.assertThrows(IllegalArgumentException.class, () -> PhantomSemanticPack.load(path, corpus, authority), "Invalid semantic pack was accepted: " + name);
 	}
 
-	private static Authority authority()
+	static Authority authority()
 	{
 		return PhantomSemanticGrounding.fixed(HASHES, authorityReferences());
 	}

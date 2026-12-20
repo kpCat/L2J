@@ -134,6 +134,7 @@ public final class PhantomConversationExecutionService implements PhantomSchedul
 	private final LongAdder _failures = new LongAdder();
 	private final LongAccumulator _maximumOperationsPerPulse = new LongAccumulator(Long::max, 0);
 	private volatile State _state = State.NEW;
+	private PhantomConversationService _speechOwner;
 	private volatile boolean _recoveryDone;
 	private volatile long _recoveryCursor;
 	private List<StoredExecution> _recoveryPage = List.of();
@@ -167,6 +168,12 @@ public final class PhantomConversationExecutionService implements PhantomSchedul
 		_clock = Objects.requireNonNull(clock);
 		_phaseObserver = Objects.requireNonNull(phaseObserver);
 		_ready = new ArrayBlockingQueue<>(catalog.limits().executionQueue());
+	}
+
+	public void installSpeechOwner(PhantomConversationService owner)
+	{
+		if ((_state != State.NEW) || (_speechOwner != null)) { throw new IllegalStateException("Speech owner is startup-only"); }
+		_speechOwner = Objects.requireNonNull(owner);
 	}
 
 	public boolean start()
@@ -841,6 +848,17 @@ public final class PhantomConversationExecutionService implements PhantomSchedul
 		return new PhantomGoal(goal.goalId(), goal.goalType(), goal.status(), goal.subject(), goal.target(), goal.requiredAmount(), goal.currentAmount(), goal.acquisitionMethod(), goal.validSources(), goal.selectedAnchor(), goal.purposeKey(), goal.priority(), goal.riskBudget(), goal.expenseBudget(), goal.deadlineEpochMillis(), goal.constraints(), goal.reasonKey(), revision, goal.payloadText());
 	}
 
+	public static PhantomConversationExecutionPort.OutboundResult dispatchChecked(PhantomConversationService owner, long profile, ExecutionEntry entry,
+		long minute, java.util.function.BiFunction<Long, ExecutionEntry, PhantomConversationExecutionPort.OutboundResult> outbound)
+	{
+		if (entry.arguments().stream().noneMatch(a -> a.key().equals("speech.guard"))) { return outbound.apply(profile, entry); }
+		final var turn = owner == null ? null : owner.claimSpeech(profile, entry, minute);
+		if (turn == null) { return new PhantomConversationExecutionPort.OutboundResult(ResultStatus.STALE, 0); }
+		final var result = outbound.apply(profile, entry);
+		if ((result.status() == ResultStatus.COMPLETED) && result.expectedCounterpartDelivered()) { turn.confirm(); }
+		return result;
+	}
+
 	private boolean dispatch(StoredExecution stored, ExecutionEntry entry)
 	{
 		if (remainingBudget() < 3)
@@ -861,7 +879,7 @@ public final class PhantomConversationExecutionService implements PhantomSchedul
 		try
 		{
 			spend(Phase.OUTBOUND_DISPATCH, stored.profileId());
-			final var result = _port.dispatch(stored.profileId(), dispatching);
+			final var result = dispatchChecked(_speechOwner, stored.profileId(), dispatching, now(), _port::dispatch);
 			_outboundDispatches.increment();
 			final boolean sent = (result.status() == ResultStatus.COMPLETED) && result.expectedCounterpartDelivered();
 			final boolean uncertain = (result.status() == ResultStatus.UNCERTAIN) || ((result.deliveries() > 0) && !result.expectedCounterpartDelivered());

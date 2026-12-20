@@ -191,6 +191,7 @@ partial class MainForm
             lblCampaignProvider = new System.Windows.Forms.Label();
             cmbCampaignProvider = new System.Windows.Forms.ComboBox();
             btnOpenAiCampaign = new System.Windows.Forms.Button();
+            btnSpeech = new System.Windows.Forms.Button();
             btnDialogueLab = new System.Windows.Forms.Button();
             txtSettingsResult = new System.Windows.Forms.TextBox();
             ((System.ComponentModel.ISupportInitialize)nudCount).BeginInit();
@@ -1290,6 +1291,11 @@ partial class MainForm
             btnOpenAiCampaign.UseVisualStyleBackColor = true;
             btnOpenAiCampaign.Enabled = false;
             btnOpenAiCampaign.Click += OpenAiCampaign_Click;
+            btnSpeech.Name = "btnSpeech";
+            btnSpeech.Location = new System.Drawing.Point(1088, 548);
+            btnSpeech.Size = new System.Drawing.Size(138, 36);
+            btnSpeech.Text = "Речь пати…";
+            btnSpeech.Click += Speech_Click;
             btnDialogueLab.Name = "btnDialogueLab";
             btnDialogueLab.Location = new System.Drawing.Point(910, 601);
             btnDialogueLab.Size = new System.Drawing.Size(316, 40);
@@ -1481,6 +1487,7 @@ partial class MainForm
             contentSettings.Controls.Add(lblCampaignProvider);
             contentSettings.Controls.Add(cmbCampaignProvider);
             contentSettings.Controls.Add(btnOpenAiCampaign);
+            contentSettings.Controls.Add(btnSpeech);
             contentSettings.Controls.Add(txtSettingsResult);
             layoutGenerate.Controls.Add(contentGenerate, 0, 0);
             tabGenerate.Controls.Add(layoutGenerate);
@@ -1765,6 +1772,7 @@ partial class MainForm
     private System.Windows.Forms.Label lblCampaignProvider = null!;
     private System.Windows.Forms.ComboBox cmbCampaignProvider = null!;
     private System.Windows.Forms.Button btnOpenAiCampaign = null!;
+    private System.Windows.Forms.Button btnSpeech = null!;
     private System.Windows.Forms.Button btnV4Import = null!;
     private System.Windows.Forms.Button btnDialogueLab = null!;
     private System.Windows.Forms.TextBox txtSettingsResult = null!;

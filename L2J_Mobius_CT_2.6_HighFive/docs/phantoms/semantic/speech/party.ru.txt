@@ -1,0 +1,34 @@
+PWS/1
+role|heal|хил|хила|биш,бишем,бишоп,бишопом,хил,хилом,хилер,хилером,ее,ше
+role|damage|дд|дд|хавк,хавком,лучник,маг,дд,дамагер,дест,тир,глад
+role|tank|танк|танка|танк,танком,пал,паладин,тк,шк
+part|need.one|NEED|any|any|нужен {nom}|editor
+part|need.two|NEED|any|any|ищем {acc}|editor
+part|need.three|NEED|any|any|нам бы {acc}|editor
+part|ask.fast|ASK|direct|any|Кем? {need}|editor
+part|ask.fair|ASK|calm|any|А ты кем идёшь? {need}|editor
+part|ask.open|ASK|open|any|На ком бегаешь? {need}|editor
+part|ask.kind|ASK|empathetic|any|Подскажи, ты кем играешь? {need}|editor
+part|ask.friend|ASK|any|friend|А ты сегодня на ком? {need}|editor
+part|ask.base|ASK|any|any|Ты кем? {need}|editor
+part|ask.more|ASK|any|any|А что за профа? {need}|editor
+part|spots.base|SPOTS|any|any|Есть {places}. Ты кем?|editor
+part|spots.more|SPOTS|any|any|У нас ещё {places}. А ты кем идёшь?|editor
+part|fit.fast|FIT|direct|any|По роли ок. Сейчас можешь?|editor
+part|fit.kind|FIT|empathetic|any|Как раз кстати. Тебе удобно сейчас?|editor
+part|fit.open|FIT|open|any|О, по роли в самый раз! Ты уже на месте?|editor
+part|fit.friend|FIT|any|friend|О, то, что надо! Ты далеко от кат?|editor
+part|fit.base|FIT|any|any|По роли подходишь. Можешь сейчас?|editor
+part|fit.more|FIT|any|any|О, как раз! Ты где сейчас?|editor
+part|deny.fast|REFUSE|direct|any|Не, {need}|editor
+part|deny.kind|REFUSE|empathetic|any|Извини, сейчас {need}. Может, в другой раз?|editor
+part|deny.base|REFUSE|any|any|Сорри, {need}|editor
+part|deny.more|REFUSE|any|any|Не получится, {need}|editor
+part|full.base|FULL|any|any|Уже фул, сорри|editor
+part|full.more|FULL|any|any|Всё, мест нет|editor
+part|doubt.base|DOUBT|any|any|Так ты в итоге кем пойдёшь?|editor
+part|doubt.more|DOUBT|any|any|А кем точно сможешь зайти?|editor
+part|clarify.base|CLARIFY|any|any|А сам ты кем?|editor
+part|clarify.more|CLARIFY|any|any|А ты на ком играешь?|editor
+part|unknown.base|UNKNOWN|any|any|Насчёт кат пока не скажу|editor
+part|unknown.more|UNKNOWN|any|any|В каты? Пока не знаю|editor

@@ -108,8 +108,14 @@ public final class PhantomConversationModel
 		}
 	}
 
-	public record ConversationSession(ChatType channel, PhantomDomainRef counterpart, long lastObservedMinute, long cooldownUntilMinute, String previousIntent, List<SlotValue> previousSlots, PendingClarification pending, String lastResponseActHash, String lastStyleHash, String lastProposalHash) implements Comparable<ConversationSession>
+	public record ConversationSession(ChatType channel, PhantomDomainRef counterpart, long lastObservedMinute, long cooldownUntilMinute, String previousIntent, List<SlotValue> previousSlots, PendingClarification pending, String lastResponseActHash, String lastStyleHash, String lastProposalHash, PartySpeechDialogue.Turn speech) implements Comparable<ConversationSession>
 	{
+		// This receipt is process-local. Legacy state bytes deliberately omit it.
+		public ConversationSession(ChatType channel, PhantomDomainRef counterpart, long lastObservedMinute, long cooldownUntilMinute, String previousIntent, List<SlotValue> previousSlots, PendingClarification pending, String lastResponseActHash, String lastStyleHash, String lastProposalHash)
+		{
+			this(channel, counterpart, lastObservedMinute, cooldownUntilMinute, previousIntent, previousSlots, pending, lastResponseActHash, lastStyleHash, lastProposalHash, null);
+		}
+
 		public ConversationSession
 		{
 			Objects.requireNonNull(channel);
