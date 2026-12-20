@@ -361,14 +361,23 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		_lock = lock;
 	}
 
+	private static void checkCatalogue(Path file, byte[] requested) throws IOException
+	{
+		final byte[] stored = boundedRead(file, requested.length, requested.length).array();
+		if (!Arrays.equals(requested, stored))
+		{
+			throw new IOException("Incompatible V2 catalogue generation stored=" + HexFormat.of().formatHex(stored)
+				+ " requested=" + HexFormat.of().formatHex(requested));
+		}
+	}
+
 	private static void validateNativeDirectory(Path directory, byte[] content) throws IOException
 	{
 		if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) { return; }
 		final boolean hasContent = Files.isRegularFile(directory.resolve(CONTENT), LinkOption.NOFOLLOW_LINKS);
 		if (hasContent && !Files.isRegularFile(directory.resolve("writer.lock"), LinkOption.NOFOLLOW_LINKS))
 		{ throw new IOException("Native V2 writer control is missing"); }
-		if (hasContent && !Arrays.equals(content, boundedRead(directory.resolve(CONTENT), content.length, content.length).array()))
-		{ throw new IOException("Incompatible V2 catalogue generation"); }
+		if (hasContent) { checkCatalogue(directory.resolve(CONTENT), content); }
 		if (Files.exists(directory.resolve("runtime-status.json"), LinkOption.NOFOLLOW_LINKS)
 			&& !Files.isRegularFile(directory.resolve(NATIVE_LINEAGE), LinkOption.NOFOLLOW_LINKS))
 		{ throw new IOException("Native V2 lineage marker is missing"); }
@@ -488,8 +497,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		final var file = _directory.resolve(_sharedSimulation ? SHARED_CONTENT : CONTENT);
 		if (Files.exists(file, LinkOption.NOFOLLOW_LINKS))
 		{
-			if (!Arrays.equals(_contentBytes, boundedRead(file, _contentBytes.length, _contentBytes.length).array()))
-			{ throw new IOException("Incompatible V2 catalogue generation"); }
+			checkCatalogue(file, _contentBytes);
 		}
 		else
 		{

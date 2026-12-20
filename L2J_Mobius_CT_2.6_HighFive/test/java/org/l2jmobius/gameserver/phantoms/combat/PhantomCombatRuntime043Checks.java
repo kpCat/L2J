@@ -47,14 +47,14 @@ public final class PhantomCombatRuntime043Checks
 
 	public static void main(String[] args) throws Exception
 	{
-		if (args.length != 1 && args.length != 3) { throw new IllegalArgumentException("Expected the owned scratch root or root, copy and legacy hash"); }
+		if (args.length != 1 && args.length != 3) { throw new IllegalArgumentException("Expected root [copy legacyHash | --catalogue previousFingerprint]"); }
 		final var root = Path.of(args[0]).toRealPath();
 		ServerConfig.load();
 		final var datapack = ServerConfig.DATAPACK_ROOT.toPath().toRealPath();
 		check(Files.isRegularFile(root.resolve(".codex-owned.json")) && datapack.startsWith(root), "Use the owned stock fixture only");
 		PlayerConfig.load();
 		EffectHandler.getInstance().executeScript();
-		if (args.length == 3)
+		if (args.length == 3 && !args[1].equals("--catalogue"))
 		{
 			final Path copy = Path.of(args[1]).toRealPath();
 			check(copy.startsWith(root), "Cold audit requires a physically isolated copy");
@@ -64,6 +64,11 @@ public final class PhantomCombatRuntime043Checks
 		ThreadPool.init();
 		try
 		{
+			if (args.length == 3)
+			{
+				catalogueChange(root, datapack, args[2]);
+				return;
+			}
 			bootstrap(root, datapack);
 			refusalsAndFallback(root, datapack);
 			drainAndFaults(root);
@@ -73,6 +78,42 @@ public final class PhantomCombatRuntime043Checks
 			PhantomCombatExperience.stop();
 			ThreadPool.shutdown();
 		}
+	}
+
+	/** Rehearse a cold start with a detached native archive. Never rename or repin a running store. */
+	private static void catalogueChange(Path root, Path datapack, String oldPin) throws Exception
+	{
+		final Path archive = root.resolve("prior-v2");
+		final Path fresh = root.resolve("dist/learned/combat-v2");
+		check(datapack.equals(root.resolve("dist/game")) && archive.toRealPath().equals(archive)
+			&& fresh.getParent().toRealPath().equals(fresh.getParent()) && Files.notExists(fresh, java.nio.file.LinkOption.NOFOLLOW_LINKS),
+			"Expected an isolated dist with a separate old store and unused destination");
+		final String pin = PhantomCombatContextCatalog.load(datapack).fingerprint();
+		check(!pin.equals(oldPin), "No catalogue change");
+		final UUID lineage;
+		final long receipts;
+		try (var prior = PhantomCombatKnowledgeStore.openNative(archive, oldPin))
+		{
+			lineage = prior.nativeLineage();
+			receipts = prior.receiptCount();
+			check(lineage != null && prior.fault() == null, "Invalid previous native catalogue");
+		}
+		final var v1 = PhantomCombatLegacyKnowledge.read(datapack.resolve("data/phantoms/combat/learned/experience-v1.bin"));
+		System.setProperty("phantom.combat.knowledgeV2.shadow", "true");
+		System.setProperty(PhantomNativeCombatAdvisor.MODE_PROPERTY, "NATIVE");
+		configure(fresh);
+		PhantomCombatExperience.start(datapack);
+		check(PhantomCombatExperience.observesBasicAttacks() && status(fresh, "state", "ACTIVE") && status(fresh, "mode", "NATIVE")
+			&& status(fresh, "catalogFingerprint", pin) && status(fresh, "legacySha256", v1.sha256()), "New catalogue not active on V1");
+		PhantomCombatExperience.stop();
+		try (var cold = PhantomCombatKnowledgeStore.openNative(fresh, pin);
+			var prior = PhantomCombatKnowledgeStore.openNative(archive, oldPin))
+		{
+			check(cold.fault() == null && cold.nativeLineage() != null && !lineage.equals(cold.nativeLineage())
+				&& cold.receiptCount() == 0 && v1.equals(cold.legacy()), "New lineage mixed evidence");
+			check(prior.fault() == null && lineage.equals(prior.nativeLineage()) && receipts == prior.receiptCount(), "Prior lineage changed");
+		}
+		System.out.println("COMBAT043_CATALOGUE_PASS previous=" + oldPin + " receipts=" + receipts + " current=" + pin + " v1=" + v1.revision());
 	}
 
 	private static void bootstrap(Path root, Path datapack) throws Exception
@@ -165,6 +206,28 @@ public final class PhantomCombatRuntime043Checks
 		final Path wrongContent = root.resolve("runtime043-wrong-content");
 		try (var store = new PhantomCombatKnowledgeStore(wrongContent, "f".repeat(64))) { check(store.fault() == null, "Wrong-catalog control"); }
 		refused(datapack, wrongContent);
+		final Path wrongNative = root.resolve("runtime043-wrong-native");
+		final String previousCatalog = "f".repeat(64);
+		try (var store = PhantomCombatKnowledgeStore.openNative(wrongNative, previousCatalog))
+		{
+			store.initializeNativeRuntime(exact, false);
+			store.append(List.of(sample(10)));
+		}
+		try (var unexpected = PhantomCombatKnowledgeStore.openNative(wrongNative, fingerprint))
+		{
+			throw new AssertionError("Admitted an incompatible native catalogue");
+		}
+		catch (IOException expected)
+		{
+			check(expected.getMessage().contains("stored=" + previousCatalog) && expected.getMessage().contains("requested=" + fingerprint),
+				"Missing stored or requested catalogue identity on refusal");
+		}
+		refused(datapack, wrongNative);
+		try (var original = PhantomCombatKnowledgeStore.openNative(wrongNative, previousCatalog))
+		{
+			check(original.fault() == null && original.receiptCount() == 1
+				&& original.legacy().sha256().equals(PhantomCombatLegacyKnowledge.sha256(exact)), "Refusal changed native evidence or legacy archive");
+		}
 		final Path simulation = root.resolve("runtime043-sim");
 		final var sample = sample(11);
 		try (var store = new PhantomCombatKnowledgeStore(simulation, fingerprint))

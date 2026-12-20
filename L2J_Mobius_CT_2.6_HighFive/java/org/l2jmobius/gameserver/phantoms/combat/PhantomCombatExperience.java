@@ -218,6 +218,9 @@ public final class PhantomCombatExperience
 			memory._shadow = null;
 		}
 		_active = memory;
+		final String v2 = memory.shadowAccepting() ? "ACTIVE" : Boolean.getBoolean("phantom.combat.knowledgeV2.shadow") ? "REFUSED" : "OFF";
+		final String academy = AcademyTactics.live() != null ? "LOADED" : Boolean.getBoolean("phantom.academy.consume") ? "REFUSED" : "OFF";
+		LOGGER.log(System.Logger.Level.INFO, "Combat knowledge boot=" + memory._boot + " v2=" + v2 + " academy=" + academy);
 	}
 
 	public static void stop() { stop(LocalRuntimeShutdown::finalKnowledgeSaveFailed); }
@@ -1008,8 +1011,8 @@ public final class PhantomCombatExperience
 					_savedRevision = revision;
 					_currentValid = name.endsWith(".bin");
 				}
-				LOGGER.log(System.Logger.Level.INFO, "Combat experience loaded {0} v1 shared={1} personal={2} episodes={3} updates={4}",
-					name, shared.size(), total, samples.size(), revision);
+				LOGGER.log(System.Logger.Level.INFO, "Combat experience loaded " + name + " v1 shared=" + shared.size()
+					+ " personal=" + total + " episodes=" + samples.size() + " updates=" + revision);
 				return new LegacySelection(data, name, false);
 			}
 			catch (IOException | RuntimeException e)
